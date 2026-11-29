@@ -26,7 +26,15 @@
             "text": "A folder has no content.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a folder of the external drive is opened as if it were a file.",
             "origins": [
-                "ExternalDriveContentService::materialize"
+                "ExternalDriveContentService::findViewFormat"
+            ]
+        },
+        {
+            "key": "A folder is not moved into itself or into one of its own folders.",
+            "text": "A folder is not moved into itself or into one of its own folders.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a folder is dropped onto itself or one of its own subfolders.",
+            "origins": [
+                "ExternalDriveAdminService::moveItem"
             ]
         },
         {
@@ -35,6 +43,22 @@
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the storage limit or the largest-file limit of a space is set to a negative number in its settings.",
             "origins": [
                 "DriveSpacesService::updateSpaceSettings"
+            ]
+        },
+        {
+            "key": "A search needs words or a filter.",
+            "text": "A search needs words or a filter.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a search is started with an empty search field and no filter.",
+            "origins": [
+                "ExternalDriveAdminService::search"
+            ]
+        },
+        {
+            "key": "A size is zero or more bytes.",
+            "text": "A size is zero or more bytes.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a search filter gives a negative file size.",
+            "origins": [
+                "DriveNodesService::applySearchFilters"
             ]
         },
         {
@@ -70,11 +94,37 @@
             ]
         },
         {
+            "key": "Content of an external drive is granted for DOWNLOAD or INLINE.",
+            "text": "Content of an external drive is granted for DOWNLOAD or INLINE.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file link asks for an unknown kind of access. DOWNLOAD and INLINE are technical values; keep them unchanged.",
+            "origins": [
+                "ExternalDriveAdminService::createContentGrant"
+            ]
+        },
+        {
             "key": "External drives are not available.",
             "text": "External drives are not available.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when external drives are used while the agent connections feature is switched off in this application.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpace"
+                "CloudDriveExternalControllerTrait::prepareCloudDriveExternalAction",
+                "DriveContentStreamsService::resolveDeliveryOfExternalToken",
+                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+            ]
+        },
+        {
+            "key": "External drives need a signed-in account.",
+            "text": "External drives need a signed-in account.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the session has expired or nobody is signed in.",
+            "origins": [
+                "CloudDriveExternalControllerTrait::prepareCloudDriveExternalAction"
+            ]
+        },
+        {
+            "key": "Folder not found in this drive.",
+            "text": "Folder not found in this drive.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the chosen folder was deleted or moved in the meantime.",
+            "origins": [
+                "ExternalDriveAdminService::requireFolderOfSpace"
             ]
         },
         {
@@ -82,7 +132,16 @@
             "text": "Folder not found.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the opened folder does not exist (anymore) or is not visible to the user.",
             "origins": [
+                "DriveNodesService::findFolderSubtreeIds",
                 "DriveNodesService::findNodesByListQuery"
+            ]
+        },
+        {
+            "key": "Name the new folder, the new name, or both.",
+            "text": "Name the new folder, the new name, or both.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a move or rename is sent without a target folder and without a new name.",
+            "origins": [
+                "ExternalDriveAdminService::moveItem"
             ]
         },
         {
@@ -126,6 +185,14 @@
             ]
         },
         {
+            "key": "Only a person's own request writes into an external drive here.",
+            "text": "Only a person's own request writes into an external drive here.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when an automatic process (not a person clicking) tries to change files in a connected drive.",
+            "origins": [
+                "ExternalDriveAdminService::runPersonStep"
+            ]
+        },
+        {
             "key": "Parent folder not found.",
             "text": "Parent folder not found.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a new folder is to be created inside a folder that does not exist (anymore).",
@@ -138,7 +205,8 @@
             "text": "Send the bytes with a Content-Length header.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when an upload is sent without its length (a fault of the uploading client, not of the user). Content-Length is a technical term; keep it unchanged.",
             "origins": [
-                "CloudDriveControllerTrait::requireContentLength"
+                "CloudDriveControllerTrait::requireContentLength",
+                "CloudDriveExternalControllerTrait::requireContentLengthOfExternalUpload"
             ]
         },
         {
@@ -156,7 +224,9 @@
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are moved or uploaded into a folder that does not exist (anymore).",
             "origins": [
                 "CloudDriveControllerTrait::completeDriveUpload",
-                "CloudDriveControllerTrait::moveDriveNodes"
+                "CloudDriveControllerTrait::moveDriveNodes",
+                "CloudDriveExternalControllerTrait::copyExternalDriveItemToDrive",
+                "ExternalDriveAdminService::moveItem"
             ]
         },
         {
@@ -176,6 +246,14 @@
             ]
         },
         {
+            "key": "The content is not released.",
+            "text": "The content is not released.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a preview of a file is requested whose malware check has not released it.",
+            "origins": [
+                "DriveOfficeRenditionsService::requestRenditionOfBlob"
+            ]
+        },
+        {
             "key": "The content link is invalid or has expired; open the file again.",
             "text": "The content link is invalid or has expired; open the file again.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened after its short lifetime or was altered; opening the file again creates a new link.",
@@ -188,7 +266,15 @@
             "text": "The drive connection of this space is not usable (disconnected, expired or paused).",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when the connected account behind the space was disconnected, its sign-in expired, or it was paused by its owner.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpace"
+                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+            ]
+        },
+        {
+            "key": "The file changed since this content link was made; open it again.",
+            "text": "The file changed since this content link was made; open it again.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a download or preview link is used after the file was changed in the connected drive.",
+            "origins": [
+                "ExternalDriveAdminService::resolveContentDelivery"
             ]
         },
         {
@@ -204,7 +290,8 @@
             "text": "The file of this content link no longer exists.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened for a file or version that was deleted meanwhile.",
             "origins": [
-                "DriveContentStreamsService::resolveDeliveryOfToken"
+                "DriveContentStreamsService::resolveDeliveryOfToken",
+                "ExternalDriveAdminService::resolveContentDelivery"
             ]
         },
         {
@@ -240,6 +327,22 @@
             ]
         },
         {
+            "key": "The root of an external drive is neither renamed nor moved.",
+            "text": "The root of an external drive is neither renamed nor moved.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the top folder of a connected drive is renamed or dragged elsewhere.",
+            "origins": [
+                "ExternalDriveAdminService::moveItem"
+            ]
+        },
+        {
+            "key": "The root of an external drive is never trashed.",
+            "text": "The root of an external drive is never trashed.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the top folder of a connected drive is moved to the trash.",
+            "origins": [
+                "ExternalDriveAdminService::trashItem"
+            ]
+        },
+        {
             "key": "The size of an upload cannot be negative.",
             "text": "The size of an upload cannot be negative.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload announces a negative file size; a technical error of the uploading client.",
@@ -256,11 +359,43 @@
             ]
         },
         {
+            "key": "The stored content of this content link no longer exists; open the file again.",
+            "text": "The stored content of this content link no longer exists; open the file again.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a download or preview link points to a copy that was cleaned up.",
+            "origins": [
+                "ExternalDriveAdminService::resolveContentDelivery"
+            ]
+        },
+        {
+            "key": "The stored content of this file is not released (any more).",
+            "text": "The stored content of this file is not released (any more).",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file is opened whose malware check blocked it or whose release was withdrawn.",
+            "origins": [
+                "ExternalDriveAdminService::requireReleasedBlob"
+            ]
+        },
+        {
+            "key": "The target folder belongs to another space: an item moves only inside its own drive.",
+            "text": "The target folder belongs to another space: an item moves only inside its own drive.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file or folder is dropped onto a folder of a different drive.",
+            "origins": [
+                "ExternalDriveAdminService::moveItem"
+            ]
+        },
+        {
             "key": "The target is no folder of the same space.",
             "text": "The target is no folder of the same space.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a file or folder is moved onto something that is no folder of the same space.",
             "origins": [
                 "DriveNodesService::moveNode"
+            ]
+        },
+        {
+            "key": "The target is no folder.",
+            "text": "The target is no folder.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file or folder is dropped onto a file instead of a folder.",
+            "origins": [
+                "ExternalDriveAdminService::moveItem"
             ]
         },
         {
@@ -304,11 +439,35 @@
             ]
         },
         {
+            "key": "This content link is no longer allowed: the file no longer lies inside the released folders of the drive.",
+            "text": "This content link is no longer allowed: the file no longer lies inside the released folders of the drive.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a link is used after the file was moved out of the folders the drive shares with this app.",
+            "origins": [
+                "ExternalDriveAdminService::resolveContentDelivery"
+            ]
+        },
+        {
+            "key": "This drive space no longer exists.",
+            "text": "This drive space no longer exists.",
+            "hint": "Error message from the server when the agent searches a drive space (folders and files of a team or a shared space) that was deleted in the meantime; shown in the chat.",
+            "origins": [
+                "CloudDriveAgentDriveFileFinderService::requireSpace"
+            ]
+        },
+        {
             "key": "This external drive is not released for you here.",
             "text": "This external drive is not released for you here.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when the drive's owner has not shared it with this team space or with the reader; only its owner or the members of the released space may read it.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpace"
+                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+            ]
+        },
+        {
+            "key": "This external drive is not released for you.",
+            "text": "This external drive is not released for you.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a connected drive is opened that its owner did not share with this person.",
+            "origins": [
+                "ExternalDriveAdminService::requireSpaceListItem"
             ]
         },
         {
@@ -324,7 +483,8 @@
             "text": "This file has no PDF rendition (yet).",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the PDF preview of an Office file (Word, Excel, PowerPoint, OpenDocument) is opened before the server has created it; \"rendition\" means that PDF copy made for the preview.",
             "origins": [
-                "DriveContentGrantsService::resolveContentDelivery"
+                "DriveContentGrantsService::resolveContentDelivery",
+                "ExternalDriveAdminService::buildContentDelivery"
             ]
         },
         {
@@ -332,7 +492,9 @@
             "text": "This file has no PDF rendition.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a PDF preview is requested for a file the server creates none for (no Office document, a file that is too large, or the feature is switched off); \"rendition\" means the PDF copy made for the preview.",
             "origins": [
-                "DriveOfficeRenditionsService::requestRendition"
+                "DriveOfficeRenditionsService::requestRendition",
+                "DriveOfficeRenditionsService::requestRenditionOfBlob",
+                "ExternalDriveAdminService::requestRendition"
             ]
         },
         {
@@ -340,15 +502,7 @@
             "text": "This folder of the external drive is not released for you.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a folder outside the part of the external drive its owner released is opened.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpace"
-            ]
-        },
-        {
-            "key": "This item is no longer in the external drive.",
-            "text": "This item is no longer in the external drive.",
-            "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a file or folder was deleted or moved at the provider since the drive was last read.",
-            "origins": [
-                "ExternalDriveAgentStoreService::resolveItem"
+                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
             ]
         },
         {
@@ -357,7 +511,15 @@
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when an action for external drives is called on an ordinary drive space; an internal error of the caller.",
             "origins": [
                 "ExternalDriveContentService::findOrCreateRootItem",
-                "ExternalDriveSpacesService::requireReachOfSpace"
+                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+            ]
+        },
+        {
+            "key": "This upload is closed: it may already have arrived. Reload the folder; if the file is missing or still shows the old content, upload it again.",
+            "text": "This upload is closed: it may already have arrived. Reload the folder; if the file is missing or still shows the old content, upload it again.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload arrives a second time, e.g. after a network retry.",
+            "origins": [
+                "ExternalDriveAdminService"
             ]
         },
         {
@@ -385,12 +547,28 @@
             ]
         },
         {
+            "key": "This upload is still being completed by an earlier request. Reload the folder in a moment: the file may already have arrived.",
+            "text": "This upload is still being completed by an earlier request. Reload the folder in a moment: the file may already have arrived.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload arrives while an earlier attempt is still finishing it.",
+            "origins": [
+                "ExternalDriveAdminService::waitForCompletionLock"
+            ]
+        },
+        {
             "key": "Upload not found.",
             "text": "Upload not found.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload is finished or cancelled that the server does not know (anymore).",
             "origins": [
                 "CloudDriveControllerTrait::completeDriveUpload",
                 "CloudDriveControllerTrait::requireUploadingBlob"
+            ]
+        },
+        {
+            "key": "Upload not found: it may already have arrived (reload the folder) or it expired (upload the file again).",
+            "text": "Upload not found: it may already have arrived (reload the folder) or it expired (upload the file again).",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload refers to an upload the server no longer knows.",
+            "origins": [
+                "ExternalDriveAdminService::requireUpload"
             ]
         },
         {
@@ -401,6 +579,23 @@
                 "CloudDriveControllerTrait::getDriveNodeContent",
                 "CloudDriveControllerTrait::getDriveNodeRendition",
                 "CloudDriveControllerTrait::restoreDriveFileVersion"
+            ]
+        },
+        {
+            "key": "a file of another source goes into a connected drive only from the own drive: copy it there first",
+            "text": "a file of another source goes into a connected drive only from the own drive: copy it there first",
+            "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:'. 'own drive' is the agent's own drive (its workspace).",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+            ]
+        },
+        {
+            "key": "a folder is copied by its files",
+            "text": "a folder is copied by its files",
+            "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when a whole folder was asked for; the agent then copies the files one by one.",
+            "origins": [
+                "ExternalDriveAgentStoreService::buildExternalCopyPart",
+                "ExternalDriveAgentStoreService::copyItemIntoDrive"
             ]
         },
         {
@@ -444,11 +639,35 @@
             ]
         },
         {
+            "key": "its content is blocked or missing",
+            "text": "its content is blocked or missing",
+            "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the file's malware check blocked it or its stored content is gone.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+            ]
+        },
+        {
             "key": "its content is gone",
             "text": "its content is gone",
             "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when an older version of a file is restored whose stored content no longer exists.",
             "origins": [
                 "DriveVersionsService::findRestoreRefusalReason"
+            ]
+        },
+        {
+            "key": "its virus check is still running: copy it again in a minute",
+            "text": "its virus check is still running: copy it again in a minute",
+            "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the file was uploaded moments ago and is still being checked.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+            ]
+        },
+        {
+            "key": "no file of the drive (commit it first, or check the path)",
+            "text": "no file of the drive (commit it first, or check the path)",
+            "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the path names no stored file; 'commit' means saving a workspace file into the drive.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
             ]
         },
         {
