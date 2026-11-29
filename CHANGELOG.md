@@ -1,34 +1,38 @@
 # Changelog
 
-## 0.7.0
+## 0.8.0
 
-Breaking: needs `mgamadeus/ddd-agents` 0.12. The skill and its tool package are renamed.
+Breaking: needs `mgamadeus/ddd-agents` 0.13 and `mgamadeus/ddd` 3.49.3; with the browser `mgamadeus/ddd-agent-browser`
+0.7. New columns on `DriveBlobs` (`stateReasonCode`, `scanLimitBytes`, `ingestDispatchedAt`, `ingestHandledAt`),
+`DriveFileVersions` (`importSourceName`, `importSourceReference`, `importAgentConnectionId`, `importProvider`) and
+`DriveExternalItems` (`modifiedByName`): apply the schema diff before the new code runs.
 
-- **External drives as a second admin surface.** `CloudDriveExternalControllerTrait`: spaces, a space's facts, children,
-  search, an item's details, folders, create a folder, move, trash, content, upload and copy into the own drive (the
-  DTOs `DriveExternal*`). `ExternalDriveAdminService` serves them; lists are object sets
-  (`DriveExternalItems`, `DriveExternalNodeListItems`, `DriveExternalSpaceListItems`).
-- **Google Drive roots.** Shared drives and rule roots of a connection are mounted as external drives; the search
-  takes the filters of `AgentConnectionDriveSearchFilters`.
-- **Agent.Files over the drive.** `CloudDriveAgentDriveFileFinderService` answers `findFiles` for the own drive and
-  mounted spaces; `CloudDriveAgentFileChangesService` records the file changes of a call; copies between an external
-  drive and the own drive through `ExternalDriveStepContentSourceService` and the transfer value objects
-  (`DriveExternalCopyParts`, `DriveExternalTargetFolder`, `DriveTransferSource`).
-- **CloudDrive.Management.** The skill manages the drive (facts, versions, history, commit, organize, folders, trash,
-  quota, write lock, malware rescan, a folder beside the chat); finding, listing, reading, copying and showing files
-  are Agent.Files of ddd-agents. It refuses `external/<id>` items.
-
-### What an application changes
-
-- `mgamadeus/ddd-agents` ^0.12.0 (older versions conflict).
-- Skill `CloudDrive.Files` → `CloudDrive.Management`, package id `clouddrive.files` → `cloudDrive.management`,
-  class `CloudDriveMCPPackage` → `CloudDriveManagementMCPPackage` (`renames.json`). The tool `findDriveFiles` of this
-  package is gone (its request DTO `DriveFilesFindRequestDto` too); `findFiles` of Agent.Files replaces it.
-- Mount the external drive admin endpoints with a controller of the application that uses
-  `CloudDriveExternalControllerTrait`, if the admin screen shows external drives.
-
-## Unreleased
-
+- **Scan limit as a typed reason.** `DriveBlob::$stateReasonCode` (SCAN_INFECTED, SCAN_TOO_LARGE, SCAN_TIME_LIMIT,
+  SCAN_NO_LOCAL_ROOM, SCAN_FAILED, TYPE_POLICY, STORE_OBJECT_MISSING, CONTENT_MISMATCH) and `$scanLimitBytes`. A file
+  above the scanner's limit is hashed from the store and BLOCKED with SCAN_TOO_LARGE without a download (scan status
+  BLOCKED, not INFECTED); a file that needs more local room than `ingest.localScratchBytes` / the free space is
+  SCAN_FAILED before the download; the maintenance rescans SCAN_TOO_LARGE blobs once the limit allows their size.
+  Scanners may implement `DriveSizeLimitedMalwareScanner`. Old BLOCKED rows get their code from a one-time data
+  update of the schema change, never from parsing the text.
+- **clamd scanner.** `malwareScanner: clamd` (settings block `clamd`) streams each file from the store through
+  INSTREAM: no local copy, no signature load per file; fails closed. A scan stopped by MaxScanTime is SCAN_TIME_LIMIT
+  (a failed scan, rescanned). `DriveStreamingMalwareScanner` for host scanners that take chunks.
+- **Bulk ingests on their own transport.** `DriveIngestVersionMessage::$isBulk`, `DriveVersionsService::ingestVersion(…,
+  $isBulk)`: with `bulkIngestTransport` on, maintenance and job ingests go to `drive_ingest_bulk` (define the transport
+  and a consumer first). No repeated ingest message: `DriveBlob::$ingestDispatchedAt` / `$ingestHandledAt`; the
+  maintenance sends a waiting blob again only after its message was handled or `ingestLostMessageHours` passed.
+- **Where a copy came from.** `DriveFileVersion` keeps the typed import origin (set by the import;
+  `DriveImportsService::importFileContent()` takes `?DriveImportOptions`). `GET …/nodes/{id}` answers `copyOrigin`
+  (`DriveFileCopyOrigin`; connection, account, original name, path and link only while the reader reaches the
+  connection; never for partners), list items `copySourceName` / `copyProvider` (`DriveFileCopyOrigins`). No backfill.
+- **File canvas head in the pane's title row** from 640 px (`CANVAS_TITLE_ROW_MIN_WIDTH_PX`).
+- **Browser sink** (`CloudDriveBrowserFileSinkService`): no type refusals (HTML, SVG, PDF and programs are stored and
+  readable as attachment only), large files in parts, safe folders, tag `web-download`, states `scanPending`, `locked`
+  and `quarantined`, `findStoredFiles()` and `findFileStates()`.
+- **Agent search and mirror.** findFiles in our spaces also finds a name by its stem; the mirror of a connected drive
+  follows a rename, move or trash of the connection tools without a provider call; mounts resolve a bare provider item
+  id; the place line and the refusal of a connected drive name the connection tools; `CloudDrive.Management` leaves
+  connected drives to `Agent.Connections.Files`.
 - **Web: the places as a navigator** (`CloudDriveScreen` `placeNavigator`, needs `@mgamadeus/ddd-admin-ui` with the
   file manager's `navigator`, `renderOverview`, `renderAreaHeader`, `renderAreaLock` and `areaSearch`). An overview while
   the URL names no space (`CloudDriveOverview`: our spaces as cards, pinned and grouped; the connected drives by
@@ -62,6 +66,37 @@ Breaking: needs `mgamadeus/ddd-agents` 0.12. The skill and its tool package are 
   `DriveNodesService::findNodesOfSpacesByListQuery()`, `applyKindsFilter()`, `buildFamilyCondition()`.
 - **Schema:** `DriveExternalItems.modifiedByName` (nullable `VARCHAR(255)`), filled from the provider item's
   `modifiedByName` when the adapter delivers it. An application applies its schema diff.
+
+What an application changes: apply the schema diff (the columns above); define `drive_ingest_bulk` and a consumer
+before switching `bulkIngestTransport` on; the web screen needs `@mgamadeus/ddd-admin-ui` 0.10 and
+`@mgamadeus/ddd-agents` 0.13.
+
+## 0.7.0
+
+Breaking: needs `mgamadeus/ddd-agents` 0.12. The skill and its tool package are renamed.
+
+- **External drives as a second admin surface.** `CloudDriveExternalControllerTrait`: spaces, a space's facts, children,
+  search, an item's details, folders, create a folder, move, trash, content, upload and copy into the own drive (the
+  DTOs `DriveExternal*`). `ExternalDriveAdminService` serves them; lists are object sets
+  (`DriveExternalItems`, `DriveExternalNodeListItems`, `DriveExternalSpaceListItems`).
+- **Google Drive roots.** Shared drives and rule roots of a connection are mounted as external drives; the search
+  takes the filters of `AgentConnectionDriveSearchFilters`.
+- **Agent.Files over the drive.** `CloudDriveAgentDriveFileFinderService` answers `findFiles` for the own drive and
+  mounted spaces; `CloudDriveAgentFileChangesService` records the file changes of a call; copies between an external
+  drive and the own drive through `ExternalDriveStepContentSourceService` and the transfer value objects
+  (`DriveExternalCopyParts`, `DriveExternalTargetFolder`, `DriveTransferSource`).
+- **CloudDrive.Management.** The skill manages the drive (facts, versions, history, commit, organize, folders, trash,
+  quota, write lock, malware rescan, a folder beside the chat); finding, listing, reading, copying and showing files
+  are Agent.Files of ddd-agents. It refuses `external/<id>` items.
+
+### What an application changes
+
+- `mgamadeus/ddd-agents` ^0.12.0 (older versions conflict).
+- Skill `CloudDrive.Files` → `CloudDrive.Management`, package id `clouddrive.files` → `cloudDrive.management`,
+  class `CloudDriveMCPPackage` → `CloudDriveManagementMCPPackage` (`renames.json`). The tool `findDriveFiles` of this
+  package is gone (its request DTO `DriveFilesFindRequestDto` too); `findFiles` of Agent.Files replaces it.
+- Mount the external drive admin endpoints with a controller of the application that uses
+  `CloudDriveExternalControllerTrait`, if the admin screen shows external drives.
 
 ## 0.6.1
 
