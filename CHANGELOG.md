@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.0
+
+Breaking: needs `mgamadeus/ddd-agents` 0.12. The skill and its tool package are renamed.
+
+- **External drives as a second admin surface.** `CloudDriveExternalControllerTrait`: spaces, a space's facts, children,
+  search, an item's details, folders, create a folder, move, trash, content, upload and copy into the own drive (the
+  DTOs `DriveExternal*`). `ExternalDriveAdminService` serves them; lists are object sets
+  (`DriveExternalItems`, `DriveExternalNodeListItems`, `DriveExternalSpaceListItems`).
+- **Google Drive roots.** Shared drives and rule roots of a connection are mounted as external drives; the search
+  takes the filters of `AgentConnectionDriveSearchFilters`.
+- **Agent.Files over the drive.** `CloudDriveAgentDriveFileFinderService` answers `findFiles` for the own drive and
+  mounted spaces; `CloudDriveAgentFileChangesService` records the file changes of a call; copies between an external
+  drive and the own drive through `ExternalDriveStepContentSourceService` and the transfer value objects
+  (`DriveExternalCopyParts`, `DriveExternalTargetFolder`, `DriveTransferSource`).
+- **CloudDrive.Management.** The skill manages the drive (facts, versions, history, commit, organize, folders, trash,
+  quota, write lock, malware rescan, a folder beside the chat); finding, listing, reading, copying and showing files
+  are Agent.Files of ddd-agents. It refuses `external/<id>` items.
+
+### What an application changes
+
+- `mgamadeus/ddd-agents` ^0.12.0 (older versions conflict).
+- Skill `CloudDrive.Files` → `CloudDrive.Management`, package id `clouddrive.files` → `cloudDrive.management`,
+  class `CloudDriveMCPPackage` → `CloudDriveManagementMCPPackage` (`renames.json`). The tool `findDriveFiles` of this
+  package is gone (its request DTO `DriveFilesFindRequestDto` too); `findFiles` of Agent.Files replaces it.
+- Mount the external drive admin endpoints with a controller of the application that uses
+  `CloudDriveExternalControllerTrait`, if the admin screen shows external drives.
+
 ## 0.6.1
 
 - Release of 0.6.0 on npm as well: the tag v0.6.0 did not publish `@mgamadeus/ddd-clouddrive` (its `web/package.json`
