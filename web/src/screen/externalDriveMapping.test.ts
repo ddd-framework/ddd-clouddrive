@@ -389,7 +389,7 @@ describe('the origin of a file of a connected drive in the details drawer', () =
 
   it('keeps the details of a provider file read only, names its type and who changed it last', () => {
     const native = externalDriveFileViewOf(item({ externalKind: 'GOOGLE_DOC', modifiedByName: ' Jana Example ' }), ROOT_ID);
-    assert.equal(native.detailsReadOnly, true, 'no details form and no Save (board RB DS-03)');
+    assert.equal(native.detailsReadOnly, true, 'no details form and no Save');
     assert.equal(native.typeLabel, 'Google Docs');
     assert.equal(native.uploadedBy, 'Jana Example', 'the card reads "date · Jana Example"');
     const plain = externalDriveFileViewOf(item(), ROOT_ID);

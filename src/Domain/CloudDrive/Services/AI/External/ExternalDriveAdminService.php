@@ -166,7 +166,7 @@ class ExternalDriveAdminService extends Service
         DriveSearchRequest::FILTER_MAX_SIZE_BYTES => AgentConnectionDriveSearchFilters::FILTER_MAX_SIZE_BYTES,
     ];
 
-    /** @var array<int, array<int, string>> The agent's mount names of the account's places for this request, by account id and space id */
+    /** @var array<int, array<int, string>> The agent's mount names of the account's places for this request, by account id and space id (per-request cache, never serialised or returned) */
     protected array $agentMountNamesByAccountId = [];
 
     // ── spaces ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -189,10 +189,7 @@ class ExternalDriveAdminService extends Service
                 $driveExternalSpaceListItems->add($driveExternalSpaceListItem);
             }
         }
-        $driveExternalSpaceListItems->sort(
-            static fn (DriveExternalSpaceListItem $listItem, DriveExternalSpaceListItem $otherListItem): int
-                => [mb_strtolower($listItem->displayName), $listItem->id] <=> [mb_strtolower($otherListItem->displayName), $otherListItem->id]
-        );
+        $driveExternalSpaceListItems->sort([static::class, 'compareSpaceListItems']);
         return $driveExternalSpaceListItems;
     }
 
@@ -399,10 +396,7 @@ class ExternalDriveAdminService extends Service
             $driveExternalConnectionListItem = $this->buildConnectionListItem($agentConnection, $accountId, $managesSystemConnections, $placeCountsByConnectionId[(int)$agentConnection->id] ?? 0);
             $driveExternalConnectionListItems->add($driveExternalConnectionListItem);
         }
-        $driveExternalConnectionListItems->sort(
-            static fn (DriveExternalConnectionListItem $listItem, DriveExternalConnectionListItem $otherListItem): int
-                => [mb_strtolower($listItem->connectionName), $listItem->agentConnectionId] <=> [mb_strtolower($otherListItem->connectionName), $otherListItem->agentConnectionId]
-        );
+        $driveExternalConnectionListItems->sort([static::class, 'compareConnectionListItems']);
         return $driveExternalConnectionListItems;
     }
 
@@ -734,9 +728,7 @@ class ExternalDriveAdminService extends Service
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
         $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
-        usort($children, static fn (DriveExternalItem $childItem, DriveExternalItem $otherChildItem): int
-            => [$childItem->isFolder() ? 0 : 1, mb_strtolower((string)$childItem->displayName), (int)$childItem->id]
-            <=> [$otherChildItem->isFolder() ? 0 : 1, mb_strtolower((string)$otherChildItem->displayName), (int)$otherChildItem->id]);
+        usort($children, [static::class, 'compareChildItems']);
         $limit = max(1, min(static::MAX_CHILDREN_LIMIT, $limit ?? static::DEFAULT_CHILDREN_LIMIT));
         $offset = static::parseOffsetCursor($cursor);
         $pageItems = array_slice($children, $offset, $limit);
@@ -2210,5 +2202,24 @@ class ExternalDriveAdminService extends Service
         /** @var DriveImportsService $driveImportsService */
         $driveImportsService = DDDService::instance()->getService(DriveImportsService::class);
         return $driveImportsService;
+    }
+
+    /** Places by name (case-insensitive), then id */
+    public static function compareSpaceListItems(DriveExternalSpaceListItem $listItem, DriveExternalSpaceListItem $otherListItem): int
+    {
+        return [mb_strtolower($listItem->displayName), $listItem->id] <=> [mb_strtolower($otherListItem->displayName), $otherListItem->id];
+    }
+
+    /** Connections by name (case-insensitive), then id */
+    public static function compareConnectionListItems(DriveExternalConnectionListItem $listItem, DriveExternalConnectionListItem $otherListItem): int
+    {
+        return [mb_strtolower($listItem->connectionName), $listItem->agentConnectionId] <=> [mb_strtolower($otherListItem->connectionName), $otherListItem->agentConnectionId];
+    }
+
+    /** Folders before files, then by name (case-insensitive), then id */
+    public static function compareChildItems(DriveExternalItem $childItem, DriveExternalItem $otherChildItem): int
+    {
+        return [$childItem->isFolder() ? 0 : 1, mb_strtolower((string)$childItem->displayName), (int)$childItem->id]
+            <=> [$otherChildItem->isFolder() ? 0 : 1, mb_strtolower((string)$otherChildItem->displayName), (int)$otherChildItem->id];
     }
 }

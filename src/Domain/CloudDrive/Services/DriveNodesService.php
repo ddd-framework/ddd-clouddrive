@@ -925,7 +925,7 @@ class DriveNodesService extends EntitiesService
                 $copiedNodeIds[] = (int)$driveNode->id;
             }
         }
-        $copyOriginsByNodeId = $driveCopyOriginsService->findSnapshotOriginsOfNodes($copiedNodeIds);
+        $driveFileCopyOrigins = $driveCopyOriginsService->findSnapshotOriginsOfNodes($copiedNodeIds);
         foreach ($creationOnBehalfOfAccountIds as $onBehalfOfAccountId) {
             $accountIds[] = $onBehalfOfAccountId;
         }
@@ -968,8 +968,9 @@ class DriveNodesService extends EntitiesService
                 $driveNodeListItems->add($driveNodeListItem);
                 continue;
             }
-            $driveNodeListItem->copySourceName = ($copyOriginsByNodeId[(int)$driveNode->id] ?? null)?->sourceName;
-            $driveNodeListItem->copyProvider = ($copyOriginsByNodeId[(int)$driveNode->id] ?? null)?->provider;
+            $driveFileCopyOrigin = $driveFileCopyOrigins->findByDriveNodeId((int)$driveNode->id);
+            $driveNodeListItem->copySourceName = $driveFileCopyOrigin?->sourceName;
+            $driveNodeListItem->copyProvider = $driveFileCopyOrigin?->provider;
             $driveNodeListItem->extension = DriveFileFamily::findExtension((string)$driveNode->name);
             $driveNodeListItem->family = DriveFileFamily::findFamily($driveNode->contentType, (string)$driveNode->name);
             $driveNodeListItem->contentType = $driveNode->contentType;

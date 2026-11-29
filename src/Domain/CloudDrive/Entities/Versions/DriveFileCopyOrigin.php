@@ -15,6 +15,9 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
  */
 class DriveFileCopyOrigin extends ValueObject
 {
+    /** @var int The file the origin belongs to */
+    public int $driveNodeId = 0;
+
     /** @var string The file source ({@see DriveFileVersion::$importSourceName}; `external` = a connected drive) */
     public string $sourceName = '';
 
@@ -39,7 +42,7 @@ class DriveFileCopyOrigin extends ValueObject
     /** @var int|null The connection (only while reachable) */
     public ?int $agentConnectionId = null;
 
-    /** @var string|null The connection's name, e.g. "Marius · Google Workspace" (only while reachable) */
+    /** @var string|null The connection's name, e.g. "Alex · Google Workspace" (only while reachable) */
     public ?string $connectionName = null;
 
     /** @var string|null The account at the provider, e.g. the mail address (only while reachable) */
@@ -53,4 +56,9 @@ class DriveFileCopyOrigin extends ValueObject
 
     /** @var string|null The link to open it at the provider (only while reachable and still mirrored) */
     public ?string $webViewLink = null;
+
+    public function uniqueKey(): string
+    {
+        return self::class . '_' . $this->driveNodeId;
+    }
 }

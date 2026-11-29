@@ -7,6 +7,7 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigins;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
@@ -30,7 +31,7 @@ class DriveCopyOriginsService extends Service
         if (!$driveNode->isFile() || !$this->isOriginShown()) {
             return null;
         }
-        $driveFileVersion = $this->findOldestImportVersionsOfNodes([(int)$driveNode->id])[(int)$driveNode->id] ?? null;
+        $driveFileVersion = $this->findOldestImportVersionsOfNodes([(int)$driveNode->id])->first();
         if ($driveFileVersion === null) {
             return null;
         }
@@ -49,16 +50,16 @@ class DriveCopyOriginsService extends Service
      * The snapshot origins of several files for a list (source and provider only, no connection read), by node id.
      *
      * @param int[] $driveNodeIds
-     * @return array<int, DriveFileCopyOrigin>
      */
-    public function findSnapshotOriginsOfNodes(array $driveNodeIds): array
+    public function findSnapshotOriginsOfNodes(array $driveNodeIds): DriveFileCopyOrigins
     {
+        $driveFileCopyOrigins = new DriveFileCopyOrigins();
         if ($driveNodeIds === [] || !$this->isOriginShown()) {
-            return [];
+            return $driveFileCopyOrigins;
         }
-        $driveFileCopyOrigins = [];
-        foreach ($this->findOldestImportVersionsOfNodes($driveNodeIds) as $driveNodeId => $driveFileVersion) {
-            $driveFileCopyOrigins[$driveNodeId] = $this->buildSnapshotOrigin($driveFileVersion);
+        foreach ($this->findOldestImportVersionsOfNodes($driveNodeIds)->getElements() as $driveFileVersion) {
+            $driveFileCopyOrigin = $this->buildSnapshotOrigin($driveFileVersion);
+            $driveFileCopyOrigins->add($driveFileCopyOrigin);
         }
         return $driveFileCopyOrigins;
     }
@@ -67,13 +68,12 @@ class DriveCopyOriginsService extends Service
      * The oldest version with a typed import origin of each file, by node id, under the caller's rights (one query).
      *
      * @param int[] $driveNodeIds
-     * @return array<int, DriveFileVersion>
      */
-    public function findOldestImportVersionsOfNodes(array $driveNodeIds): array
+    public function findOldestImportVersionsOfNodes(array $driveNodeIds): DriveFileVersions
     {
         $driveNodeIds = array_values(array_unique(array_filter(array_map('intval', $driveNodeIds))));
         if ($driveNodeIds === []) {
-            return [];
+            return new DriveFileVersions();
         }
         $oldestImportVersionsByNodeId = [];
         foreach ($this->findImportVersionsOfNodes($driveNodeIds)->getElements() as $driveFileVersion) {
@@ -86,7 +86,11 @@ class DriveCopyOriginsService extends Service
                 $oldestImportVersionsByNodeId[$driveNodeId] = $driveFileVersion;
             }
         }
-        return $oldestImportVersionsByNodeId;
+        $oldestImportVersions = new DriveFileVersions();
+        foreach ($oldestImportVersionsByNodeId as $oldestImportVersion) {
+            $oldestImportVersions->add($oldestImportVersion);
+        }
+        return $oldestImportVersions;
     }
 
     /**
@@ -112,6 +116,7 @@ class DriveCopyOriginsService extends Service
     public function buildSnapshotOrigin(DriveFileVersion $driveFileVersion): DriveFileCopyOrigin
     {
         $driveFileCopyOrigin = new DriveFileCopyOrigin();
+        $driveFileCopyOrigin->driveNodeId = (int)$driveFileVersion->driveNodeId;
         $driveFileCopyOrigin->sourceName = (string)$driveFileVersion->importSourceName;
         $driveFileCopyOrigin->provider = $driveFileVersion->importProvider;
         $driveFileCopyOrigin->driveFileVersionId = (int)$driveFileVersion->id;

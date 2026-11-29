@@ -204,7 +204,7 @@ export const cloudDriveNavigatorOf = (
       const placeStatusLabel = externalDriveConnectionStatusLabelOf(place.external.status);
       areas.push({
         key: place.id,
-        // under its connection a place is named by its root alone (board RB DS-02: "Marketing", not "Marius · Marketing")
+        // under its connection a place is named by its root alone ("Marketing", not "Alex · Marketing")
         name: place.external.rootName || place.displayName || place.title || `#${place.id}`,
         groupLabel: null,
         sectionKey: CLOUD_DRIVE_CONNECTED_SECTION_KEY,

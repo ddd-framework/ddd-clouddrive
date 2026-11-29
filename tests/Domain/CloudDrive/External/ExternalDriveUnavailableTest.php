@@ -102,7 +102,7 @@ class ExternalDriveUnavailableTest extends ExternalDriveAdminTestCase
         $spaceListItems = $this->externalDriveAdminService->findSpaceListItemsOfAccount(self::OWNER_ACCOUNT_ID);
         $spaceListItem = $this->externalDriveAdminService->requireSpaceListItem(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
 
-        self::assertSame(3, $spaceListItems->count(), 'the places of a connection in ERROR stay in the list (DS-04: locked, "Reconnect")');
+        self::assertSame(3, $spaceListItems->count(), 'the places of a connection in ERROR stay in the list (locked, "Reconnect")');
         self::assertSame(AgentConnection::STATUS_ERROR, $spaceListItem->external->status);
         self::assertSame('2026-11-27', $spaceListItem->external->statusSince?->format('Y-m-d'));
         self::assertTrue($spaceListItem->external->canReconnect, 'the owner connects it again');

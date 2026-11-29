@@ -59,7 +59,7 @@ export interface ExternalDriveSpaceBannerProps {
   buildReconnectHref?: ExternalDriveReconnectHrefBuilder;
   /**
    * The place's lock is shown below (navigator view): an unusable connection then gets its state as a badge and the
-   * date in the facts row (board RB DS-04) instead of a second notice that repeats the lock.
+   * date in the facts row instead of a second notice that repeats the lock.
    */
   hasLockBelow?: boolean;
   className?: string;

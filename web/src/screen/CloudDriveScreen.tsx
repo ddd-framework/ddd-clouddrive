@@ -373,7 +373,7 @@ export const CloudDriveScreen = ({
                   space={externalSpace}
                   buildConnectionHref={buildConnectionHref}
                   buildReconnectHref={buildReconnectHref}
-                  // the lock below names the state: badge and date here, no second notice (board RB DS-04)
+                  // the lock below names the state: badge and date here, no second notice
                   hasLockBelow
                 />
               )
@@ -388,7 +388,7 @@ export const CloudDriveScreen = ({
         renderAreaMaintenance={isPartner || externalSpace ? undefined : renderAreaMaintenance}
         renderAreaSettings={isPartner || externalSpace ? undefined : renderAreaSettings}
         formatEventType={eventLabel}
-        // a locked place of a connected drive reads nothing: its lock says why, no "you may read" above it (board RB DS-04)
+        // a locked place of a connected drive reads nothing: its lock says why, no "you may read" above it
         readOnlyNotice={externalSpace && externalSpace.external.status !== 'CONNECTED' ? undefined : t('You may read this space, but not change it.')}
       />
     </ConfirmContext.Provider>

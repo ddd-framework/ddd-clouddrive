@@ -50,7 +50,16 @@
             "text": "A search needs words or a filter.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a search is started with an empty search field and no filter.",
             "origins": [
+                "DriveSearchService::searchReadableSpaces",
                 "ExternalDriveAdminService::search"
+            ]
+        },
+        {
+            "key": "A search over several spaces takes no folder.",
+            "text": "A search over several spaces takes no folder.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a search across several spaces also names a folder: a folder belongs to one space, so the search over all places cannot be limited to it.",
+            "origins": [
+                "DriveNodesService::findNodesOfSpacesByListQuery"
             ]
         },
         {
@@ -58,7 +67,8 @@
             "text": "A size is zero or more bytes.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a search filter gives a negative file size.",
             "origins": [
-                "DriveNodesService::applySearchFilters"
+                "DriveNodesService::applySearchFilters",
+                "DriveSearchRequest::requireValidSizes"
             ]
         },
         {
@@ -623,6 +633,14 @@
             ]
         },
         {
+            "key": "continuation is the nextContinuation of the previous page.",
+            "text": "continuation is the nextContinuation of the previous page.",
+            "hint": "Error message from the server in the search over every place of the file manager, shown when the request to load more hits carries a broken continuation value. continuation and nextContinuation are technical parameter names; keep them unchanged.",
+            "origins": [
+                "DriveSearchService::parseContinuation"
+            ]
+        },
+        {
             "key": "driveNodeIds are node ids separated by commas.",
             "text": "driveNodeIds are node ids separated by commas.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the list request carries a malformed id filter; a technical error of the calling client. \"driveNodeIds\" is a parameter name; keep it unchanged.",
@@ -695,35 +713,11 @@
             ]
         },
         {
-            "key": "the SVG carries scripts or other active content",
-            "text": "the SVG carries scripts or other active content",
-            "hint": "Reason why an SVG picture the AI assistant's browser captured from a website was not stored on the drive: it holds scripts or other active content, refused for security. Starts lowercase because it follows other text.",
+            "key": "spaceIds are space ids separated by commas.",
+            "text": "spaceIds are space ids separated by commas.",
+            "hint": "Error message from the server in the search over every place of the file manager, shown when the list of places to search is not a comma-separated list of space numbers. spaceIds is a technical parameter name; keep it unchanged.",
             "origins": [
-                "CloudDriveBrowserFileSinkService::findRefusalReason"
-            ]
-        },
-        {
-            "key": "the file is empty",
-            "text": "the file is empty",
-            "hint": "Reason why an uploaded or imported picture was refused: the file has no content (0 bytes). Starts lowercase because it can follow other text, e.g. a file name in an import list.",
-            "origins": [
-                "CloudDriveBrowserFileSinkService::findRefusalReason"
-            ]
-        },
-        {
-            "key": "the file name is not a plain name",
-            "text": "the file name is not a plain name",
-            "hint": "Reason why a file the AI assistant's browser captured from a website was not stored on the drive: its file name holds a path, control characters or other unsafe parts. Starts lowercase because it follows other text.",
-            "origins": [
-                "CloudDriveBrowserFileSinkService::findFileNameRefusalReason"
-            ]
-        },
-        {
-            "key": "the stylesheet carries script URLs, expressions or bindings",
-            "text": "the stylesheet carries script URLs, expressions or bindings",
-            "hint": "Reason why a stylesheet (CSS file) the AI assistant's browser captured from a website was not stored on the drive: it holds active content such as script URLs, CSS expressions or bindings, refused for security. Starts lowercase.",
-            "origins": [
-                "CloudDriveBrowserFileSinkService::findRefusalReason"
+                "DriveCrossSpaceSearchGetRequestDto::getSpaceIds"
             ]
         },
         {

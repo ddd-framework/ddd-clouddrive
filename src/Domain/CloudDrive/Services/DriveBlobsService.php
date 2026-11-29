@@ -8,6 +8,8 @@ use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Services\EntitiesService;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlobs;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveHashingChunkReader;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveHeadTypeCheck;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveScanResult;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceUsage;
@@ -299,7 +301,7 @@ class DriveBlobsService extends EntitiesService
         $storedBytes = (int)($storedObject->size ?? $driveBlob->sizeBytes ?? 0);
         $driveMalwareScannersService = $this->getDriveMalwareScannersService();
         if ($isScanned) {
-            // above the scanner's limit the scan cannot check it: hashed from the store, never fetched (plan agent-browser/01 §3.11)
+            // above the scanner's limit the scan cannot check it: hashed from the store, never fetched
             $maxScannableBytes = $driveMalwareScannersService->findMaxScannableFileBytes();
             if ($maxScannableBytes !== null && $storedBytes > $maxScannableBytes) {
                 return $this->ingestBlobAboveScanLimit($driveBlob, $storedBytes, $maxScannableBytes, $driveTypePolicy, $fileName);
@@ -388,23 +390,19 @@ class DriveBlobsService extends EntitiesService
             $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
             return $driveBlob;
         }
-        $hashContext = hash_init('sha256');
-        $headBytes = '';
-        foreach ($storedChunks as $storedChunk) {
-            hash_update($hashContext, $storedChunk);
-            if (strlen($headBytes) < self::CONTENT_HEAD_BYTES) {
-                $headBytes .= substr($storedChunk, 0, self::CONTENT_HEAD_BYTES - strlen($headBytes));
-            }
-        }
-        $sha256 = hash_final($hashContext);
+        $driveHashingChunkReader = new DriveHashingChunkReader($storedChunks, self::CONTENT_HEAD_BYTES);
+        $driveHashingChunkReader->readToEnd($driveHashingChunkReader->readChunks());
+        $sha256 = $driveHashingChunkReader->findSha256();
+        $headBytes = $driveHashingChunkReader->headBytes;
         if ($driveBlob->sha256 !== null && $driveBlob->sha256 !== '' && $driveBlob->sha256 !== $sha256) {
             $this->markFailedWithCode($driveBlob, 'the stored bytes do not match the announced SHA-256', DriveBlob::STATE_REASON_CODE_CONTENT_MISMATCH);
             return $driveBlob;
         }
         $driveBlob->sha256 = $sha256;
-        [$contentType, $contentRefusalReason] = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
-        if ($contentRefusalReason !== null) {
-            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
+        $driveHeadTypeCheck = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
+        $contentType = $driveHeadTypeCheck->contentType;
+        if ($driveHeadTypeCheck->refusalReason !== null) {
+            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $driveHeadTypeCheck->refusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
         }
         $releasedBlob = $this->findReleasedBlobBySha256((int)$driveBlob->driveSpaceId, $sha256);
         if ($releasedBlob !== null && $releasedBlob->id !== $driveBlob->id) {
@@ -438,36 +436,25 @@ class DriveBlobsService extends EntitiesService
             $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
             return $driveBlob;
         }
-        $hashContext = hash_init('sha256');
-        $headBytes = '';
-        $readBytes = 0;
-        $hashedChunks = (static function () use ($storedChunks, $hashContext, &$headBytes, &$readBytes): \Generator {
-            foreach ($storedChunks as $storedChunk) {
-                hash_update($hashContext, $storedChunk);
-                $readBytes += strlen($storedChunk);
-                if (strlen($headBytes) < self::CONTENT_HEAD_BYTES) {
-                    $headBytes .= substr($storedChunk, 0, self::CONTENT_HEAD_BYTES - strlen($headBytes));
-                }
-                yield $storedChunk;
-            }
-        })();
+        $driveHashingChunkReader = new DriveHashingChunkReader($storedChunks, self::CONTENT_HEAD_BYTES);
+        $hashedChunks = $driveHashingChunkReader->readChunks();
         $driveScanResult = $this->getDriveMalwareScannersService()->scanChunks($hashedChunks, $storedBytes);
         // what the scanner left unread still counts for the hash
-        while ($hashedChunks->valid()) {
-            $hashedChunks->next();
+        $driveHashingChunkReader->readToEnd($hashedChunks);
+        if ($driveHashingChunkReader->readBytes !== $storedBytes) {
+            throw new InternalErrorException(sprintf('Drive blob %d: the store delivered %d of %d bytes.', (int)$driveBlob->id, $driveHashingChunkReader->readBytes, $storedBytes));
         }
-        if ($readBytes !== $storedBytes) {
-            throw new InternalErrorException(sprintf('Drive blob %d: the store delivered %d of %d bytes.', (int)$driveBlob->id, $readBytes, $storedBytes));
-        }
-        $sha256 = hash_final($hashContext);
+        $sha256 = $driveHashingChunkReader->findSha256();
+        $headBytes = $driveHashingChunkReader->headBytes;
         if ($driveBlob->sha256 !== null && $driveBlob->sha256 !== '' && $driveBlob->sha256 !== $sha256) {
             $this->markFailedWithCode($driveBlob, 'the stored bytes do not match the announced SHA-256', DriveBlob::STATE_REASON_CODE_CONTENT_MISMATCH);
             return $driveBlob;
         }
         $driveBlob->sha256 = $sha256;
-        [$contentType, $contentRefusalReason] = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
-        if ($contentRefusalReason !== null) {
-            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
+        $driveHeadTypeCheck = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
+        $contentType = $driveHeadTypeCheck->contentType;
+        if ($driveHeadTypeCheck->refusalReason !== null) {
+            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $driveHeadTypeCheck->refusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
         }
         $releasedBlob = $this->findReleasedBlobBySha256((int)$driveBlob->driveSpaceId, $sha256);
         if ($releasedBlob !== null && $releasedBlob->id !== $driveBlob->id) {
@@ -493,9 +480,8 @@ class DriveBlobsService extends EntitiesService
      * The content type from a file's first bytes and the type policy's refusal of them: the type rules read the first
      * bytes only (a small file of them, never the whole object).
      *
-     * @return array{0: string, 1: string|null} the content type and the refusal reason (null = allowed)
      */
-    protected function findContentTypeAndRefusalOfHead(string $headBytes, ?string $announcedContentType, ?DriveTypePolicy $driveTypePolicy, ?string $fileName): array
+    protected function findContentTypeAndRefusalOfHead(string $headBytes, ?string $announcedContentType, ?DriveTypePolicy $driveTypePolicy, ?string $fileName): DriveHeadTypeCheck
     {
         $headFilePath = tempnam(sys_get_temp_dir(), 'drive-ingest-head-');
         try {
@@ -504,7 +490,7 @@ class DriveBlobsService extends EntitiesService
             $contentRefusalReason = $driveTypePolicy !== null && $driveTypePolicy->isRestricted()
                 ? $driveTypePolicy->findContentRefusalReason($fileName, $contentType, static::sniffContentTypeOfFile($headFilePath))
                 : null;
-            return [$contentType, $contentRefusalReason];
+            return DriveHeadTypeCheck::create($contentType, $contentRefusalReason);
         } finally {
             @unlink($headFilePath);
         }
@@ -550,16 +536,24 @@ class DriveBlobsService extends EntitiesService
         if ($firstChunk === null) {
             return null;
         }
-        return (function () use ($objectStorage, $storageKey, $storedBytes, $firstChunk): \Generator {
-            yield $firstChunk;
-            for ($offset = strlen($firstChunk); $firstChunk !== '' && $offset < $storedBytes; $offset += strlen($chunk)) {
-                $chunk = (string)$objectStorage->getObjectContentRange($storageKey, $offset, self::STREAMED_HASH_CHUNK_BYTES);
-                if ($chunk === '') {
-                    return;
-                }
-                yield $chunk;
+        return $this->readStoredChunksByRange($objectStorage, $storageKey, $storedBytes, $firstChunk);
+    }
+
+    /**
+     * The chunks of a store that cannot stream: byte ranges one after another, starting with the first one read.
+     *
+     * @return \Generator<string>
+     */
+    protected function readStoredChunksByRange(ObjectStorage $objectStorage, string $storageKey, int $storedBytes, string $firstChunk): \Generator
+    {
+        yield $firstChunk;
+        for ($offset = strlen($firstChunk); $firstChunk !== '' && $offset < $storedBytes; $offset += strlen($chunk)) {
+            $chunk = (string)$objectStorage->getObjectContentRange($storageKey, $offset, self::STREAMED_HASH_CHUNK_BYTES);
+            if ($chunk === '') {
+                return;
             }
-        })();
+            yield $chunk;
+        }
     }
 
     /**

@@ -152,7 +152,7 @@ export const externalDriveFileViewOf = (item: DriveExternalItem, rootNodeId: num
     // a native document has no bytes of its own: no size, never "0 B"
     ...(isNative ? { hasNoSize: true } : {}),
     ...(item.agentPath ? { agentPath: item.agentPath } : {}),
-    // the provider keeps name, description and facts: the drawer shows them read only (board RB DS-03)
+    // the provider keeps name, description and facts: the drawer shows them read only
     detailsReadOnly: true,
     typeLabel: externalDriveNativeTypeNameOf(item.externalKind),
     // the card's date line names who changed the file last at the provider ("today 09:12 · Jana")

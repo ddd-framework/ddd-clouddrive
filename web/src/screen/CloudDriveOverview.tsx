@@ -284,7 +284,7 @@ export const CloudDriveOverview = ({
                   })
                 : undefined
             }
-            // "Connect a drive" beside the heading while drives are connected (board RB DS-01); the empty state has its own
+            // "Connect a drive" beside the heading while drives are connected; the empty state has its own
             action={
               connectDriveHref && places.connections.length > 0 ? (
                 <Button asChild size="sm" variant="outline">
@@ -341,7 +341,7 @@ export interface ExternalDrivePlaceLockProps {
   buildReconnectHref?: ExternalDriveReconnectHrefBuilder;
 }
 
-/** The content of a place whose connection cannot be used: what happened, what stays, the next step (DS-04). */
+/** The content of a place whose connection cannot be used: what happened, what stays, the next step. */
 export const ExternalDrivePlaceLock = ({ place, buildReconnectHref }: ExternalDrivePlaceLockProps) => {
   const { t } = useTranslate();
   const LinkComponent = useLinkComponent();

@@ -22,7 +22,7 @@ use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ScriptedFileFlowPolicyService;
 use ReflectionClass;
 
 /**
- * The typed origin of a copy from a connected drive (plan clouddrive/09, R11): the import stores source, reference,
+ * The typed origin of a copy from a connected drive: the import stores source, reference,
  * connection and provider on the version; the details show the connection only while the caller still reaches it
  * through the connections' own rights and visibility, otherwise the provider snapshot alone. Older copies without the
  * typed fields have no origin (the free-text comment is never parsed).
@@ -112,12 +112,15 @@ class ExternalDriveCopyOriginTest extends ExternalDriveAdminTestCase
         self::assertSame((int)$firstImport->id, $driveFileCopyOrigin?->driveFileVersionId);
         self::assertSame(AgentConnection::PROVIDER_FAKE, $driveFileCopyOrigin->provider);
         self::assertNull($this->driveCopyOriginsService->findCopyOriginOfNode($this->buildFileNode(901), null));
-        self::assertSame([900], array_keys($this->driveCopyOriginsService->findSnapshotOriginsOfNodes([900, 901])));
+        $driveFileCopyOrigins = $this->driveCopyOriginsService->findSnapshotOriginsOfNodes([900, 901]);
+        self::assertSame(1, $driveFileCopyOrigins->count());
+        self::assertSame((int)$firstImport->id, $driveFileCopyOrigins->findByDriveNodeId(900)?->driveFileVersionId);
+        self::assertNull($driveFileCopyOrigins->findByDriveNodeId(901));
 
         // a partner (shared audience) never sees where a copy came from
         $audienceBefore = $this->driveSpacesService->enableAudience(DriveSpace::AUDIENCE_SHARED);
         self::assertNull($this->driveCopyOriginsService->findCopyOriginOfNode($copiedNode, self::MEMBER_ACCOUNT_ID));
-        self::assertSame([], $this->driveCopyOriginsService->findSnapshotOriginsOfNodes([900]));
+        self::assertTrue($this->driveCopyOriginsService->findSnapshotOriginsOfNodes([900])->isEmpty());
         $this->driveSpacesService->enableAudience($audienceBefore);
     }
 

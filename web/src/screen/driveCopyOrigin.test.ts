@@ -18,7 +18,7 @@ const reachableOrigin: DriveFileCopyOrigin = {
   copiedAt: '2026-11-29T10:00:00+00:00',
   isConnectionReachable: true,
   agentConnectionId: 41,
-  connectionName: 'Marius · Google Workspace',
+  connectionName: 'Alex · Google Workspace',
   accountLabel: 'm@example.com',
   originalName: 'Angebot.docx',
   originalPath: 'Marketing/Kampagnen 2027/Angebot.docx',
@@ -30,7 +30,7 @@ describe('driveCopyOriginViewOf', () => {
     const view = driveCopyOriginViewOf(reachableOrigin, context);
     assert.deepEqual(view?.facts.map(fact => fact.id), ['provider', 'account', 'connection', 'original-name', 'path', 'copied']);
     assert.equal(view?.facts[0]?.value, 'Google Drive');
-    assert.equal(view?.facts[2]?.value, 'Marius · Google Workspace');
+    assert.equal(view?.facts[2]?.value, 'Alex · Google Workspace');
     assert.equal(view?.facts[5]?.value, 'at 2026-11-29T10:00:00+00:00');
     assert.deepEqual(view?.links, [{ label: 'Open in Google Drive', href: 'https://docs.google.com/document/d/abc' }]);
     assert.match(view?.note ?? '', /own versions here/);
