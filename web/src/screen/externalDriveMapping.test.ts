@@ -10,6 +10,7 @@ import {
   externalDriveAreaViewOf,
   externalDriveChildrenArgOf,
   externalDriveConnectionLabelOf,
+  externalDriveFileDetailsOf,
   externalDriveFileItemsOf,
   externalDriveFileViewOf,
   externalDriveFolderViewsOf,
@@ -349,5 +350,51 @@ describe('the rights chip of the banner', () => {
     assert.deepEqual(externalDriveVisibilityTextOf(facts({ visibility: 'OWNER_ONLY' })), { text: 'Only for the owner of the connection', ownerName: null });
     assert.deepEqual(externalDriveVisibilityTextOf(facts({ visibility: 'AGENT_SPACE', ownerLabel: 'Anna Example' })), { text: 'For everyone in the space', ownerName: null });
     assert.equal(externalDriveVisibilityTextOf(facts()), null);
+  });
+});
+
+describe('the origin of a file of a connected drive in the details drawer', () => {
+  const context = {
+    translate: (text: string, options?: { replacements?: Record<string, string | number> }) =>
+      Object.entries(options?.replacements ?? {}).reduce((result, [name, value]) => result.replace(`%${name}%`, String(value)), text),
+    formatDateTime: (value: string | null | undefined) => `at ${value ?? ''}`,
+  };
+
+  it('names provider, account, connection, place, path, type and the last change, with the link and the agent path', () => {
+    const native = item({ externalKind: 'GOOGLE_DOC', modifiedByName: 'Jana Example', agentPath: '/drives/campaigns/2027/Offer.gdoc.md' });
+    const details = externalDriveFileDetailsOf(native, externalSpace({ external: facts({ visibility: 'OWNER_ONLY', ownerLabel: 'Anna Example' }) }), '/2027/Offer', context);
+    assert.deepEqual(
+      details.origin?.facts.map(fact => [fact.id, fact.value, fact.hint ?? null]),
+      [
+        ['provider', 'Google Drive', null],
+        ['account', 'anna@example.com', null],
+        ['connection', 'Marketing', 'Only for Anna Example'],
+        ['place', 'Shared drive “Campaigns”', null],
+        ['path', 'Campaigns / 2027', null],
+        ['type', 'Google Docs', 'Shown and downloaded as PDF'],
+        ['changed', 'at 2026-11-20 09:15:00 by Jana Example', null],
+      ]
+    );
+    assert.deepEqual(details.origin?.links, [{ label: 'Open in Google Drive', href: 'https://drive.google.com/file/d/abc/view' }]);
+    assert.equal(details.accessLabel, 'Write');
+    assert.equal(details.accessTone, 'info');
+    assert.equal(details.agentPath, '/drives/campaigns/2027/Offer.gdoc.md');
+    assert.equal(details.locationLabel, 'Campaigns / 2027', 'the drawer names the type and this path below the title');
+  });
+
+  it('draws a native document without a size of its own', () => {
+    assert.equal(externalDriveFileViewOf(item({ externalKind: 'GOOGLE_SHEET', sizeBytes: null }), ROOT_ID).hasNoSize, true);
+    assert.equal(externalDriveFileViewOf(item(), ROOT_ID).hasNoSize, undefined);
+  });
+
+  it('keeps the details of a provider file read only, names its type and who changed it last', () => {
+    const native = externalDriveFileViewOf(item({ externalKind: 'GOOGLE_DOC', modifiedByName: ' Jana Example ' }), ROOT_ID);
+    assert.equal(native.detailsReadOnly, true, 'no details form and no Save (board RB DS-03)');
+    assert.equal(native.typeLabel, 'Google Docs');
+    assert.equal(native.uploadedBy, 'Jana Example', 'the card reads "date · Jana Example"');
+    const plain = externalDriveFileViewOf(item(), ROOT_ID);
+    assert.equal(plain.detailsReadOnly, true);
+    assert.equal(plain.typeLabel, null, 'a plain file keeps its extension on the card');
+    assert.equal(plain.uploadedBy, null, 'nobody named while the provider names nobody');
   });
 });

@@ -1,8 +1,9 @@
 'use client';
 
-import { Cloud, ExternalLink, Eye, Pencil, Settings2, Trash2, TriangleAlert } from 'lucide-react';
+import { Cloud, ExternalLink, Eye, Pencil, RefreshCw, Settings2, Trash2, TriangleAlert } from 'lucide-react';
 
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
+import { formatDateTime } from '@mgamadeus/ddd-admin-ui/logic';
 import { StatusBadge } from '@mgamadeus/ddd-admin-ui/list';
 import { Alert, AlertDescription, Button, cn, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
 import type { CloudDriveApi } from '../api.ts';
@@ -16,6 +17,7 @@ import {
   externalDriveVisibilityTextOf,
   safeExternalLinkOf,
 } from './externalDriveMapping.ts';
+import { externalDriveConnectionStatusLabelOf, externalDriveConnectionStatusOf } from './cloudDriveNavigator.ts';
 import type { DriveExternalSpaceListItem } from '../types.ts';
 
 const RIGHTS_ICONS = { READ: Eye, WRITE: Pencil, WRITE_AND_TRASH: Trash2 } as const;
@@ -44,12 +46,22 @@ export const ExternalDriveProviderIcon = ({ provider, className }: ExternalDrive
 /** Builds the host's link to a connection (and one of its released roots), without the host's base path. */
 export type ExternalDriveConnectionHrefBuilder = (agentConnectionId: number, driveRootId?: number) => string;
 
+/** Builds the host's link that connects a connection again (its consent flow), without the host's base path. */
+export type ExternalDriveReconnectHrefBuilder = (agentConnectionId: number) => string;
+
 export interface ExternalDriveSpaceBannerProps {
   api: CloudDriveApi;
   /** The connected drive as the space list names it. */
   space: DriveExternalSpaceListItem;
   /** The host's connection settings; without it "Manage connection" is not shown. */
   buildConnectionHref?: ExternalDriveConnectionHrefBuilder;
+  /** The host's reconnect flow; shown as "Reconnect" to whoever may connect it again while it cannot be used. */
+  buildReconnectHref?: ExternalDriveReconnectHrefBuilder;
+  /**
+   * The place's lock is shown below (navigator view): an unusable connection then gets its state as a badge and the
+   * date in the facts row (board RB DS-04) instead of a second notice that repeats the lock.
+   */
+  hasLockBelow?: boolean;
   className?: string;
 }
 
@@ -58,7 +70,7 @@ export interface ExternalDriveSpaceBannerProps {
  * or a folder, with its path when the viewer may know it), who sees the connection, what the viewer may do, a notice
  * when the connection cannot be used, the root at the provider and the host's connection settings.
  */
-export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, className }: ExternalDriveSpaceBannerProps) => {
+export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, buildReconnectHref, hasLockBelow = false, className }: ExternalDriveSpaceBannerProps) => {
   const { t } = useTranslate();
   const LinkComponent = useLinkComponent();
   // the same cache entries as the file manager's adapter: the space read alone is newer than the list, and the root
@@ -78,12 +90,33 @@ export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, clas
   // a connection named after its address shows the address once
   const accountLabel = (external.accountLabel ?? '').trim() === external.connectionName.trim() ? '' : (external.accountLabel ?? '').trim();
   const rootPath = (external.rootPath ?? '').trim();
+  // an older server does not say who may manage it: the link stays for everyone, the server decides
+  const mayManage = external.canReconnect !== false;
+  const reconnectHref = !isConnected && external.canReconnect === true && buildReconnectHref ? buildReconnectHref(external.agentConnectionId) : null;
+  const ownerName = (external.ownerLabel ?? '').trim();
+  const isLockedBelow = hasLockBelow && !isConnected;
+  const statusTone = externalDriveConnectionStatusOf(external.status);
+  const statusLabel = externalDriveConnectionStatusLabelOf(external.status);
+  const ownerOnlyText =
+    !isConnected && external.canReconnect === false
+      ? ownerName !== ''
+        ? t('Only %name% can connect it again.', { replacements: { name: ownerName } })
+        : t('Only the owner of the connection can connect it again.')
+      : null;
 
   return (
-    <div data-slot="external-drive-banner" className={cn('surface flex flex-col gap-3 rounded-2xl px-4 py-3', className)}>
+    <div
+      data-slot="external-drive-banner"
+      className={cn('surface flex flex-col gap-3 rounded-2xl px-4 py-3', isLockedBelow && 'ring-1 ring-warning/40', className)}
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-tint text-muted-foreground">
+          <span
+            className={cn(
+              'flex size-9 shrink-0 items-center justify-center rounded-xl',
+              isLockedBelow ? 'bg-warning/15 text-warning-emphasis' : 'bg-tint text-muted-foreground',
+            )}
+          >
             <ExternalDriveProviderIcon provider={external.provider} className="size-5" />
           </span>
           <div className="min-w-0 space-y-1">
@@ -96,6 +129,9 @@ export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, clas
                 icon={RIGHTS_ICONS[rights]}
                 title={t('What you may do in this connected drive.')}
               />
+              {isLockedBelow && statusLabel !== null && (
+                <StatusBadge tone={statusTone === 'error' ? 'danger' : 'warning'} label={t(statusLabel, { context: 'external-drive-status' })} />
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-muted-foreground">
               <span>{t(externalDriveRootTextOf(external.rootKind), { replacements: { name: external.rootName } })}</span>
@@ -109,6 +145,10 @@ export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, clas
                   {visibility.ownerName === null ? t(visibility.text) : t(visibility.text, { replacements: { name: visibility.ownerName } })}
                 </span>
               )}
+              {isLockedBelow && external.statusSince && (
+                <span className="text-warning-emphasis">{t('Since %date%.', { replacements: { date: formatDateTime(external.statusSince) } })}</span>
+              )}
+              {isLockedBelow && ownerOnlyText !== null && <span>{ownerOnlyText}</span>}
             </div>
           </div>
         </div>
@@ -121,7 +161,15 @@ export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, clas
               </a>
             </Button>
           )}
-          {buildConnectionHref && (
+          {reconnectHref !== null && (
+            <Button asChild size="sm">
+              <LinkComponent href={reconnectHref}>
+                <RefreshCw aria-hidden />
+                {t('Reconnect')}
+              </LinkComponent>
+            </Button>
+          )}
+          {buildConnectionHref && mayManage && (
             <Button asChild variant="outline" size="sm">
               <LinkComponent href={buildConnectionHref(external.agentConnectionId, external.driveRootId ?? undefined)}>
                 <Settings2 aria-hidden />
@@ -131,10 +179,14 @@ export const ExternalDriveSpaceBanner = ({ api, space, buildConnectionHref, clas
           )}
         </div>
       </div>
-      {notice !== null && (
+      {notice !== null && !isLockedBelow && (
         <Alert variant="warning">
           <TriangleAlert aria-hidden />
-          <AlertDescription>{t(notice)}</AlertDescription>
+          <AlertDescription>
+            {t(notice)}
+            {external.statusSince && <> {t('Since %date%.', { replacements: { date: formatDateTime(external.statusSince) } })}</>}
+            {ownerOnlyText !== null && <> {ownerOnlyText}</>}
+          </AlertDescription>
         </Alert>
       )}
     </div>

@@ -20,6 +20,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
 use DDD\Domain\CloudDrive\Repo\DB\Nodes\DBDriveNode;
@@ -512,6 +513,7 @@ class DriveNodesService extends EntitiesService
         if ($driveNodeListQuery->family !== null) {
             $this->applyFamilyFilter($queryBuilder, $alias, $driveNodeListQuery->family);
         }
+        static::applyKindsFilter($queryBuilder, $alias, $driveNodeListQuery->kinds);
         if ($driveNodeListQuery->createdFrom !== null) {
             $queryBuilder->andWhere("{$alias}.created >= :createdFrom")->setParameter('createdFrom', $driveNodeListQuery->createdFrom->format('Y-m-d') . ' 00:00:00');
         }
@@ -546,6 +548,128 @@ class DriveNodesService extends EntitiesService
             ->setMaxResults($limit);
         $driveNodes = $repoClass->find($queryBuilder, false);
         return $driveNodes instanceof DriveNodes ? $driveNodes : new DriveNodes();
+    }
+
+    /**
+     * One page of a search over several spaces in ONE query (the caller passes only spaces the account reads): every
+     * live, non-system node below the roots whose folded name holds every word of the query, narrowed by family,
+     * kinds, creation and change window, size range and tags of the list query (a folder of one space makes no sense
+     * here and is refused); files before folders, then by name; offset pages (`offset`, `limit`).
+     *
+     * @param int[] $driveSpaceIds
+     * @throws BadRequestException
+     */
+    public function findNodesOfSpacesByListQuery(array $driveSpaceIds, DriveNodeListQuery $driveNodeListQuery): DriveNodes
+    {
+        if ($driveSpaceIds === []) {
+            return new DriveNodes();
+        }
+        if ($driveNodeListQuery->belowFolderNodeId !== null) {
+            throw new BadRequestException('A search over several spaces takes no folder.');
+        }
+        if ($driveNodeListQuery->family !== null && !in_array($driveNodeListQuery->family, static::FILTERABLE_FAMILIES, true)) {
+            throw new BadRequestException(sprintf('Unknown file family "%s"; one of %s.', $driveNodeListQuery->family, implode(', ', static::FILTERABLE_FAMILIES)));
+        }
+        $repoClass = $this->getEntitySetRepoClassInstance();
+        $queryBuilder = $repoClass::createQueryBuilder(true);
+        $alias = $repoClass::getBaseModelAlias();
+        $queryBuilder->andWhere("{$alias}.driveSpaceId IN (:driveSpaceIds)")
+            ->andWhere("{$alias}.trashedAt IS NULL")
+            ->andWhere("{$alias}.parentNodeId IS NOT NULL")
+            ->andWhere("{$alias}.isSystem = :isSystem")
+            ->setParameter('driveSpaceIds', array_values(array_unique(array_map('intval', $driveSpaceIds))))
+            ->setParameter('isSystem', false);
+        $foldedQuery = $driveNodeListQuery->nameQuery !== null ? DriveNode::foldName($driveNodeListQuery->nameQuery) : '';
+        if ($foldedQuery !== '') {
+            static::applyNameSearch($queryBuilder, $alias, $foldedQuery);
+        } else {
+            // the order of the name search: files, folders, links, then by name
+            $queryBuilder->orderBy("{$alias}.nodeType", 'ASC')->addOrderBy("{$alias}.nameSlot", 'ASC');
+        }
+        if ($driveNodeListQuery->family !== null) {
+            $this->applyFamilyFilter($queryBuilder, $alias, $driveNodeListQuery->family);
+        }
+        static::applyKindsFilter($queryBuilder, $alias, $driveNodeListQuery->kinds);
+        if ($driveNodeListQuery->createdFrom !== null) {
+            $queryBuilder->andWhere("{$alias}.created >= :createdFrom")->setParameter('createdFrom', $driveNodeListQuery->createdFrom->format('Y-m-d') . ' 00:00:00');
+        }
+        if ($driveNodeListQuery->createdTo !== null) {
+            $queryBuilder->andWhere("{$alias}.created <= :createdTo")->setParameter('createdTo', $driveNodeListQuery->createdTo->format('Y-m-d') . ' 23:59:59');
+        }
+        static::applySearchFilters($queryBuilder, $alias, $driveNodeListQuery);
+        $queryBuilder->addOrderBy("{$alias}.id", 'ASC')
+            ->setFirstResult(max(0, $driveNodeListQuery->offset))
+            ->setMaxResults(max(1, min(self::MAX_LIST_LIMIT, $driveNodeListQuery->limit)));
+        $driveNodes = $repoClass->find($queryBuilder, false);
+        return $driveNodes instanceof DriveNodes ? $driveNodes : new DriveNodes();
+    }
+
+    /**
+     * The kinds of a list query ({@see DriveSearchRequest::KINDS}) as one OR condition: FOLDER every folder, FILE every
+     * file, a family kind the files of that family. A provider's native kind (GOOGLE_DOC …) lies in no space of ours:
+     * kinds of that sort alone match nothing.
+     *
+     * @param string[] $kinds
+     */
+    public static function applyKindsFilter(DoctrineQueryBuilder $queryBuilder, string $alias, array $kinds): void
+    {
+        if ($kinds === []) {
+            return;
+        }
+        $kindConditions = [];
+        foreach (array_values(array_unique($kinds)) as $kindIndex => $kind) {
+            if ($kind === DriveSearchRequest::KIND_FOLDER || $kind === DriveSearchRequest::KIND_FILE) {
+                $kindConditions[] = "{$alias}.nodeType = :kindNodeType{$kindIndex}";
+                $queryBuilder->setParameter('kindNodeType' . $kindIndex, $kind === DriveSearchRequest::KIND_FOLDER ? DriveNode::NODE_TYPE_FOLDER : DriveNode::NODE_TYPE_FILE);
+                continue;
+            }
+            $family = DriveSearchRequest::FAMILIES_BY_KIND[$kind] ?? null;
+            if ($family !== null) {
+                $kindConditions[] = static::buildFamilyCondition($queryBuilder, $alias, $family, 'kind' . $kindIndex);
+            }
+        }
+        $queryBuilder->andWhere($kindConditions !== [] ? '(' . implode(' OR ', $kindConditions) . ')' : "{$alias}.id IS NULL");
+    }
+
+    /**
+     * The condition "a file of this family" (content type, prefix without the types of other families, or the
+     * extension of a file without a specific type), its parameters named with `$parameterPrefix` so several families
+     * fit one query.
+     */
+    public static function buildFamilyCondition(DoctrineQueryBuilder $queryBuilder, string $alias, string $family, string $parameterPrefix): string
+    {
+        $familyConditions = [];
+        $exactContentTypes = DriveFileFamily::CONTENT_TYPES_BY_FAMILY[$family] ?? [];
+        if ($exactContentTypes !== []) {
+            $familyConditions[] = "{$alias}.contentType IN (:{$parameterPrefix}ContentTypes)";
+            $queryBuilder->setParameter($parameterPrefix . 'ContentTypes', $exactContentTypes);
+        }
+        $prefixConditions = [];
+        foreach (array_values(DriveFileFamily::CONTENT_TYPE_PREFIXES_BY_FAMILY[$family] ?? []) as $prefixIndex => $contentTypePrefix) {
+            $prefixConditions[] = "{$alias}.contentType LIKE :{$parameterPrefix}ContentTypePrefix{$prefixIndex}";
+            $queryBuilder->setParameter($parameterPrefix . 'ContentTypePrefix' . $prefixIndex, addcslashes($contentTypePrefix, '%_\\') . '%');
+        }
+        if ($prefixConditions !== []) {
+            $otherFamiliesContentTypes = DriveFileFamily::findContentTypesOfOtherFamilies($family);
+            $familyConditions[] = '((' . implode(' OR ', $prefixConditions) . ')' . ($otherFamiliesContentTypes !== [] ? " AND {$alias}.contentType NOT IN (:{$parameterPrefix}OtherFamiliesContentTypes)" : '') . ')';
+            if ($otherFamiliesContentTypes !== []) {
+                $queryBuilder->setParameter($parameterPrefix . 'OtherFamiliesContentTypes', $otherFamiliesContentTypes);
+            }
+        }
+        $extensionConditions = [];
+        foreach (array_values(DriveFileFamily::EXTENSIONS_BY_FAMILY[$family] ?? []) as $extensionIndex => $extension) {
+            $extensionConditions[] = "{$alias}.nameFolded LIKE :{$parameterPrefix}Extension{$extensionIndex}";
+            $queryBuilder->setParameter($parameterPrefix . 'Extension' . $extensionIndex, '%.' . $extension);
+        }
+        if ($extensionConditions !== []) {
+            $familyConditions[] = "(({$alias}.contentType IS NULL OR {$alias}.contentType IN (:{$parameterPrefix}UnspecificContentTypes)) AND (" . implode(' OR ', $extensionConditions) . '))';
+            $queryBuilder->setParameter($parameterPrefix . 'UnspecificContentTypes', DriveFileFamily::UNSPECIFIC_CONTENT_TYPES);
+        }
+        if ($familyConditions === []) {
+            return "{$alias}.id IS NULL";
+        }
+        $queryBuilder->setParameter($parameterPrefix . 'NodeType', DriveNode::NODE_TYPE_FILE);
+        return "({$alias}.nodeType = :{$parameterPrefix}NodeType AND (" . implode(' OR ', $familyConditions) . '))';
     }
 
     /**
@@ -792,6 +916,16 @@ class DriveNodesService extends EntitiesService
         }
         $nodeIdsWithStagedChanges = array_flip($this->getDriveWorkingCopiesService()->findNodeIdsWithStagedChanges((int)$driveSpace->id, $nodeIds));
         $creationOnBehalfOfAccountIds = $this->getDriveChangesService()->findCreationOnBehalfOfAccountIds($nodeIds);
+        /** @var DriveCopyOriginsService $driveCopyOriginsService */
+        $driveCopyOriginsService = DDDService::instance()->getService(DriveCopyOriginsService::class);
+        // the chip of a list marks the files created as a copy (node origin IMPORT): one query for those only
+        $copiedNodeIds = [];
+        foreach ($driveNodes->getElements() as $driveNode) {
+            if (($driveNode->origin ?? null) === DriveNode::ORIGIN_IMPORT && $driveNode->isFile()) {
+                $copiedNodeIds[] = (int)$driveNode->id;
+            }
+        }
+        $copyOriginsByNodeId = $driveCopyOriginsService->findSnapshotOriginsOfNodes($copiedNodeIds);
         foreach ($creationOnBehalfOfAccountIds as $onBehalfOfAccountId) {
             $accountIds[] = $onBehalfOfAccountId;
         }
@@ -834,6 +968,8 @@ class DriveNodesService extends EntitiesService
                 $driveNodeListItems->add($driveNodeListItem);
                 continue;
             }
+            $driveNodeListItem->copySourceName = ($copyOriginsByNodeId[(int)$driveNode->id] ?? null)?->sourceName;
+            $driveNodeListItem->copyProvider = ($copyOriginsByNodeId[(int)$driveNode->id] ?? null)?->provider;
             $driveNodeListItem->extension = DriveFileFamily::findExtension((string)$driveNode->name);
             $driveNodeListItem->family = DriveFileFamily::findFamily($driveNode->contentType, (string)$driveNode->name);
             $driveNodeListItem->contentType = $driveNode->contentType;

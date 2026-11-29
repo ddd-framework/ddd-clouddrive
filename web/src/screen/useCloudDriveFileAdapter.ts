@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
+import { formatDateTime } from '@mgamadeus/ddd-admin-ui/logic';
 
 import type {
   FileListQuery,
@@ -20,6 +21,7 @@ import type {
 import type { FileAreaKey, FileAreaView, FileDetailView, FileEventView, FileItemId, FolderView } from '@mgamadeus/ddd-admin-ui/files';
 import { isFileBeingChecked } from '@mgamadeus/ddd-admin-ui/files';
 import type { CloudDriveApi } from '../api.ts';
+import { driveCopyOriginViewOf } from './driveCopyOrigin.ts';
 import { driveListPollingIntervalOf } from './driveListPolling.ts';
 import { buildCloudDriveFileActions, type CloudDriveFileActionTriggers, type DriveNodeFact, rememberDriveNodes } from './driveFileActions.ts';
 import {
@@ -50,11 +52,18 @@ export interface UseCloudDriveFileAdapterOptions {
    * noted in that conversation by the server. It may change without a new adapter.
    */
   agentConversationId?: number | null;
+  /** A space of a connected drive (the screen knows them): never asked through this adapter. */
+  isExternalSpace?: (driveSpaceId: number) => boolean;
 }
 
 /** What the adapter reads at call time (it keeps its identity while these change). */
 export interface CloudDriveFileAdapterContext {
   getAgentConversationId?: () => number | null;
+  /**
+   * A space of a connected drive: this adapter asks nothing about it (it has no own space row and no folders here). The
+   * manager may name such a space for one render before the screen hands it to the external adapter.
+   */
+  isExternalSpace?: (driveSpaceId: number) => boolean;
 }
 
 /**
@@ -95,9 +104,14 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
   // is a plain function, the request a mutation hook.
   let resolveTrigger: ReturnType<CloudDriveApi['useResolveDriveLocationMutation']>[0] | null = null;
   const rememberNodes = (items: readonly DriveNodeListItem[]) => rememberDriveNodes(nodeFacts, items);
+  /** The space of an area this adapter reads: 0 (nothing asked) for no space and for a space of a connected drive */
+  const ownSpaceIdOf = (areaKey: FileAreaKey | null | undefined): number => {
+    const driveSpaceId = toSpaceId(areaKey);
+    return driveSpaceId !== 0 && adapterContext.isExternalSpace?.(driveSpaceId) ? 0 : driveSpaceId;
+  };
 
   const useSpaceItem = (areaKey: FileAreaKey | null | undefined): { item: DriveSpaceListItem | undefined; isLoading: boolean; isError: boolean } => {
-    const driveSpaceId = toSpaceId(areaKey);
+    const driveSpaceId = ownSpaceIdOf(areaKey);
     const spaceQuery = api.useDriveSpaceQuery({ driveSpaceId }, { skip: driveSpaceId === 0 });
     // while another space loads, the hook still holds the previous space: never hand out its root or quota
     const loadedItem = spaceQuery.data?.item ?? undefined;
@@ -112,7 +126,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
 
   const useFolders = (areaKey: FileAreaKey): FileQueryState<readonly FolderView[]> => {
     const space = useSpaceItem(areaKey);
-    const driveSpaceId = toSpaceId(areaKey);
+    const driveSpaceId = ownSpaceIdOf(areaKey);
     const foldersQuery = api.useDriveFoldersQuery({ driveSpaceId, includeSystem: false }, { skip: driveSpaceId === 0 });
     // the previous space's tree while this one loads is no tree of this space (its folder ids would be asked here)
     const isStale = foldersQuery.isFetching && foldersQuery.currentData === undefined;
@@ -170,7 +184,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
   const useTrash = (query: FileTrashQuery | null): FileListState => {
     const space = useSpaceItem(query?.areaKey);
     const [limit, setLimit] = useGrowingLimit(JSON.stringify(query));
-    const driveSpaceId = toSpaceId(query?.areaKey);
+    const driveSpaceId = ownSpaceIdOf(query?.areaKey);
     const skip = query === null || driveSpaceId === 0;
     const trashQuery = api.useDriveTrashQuery({ driveSpaceId, limit }, { skip });
     const rootNodeId = space.item?.rootNodeId;
@@ -207,6 +221,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
       rememberNodes([item]);
       return {
         ...driveFileViewOf(item, space.item?.rootNodeId),
+        origin: driveCopyOriginViewOf(nodeQuery.data?.copyOrigin, { translate: translateText, formatDateTime: value => formatDateTime(value) }),
         sha256: nodeQuery.data?.driveNode.sha256 ?? null,
         versions: versionsQuery.data?.items?.elements?.map(driveVersionViewOf),
         events: eventsQuery.data?.items?.elements?.map(driveEventViewOf),
@@ -293,8 +308,17 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
 };
 
 /** The drive's file manager adapter for one space; stable while `api` and `spaceId` stay the same. */
-export const useCloudDriveFileAdapter = ({ api, spaceId, agentConversationId }: UseCloudDriveFileAdapterOptions): FileManagerAdapter => {
+export const useCloudDriveFileAdapter = ({ api, spaceId, agentConversationId, isExternalSpace }: UseCloudDriveFileAdapterOptions): FileManagerAdapter => {
   const agentConversationIdRef = useRef<number | null>(agentConversationId ?? null);
   agentConversationIdRef.current = agentConversationId ?? null;
-  return useMemo(() => createCloudDriveFileAdapter(api, spaceId, { getAgentConversationId: () => agentConversationIdRef.current }), [api, spaceId]);
+  const isExternalSpaceRef = useRef(isExternalSpace);
+  isExternalSpaceRef.current = isExternalSpace;
+  return useMemo(
+    () =>
+      createCloudDriveFileAdapter(api, spaceId, {
+        getAgentConversationId: () => agentConversationIdRef.current,
+        isExternalSpace: driveSpaceId => isExternalSpaceRef.current?.(driveSpaceId) ?? false,
+      }),
+    [api, spaceId]
+  );
 };

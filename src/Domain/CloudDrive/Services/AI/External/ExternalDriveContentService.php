@@ -553,9 +553,20 @@ class ExternalDriveContentService extends Service
         $driveExternalItem->canTrash = $driveItem->canTrash;
         $driveExternalItem->webViewLink = $driveItem->webViewLink;
         $driveExternalItem->modifiedAt = $driveItem->modifiedAt;
+        $driveExternalItem->modifiedByName = $this->findModifiedByNameOfProviderItem($driveItem);
         /** @var DriveExternalItem $storedItem */
         $storedItem = $this->storeWithoutRights($driveExternalItem);
         return $storedItem;
+    }
+
+    /**
+     * Who changed the item last as the provider names that person (Google: `lastModifyingUser.displayName`), from
+     * the field `modifiedByName` of the drive item; null while the adapter does not deliver it.
+     */
+    protected function findModifiedByNameOfProviderItem(AgentConnectionDriveItem $driveItem): ?string
+    {
+        $modifiedByName = property_exists($driveItem, 'modifiedByName') ? trim((string)$driveItem->modifiedByName) : '';
+        return $modifiedByName !== '' ? mb_substr($modifiedByName, 0, 255) : null;
     }
 
     /** The name in the filesystem: the provider's name made safe, a native view's suffix, a short id on a clash */

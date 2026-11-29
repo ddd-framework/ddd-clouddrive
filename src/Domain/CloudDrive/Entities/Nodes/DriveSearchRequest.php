@@ -1,0 +1,175 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Domain\CloudDrive\Entities\Nodes;
+
+use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Infrastructure\Base\DateTime\Date;
+use DDD\Infrastructure\Exceptions\BadRequestException;
+
+/**
+ * What a person's search asks, in one shape for every place: a space of ours, all spaces of ours at once, and an
+ * external drive. The kinds are the ones of the agent's `findFiles` (`AgentDriveFindRequest::KINDS` of ddd-agents);
+ * each place applies what it can and names the filters it could not apply (`unsupportedFilters` of the answer),
+ * never drops one silently.
+ */
+class DriveSearchRequest extends ValueObject
+{
+    public const string KIND_FILE = 'FILE';
+    public const string KIND_FOLDER = 'FOLDER';
+    public const string KIND_GOOGLE_DOC = 'GOOGLE_DOC';
+    public const string KIND_GOOGLE_SHEET = 'GOOGLE_SHEET';
+    public const string KIND_GOOGLE_SLIDES = 'GOOGLE_SLIDES';
+    public const string KIND_PDF = 'PDF';
+    public const string KIND_DOCUMENT = 'DOCUMENT';
+    public const string KIND_SPREADSHEET = 'SPREADSHEET';
+    public const string KIND_PRESENTATION = 'PRESENTATION';
+    public const string KIND_IMAGE = 'IMAGE';
+    public const string KIND_TEXT = 'TEXT';
+
+    /** @var string[] Every kind a request may name (the values of `AgentDriveFindRequest::KINDS`) */
+    public const array KINDS = [
+        self::KIND_FILE, self::KIND_FOLDER, self::KIND_GOOGLE_DOC, self::KIND_GOOGLE_SHEET, self::KIND_GOOGLE_SLIDES,
+        self::KIND_PDF, self::KIND_DOCUMENT, self::KIND_SPREADSHEET, self::KIND_PRESENTATION, self::KIND_IMAGE, self::KIND_TEXT,
+    ];
+
+    /** @var array<string, string> A kind that is a file family of our drive → that family */
+    public const array FAMILIES_BY_KIND = [
+        self::KIND_PDF => DriveFileFamily::FAMILY_PDF,
+        self::KIND_DOCUMENT => DriveFileFamily::FAMILY_DOCUMENT,
+        self::KIND_SPREADSHEET => DriveFileFamily::FAMILY_SPREADSHEET,
+        self::KIND_PRESENTATION => DriveFileFamily::FAMILY_PRESENTATION,
+        self::KIND_IMAGE => DriveFileFamily::FAMILY_IMAGE,
+        self::KIND_TEXT => DriveFileFamily::FAMILY_TEXT,
+    ];
+
+    /** @var string[] The native kinds of a provider: no space of ours holds one */
+    public const array PROVIDER_ONLY_KINDS = [self::KIND_GOOGLE_DOC, self::KIND_GOOGLE_SHEET, self::KIND_GOOGLE_SLIDES];
+
+    public const string FILTER_KINDS = 'kinds';
+    public const string FILTER_CHANGED_SINCE = 'changedSince';
+    public const string FILTER_CHANGED_UNTIL = 'changedUntil';
+    public const string FILTER_MIN_SIZE_BYTES = 'minSizeBytes';
+    public const string FILTER_MAX_SIZE_BYTES = 'maxSizeBytes';
+    public const string FILTER_IN_CONTENT = 'inContent';
+
+    /** @var string[] Every filter of the request */
+    public const array FILTERS = [
+        self::FILTER_KINDS, self::FILTER_CHANGED_SINCE, self::FILTER_CHANGED_UNTIL, self::FILTER_MIN_SIZE_BYTES,
+        self::FILTER_MAX_SIZE_BYTES, self::FILTER_IN_CONTENT,
+    ];
+
+    /** @var string[] What a search of our own spaces applies: no content search (`inContent` true is named as not applied) */
+    public const array OWN_SPACE_FILTERS = [
+        self::FILTER_KINDS, self::FILTER_CHANGED_SINCE, self::FILTER_CHANGED_UNTIL, self::FILTER_MIN_SIZE_BYTES, self::FILTER_MAX_SIZE_BYTES,
+    ];
+
+    /** @var string Words of the name (an external drive also searches the content) */
+    public string $query = '';
+
+    /** @var string[] Of KINDS; empty = every kind */
+    public array $kinds = [];
+
+    /** @var Date|null Changed on or after this day */
+    public ?Date $changedSince = null;
+
+    /** @var Date|null Changed on or before this day */
+    public ?Date $changedUntil = null;
+
+    /** @var int|null Files of at least this many bytes (folders drop out) */
+    public ?int $minSizeBytes = null;
+
+    /** @var int|null Files of at most this many bytes (folders drop out) */
+    public ?int $maxSizeBytes = null;
+
+    /** @var bool|null true = also in the content, false = the name only, null = the place's own way */
+    public ?bool $inContent = null;
+
+    /** @var string|null The place's own continuation of the previous page */
+    public ?string $continuation = null;
+
+    /** @var int|null Hits per page; null = the place's default */
+    public ?int $limit = null;
+
+    /** @return string[] The filters that carry a value, by their names in FILTERS */
+    public function getGivenFilterNames(): array
+    {
+        $values = [
+            self::FILTER_KINDS => $this->kinds === [] ? null : $this->kinds,
+            self::FILTER_CHANGED_SINCE => $this->changedSince,
+            self::FILTER_CHANGED_UNTIL => $this->changedUntil,
+            self::FILTER_MIN_SIZE_BYTES => $this->minSizeBytes,
+            self::FILTER_MAX_SIZE_BYTES => $this->maxSizeBytes,
+            self::FILTER_IN_CONTENT => $this->inContent,
+        ];
+        $givenFilterNames = [];
+        foreach ($values as $filterName => $value) {
+            if ($value !== null) {
+                $givenFilterNames[] = $filterName;
+            }
+        }
+        return $givenFilterNames;
+    }
+
+    /** True when a filter narrows the hits (`inContent` only widens or narrows the words, it filters nothing alone) */
+    public function hasFilters(): bool
+    {
+        return array_diff($this->getGivenFilterNames(), [self::FILTER_IN_CONTENT]) !== [];
+    }
+
+    /** True when every kind asked for is a provider's native kind: no space of ours holds a hit */
+    public function asksOnlyProviderKinds(): bool
+    {
+        return $this->kinds !== [] && array_diff($this->kinds, self::PROVIDER_ONLY_KINDS) === [];
+    }
+
+    /**
+     * The kinds of a comma list, upper case, each once.
+     *
+     * @return string[]
+     * @throws BadRequestException an unknown kind
+     */
+    public static function parseKinds(?string $kindsText): array
+    {
+        $kinds = [];
+        foreach (explode(',', (string)$kindsText) as $kind) {
+            $kind = strtoupper(trim($kind));
+            if ($kind === '') {
+                continue;
+            }
+            if (!in_array($kind, self::KINDS, true)) {
+                throw new BadRequestException(sprintf('Unknown kind "%s"; one of %s.', $kind, implode(', ', self::KINDS)));
+            }
+            $kinds[] = $kind;
+        }
+        return array_values(array_unique($kinds));
+    }
+
+    /**
+     * A day as `Y-m-d`, null for none.
+     *
+     * @throws BadRequestException
+     */
+    public static function parseDay(?string $dayText, string $parameterName): ?Date
+    {
+        if ($dayText === null || trim($dayText) === '') {
+            return null;
+        }
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($dayText)) === 1 ? Date::fromString(trim($dayText)) : false;
+        if (!$date instanceof Date) {
+            throw new BadRequestException(sprintf('%s is a day as Y-m-d.', $parameterName));
+        }
+        return $date;
+    }
+
+    /**
+     * @throws BadRequestException a negative size
+     */
+    public function requireValidSizes(): void
+    {
+        if (($this->minSizeBytes ?? 0) < 0 || ($this->maxSizeBytes ?? 0) < 0) {
+            throw new BadRequestException('A size is zero or more bytes.');
+        }
+    }
+}

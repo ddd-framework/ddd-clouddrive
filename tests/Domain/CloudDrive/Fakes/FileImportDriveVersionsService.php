@@ -54,7 +54,7 @@ class FileImportDriveVersionsService extends DriveVersionsService
         return $driveFileWriteResult;
     }
 
-    public function ingestVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null, ?bool $async = null): void
+    public function ingestVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null, ?bool $async = null, bool $isBulk = false): void
     {
         $this->ingestedVersionIds[] = (int)$driveFileVersion->id;
     }

@@ -37,4 +37,16 @@ class DriveFileWrite extends ValueObject
     public ?int $copiedFromNodeId = null;
 
     public ?int $copiedFromVersionId = null;
+
+    /** @var string|null Import: the file source the content came from ({@see DriveFileVersion::$importSourceName}) */
+    public ?string $importSourceName = null;
+
+    /** @var string|null Import: the file's id in that source */
+    public ?string $importSourceReference = null;
+
+    /** @var int|null Import from a connected drive: the connection (snapshot) */
+    public ?int $importAgentConnectionId = null;
+
+    /** @var string|null Import from a connected drive: the provider (snapshot) */
+    public ?string $importProvider = null;
 }

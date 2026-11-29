@@ -30,4 +30,13 @@ class DriveNodesGetResponseDto extends RestResponseDto
 
     /** @var string[] The filters this list takes (set by the search) */
     public array $supportedSearchFilters = [];
+
+    /** @var string|null The search's next page (the same value as `nextCursor`), pass as `continuation` */
+    public ?string $nextContinuation = null;
+
+    /** @var string[] The search's filters that were set but not applied (`inContent`: no content search in our spaces) */
+    public array $unsupportedFilters = [];
+
+    /** @var bool The search stopped before covering everything it should (always false for one space of ours) */
+    public bool $isCut = false;
 }

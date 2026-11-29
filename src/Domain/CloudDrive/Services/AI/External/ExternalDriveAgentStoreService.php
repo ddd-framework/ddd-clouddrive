@@ -14,6 +14,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveListing;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
+use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItem;
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItems;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionProviderCall;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionAction;
@@ -41,6 +42,8 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Domain\AI\Entities\Drives\AgentConnectionItemReference;
 use DDD\Domain\AI\Services\Drives\AgentConnectionItemReferenceResolver;
+use DDD\Domain\AI\Entities\Drives\AgentConnectionItemReferences;
+use DDD\Domain\AI\Services\Drives\AgentConnectionProviderItemResolver;
 use DDD\Domain\AI\Entities\Drives\AgentDriveSaveResult;
 use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
 use DDD\Domain\AI\Services\Connections\AgentConnectionOperation;
@@ -59,7 +62,7 @@ use DDD\Domain\CloudDrive\Services\DriveBlobsService;
  * reach) and goes to the provider through {@see ExternalDriveContentService} (the gate, the roots walk, the intake).
  * Mount keys are `external/<space id>`, references `external/<mirror item id>`.
  */
-class ExternalDriveAgentStoreService extends Service implements AgentDriveReferenceResolver, AgentConnectionItemReferenceResolver
+class ExternalDriveAgentStoreService extends Service implements AgentDriveReferenceResolver, AgentConnectionItemReferenceResolver, AgentConnectionProviderItemResolver
 {
     public const string SPACE_KEY_PREFIX = 'external/';
 
@@ -218,7 +221,12 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $agentDriveFile->contentType = $driveExternalItem->mimeType;
         $agentDriveFile->modifiedAt = $driveExternalItem->modifiedAt;
         $agentDriveFile->versionNumber = $driveExternalItem->surrogateVersion;
-        $agentDriveFile->state = $driveExternalItem->isNativeDocument() ? 'native document (read view; edit with the document tools)' : 'external, read-only';
+        $agentDriveFile->state = match (true) {
+            // a Sheet's read view is no text: its figures come from the cells
+            $driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_SHEET => 'Google Sheet: figures and rows with describeSpreadsheet / readSheetRange (Agent.Connections.Documents), not readDocument',
+            $driveExternalItem->isNativeDocument() => 'native document (read view; edit with the document tools)',
+            default => 'external, read-only',
+        };
         if ((string)$driveExternalItem->webViewLink !== '') {
             $agentDriveFile->setOpenLinkIfSafe($driveExternalItem->webViewLink);
         }
@@ -403,7 +411,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     {
         $agentConnection = $driveReach->agentConnection;
         return sprintf(
-            '%s · Google Drive "%s" · connection %s · account %s · read-only here',
+            '%s · Google Drive "%s" · connection %s · account %s · read-only for the shell; create, rename, move, trash: Agent.Connections.Files',
             rtrim($agentDriveMount->getPathPrefix(), '/'),
             $rootTitle,
             $agentConnection->getLabel(),
@@ -626,6 +634,33 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $agentConnectionItemReference->agentConnectionId = (int)$driveExternalSpace->agentConnectionId;
         $agentConnectionItemReference->providerItemId = (string)$driveExternalItem->providerItemId;
         return $agentConnectionItemReference;
+    }
+
+    /**
+     * A bare provider id for the connection tools: the known mirror item of each space the call mounts that carries
+     * it, with its reference (`external/<id>`) and connection. Only what the mirror knows; the provider is not asked.
+     */
+    public function findConnectionItemsOfProviderItem(string $providerItemId, AgentToolCallProvenance $callProvenance): AgentConnectionItemReferences
+    {
+        $agentConnectionItemReferences = new AgentConnectionItemReferences();
+        $providerItemId = trim($providerItemId);
+        if ($providerItemId === '') {
+            return $agentConnectionItemReferences;
+        }
+        foreach ($this->buildMountsOfCall($callProvenance)->getElements() as $agentDriveMount) {
+            $driveSpace = $this->requireSpaceOfMountKey($agentDriveMount->spaceKey);
+            $driveExternalItem = $this->getContentService()->findItemByProviderId($driveSpace, $providerItemId);
+            $driveExternalSpace = $this->getSpacesService()->findBindingOfSpace((int)$driveSpace->id);
+            if ($driveExternalItem === null || $driveExternalSpace === null) {
+                continue;
+            }
+            $agentConnectionItemReference = new AgentConnectionItemReference();
+            $agentConnectionItemReference->agentConnectionId = (int)$driveExternalSpace->agentConnectionId;
+            $agentConnectionItemReference->providerItemId = $providerItemId;
+            $agentConnectionItemReference->reference = static::SPACE_KEY_PREFIX . $driveExternalItem->id;
+            $agentConnectionItemReferences->add($agentConnectionItemReference);
+        }
+        return $agentConnectionItemReferences;
     }
 
     /**

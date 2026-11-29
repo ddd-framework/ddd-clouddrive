@@ -17,6 +17,9 @@ class DriveExternalItemDetails extends ValueObject
     /** @var string The display names from the root, `/` for the root itself */
     public string $path = '/';
 
+    /** @var string|null The path the agent reads the item under: `drivespaces/<mount>/<filesystem names below the root>` (null when the space has no mount name) */
+    public ?string $agentPath = null;
+
     /** @var DriveExternalNodeListItems The folders above it, the root first and its own folder last */
     public DriveExternalNodeListItems $ancestors;
 

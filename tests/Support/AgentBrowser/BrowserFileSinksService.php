@@ -39,4 +39,11 @@ class BrowserFileSinksService
         $host = trim((string)preg_replace('/[^a-z0-9.-]+/', '-', $host), '.-');
         return 'web/' . ($host !== '' ? $host : 'unknown-site');
     }
+
+    public function sanitizeFileName(?string $fileName, string $fallbackFileName): string
+    {
+        $baseName = basename(str_replace('\\', '/', (string)$fileName));
+        $safeName = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '-', $baseName), '.-');
+        return $safeName === '' ? $fallbackFileName : mb_substr($safeName, 0, 120);
+    }
 }

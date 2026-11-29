@@ -104,3 +104,13 @@ export const driveNodeIdOfCanvasReference = (reference: string | null | undefine
   const driveNodeId = nodeId === null ? Number.NaN : Number(nodeId);
   return Number.isSafeInteger(driveNodeId) && driveNodeId > 0 ? driveNodeId : null;
 };
+
+/**
+ * The narrowest row (px) of the canvas pane's close button that takes the file viewer's head beside the button: below
+ * it the head wraps into several lines and the button would stretch over them (a phone's overlay, a pane pulled narrow).
+ */
+export const CANVAS_TITLE_ROW_MIN_WIDTH_PX = 640;
+
+/** The title slot to portal the viewer's head into: only while the row is measured and wide enough, else none. */
+export const titleSlotForRowWidth = <TSlot>(titleSlot: TSlot | null, rowWidth: number | null): TSlot | null =>
+  titleSlot !== null && rowWidth !== null && rowWidth >= CANVAS_TITLE_ROW_MIN_WIDTH_PX ? titleSlot : null;

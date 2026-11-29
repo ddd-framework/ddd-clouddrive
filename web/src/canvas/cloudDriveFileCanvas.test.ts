@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cloudDriveFileCanvasReferenceOf, cloudDriveFolderCanvasReferenceOf, driveNodeIdOfCanvasReference, parseDriveFolderWidgetPayload } from './cloudDriveFileCanvas.ts';
+import { CANVAS_TITLE_ROW_MIN_WIDTH_PX, cloudDriveFileCanvasReferenceOf, cloudDriveFolderCanvasReferenceOf, driveNodeIdOfCanvasReference, parseDriveFolderWidgetPayload, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
 
 describe('the file canvas of the cloud drive', () => {
   it('opens for files the viewer previews, by their reference', () => {
@@ -78,5 +78,16 @@ describe('the folder canvas of the cloud drive', () => {
     const long = parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 1, title: 'x'.repeat(5000), path: 42 }));
     assert.equal(long?.title.length, 200);
     assert.equal(long?.location, null);
+  });
+});
+
+describe('titleSlotForRowWidth', () => {
+  it('portals the head only into a measured row that is wide enough', () => {
+    const slot = { id: 'slot' };
+    assert.equal(titleSlotForRowWidth(slot, CANVAS_TITLE_ROW_MIN_WIDTH_PX), slot);
+    assert.equal(titleSlotForRowWidth(slot, 1000), slot);
+    assert.equal(titleSlotForRowWidth(slot, 390), null, 'a phone keeps the head in the viewer');
+    assert.equal(titleSlotForRowWidth(slot, null), null, 'not measured yet');
+    assert.equal(titleSlotForRowWidth(null, 1000), null, 'a canvas without the slot');
   });
 });

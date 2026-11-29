@@ -64,6 +64,18 @@ class DBDriveFileVersionModel extends DoctrineModel
 	#[ORM\Column(type: 'integer')]
 	public ?int $copiedFromVersionId;
 
+	#[ORM\Column(type: 'string')]
+	public ?string $importSourceName;
+
+	#[ORM\Column(type: 'string')]
+	public ?string $importSourceReference;
+
+	#[ORM\Column(type: 'integer')]
+	public ?int $importAgentConnectionId;
+
+	#[ORM\Column(type: 'string')]
+	public ?string $importProvider;
+
 	#[ORM\Id]
 	#[ORM\GeneratedValue]
 	#[ORM\Column(type: 'integer')]

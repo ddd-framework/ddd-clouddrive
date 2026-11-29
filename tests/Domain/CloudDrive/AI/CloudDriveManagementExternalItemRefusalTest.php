@@ -59,7 +59,28 @@ class CloudDriveManagementExternalItemRefusalTest extends TestCase
             self::assertStringContainsString('connected external drive', $badRequestException->getMessage());
             self::assertStringContainsString('Agent.Files', $badRequestException->getMessage());
             self::assertStringContainsString('Agent.Connections.Files', $badRequestException->getMessage());
+            foreach (['renameFile', 'moveItem', 'trashDriveItem', 'createFile'] as $connectionToolName) {
+                $methodOfTool = new \ReflectionMethod(\DDD\Presentation\Mcp\Client\Connections\AgentConnectionsFilesMCPPackage::class, $connectionToolName);
+                self::assertStringContainsString($connectionToolName, $badRequestException->getMessage(), 'the refusal names the tools that exist: ' . $methodOfTool->getName());
+            }
             self::assertStringNotContainsString('Drive space 0', $badRequestException->getMessage());
         }
+    }
+
+    public function testTheSkillDescriptionSendsAConnectedDriveItemToTheConnectionSkill(): void
+    {
+        $skillText = (string)file_get_contents(dirname(__DIR__, 4) . '/config/app/AI/Skills/CloudDrive/Management.md');
+        self::assertSame(1, preg_match('/^---\n(.*?)\n---\n/s', $skillText, $frontmatterMatch));
+        $frontmatter = \Symfony\Component\Yaml\Yaml::parse($frontmatterMatch[1]);
+        $description = (string)preg_replace('/\s+/', ' ', (string)$frontmatter['description']);
+        self::assertStringContainsString('Only an item below drivespaces/<name> of a connected Google Drive (upload, create, rename, move, trash) is Agent.Connections.Files; our drive, library and World files, also by number, stay here.', $description);
+        self::assertStringNotContainsString('never these tools', $description, 'no blanket refusal that keeps the model off its own files');
+        $decisionCriteria = (string)$frontmatter['decisionCriteria'];
+        self::assertStringContainsString('Not for drivespaces/<name> of a connected Google Drive: Agent.Connections.Files.', $decisionCriteria, 'the criteria send a connected drive away');
+        foreach (['Upload/', 'rename', 'move', 'trash in a connected'] as $actionWord) {
+            self::assertStringNotContainsString($actionWord, $decisionCriteria, "no '$actionWord' in the criteria: the action words of the exclusion drew the decision model to Management; they stay in the description");
+        }
+        self::assertStringContainsString('(also one named only by its number)', $decisionCriteria, 'the measured triggers stay');
+        self::assertStringContainsString('a folder opened beside the chat', $decisionCriteria);
     }
 }

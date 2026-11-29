@@ -110,6 +110,15 @@ class DriveNodeListItem extends ValueObject
     /** @var DateTime|null Trash only: when the maintenance deletes it for good */
     public ?DateTime $purgeAfter = null;
 
+    /**
+     * @var string|null A copy: the file source it came from (`external` = a connected drive), from the oldest version
+     * with a typed import origin; null for every other file and outside the internal audience
+     */
+    public ?string $copySourceName = null;
+
+    /** @var string|null A copy from a connected drive: its provider (`AgentConnection::PROVIDER_*`), e.g. for "Kopie aus Google Drive" */
+    public ?string $copyProvider = null;
+
     public function uniqueKey(): string
     {
         return self::uniqueKeyStatic((string)$this->id);

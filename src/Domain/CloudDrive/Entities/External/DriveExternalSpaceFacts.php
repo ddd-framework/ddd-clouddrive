@@ -8,6 +8,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
 use DDD\Domain\AI\Services\Connections\AgentConnectionsService;
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Infrastructure\Base\DateTime\DateTime;
 
 /**
  * What a file manager shows about an EXTERNAL space beside the space itself: the connection and the connected
@@ -68,6 +69,15 @@ class DriveExternalSpaceFacts extends ValueObject
 
     /** @var string|null The owning account's name for a connection an account owns */
     public ?string $ownerLabel = null;
+
+    /** @var DateTime|null Since when the connection is not usable (its last error, `AgentConnection::$lastErrorAt`); null while CONNECTED and for a manual pause */
+    public ?DateTime $statusSince = null;
+
+    /** @var bool The signed-in account may connect the connection again: its owner; for a system connection a manager of system connections (whatever the status) */
+    public bool $canReconnect = false;
+
+    /** @var string The mount the agent reads this space under: `drivespaces/<agentMountName>/` */
+    public string $agentMountName = '';
 
     /** @var array<string, string> How a provider is named in {@see buildIdentityLine()}; another one by its code */
     public const array PROVIDER_LABELS = ['GOOGLE' => 'Google Drive'];

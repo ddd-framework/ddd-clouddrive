@@ -2,8 +2,9 @@
 // the screen says about its connection (rights, state, root). Pure: no React, no request; the adapter hook
 // (`useExternalDriveFileAdapter`), the banner and the tests use them.
 import { m } from '@mgamadeus/ddd-admin-ui/i18n';
-import { FILE_FAMILIES, type FileAreaRefView, type FileAreaView, type FileFamily, type FileItemId, type FileListQuery, type FileView, type FolderView } from '@mgamadeus/ddd-admin-ui/files';
+import { FILE_FAMILIES, type FileAreaRefView, type FileOriginFact, type FileAreaView, type FileFamily, type FileItemId, type FileListQuery, type FileView, type FolderView } from '@mgamadeus/ddd-admin-ui/files';
 import { driveAreaRefOf, driveFamilyOf, driveFileViewOf, driveFolderViewsOf } from './driveFileMapping.ts';
+import { externalDriveProviderNameOf } from './driveProviderName.ts';
 import type {
   DriveExternalChildrenArg,
   DriveExternalFilesLevel,
@@ -32,12 +33,7 @@ export const EXTERNAL_DRIVE_GROUP_LABEL = m('Connected drives');
 export const isExternalDriveSpace = (space: DriveSpaceListItem | null | undefined): space is DriveExternalSpaceListItem =>
   space !== null && space !== undefined && space.spaceKind === EXTERNAL_SPACE_KIND && typeof (space as Partial<DriveExternalSpaceListItem>).external === 'object' && (space as Partial<DriveExternalSpaceListItem>).external !== null;
 
-/** The product name of a provider (never translated); an unknown provider reads as its code (`FAKE` → `Fake`). */
-export const externalDriveProviderNameOf = (provider: string | null | undefined): string => {
-  const code = (provider ?? '').trim();
-  if (code === 'GOOGLE' || code === '') return 'Google Drive';
-  return code.charAt(0).toUpperCase() + code.slice(1).toLowerCase();
-};
+export { externalDriveProviderNameOf } from './driveProviderName.ts';
 
 /**
  * Which connection a connected drive belongs to: the connection's name and the connected address, so two connections
@@ -153,6 +149,15 @@ export const externalDriveFileViewOf = (item: DriveExternalItem, rootNodeId: num
     newestVersionStatus: null,
     hasWorkingCopyChanges: false,
     contentVersion: item.revision ?? null,
+    // a native document has no bytes of its own: no size, never "0 B"
+    ...(isNative ? { hasNoSize: true } : {}),
+    ...(item.agentPath ? { agentPath: item.agentPath } : {}),
+    // the provider keeps name, description and facts: the drawer shows them read only (board RB DS-03)
+    detailsReadOnly: true,
+    typeLabel: externalDriveNativeTypeNameOf(item.externalKind),
+    // the card's date line names who changed the file last at the provider ("today 09:12 · Jana")
+    uploadedBy: (item.modifiedByName ?? '').trim() || null,
+    uploadedOnBehalfOf: null,
   };
 };
 
@@ -332,5 +337,100 @@ export const externalDriveSearchArgOf = (
     ...(query.createdFrom ? { createdFrom: query.createdFrom } : {}),
     ...(query.createdTo ? { createdTo: query.createdTo } : {}),
     ...(folderItemId !== null && Number.isInteger(folderItemId) && folderItemId > 0 && folderItemId !== rootNodeId ? { inFolderId: folderItemId } : {}),
+  };
+};
+
+// ─── What the details drawer says about a file of a connected drive ───────────────────────────────────────────────
+
+/** The provider's name of a native document type (product names, never translated); `null` for a plain file. */
+export const externalDriveNativeTypeNameOf = (externalKind: DriveExternalKind | null | undefined): string | null => {
+  if (externalKind === 'GOOGLE_DOC') return 'Google Docs';
+  if (externalKind === 'GOOGLE_SHEET') return 'Google Sheets';
+  if (externalKind === 'GOOGLE_SLIDES') return 'Google Slides';
+  if (externalKind === 'GOOGLE_OTHER') return 'Google';
+  return null;
+};
+
+/** What the reader may do with a file of a connected drive, as the drawer's "Your access" says it (translate it). */
+export const EXTERNAL_DRIVE_ACCESS_NOTES: Readonly<Record<ExternalDriveRights, string>> = {
+  READ: m('The level of the connection: you may read and copy this file.'),
+  WRITE: m('The level of the connection: you may change this file; deleting is not released.'),
+  WRITE_AND_TRASH: m('The level of the connection. Deleting moves the file into the trash of %provider%.'),
+};
+
+/** The facts of the drawer's "Origin" card and the reader's access, for `FileView` (pure: the texts come translated). */
+export interface ExternalDriveFileDetailsContext {
+  translate: (text: string, options?: { context?: string; replacements?: Record<string, string | number> }) => string;
+  formatDateTime: (value: string | null | undefined) => string;
+}
+
+/**
+ * The origin of a file of a connected drive: provider, address, connection (with who sees it), the place, the folder
+ * path, the type (a native document: shown and downloaded as PDF), the last change and who made it; a link to the
+ * file at the provider; the reader's access (the connection's level) and the path the agent reads it under.
+ */
+export const externalDriveFileDetailsOf = (
+  item: DriveExternalItem,
+  space: DriveExternalSpaceListItem | undefined,
+  path: string | null | undefined,
+  { translate, formatDateTime }: ExternalDriveFileDetailsContext
+): Pick<FileView, 'origin' | 'accessLabel' | 'accessTone' | 'accessNote' | 'agentPath' | 'locationLabel'> => {
+  if (!space) return item.agentPath ? { agentPath: item.agentPath } : {};
+  const external = space.external;
+  const provider = externalDriveProviderNameOf(external.provider);
+  const facts: FileOriginFact[] = [{ id: 'provider', label: translate(m('Provider', { context: 'file-origin' }), { context: 'file-origin' }), value: provider }];
+  const accountLabel = (external.accountLabel ?? '').trim();
+  if (accountLabel !== '') facts.push({ id: 'account', label: translate(m('Account', { context: 'file-origin' }), { context: 'file-origin' }), value: accountLabel });
+  const visibility = externalDriveVisibilityTextOf(external);
+  facts.push({
+    id: 'connection',
+    label: translate(m('Connection', { context: 'file-origin' }), { context: 'file-origin' }),
+    value: external.connectionName,
+    ...(visibility ? { hint: visibility.ownerName === null ? translate(visibility.text) : translate(visibility.text, { replacements: { name: visibility.ownerName } }) } : {}),
+  });
+  facts.push({
+    id: 'place',
+    label: translate(m('Place', { context: 'file-origin' }), { context: 'file-origin' }),
+    value: translate(externalDriveRootTextOf(external.rootKind), { replacements: { name: external.rootName } }),
+  });
+  const folders = (path ?? '').split('/').filter(segment => segment !== '').slice(0, -1);
+  // the path below the place, starting at its root (`Marketing / Campaigns 2027`); also the drawer's subtitle
+  const locationLabel = [external.rootName || space.displayName, ...folders].join(' / ');
+  facts.push({
+    id: 'path',
+    label: translate(m('Path', { context: 'file-origin' }), { context: 'file-origin' }),
+    value: locationLabel,
+  });
+  const nativeType = externalDriveNativeTypeNameOf(item.externalKind);
+  if (nativeType !== null) {
+    facts.push({
+      id: 'type',
+      label: translate(m('Type', { context: 'file-origin' }), { context: 'file-origin' }),
+      value: nativeType,
+      ...(hasExternalDocumentView(item.externalKind) ? { hint: translate(m('Shown and downloaded as PDF')) } : {}),
+    });
+  }
+  const changedAt = item.updatedAt ?? item.createdAt ?? null;
+  if (changedAt) {
+    const by = (item.modifiedByName ?? '').trim();
+    facts.push({
+      id: 'changed',
+      label: translate(m('Changed', { context: 'file-origin' }), { context: 'file-origin' }),
+      value: by === '' ? formatDateTime(changedAt) : translate(m('%date% by %name%'), { replacements: { date: formatDateTime(changedAt), name: by } }),
+    });
+  }
+  const link = safeExternalLinkOf(item.webViewLink);
+  const rights = externalDriveRightsOf(external);
+  return {
+    origin: {
+      facts,
+      ...(link ? { links: [{ label: translate(m('Open in %provider%'), { replacements: { provider } }), href: link }] } : {}),
+      note: translate(m('Versions and history of this file are kept by %provider%. Copies in our spaces have their own versions.'), { replacements: { provider } }),
+    },
+    accessLabel: translate(EXTERNAL_DRIVE_RIGHTS_LABELS[rights], { context: 'external-drive-rights' }),
+    accessTone: rights === 'WRITE_AND_TRASH' ? 'warning' : rights === 'WRITE' ? 'info' : 'neutral',
+    accessNote: translate(EXTERNAL_DRIVE_ACCESS_NOTES[rights], { replacements: { provider } }),
+    locationLabel,
+    ...(item.agentPath ? { agentPath: item.agentPath } : {}),
   };
 };

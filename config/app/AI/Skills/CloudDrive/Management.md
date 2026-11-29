@@ -1,5 +1,5 @@
 ---
-decisionCriteria: "Our drive beyond finding and reading: facts, versions and history of a file (also one named only by its number), commit, organize, folders, trash and restore, a space's quota or write lock, a failed malware scan, a folder opened beside the chat."
+decisionCriteria: "Our drive beyond finding and reading: facts, versions and history of a file (also one named only by its number), commit, organize, folders, trash and restore, a space's quota or write lock, a failed malware scan, a folder opened beside the chat. Not for drivespaces/<name> of a connected Google Drive: Agent.Connections.Files."
 shortDescription: "manages our drive: versions, history, folders, trash, quota and write lock"
 description: >-
   Managing OUR drive, not finding, listing, reading, copying or showing files (Agent.Files, always there) and never a
@@ -7,7 +7,8 @@ description: >-
   spaces are mounted below drivespaces/ (the library, file areas shared with partners). Facts, versions and history
   (who did what) without a download, a space's quota, use and write lock; organize, create folders, trash and restore
   in mounted spaces, re-run a failed malware scan, set a space's write lock and quota, open a folder beside the chat
-  for the owner.
+  for the owner. Only an item below drivespaces/<name> of a connected Google Drive (upload, create, rename, move,
+  trash) is Agent.Connections.Files; our drive, library and World files, also by number, stay here.
 providesWidgetTypes:
   - DriveFiles
   - DriveFolder

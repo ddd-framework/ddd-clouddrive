@@ -1,15 +1,15 @@
 'use client';
 
 import { ExternalLink } from 'lucide-react';
-import type { ComponentType } from 'react';
+import { type ComponentType, useEffect, useState } from 'react';
 
-import { type CanvasBodyProps, referenceOfCanvasInstanceId, useConversationWidgetContext } from '@mgamadeus/ddd-agents/renderer';
+import { type CanvasBodyProps, referenceOfCanvasInstanceId, useCanvasTitleSlot, useConversationWidgetContext } from '@mgamadeus/ddd-agents/renderer';
 import { FileFamilyIcon, type FilePreviewLoaders, FileViewer } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import { Button, Skeleton, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
 import type { CloudDriveApi } from '../api.ts';
 import { useCloudDriveFileAdapter } from '../screen/useCloudDriveFileAdapter.ts';
-import { driveNodeIdOfCanvasReference } from './cloudDriveFileCanvas.ts';
+import { driveNodeIdOfCanvasReference, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
 import { buildDriveScreenHref } from '../agents/driveScreenHref.ts';
 
 export interface CloudDriveFileCanvasOptions extends FilePreviewLoaders {
@@ -27,6 +27,27 @@ interface CloudDriveFileViewerProps extends CloudDriveFileCanvasOptions {
   driveNodeId: number;
 }
 
+/**
+ * The pane's title slot while its row is wide enough for the viewer's head ({@see titleSlotForRowWidth}); the row is
+ * measured, so a pane pulled narrow (or the overlay of a phone) gets the head back as the viewer's own first row.
+ */
+const useWideTitleSlot = (): HTMLElement | null => {
+  const titleSlot = useCanvasTitleSlot();
+  const [rowWidth, setRowWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const row = titleSlot?.parentElement ?? null;
+    if (row === null) {
+      setRowWidth(null);
+      return undefined;
+    }
+    setRowWidth(row.getBoundingClientRect().width);
+    const resizeObserver = new ResizeObserver(entries => setRowWidth(entries[0]?.contentRect.width ?? null));
+    resizeObserver.observe(row);
+    return () => resizeObserver.disconnect();
+  }, [titleSlot]);
+  return titleSlotForRowWidth(titleSlot, rowWidth);
+};
+
 /** The viewer once the file's space is known: the file manager's adapter of that space feeds `FileViewer`. */
 const CloudDriveFileViewer = ({ api, spaceId, driveNodeId, screenRoute = '/drive', loadPdfJs, loadCodeHighlighter, renderMarkdown }: CloudDriveFileViewerProps) => {
   const { t } = useTranslate();
@@ -38,8 +59,12 @@ const CloudDriveFileViewer = ({ api, spaceId, driveNodeId, screenRoute = '/drive
   // the viewer's right on the file's space decides whether a text file offers "Edit"; the server checks it again
   const spaceQuery = api.useDriveSpaceQuery({ driveSpaceId: spaceId });
   const canWrite = spaceQuery.data?.item?.id === spaceId && spaceQuery.data.item.canWrite === true;
+  // the canvas pane's title row beside its close button (behaviour `titleBesideCloseButton`): the viewer's head goes
+  // there while the row is wide enough, else it stays the viewer's first row
+  const titleSlot = useWideTitleSlot();
   return (
     <FileViewer
+      headerContainer={titleSlot}
       adapter={adapter}
       fileId={driveNodeId}
       canWrite={canWrite}

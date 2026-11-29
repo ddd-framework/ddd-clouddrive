@@ -17,6 +17,12 @@ class DriveExternalItemsPage extends ValueObject
     /** @var bool More entries exist than one call answers (the known folders) */
     public bool $isTruncated = false;
 
+    /** @var string[] A search's filters that were set but not applied (the provider cannot apply them) */
+    public array $unsupportedFilters = [];
+
+    /** @var bool A search stopped before its page was full while more may follow (`nextCursor` continues it) */
+    public bool $isCut = false;
+
     public function __construct()
     {
         $this->items = new DriveExternalNodeListItems();

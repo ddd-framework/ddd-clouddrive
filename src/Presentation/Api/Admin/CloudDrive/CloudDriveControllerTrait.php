@@ -9,6 +9,7 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
@@ -21,8 +22,10 @@ use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
 use DDD\Domain\CloudDrive\Services\DriveMaintenanceService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
+use DDD\Domain\CloudDrive\Services\DriveCopyOriginsService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Infrastructure\Base\DateTime\Date;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -35,6 +38,8 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChangeEventsGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGrantResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFileCardsRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFileCardsResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFileVersionsGetResponseDto;
@@ -556,18 +561,55 @@ trait CloudDriveControllerTrait
     ): DriveNodesGetResponseDto {
         $this->prepareCloudDriveAction();
         $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
+        $driveSearchRequest = $requestDto->buildSearchRequest();
         $driveNodeListQuery = $this->buildDriveNodeListQuery($requestDto, max(1, min(200, $requestDto->limit ?? 50)));
+        $driveNodeListQuery->modifiedFrom = $driveSearchRequest->changedSince;
+        $driveNodeListQuery->modifiedTo = $driveSearchRequest->changedUntil;
+        if ($driveSearchRequest->kinds !== []) {
+            $driveNodeListQuery->kinds = $driveSearchRequest->kinds;
+            $driveNodeListQuery->family = null;
+        }
+        /** @var DriveSearchService $driveSearchService */
+        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
+        $supportedSearchFilters = array_values(array_unique([...DriveNodeListQuery::SEARCH_FILTERS, ...DriveSearchRequest::OWN_SPACE_FILTERS]));
         if ($driveNodeListQuery->isPlainFolderListing()) {
             $responseDto = new DriveNodesGetResponseDto();
             $responseDto->driveNodes = $driveNodesService->searchNodesByName([(int)$driveSpace->id], $requestDto->query, $requestDto->limit ?? 50);
             $responseDto->items = $driveNodesService->buildListItems($responseDto->driveNodes, $driveSpace);
-            $responseDto->supportedSearchFilters = DriveNodeListQuery::SEARCH_FILTERS;
+            $responseDto->supportedSearchFilters = $supportedSearchFilters;
+            $responseDto->unsupportedFilters = $driveSearchService->findUnsupportedFilters($driveSearchRequest);
             return $responseDto;
         }
         $driveNodeListQuery->isRecursive = true;
         $driveNodeListQuery->nameQuery = $requestDto->query !== '' ? $requestDto->query : null;
-        $responseDto = $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $requestDto->cursor, $driveNodesService);
-        $responseDto->supportedSearchFilters = DriveNodeListQuery::SEARCH_FILTERS;
+        $responseDto = $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $driveSearchRequest->continuation, $driveNodesService);
+        $responseDto->nextContinuation = $responseDto->nextCursor;
+        $responseDto->supportedSearchFilters = $supportedSearchFilters;
+        $responseDto->unsupportedFilters = $driveSearchService->findUnsupportedFilters($driveSearchRequest);
+        return $responseDto;
+    }
+
+    /**
+     * A search over every space of ours the caller reads (or only those of `spaceIds` it reads; an id it does not
+     * read yields no hit), one query, files first, each hit with its `driveSpaceId`. External drives are never part
+     * of it: each is searched through its own route. Our spaces have no content search: `inContent=true` comes back
+     * in `unsupportedFilters`.
+     *
+     * @throws BadRequestException
+     * @throws ForbiddenException
+     */
+    #[Get('/search')]
+    #[Summary('DriveNodes Search Across Spaces')]
+    public function searchDriveNodesAcrossSpaces(DriveCrossSpaceSearchGetRequestDto $requestDto, DriveSearchService $driveSearchService): DriveCrossSpaceSearchGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        $driveSearchResult = $driveSearchService->searchReadableSpaces($requestDto->buildSearchRequest(), $requestDto->getSpaceIds());
+        $responseDto = new DriveCrossSpaceSearchGetResponseDto();
+        $responseDto->items = $driveSearchResult->items;
+        $responseDto->nextContinuation = $driveSearchResult->nextContinuation;
+        $responseDto->supportedSearchFilters = $driveSearchResult->supportedSearchFilters;
+        $responseDto->unsupportedFilters = $driveSearchResult->unsupportedFilters;
+        $responseDto->isCut = $driveSearchResult->isCut;
         return $responseDto;
     }
 
@@ -1078,6 +1120,10 @@ trait CloudDriveControllerTrait
         $responseDto->path = $driveNodesService->buildPath($driveNode);
         $responseDto->ancestors = $driveNodesService->findAncestors($driveNode);
         $responseDto->driveFileVersions = $driveNode->isFile() ? $driveVersionsService->findVersionsOfNode($driveNode, 50) : null;
+        /** @var DriveCopyOriginsService $driveCopyOriginsService */
+        $driveCopyOriginsService = DDDService::instance()->getService(DriveCopyOriginsService::class);
+        $authAccount = AuthService::instance()->getAccount();
+        $responseDto->copyOrigin = $driveCopyOriginsService->findCopyOriginOfNode($driveNode, isset($authAccount->id) ? (int)$authAccount->id : null);
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
         $driveSpace = $driveSpacesService->findSpaceWithRight((int)$driveNode->driveSpaceId, DBDriveSpace::RIGHT_READ);

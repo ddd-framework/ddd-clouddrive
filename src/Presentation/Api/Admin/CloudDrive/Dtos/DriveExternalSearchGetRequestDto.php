@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Api\Admin\CloudDrive\Dtos;
 
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
+use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Presentation\Base\Dtos\RequestDto;
 use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 
@@ -57,6 +59,49 @@ class DriveExternalSearchGetRequestDto extends RequestDto
     /** @var int|null A folder of this space (its item id as the lists name it): the search stays below it */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?int $inFolderId = null;
+
+    /** @var string|null Comma list of FILE, FOLDER, PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT, GOOGLE_DOC, GOOGLE_SHEET, GOOGLE_SLIDES (wins over `types`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $kinds = null;
+
+    /** @var string|null Changed on or after this day (`Y-m-d`; wins over `modifiedFrom`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $changedSince = null;
+
+    /** @var string|null Changed on or before this day (`Y-m-d`; wins over `modifiedTo`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $changedUntil = null;
+
+    /** @var bool|null true = name and content (the provider's search), false = hits whose name holds the words; absent = the provider's way (name and content) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $inContent = null;
+
+    /**
+     * The request in the one shape of every search; the older names (`types`, `modifiedFrom`, `modifiedTo`) stand in
+     * for the new ones when those are absent (a `types` value that is no kind, e.g. SHARED_DRIVE, stays in `types`).
+     *
+     * @throws BadRequestException
+     */
+    public function buildSearchRequest(): DriveSearchRequest
+    {
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = $this->query;
+        $driveSearchRequest->kinds = DriveSearchRequest::parseKinds($this->kinds ?? implode(',', array_values(array_intersect($this->getTypeNames(), DriveSearchRequest::KINDS))));
+        $driveSearchRequest->changedSince = DriveSearchRequest::parseDay($this->changedSince ?? $this->modifiedFrom, $this->changedSince !== null ? 'changedSince' : 'modifiedFrom');
+        $driveSearchRequest->changedUntil = DriveSearchRequest::parseDay($this->changedUntil ?? $this->modifiedTo, $this->changedUntil !== null ? 'changedUntil' : 'modifiedTo');
+        $driveSearchRequest->minSizeBytes = $this->minSizeBytes;
+        $driveSearchRequest->maxSizeBytes = $this->maxSizeBytes;
+        $driveSearchRequest->inContent = $this->inContent;
+        $driveSearchRequest->continuation = $this->continuation;
+        $driveSearchRequest->limit = $this->limit;
+        return $driveSearchRequest;
+    }
+
+    /** @return string[] the types of `types` that are no kind of {@see DriveSearchRequest::KINDS} (SHARED_DRIVE), kept as provider types */
+    public function getProviderOnlyTypeNames(): array
+    {
+        return $this->kinds !== null ? [] : array_values(array_diff($this->getTypeNames(), DriveSearchRequest::KINDS));
+    }
 
     /** @return string[] the types of `types`, upper case, each once */
     public function getTypeNames(): array

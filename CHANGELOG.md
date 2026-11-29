@@ -27,6 +27,42 @@ Breaking: needs `mgamadeus/ddd-agents` 0.12. The skill and its tool package are 
 - Mount the external drive admin endpoints with a controller of the application that uses
   `CloudDriveExternalControllerTrait`, if the admin screen shows external drives.
 
+## Unreleased
+
+- **Web: the places as a navigator** (`CloudDriveScreen` `placeNavigator`, needs `@mgamadeus/ddd-admin-ui` with the
+  file manager's `navigator`, `renderOverview`, `renderAreaHeader`, `renderAreaLock` and `areaSearch`). An overview while
+  the URL names no space (`CloudDriveOverview`: our spaces as cards, pinned and grouped; the connected drives by
+  connection with state, visibility, the reader's rights per place, "Reconnect" and the empty and error states); a
+  navigator from `md` (`cloudDriveNavigatorOf`: our spaces pinned, flat or in collapsed groups; each connection a node
+  with its places and state, also without places; "Connect a drive"); the banner in the open place's head with
+  `statusSince` and "Reconnect" (`buildReconnectHref`, shown to whoever may), "Manage connection" only for them; a place
+  that cannot be read shows `ExternalDrivePlaceLock` and is not asked. One search over every place
+  (`createCloudDriveAreaSearchHook`: our spaces in one `GET …/search`, each usable connected drive in its own, at once;
+  each place shows as it answers, a place not searched names why and its next step). The details drawer of a file of a
+  connected drive shows its origin, the reader's access and the agent path (`externalDriveFileDetailsOf`); a native
+  document has no size (`hasNoSize`). New hooks `useFetchDriveCrossSpaceSearchMutation`,
+  `useFetchExternalDriveSearchMutation`; types `DriveExternalConnectionListItem`, `DriveSearchFilters`,
+  `DriveCrossSpaceSearchArg`, `DriveCrossSpaceSearchResponse`, `DriveExternalUnavailableReason`. Hosts:
+  `buildReconnectHref`, `connectDriveHref`.
+- **New: connected drives as places of the file manager.** `GET …/external/spaces/list` also answers `connections`
+  (`DriveExternalConnectionListItems`: every drive connection the account reaches, also one without a released root
+  or expired, with state, `statusSince`, visibility, owner, `isOwn`, `canReconnect`, `canManage`, `placeCount`; no
+  provider call; another account's private connection never). `DriveExternalSpaceFacts` gains `statusSince`,
+  `canReconnect`, `agentMountName`; `DriveExternalItemDetails` and every `DriveExternalNodeListItem` gain `agentPath`
+  (`drivespaces/<mount>/…`) and the list item `modifiedByName`.
+- **New: an unusable connection is refused before any provider call** with `DriveExternalSpaceUnavailableException`
+  (403, `reasonCode` `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE`, plus
+  `agentConnectionId`, `driveSpaceId`).
+- **New: `GET …/search` (`searchDriveNodesAcrossSpaces`, `DriveSearchService`):** one search over every space of ours
+  the caller reads, external spaces never; `spaceIds` narrows it.
+- **New: one request shape for every search** (`DriveSearchRequest`: `query`, `kinds`, `changedSince`, `changedUntil`,
+  `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and the new
+  route; the older field names stay valid. Answers name `unsupportedFilters` and `isCut`; an external search no longer
+  refuses a filter the provider cannot apply, it names it. `DriveNodeListQuery::$kinds`,
+  `DriveNodesService::findNodesOfSpacesByListQuery()`, `applyKindsFilter()`, `buildFamilyCondition()`.
+- **Schema:** `DriveExternalItems.modifiedByName` (nullable `VARCHAR(255)`), filled from the provider item's
+  `modifiedByName` when the adapter delivers it. An application applies its schema diff.
+
 ## 0.6.1
 
 - Release of 0.6.0 on npm as well: the tag v0.6.0 did not publish `@mgamadeus/ddd-clouddrive` (its `web/package.json`

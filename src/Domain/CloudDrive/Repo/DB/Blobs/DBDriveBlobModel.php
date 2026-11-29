@@ -51,8 +51,20 @@ class DBDriveBlobModel extends DoctrineModel
 	#[ORM\Column(type: 'string')]
 	public ?string $stateReason;
 
+	#[ORM\Column(type: 'string')]
+	public ?string $stateReasonCode;
+
+	#[ORM\Column(type: 'integer')]
+	public ?int $scanLimitBytes;
+
 	#[ORM\Column(type: 'datetime')]
 	public ?DateTime $expiresAt;
+
+	#[ORM\Column(type: 'datetime')]
+	public ?DateTime $ingestDispatchedAt;
+
+	#[ORM\Column(type: 'datetime')]
+	public ?DateTime $ingestHandledAt;
 
 	#[ORM\Id]
 	#[ORM\GeneratedValue]

@@ -96,6 +96,11 @@ class DriveExternalItem extends Entity
 
     public ?DateTime $modifiedAt = null;
 
+    /** @var string|null Who changed the item last, as the provider names that person (null when the provider does not say) */
+    #[Length(max: 255)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $modifiedByName = null;
+
     public ?DateTime $syncedAt = null;
 
     public function isFolder(): bool

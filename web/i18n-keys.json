@@ -4,12 +4,29 @@
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
     {
+      "key": "%date% by %name%",
+      "text": "%date% by %name%",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details of a connected drive, fact 'Changed': %date% the last change, %name% who made it at the provider. German: „%date% von %name%“."
+    },
+    {
       "key": "%path% in %space% already holds this file.",
       "text": "%path% in %space% already holds this file.",
       "files": [
         "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "Drive screen, toast after \"Copy to the drive\" with one file: nothing was written because the file at %path% in the space %space% already has the same content. German: \"%path% in %space% enthält diese Datei bereits.\""
+    },
+    {
+      "key": "%places% places from %connections% connections · live from the provider__drive-overview",
+      "text": "%places% places from %connections% connections · live from the provider",
+      "context": "drive-overview",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): line next to the heading of the connected drives in the overview. German: „%places% Orte aus %connections% Verbindungen · live vom Anbieter“."
     },
     {
       "key": "%provider% does not allow adding to “%name%”.",
@@ -36,6 +53,30 @@
       "hint": "Drive screen, connected drive: error when the provider (%provider%, e.g. Google Drive) does not let this account delete the file or folder %name%. German: \"%provider% erlaubt das Löschen von „%name%“ nicht.\""
     },
     {
+      "key": "%provider% ended the access on %date%.",
+      "text": "%provider% ended the access on %date%.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place of an expired connection: when the provider ended the access. German: „%provider% hat den Zugang am %date% beendet.“"
+    },
+    {
+      "key": "A copy from %provider%. The connection it came from is no longer available to you.",
+      "text": "A copy from %provider%. The connection it came from is no longer available to you.",
+      "files": [
+        "screen/driveCopyOrigin.ts"
+      ],
+      "hint": "File details of a copy in our spaces, card 'Origin': note when the connection is deleted or no longer released to the reader (only the provider is known); %provider% is the product name (Google Drive). German: „Kopie aus %provider%. Die Verbindung, aus der sie stammt, steht dir nicht mehr zur Verfügung.“"
+    },
+    {
+      "key": "A copy from %provider%: it has its own versions here, changes at %provider% do not reach it.",
+      "text": "A copy from %provider%: it has its own versions here, changes at %provider% do not reach it.",
+      "files": [
+        "screen/driveCopyOrigin.ts"
+      ],
+      "hint": "File details of a copy in our spaces, card 'Origin': note under the facts while the connection is still reachable; %provider% is the product name (Google Drive). German: „Kopie aus %provider%: Sie hat hier eigene Versionen, Änderungen in %provider% kommen nicht an.“"
+    },
+    {
       "key": "A document or a presentation of the provider is copied as text (Markdown), a spreadsheet as CSV of its first sheet.",
       "text": "A document or a presentation of the provider is copied as text (Markdown), a spreadsheet as CSV of its first sheet.",
       "files": [
@@ -58,6 +99,25 @@
         "screen/driveFileActions.ts"
       ],
       "hint": "Drive screen (cloud drive of the admin): error after an upload: a file with the same name is already in the target folder."
+    },
+    {
+      "key": "Account__file-origin",
+      "text": "Account",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts",
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the connected account (an e-mail address). German: „Konto“."
+    },
+    {
+      "key": "All places__file-search-scope",
+      "text": "All places",
+      "context": "file-search-scope",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Scope switch of the search over all places: every place (own spaces and connected drives). German: „Alle Orte“."
     },
     {
       "key": "Being checked__drive-card-state",
@@ -87,6 +147,15 @@
       "hint": "Button: closes a dialog without doing anything (verb). German: \"Abbrechen\"."
     },
     {
+      "key": "Changed__file-origin",
+      "text": "Changed",
+      "context": "file-origin",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': when and by whom the file was last changed. German: „Geändert“."
+    },
+    {
       "key": "Choose a space",
       "text": "Choose a space",
       "files": [
@@ -104,6 +173,23 @@
       "hint": "Button: closes a dialog (verb). German: \"Schließen\"."
     },
     {
+      "key": "Connect a drive",
+      "text": "Connect a drive",
+      "files": [
+        "screen/CloudDriveOverview.tsx",
+        "screen/CloudDriveScreen.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): link/button to the page where a Google Drive (or another drive) is connected. German: „Laufwerk verbinden“."
+    },
+    {
+      "key": "Connect a drive, then the folders you release appear here next to our spaces.",
+      "text": "Connect a drive, then the folders you release appear here next to our spaces.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): empty state when no drive is connected yet. German: „Verbinde ein Laufwerk, dann stehen deine freigegebenen Ordner hier neben unseren Bereichen.“"
+    },
+    {
       "key": "Connected drives",
       "text": "Connected drives",
       "files": [
@@ -112,12 +198,65 @@
       "hint": "Drive screen, space picker: group heading of the drives of other providers (e.g. Google Drive) reached through a connection. German: \"Verbundene Laufwerke\"."
     },
     {
+      "key": "Connected drives__file-search-scope",
+      "text": "Connected drives",
+      "context": "file-search-scope",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Scope switch of the search over all places: only the connected drives. German: „Verbundene Laufwerke“."
+    },
+    {
+      "key": "Connected__external-drive-status",
+      "text": "Connected",
+      "context": "external-drive-status",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip of a usable connection. German: „Verbunden“."
+    },
+    {
+      "key": "Connection__file-origin",
+      "text": "Connection",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts",
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the connection the file comes through. German: „Verbindung“."
+    },
+    {
       "key": "Copied to %path% in %space%.",
       "text": "Copied to %path% in %space%.",
       "files": [
         "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "Drive screen, toast after \"Copy to the drive\" with one file: %path% is the path of the copy (e.g. /Reports/Plan.pdf), %space% the name of the target space. German: \"Nach %path% in %space% kopiert.\""
+    },
+    {
+      "key": "Copied__file-origin",
+      "text": "Copied",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts"
+      ],
+      "hint": "File details of a copy in our spaces, card 'Origin': when the copy was made (date and time). German: „Kopiert“."
+    },
+    {
+      "key": "Copies in our spaces stay usable.",
+      "text": "Copies in our spaces stay usable.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place of an expired connection, list of what stays. German: „Kopien in unseren Bereichen bleiben nutzbar.“"
+    },
+    {
+      "key": "Copy from %provider%",
+      "text": "Copy from %provider%",
+      "files": [
+        "screen/driveCopyOrigin.ts"
+      ],
+      "hint": "Drive file list and card: chip on a file that was copied from a connected drive; %provider% is the product name (Google Drive). German: „Kopie aus %provider%“."
     },
     {
       "key": "Copy to the drive",
@@ -188,6 +327,24 @@
       "hint": "Drive screen (cloud drive of the admin): page title of the file storage screen."
     },
     {
+      "key": "Error__external-drive-status",
+      "text": "Error",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip/dot of a connection that fails. German: „Fehler“."
+    },
+    {
+      "key": "Expired__external-drive-status",
+      "text": "Expired",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip/dot of an expired connection. German: „Abgelaufen“."
+    },
+    {
       "key": "Folder “%name%”",
       "text": "Folder “%name%”",
       "files": [
@@ -203,6 +360,15 @@
         "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "Drive screen, dialog \"Copy to the drive\": label of the select with the target folder inside the chosen space. German: \"Ordner\"."
+    },
+    {
+      "key": "Folder__external-drive-root",
+      "text": "Folder",
+      "context": "external-drive-root",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): second line of a connected place that is a folder (not a shared drive). German: „Ordner“."
     },
     {
       "key": "For everyone in the space",
@@ -224,6 +390,7 @@
       "key": "Manage connection",
       "text": "Manage connection",
       "files": [
+        "screen/CloudDriveOverview.tsx",
         "screen/ExternalDriveSpaceBanner.tsx"
       ],
       "hint": "Drive screen, banner above a connected drive: link to the settings of the connection (account, released folders, rights). German: \"Verbindung verwalten\"."
@@ -254,6 +421,22 @@
       "hint": "Button: confirms a move into another folder (verb). German: \"Verschieben\"."
     },
     {
+      "key": "No drive connected yet",
+      "text": "No drive connected yet",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): empty state heading of the connected drives. German: „Noch kein Laufwerk verbunden“."
+    },
+    {
+      "key": "No folder released yet",
+      "text": "No folder released yet",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): a connection without any released folder or shared drive. German: „Noch kein Ordner freigegeben“."
+    },
+    {
       "key": "No free name was found for the copy. Rename a copy in this folder and retry.",
       "text": "No free name was found for the copy. Rename a copy in this folder and retry.",
       "files": [
@@ -268,6 +451,22 @@
         "screen/CloudDriveSpacePicker.tsx"
       ],
       "hint": "Drive screen, space picker: shown when the search finds no space."
+    },
+    {
+      "key": "Not applied here: %filters%.",
+      "text": "Not applied here: %filters%.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, note under one place's hits: filters this place could not apply; %filters% is a list of filter names. German: „Hier nicht angewendet: %filters%.“"
+    },
+    {
+      "key": "Not everything was searched: narrow the search to see more.",
+      "text": "Not everything was searched: narrow the search to see more.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, note under a place: the search stopped early (a limit). German: „Nicht alles durchsucht: grenze die Suche ein, um mehr zu sehen.“"
     },
     {
       "key": "Not uploaded: a file with this name exists already in this folder.",
@@ -294,6 +493,15 @@
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by older, kept versions of files."
     },
     {
+      "key": "Only %name% can connect it again.",
+      "text": "Only %name% can connect it again.",
+      "files": [
+        "screen/CloudDriveOverview.tsx",
+        "screen/ExternalDriveSpaceBanner.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): an expired connection the reader does not own; %name% is its owner. German: „Nur %name% kann sie neu verbinden.“"
+    },
+    {
       "key": "Only for %name%",
       "text": "Only for %name%",
       "files": [
@@ -310,11 +518,23 @@
       "hint": "Drive screen, banner above a connected drive: who sees this connection: only the person who connected the account (the name is not known). German: \"Nur für die Person, der die Verbindung gehört\"."
     },
     {
+      "key": "Only the owner of the connection can connect it again.",
+      "text": "Only the owner of the connection can connect it again.",
+      "files": [
+        "screen/CloudDriveOverview.tsx",
+        "screen/ExternalDriveSpaceBanner.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): same, when the owner's name is unknown. German: „Nur der Besitzer der Verbindung kann sie neu verbinden.“"
+    },
+    {
       "key": "Open in %provider%",
       "text": "Open in %provider%",
       "files": [
+        "screen/CloudDriveOverview.tsx",
         "screen/ExternalDriveDialogs.tsx",
         "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/driveCopyOrigin.ts",
+        "screen/externalDriveMapping.ts",
         "screen/useExternalDriveFileAdapter.tsx"
       ],
       "hint": "Drive screen, connected drive: link in the banner and file action in the row menu that opens the folder or file at the provider in a new tab; %provider% is the product name (Google Drive). Also the title of the dialog that lists the links. German: \"In %provider% öffnen\"."
@@ -326,6 +546,71 @@
         "screen/driveFileActions.ts"
       ],
       "hint": "Drive screen: error when a new version of a file cannot be uploaded because the file's details are not loaded; the user should reopen the file."
+    },
+    {
+      "key": "Original name__file-origin",
+      "text": "Original name",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts"
+      ],
+      "hint": "File details of a copy in our spaces, card 'Origin': the file's name in the connected drive when it was copied. German: „Originalname“."
+    },
+    {
+      "key": "Our spaces__drive-places",
+      "text": "Our spaces",
+      "context": "drive-places",
+      "files": [
+        "screen/CloudDriveScreen.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): heading of the own spaces (default; a host may name them after itself). German: „Unsere Bereiche“."
+    },
+    {
+      "key": "Our spaces__file-search-scope",
+      "text": "Our spaces",
+      "context": "file-search-scope",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Scope switch of the search over all places: only the own spaces. German: „Unsere Bereiche“."
+    },
+    {
+      "key": "Path__file-origin",
+      "text": "Path",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts",
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the folder path inside the place. German: „Pfad“."
+    },
+    {
+      "key": "Paused__external-drive-status",
+      "text": "Paused",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip/dot of a paused connection. German: „Pausiert“."
+    },
+    {
+      "key": "Place__file-origin",
+      "text": "Place",
+      "context": "file-origin",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the released place (a shared drive or a folder). German: „Ablage“."
+    },
+    {
+      "key": "Provider__file-origin",
+      "text": "Provider",
+      "context": "file-origin",
+      "files": [
+        "screen/driveCopyOrigin.ts",
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the provider (e.g. Google Drive). German: „Anbieter“."
     },
     {
       "key": "Read by the agent",
@@ -343,6 +628,32 @@
         "screen/externalDriveMapping.ts"
       ],
       "hint": "Drive screen, banner above a connected drive (e.g. Google Drive): chip naming what the user may do there: only read. German: \"Nur lesen\"."
+    },
+    {
+      "key": "Reconnect",
+      "text": "Reconnect",
+      "files": [
+        "screen/CloudDriveOverview.tsx",
+        "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): button that starts the consent flow again for an expired connection. German: „Neu verbinden“."
+    },
+    {
+      "key": "Release a shared drive or a folder of this connection, then it appears here.",
+      "text": "Release a shared drive or a folder of this connection, then it appears here.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): a connection without released folders. German: „Gib eine geteilte Ablage oder einen Ordner dieser Verbindung frei, dann erscheint er hier.“"
+    },
+    {
+      "key": "Release folders",
+      "text": "Release folders",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): button to the connection settings to release folders. German: „Ordner freigeben“."
     },
     {
       "key": "Rename “%name%” to “%newName%”?",
@@ -387,12 +698,29 @@
       "hint": "Drive screen, space picker: placeholder of the search field."
     },
     {
+      "key": "Searched by name only: the content of these files cannot be searched.",
+      "text": "Searched by name only: the content of these files cannot be searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, note under the own spaces: their content cannot be searched, only names. German: „Nur nach Namen durchsucht: der Inhalt dieser Dateien ist nicht durchsuchbar.“"
+    },
+    {
       "key": "Shared drive “%name%”",
       "text": "Shared drive “%name%”",
       "files": [
         "screen/externalDriveMapping.ts"
       ],
       "hint": "Drive screen, banner above a connected drive: the released root is a shared drive of the provider; %name% is its name. Use Google's own German term as in the drive picker: \"Geteilte Ablage „%name%“\" (never \"Shared Drive\")."
+    },
+    {
+      "key": "Shared drive__external-drive-root",
+      "text": "Shared drive",
+      "context": "external-drive-root",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): second line of a connected place that is a shared drive. German: „Geteilte Ablage“."
     },
     {
       "key": "Show in the drive",
@@ -403,6 +731,23 @@
         "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "File canvas beside the agent chat (one drive file opened from a file list of the agent): link to the file's place in the drive screen."
+    },
+    {
+      "key": "Shown and downloaded as PDF",
+      "text": "Shown and downloaded as PDF",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details of a native Google document, fact 'Type': how it is shown and downloaded. German: „Vorschau und Download als PDF“."
+    },
+    {
+      "key": "Since %date%.",
+      "text": "Since %date%.",
+      "files": [
+        "screen/CloudDriveOverview.tsx",
+        "screen/ExternalDriveSpaceBanner.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): after the notice of an expired or paused connection: since when. German: „Seit %date%.“"
     },
     {
       "key": "Space__drive-copy-target",
@@ -422,12 +767,28 @@
       "hint": "Drive screen of a connected Google Drive, confirmation before moving files: names the target folder; %path% is the folder path, %place% the account or connection with the drive root (e.g. \"owner@firma.de · Vertrieb\"). German: \"Ziel: „%path%“ in %place%.\""
     },
     {
+      "key": "The agent cannot read this place either until it is connected again.",
+      "text": "The agent cannot read this place either until it is connected again.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place, list of what follows. German: „Auch der Agent kann diesen Ort erst nach dem Neu-Verbinden wieder lesen.“ (a host may name its agent)."
+    },
+    {
       "key": "The change is made directly in %provider%.",
       "text": "The change is made directly in %provider%.",
       "files": [
         "screen/externalDriveActions.ts"
       ],
       "hint": "Drive screen, connected drive: sentence in the confirmation before a rename or a move; %provider% is the product name (Google Drive). German: \"Die Änderung erfolgt direkt in %provider%.\""
+    },
+    {
+      "key": "The connected drives could not be loaded",
+      "text": "The connected drives could not be loaded",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): error heading when the list of connected drives fails. German: „Die verbundenen Laufwerke konnten nicht geladen werden“."
     },
     {
       "key": "The connection cannot be used right now.",
@@ -446,6 +807,14 @@
       "hint": "Drive screen, banner above a connected drive: warning when the connection is in a state other than connected, expired or paused (e.g. revoked). German: \"Verbindung derzeit nicht nutzbar – in den Verbindungseinstellungen prüfen.\""
     },
     {
+      "key": "The connection cannot be used right now: this place was not searched.",
+      "text": "The connection cannot be used right now: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, a place that was not searched because its connection fails. German: „Die Verbindung ist gerade nicht nutzbar: dieser Ort wurde nicht durchsucht.“"
+    },
+    {
       "key": "The connection has expired. Reconnect it in the connection settings.",
       "text": "The connection has expired. Reconnect it in the connection settings.",
       "files": [
@@ -454,12 +823,28 @@
       "hint": "Drive screen, banner above a connected drive: warning when the sign-in of the connection to the provider has expired. German: \"Verbindung abgelaufen – in den Verbindungseinstellungen neu verbinden.\""
     },
     {
+      "key": "The connection has expired: this place was not searched.",
+      "text": "The connection has expired: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, a place that was not searched because its connection expired. German: „Die Verbindung ist abgelaufen: dieser Ort wurde nicht durchsucht.“"
+    },
+    {
       "key": "The connection is paused. Reconnect it in the connection settings.",
       "text": "The connection is paused. Reconnect it in the connection settings.",
       "files": [
         "screen/externalDriveMapping.ts"
       ],
       "hint": "Drive screen, banner above a connected drive: warning when the connection to the provider was paused. German: \"Verbindung pausiert – in den Verbindungseinstellungen neu verbinden.\""
+    },
+    {
+      "key": "The connection is paused: this place was not searched.",
+      "text": "The connection is paused: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, a place that was not searched because its connection is paused. German: „Die Verbindung ist pausiert: dieser Ort wurde nicht durchsucht.“"
     },
     {
       "key": "The drive answered without the file.",
@@ -503,6 +888,46 @@
       "hint": "Drive screen, dialog \"Copy to the drive\": reason shown beside a file when the server gave no message for the failed copy. German: \"Die Datei wurde nicht kopiert.\""
     },
     {
+      "key": "The files stay at %provider%; nothing was deleted here.",
+      "text": "The files stay at %provider%; nothing was deleted here.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): notice of an expired connection. German: „Die Dateien liegen weiter bei %provider%, hier ist nichts gelöscht.“"
+    },
+    {
+      "key": "The files stay at %provider%; nothing was deleted here. After reconnecting, the folder is back under the same link.",
+      "text": "The files stay at %provider%; nothing was deleted here. After reconnecting, the folder is back under the same link.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place of an expired connection. German: „Die Dateien liegen weiter bei %provider%, hier ist nichts gelöscht. Nach dem Neu-Verbinden ist der Ordner wieder da, unter demselben Link.“"
+    },
+    {
+      "key": "The level of the connection. Deleting moves the file into the trash of %provider%.",
+      "text": "The level of the connection. Deleting moves the file into the trash of %provider%.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, 'Your access' with write and delete rights. German: „Stufe der Verbindung. Löschen legt die Datei in den Papierkorb bei %provider%.“"
+    },
+    {
+      "key": "The level of the connection: you may change this file; deleting is not released.",
+      "text": "The level of the connection: you may change this file; deleting is not released.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, 'Your access' with write rights only. German: „Stufe der Verbindung: du darfst die Datei ändern, Löschen ist nicht freigegeben.“"
+    },
+    {
+      "key": "The level of the connection: you may read and copy this file.",
+      "text": "The level of the connection: you may read and copy this file.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, 'Your access' with read rights. German: „Stufe der Verbindung: du darfst die Datei lesen und kopieren.“"
+    },
+    {
       "key": "The link opens the file at %provider% in a new tab.",
       "text": "The link opens the file at %provider% in a new tab.",
       "files": [
@@ -511,12 +936,28 @@
       "hint": "Drive screen, dialog \"Open in %provider%\": explanation under the title; %provider% is the product name (Google Drive). German: \"Der Link öffnet die Datei in %provider% in einem neuen Tab.\""
     },
     {
+      "key": "The list could not be loaded. Our own spaces are not affected.",
+      "text": "The list could not be loaded. Our own spaces are not affected.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): error text when the list of connected drives fails. German: „Die Liste konnte nicht geladen werden. Unsere eigenen Bereiche sind nicht betroffen.“"
+    },
+    {
       "key": "The location could not be opened.",
       "text": "The location could not be opened.",
       "files": [
         "screen/useCloudDriveFileAdapter.ts"
       ],
       "hint": "Error under the path field when looking up the typed path failed for another reason than 'not found' (for example a network error)."
+    },
+    {
+      "key": "The released folder no longer exists at the provider.",
+      "text": "The released folder no longer exists at the provider.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places / a connected place: its released folder was deleted or moved at the provider. German: „Der freigegebene Ordner existiert beim Anbieter nicht mehr.“"
     },
     {
       "key": "The spaces could not be loaded.",
@@ -543,6 +984,14 @@
       "hint": "Drive screen: empty state: the signed-in user may read no storage space."
     },
     {
+      "key": "This drive cannot be reached right now",
+      "text": "This drive cannot be reached right now",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): heading of the locked content of an expired connection. German: „Dieses Laufwerk ist gerade nicht erreichbar“."
+    },
+    {
       "key": "This drive needs mgamadeus/ddd-clouddrive 0.1.0-rc.10 or newer on the server.",
       "text": "This drive needs mgamadeus/ddd-clouddrive 0.1.0-rc.10 or newer on the server.",
       "files": [
@@ -567,6 +1016,14 @@
       "hint": "Drive folder opened beside the agent chat: shown instead of the file list when the folder was deleted or the user has no right to read it."
     },
     {
+      "key": "This place could not be searched.",
+      "text": "This place could not be searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, a place whose search failed without a reason. German: „Dieser Ort konnte nicht durchsucht werden.“"
+    },
+    {
       "key": "Trash__drive-usage",
       "text": "Trash",
       "context": "drive-usage",
@@ -576,12 +1033,37 @@
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by files in the trash."
     },
     {
+      "key": "Try again",
+      "text": "Try again",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): retry button after a failed list. German: „Erneut versuchen“."
+    },
+    {
+      "key": "Type__file-origin",
+      "text": "Type",
+      "context": "file-origin",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details, section 'Origin': the provider's document type (e.g. Google Docs). German: „Typ“."
+    },
+    {
       "key": "Uploads being checked",
       "text": "Uploads being checked",
       "files": [
         "screen/driveFileMapping.ts"
       ],
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by uploads still in the malware check."
+    },
+    {
+      "key": "Versions and history of this file are kept by %provider%. Copies in our spaces have their own versions.",
+      "text": "Versions and history of this file are kept by %provider%. Copies in our spaces have their own versions.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "File details of a connected drive, note under 'Origin'. German: „Versionen und Verlauf dieser Datei führt %provider%. Kopien in unseren Bereichen haben eigene Versionen.“"
     },
     {
       "key": "Viewed__file-event",
@@ -661,6 +1143,23 @@
       "hint": "Drive screen, connected drive: error when the user tries to delete but the connection grants no delete right. German: \"Der Zugriff auf dieses Laufwerk umfasst kein Löschen.\""
     },
     {
+      "key": "Your releases and levels stay as they are.",
+      "text": "Your releases and levels stay as they are.",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place, list of what stays. German: „Deine Freigaben und Stufen bleiben, wie sie sind.“"
+    },
+    {
+      "key": "not reachable__external-drive-status",
+      "text": "not reachable",
+      "context": "external-drive-status",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): second line of a place of an expired connection. German: „nicht erreichbar“."
+    },
+    {
       "key": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
       "text": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
       "files": [
@@ -677,6 +1176,15 @@
       "hint": "Drive screen, dialog \"Copy to the drive\": explanation under the title. ICU plural; # is the number of files. German: \"# Datei wird in einen Space des Drives kopiert. Das Original bleibt, wo es ist.\" / \"# Dateien werden in einen Space des Drives kopiert. Die Originale bleiben, wo sie sind.\""
     },
     {
+      "key": "{count, plural, one {# file space} other {# file spaces}}__drive-overview",
+      "text": "{count, plural, one {# file space} other {# file spaces}}",
+      "context": "drive-overview",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): card of a group of own spaces (e.g. Worlds): how many spaces it holds. German: „{count, plural, one {# Dateibereich} other {# Dateibereiche}}“."
+    },
+    {
       "key": "{count, plural, one {# file} other {# files}}",
       "text": "{count, plural, one {# file} other {# files}}",
       "files": [
@@ -685,12 +1193,30 @@
       "hint": "File manager (the admin's file area: folder tree, file list as grid or table, uploads, trash). ICU plural; # is the number."
     },
     {
+      "key": "{count, plural, one {# file} other {# files}}__drive-overview",
+      "text": "{count, plural, one {# file} other {# files}}",
+      "context": "drive-overview",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): card of one own space: its file count (then its size). German: „{count, plural, one {# Datei} other {# Dateien}}“."
+    },
+    {
       "key": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",
       "text": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",
       "files": [
         "screen/externalDriveActions.ts"
       ],
       "hint": "Drive screen, connected drive: error after a move or delete of several files or folders when some failed. ICU plural; # is the number of failed items; the server's reason follows. German: \"# Element konnte nicht geändert werden.\" / \"# Elemente konnten nicht geändert werden.\""
+    },
+    {
+      "key": "{count, plural, one {# space you may read} other {# spaces you may read}}__drive-overview",
+      "text": "{count, plural, one {# space you may read} other {# spaces you may read}}",
+      "context": "drive-overview",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): line next to the heading of the own spaces. German: „{count, plural, one {# Bereich, den du lesen darfst} other {# Bereiche, die du lesen darfst}}“."
     },
     {
       "key": "{count, plural, one {Copy this file to a space that people outside can see too?} other {Copy # files to a space that people outside can see too?}}",

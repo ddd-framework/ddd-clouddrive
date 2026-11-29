@@ -36,7 +36,8 @@ export const registerCloudDriveCanvases = ({ store = CLOUD_DRIVE_STORE_NAME, ...
   const behaviour = { lifetime: 'pinned', layout: 'split', widthPercent: 50, narrowViewport: 'overlay', fullBleed: false } as const;
   registerCanvasKind({
     canvasId: CLOUD_DRIVE_FILE_CANVAS_ID,
-    behaviour,
+    // the viewer's head (name, facts, Download) sits in the close button's row, not as a second row pressed under it
+    behaviour: { ...behaviour, titleBesideCloseButton: true },
     body: createCloudDriveFileCanvasBody(options),
     openedByWidgets: ['DriveFiles'],
   });

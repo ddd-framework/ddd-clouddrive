@@ -28,6 +28,7 @@ import type {
   DriveScanStatus,
   DriveSpaceListItem,
 } from '../types.ts';
+import { DRIVE_COPY_SOURCE_EXTERNAL, driveCopyChipLabelOf } from './driveCopyOrigin.ts';
 
 /** The page size of a growing list; each "more" asks for one page more, up to `DRIVE_LIST_MAX_LIMIT`. */
 export const DRIVE_LIST_PAGE_SIZE = 100;
@@ -111,6 +112,7 @@ export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | nu
   deletedBy: item.trashedByName ?? null,
   purgeAfter: item.purgeAfter ?? null,
   ...(item.nodeType === 'FOLDER' ? { isFolder: true } : {}),
+  ...(item.copySourceName === DRIVE_COPY_SOURCE_EXTERNAL ? { originLabel: driveCopyChipLabelOf(item.copySourceName, item.copyProvider, translateText) } : {}),
 });
 
 /** The folders of a space as the tree reads them: the root itself is left out, its children hang at `null`. */

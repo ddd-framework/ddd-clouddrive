@@ -199,14 +199,24 @@ class DriveVersionsService extends EntitiesService
     /**
      * The ingest of a new version: in a worker when `CloudDrive.settings.asyncIngest` is on (or `$async` says so) —
      * {@see DriveIngestVersionMessage} on the transport `drive_ingest` — else right here. Every write path (upload,
-     * working copy commit, copy) goes through it; a lost worker run is redone by the maintenance.
+     * working copy commit, copy) goes through it; a lost worker run is redone by the maintenance. `$isBulk` marks an
+     * ingest nobody waits for (maintenance, many files of a download job): it goes to `drive_ingest_bulk` when `bulkIngestTransport` is on.
+     * A dispatch stamps the blob's `ingestDispatchedAt` first (the maintenance sends no second message while it waits);
+     * a failed dispatch clears it again.
      *
      * @throws InternalErrorException
      */
-    public function ingestVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null, ?bool $async = null): void
+    public function ingestVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null, ?bool $async = null, bool $isBulk = false): void
     {
         if ($async ?? (bool)Config::get('CloudDrive.settings.asyncIngest')) {
-            (new DriveIngestVersionMessage((int)$driveFileVersion->id, $isScanned, $workingCopyKey))->dispatch();
+            $driveBlobId = (int)$driveFileVersion->driveBlobId;
+            $this->getDriveBlobsService()->markIngestDispatched($driveBlobId);
+            try {
+                (new DriveIngestVersionMessage((int)$driveFileVersion->id, $isScanned, $workingCopyKey, $isBulk))->dispatch();
+            } catch (Throwable $throwable) {
+                $this->getDriveBlobsService()->markIngestDispatched($driveBlobId, false);
+                throw $throwable;
+            }
             return;
         }
         $this->ingestAndReleaseVersion($driveFileVersion, $isScanned, $workingCopyKey);
@@ -627,6 +637,10 @@ class DriveVersionsService extends EntitiesService
         $driveFileVersion->onBehalfOfAccountId = $driveFileWrite->onBehalfOfAccountId;
         $driveFileVersion->conversationKey = $driveFileWrite->conversationKey;
         $driveFileVersion->copiedFromVersionId = $driveFileWrite->copiedFromVersionId;
+        $driveFileVersion->importSourceName = $driveFileWrite->importSourceName;
+        $driveFileVersion->importSourceReference = $driveFileWrite->importSourceReference;
+        $driveFileVersion->importAgentConnectionId = $driveFileWrite->importAgentConnectionId;
+        $driveFileVersion->importProvider = $driveFileWrite->importProvider;
         return $driveFileVersion;
     }
 

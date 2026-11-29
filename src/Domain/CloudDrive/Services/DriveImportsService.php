@@ -110,7 +110,7 @@ class DriveImportsService extends Service
                 }
                 $fileContent = $this->getFileSourcesService()->readFileContent($fileReference, min($this->getMaxImportBytes(), $driveSpace->getEffectiveMaxFileSizeBytes()));
                 $folderNode ??= $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $normalizedFolderPath);
-                $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt);
+                $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt, $driveImportOptions);
                 if ($driveImportedFile === null) {
                     $driveImportResult->addRefusal($fileReference, 'not written, the file in the folder changed at the same moment; try again');
                     continue;
@@ -194,7 +194,7 @@ class DriveImportsService extends Service
             }
             $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $normalizedFolderPath);
             $scanWaitEndsAt = microtime(true) + ($driveImportOptions->scanWaitSeconds ?? static::DEFAULT_SCAN_WAIT_SECONDS);
-            $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt);
+            $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt, $driveImportOptions);
             if ($driveImportedFile === null) {
                 $driveImportResult->addRefusal($fileReference, 'not written, the file in the folder changed at the same moment; try again');
                 return $driveImportResult;
@@ -270,7 +270,8 @@ class DriveImportsService extends Service
 
     /**
      * Writes one file's bytes into the folder and runs its ingest; null when the file in the folder changed at the
-     * same moment (a conflict).
+     * same moment (a conflict). The version keeps the typed origin: the file reference and, for a copy from a
+     * connected drive, the connection and provider of `$driveImportOptions` as a snapshot.
      *
      * @throws BadRequestException
      * @throws InternalErrorException
@@ -280,7 +281,8 @@ class DriveImportsService extends Service
         FileFlowDecision $fileFlowDecision,
         DriveSpace $driveSpace,
         DriveNode $folderNode,
-        float $scanWaitEndsAt
+        float $scanWaitEndsAt,
+        ?DriveImportOptions $driveImportOptions = null
     ): ?DriveImportedFile {
         $fileFacts = $fileContent->fileFacts;
         $bytes = $fileContent->getContent();
@@ -302,6 +304,11 @@ class DriveImportsService extends Service
         $driveFileWrite->driveBlobId = (int)$driveBlob->id;
         $driveFileWrite->comment = 'imported from ' . $this->buildSourceLabel($fileFacts);
         $driveFileWrite->origin = DriveNode::ORIGIN_IMPORT;
+        // the typed origin of the copy (the comment keeps the readable label): source, reference, connection snapshot
+        $driveFileWrite->importSourceName = $fileFacts->fileReference?->sourceName;
+        $driveFileWrite->importSourceReference = $fileFacts->fileReference?->id;
+        $driveFileWrite->importAgentConnectionId = $driveImportOptions?->importAgentConnectionId;
+        $driveFileWrite->importProvider = $driveImportOptions?->importProvider;
         $driveFileWrite->isContentUntrusted = $fileFacts->isContentUntrusted;
         // the base is the newest version read here: a version written between this read and the write is a conflict
         $driveFileWrite->expectedLatestVersionId = $existingNode?->latestVersionId;

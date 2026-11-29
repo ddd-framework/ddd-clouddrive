@@ -21,6 +21,7 @@ use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadReservation;
 use DDD\Domain\CloudDrive\Repo\DB\Blobs\DBDriveBlob;
 use DDD\Domain\CloudDrive\Repo\DB\Blobs\DBDriveBlobs;
 use DDD\Domain\CloudDrive\Repo\DB\Nodes\DBDriveNode;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
 use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersion;
 use DDD\Infrastructure\Base\DateTime\DateTime;
@@ -54,6 +55,12 @@ class DriveBlobsService extends EntitiesService
 {
     /** A working copy's runner (presigned, server side) sends uploads from this size in parts */
     public const int RUNNER_MULTIPART_THRESHOLD_BYTES = 64 * 1024 * 1024;
+
+    /** @var int The chunks a blob above the scan limit is hashed in, straight from the store (never a local copy) */
+    public const int STREAMED_HASH_CHUNK_BYTES = 8 * 1024 * 1024;
+
+    /** @var int The first bytes the type rules read of a blob that is not fetched whole */
+    public const int CONTENT_HEAD_BYTES = 65536;
 
     public const DEFAULT_ENTITY_CLASS = DriveBlob::class;
 
@@ -273,7 +280,8 @@ class DriveBlobsService extends EntitiesService
      * Reads the stored bytes once: SHA-256, the type policy (`$driveTypePolicy` with the file's name: a refused type or
      * bytes that do not fit the name are BLOCKED), the malware scan (unless `$isScanned` is false, e.g. for system
      * folders), then RELEASED or BLOCKED. Equal content released in the space before wins: the version is pointed at
-     * that blob and this one is purged. Answers the blob the version keeps.
+     * that blob and this one is purged. Answers the blob the version keeps. A streaming scanner (clamd) reads the
+     * store's chunks directly ({@see ingestBlobByStreamingScan()}); a file scanner gets one local copy.
      *
      * @throws InternalErrorException
      */
@@ -282,15 +290,49 @@ class DriveBlobsService extends EntitiesService
         if (!in_array($driveBlob->state, [DriveBlob::STATE_PENDING, DriveBlob::STATE_STAGED, DriveBlob::STATE_SCAN_FAILED], true)) {
             return $driveBlob;
         }
+        // the size before any byte comes down: the ingest keeps one local copy of the file and the scanner unpacks next to it
+        $storedObject = $this->getObjectStorage()->headObject((string)$driveBlob->storageKey);
+        if ($storedObject === null) {
+            $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
+            return $driveBlob;
+        }
+        $storedBytes = (int)($storedObject->size ?? $driveBlob->sizeBytes ?? 0);
+        $driveMalwareScannersService = $this->getDriveMalwareScannersService();
+        if ($isScanned) {
+            // above the scanner's limit the scan cannot check it: hashed from the store, never fetched (plan agent-browser/01 §3.11)
+            $maxScannableBytes = $driveMalwareScannersService->findMaxScannableFileBytes();
+            if ($maxScannableBytes !== null && $storedBytes > $maxScannableBytes) {
+                return $this->ingestBlobAboveScanLimit($driveBlob, $storedBytes, $maxScannableBytes, $driveTypePolicy, $fileName);
+            }
+            // a scanner that reads a stream (clamd) gets the store's chunks: no local copy, no local room needed
+            if ($driveMalwareScannersService->findStreamingScanner() !== null) {
+                return $this->ingestBlobByStreamingScan($driveBlob, $storedBytes, $driveTypePolicy, $fileName);
+            }
+        }
+        $neededScratchBytes = $storedBytes + ($isScanned ? $driveMalwareScannersService->findScanScratchBytes() : 0);
+        $localScratchBytes = $this->findLocalScratchBytes();
+        if ($localScratchBytes !== null && $neededScratchBytes > $localScratchBytes) {
+            // refused before the download instead of filling the worker's disk (the pod is evicted without a word in the log)
+            $driveBlob->state = DriveBlob::STATE_SCAN_FAILED;
+            $driveBlob->stateReason = mb_substr(sprintf(
+                '%s: not enough local room to check the file (needs %d bytes, the worker has %d); checked again by the maintenance',
+                DriveBlob::STATE_REASON_SCAN_FAILED_PREFIX,
+                $neededScratchBytes,
+                $localScratchBytes
+            ), 0, 1000);
+            $driveBlob->stateReasonCode = DriveBlob::STATE_REASON_CODE_SCAN_NO_LOCAL_ROOM;
+            $driveBlob->updatePartialIgnoringRights('state', 'stateReason', 'stateReasonCode');
+            return $driveBlob;
+        }
         $temporaryFilePath = tempnam(sys_get_temp_dir(), 'drive-ingest-');
         try {
             if (!$this->getObjectStorage()->saveObjectToFile((string)$driveBlob->storageKey, $temporaryFilePath)) {
-                $this->markFailed($driveBlob, 'the object is missing in the store');
+                $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
                 return $driveBlob;
             }
             $sha256 = (string)hash_file('sha256', $temporaryFilePath);
             if ($driveBlob->sha256 !== null && $driveBlob->sha256 !== '' && $driveBlob->sha256 !== $sha256) {
-                $this->markFailed($driveBlob, 'the stored bytes do not match the announced SHA-256');
+                $this->markFailedWithCode($driveBlob, 'the stored bytes do not match the announced SHA-256', DriveBlob::STATE_REASON_CODE_CONTENT_MISMATCH);
                 return $driveBlob;
             }
             $driveBlob->sha256 = $sha256;
@@ -301,12 +343,12 @@ class DriveBlobsService extends EntitiesService
                     static::sniffContentTypeOfFile($temporaryFilePath)
                 );
                 if ($contentRefusalReason !== null) {
-                    $driveBlob->contentType = static::detectContentTypeOfFile($temporaryFilePath, $driveBlob->contentType, $fileName);
-                    $driveBlob->state = DriveBlob::STATE_BLOCKED;
-                    $driveBlob->stateReason = mb_substr(self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason, 0, 1000);
-                    $driveBlob->expiresAt = null;
-                    $driveBlob->updatePartialIgnoringRights('sha256', 'contentType', 'state', 'stateReason', 'expiresAt');
-                    return $driveBlob;
+                    return $this->storeBlockedBlob(
+                        $driveBlob,
+                        static::detectContentTypeOfFile($temporaryFilePath, $driveBlob->contentType, $fileName),
+                        self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason,
+                        DriveBlob::STATE_REASON_CODE_TYPE_POLICY
+                    );
                 }
             }
             $releasedBlob = $this->findReleasedBlobBySha256((int)$driveBlob->driveSpaceId, $sha256);
@@ -319,16 +361,236 @@ class DriveBlobsService extends EntitiesService
             $driveScanResult = $isScanned ? $this->scanFile($temporaryFilePath) : DriveScanResult::create(DriveScanResult::OUTCOME_CLEAN);
             $driveBlob->state = match ($driveScanResult->outcome) {
                 DriveScanResult::OUTCOME_CLEAN => DriveBlob::STATE_RELEASED,
-                DriveScanResult::OUTCOME_INFECTED => DriveBlob::STATE_BLOCKED,
+                DriveScanResult::OUTCOME_INFECTED, DriveScanResult::OUTCOME_TOO_LARGE => DriveBlob::STATE_BLOCKED,
                 default => DriveBlob::STATE_SCAN_FAILED,
             };
             $driveBlob->stateReason = $driveScanResult->detail;
+            $driveBlob->stateReasonCode = $driveScanResult->findStateReasonCode();
+            $driveBlob->scanLimitBytes = $isScanned ? ($driveScanResult->scanLimitBytes ?? $driveMalwareScannersService->findMaxScannableFileBytes()) : null;
             $driveBlob->expiresAt = null;
-            $driveBlob->updatePartialIgnoringRights('sha256', 'contentType', 'state', 'stateReason', 'expiresAt');
+            $driveBlob->updatePartialIgnoringRights('sha256', 'contentType', 'state', 'stateReason', 'stateReasonCode', 'scanLimitBytes', 'expiresAt');
             return $driveBlob;
         } finally {
             @unlink($temporaryFilePath);
         }
+    }
+
+    /**
+     * The ingest of a blob above the scanner's limit, without a local copy: SHA-256 from the store's chunks, the type
+     * from the first bytes, the type policy as for every blob, equal released content wins; otherwise BLOCKED with the
+     * scan-limit reason ({@see DriveBlob::buildScanLimitReason()}): stored, not checked, nobody can read it, scanned again
+     * by the maintenance once the limit allows its size.
+     */
+    protected function ingestBlobAboveScanLimit(DriveBlob $driveBlob, int $storedBytes, int $maxScannableBytes, ?DriveTypePolicy $driveTypePolicy, ?string $fileName): DriveBlob
+    {
+        $storedChunks = $this->readStoredChunks((string)$driveBlob->storageKey, $storedBytes);
+        if ($storedChunks === null) {
+            $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
+            return $driveBlob;
+        }
+        $hashContext = hash_init('sha256');
+        $headBytes = '';
+        foreach ($storedChunks as $storedChunk) {
+            hash_update($hashContext, $storedChunk);
+            if (strlen($headBytes) < self::CONTENT_HEAD_BYTES) {
+                $headBytes .= substr($storedChunk, 0, self::CONTENT_HEAD_BYTES - strlen($headBytes));
+            }
+        }
+        $sha256 = hash_final($hashContext);
+        if ($driveBlob->sha256 !== null && $driveBlob->sha256 !== '' && $driveBlob->sha256 !== $sha256) {
+            $this->markFailedWithCode($driveBlob, 'the stored bytes do not match the announced SHA-256', DriveBlob::STATE_REASON_CODE_CONTENT_MISMATCH);
+            return $driveBlob;
+        }
+        $driveBlob->sha256 = $sha256;
+        [$contentType, $contentRefusalReason] = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
+        if ($contentRefusalReason !== null) {
+            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
+        }
+        $releasedBlob = $this->findReleasedBlobBySha256((int)$driveBlob->driveSpaceId, $sha256);
+        if ($releasedBlob !== null && $releasedBlob->id !== $driveBlob->id) {
+            $this->pointVersionsAtBlob($driveBlob, $releasedBlob);
+            $this->markForPurge($driveBlob);
+            return $releasedBlob;
+        }
+        return $this->storeBlockedBlob(
+            $driveBlob,
+            $contentType,
+            DriveBlob::buildScanLimitReason($maxScannableBytes, $storedBytes),
+            DriveBlob::STATE_REASON_CODE_SCAN_TOO_LARGE,
+            $maxScannableBytes
+        );
+    }
+
+    /**
+     * The ingest with a streaming scanner ({@see DriveStreamingMalwareScanner}, e.g. clamd), without a local copy: one
+     * pass over the store's chunks feeds the scanner and the SHA-256 at once (the scanner may stop early; the rest is
+     * read for the hash). Then as for every blob: a hash that differs from the announced one is FAILED, the type policy
+     * on the first bytes, equal released content wins, else the scan's outcome (CLEAN → RELEASED, INFECTED or TOO_LARGE
+     * → BLOCKED, FAILED → SCAN_FAILED). A store that delivers fewer bytes than it announced throws (the message is
+     * retried; a partial hash is never stored).
+     *
+     * @throws InternalErrorException
+     */
+    protected function ingestBlobByStreamingScan(DriveBlob $driveBlob, int $storedBytes, ?DriveTypePolicy $driveTypePolicy, ?string $fileName): DriveBlob
+    {
+        $storedChunks = $this->readStoredChunks((string)$driveBlob->storageKey, $storedBytes);
+        if ($storedChunks === null) {
+            $this->markFailedWithCode($driveBlob, 'the object is missing in the store', DriveBlob::STATE_REASON_CODE_STORE_OBJECT_MISSING);
+            return $driveBlob;
+        }
+        $hashContext = hash_init('sha256');
+        $headBytes = '';
+        $readBytes = 0;
+        $hashedChunks = (static function () use ($storedChunks, $hashContext, &$headBytes, &$readBytes): \Generator {
+            foreach ($storedChunks as $storedChunk) {
+                hash_update($hashContext, $storedChunk);
+                $readBytes += strlen($storedChunk);
+                if (strlen($headBytes) < self::CONTENT_HEAD_BYTES) {
+                    $headBytes .= substr($storedChunk, 0, self::CONTENT_HEAD_BYTES - strlen($headBytes));
+                }
+                yield $storedChunk;
+            }
+        })();
+        $driveScanResult = $this->getDriveMalwareScannersService()->scanChunks($hashedChunks, $storedBytes);
+        // what the scanner left unread still counts for the hash
+        while ($hashedChunks->valid()) {
+            $hashedChunks->next();
+        }
+        if ($readBytes !== $storedBytes) {
+            throw new InternalErrorException(sprintf('Drive blob %d: the store delivered %d of %d bytes.', (int)$driveBlob->id, $readBytes, $storedBytes));
+        }
+        $sha256 = hash_final($hashContext);
+        if ($driveBlob->sha256 !== null && $driveBlob->sha256 !== '' && $driveBlob->sha256 !== $sha256) {
+            $this->markFailedWithCode($driveBlob, 'the stored bytes do not match the announced SHA-256', DriveBlob::STATE_REASON_CODE_CONTENT_MISMATCH);
+            return $driveBlob;
+        }
+        $driveBlob->sha256 = $sha256;
+        [$contentType, $contentRefusalReason] = $this->findContentTypeAndRefusalOfHead($headBytes, $driveBlob->contentType, $driveTypePolicy, $fileName);
+        if ($contentRefusalReason !== null) {
+            return $this->storeBlockedBlob($driveBlob, $contentType, self::TYPE_POLICY_REFUSAL_PREFIX . $contentRefusalReason, DriveBlob::STATE_REASON_CODE_TYPE_POLICY);
+        }
+        $releasedBlob = $this->findReleasedBlobBySha256((int)$driveBlob->driveSpaceId, $sha256);
+        if ($releasedBlob !== null && $releasedBlob->id !== $driveBlob->id) {
+            $this->pointVersionsAtBlob($driveBlob, $releasedBlob);
+            $this->markForPurge($driveBlob);
+            return $releasedBlob;
+        }
+        $driveBlob->contentType = $contentType;
+        $driveBlob->state = match ($driveScanResult->outcome) {
+            DriveScanResult::OUTCOME_CLEAN => DriveBlob::STATE_RELEASED,
+            DriveScanResult::OUTCOME_INFECTED, DriveScanResult::OUTCOME_TOO_LARGE => DriveBlob::STATE_BLOCKED,
+            default => DriveBlob::STATE_SCAN_FAILED,
+        };
+        $driveBlob->stateReason = $driveScanResult->detail;
+        $driveBlob->stateReasonCode = $driveScanResult->findStateReasonCode();
+        $driveBlob->scanLimitBytes = $driveScanResult->scanLimitBytes ?? $this->getDriveMalwareScannersService()->findMaxScannableFileBytes();
+        $driveBlob->expiresAt = null;
+        $driveBlob->updatePartialIgnoringRights('sha256', 'contentType', 'state', 'stateReason', 'stateReasonCode', 'scanLimitBytes', 'expiresAt');
+        return $driveBlob;
+    }
+
+    /**
+     * The content type from a file's first bytes and the type policy's refusal of them: the type rules read the first
+     * bytes only (a small file of them, never the whole object).
+     *
+     * @return array{0: string, 1: string|null} the content type and the refusal reason (null = allowed)
+     */
+    protected function findContentTypeAndRefusalOfHead(string $headBytes, ?string $announcedContentType, ?DriveTypePolicy $driveTypePolicy, ?string $fileName): array
+    {
+        $headFilePath = tempnam(sys_get_temp_dir(), 'drive-ingest-head-');
+        try {
+            file_put_contents($headFilePath, $headBytes);
+            $contentType = static::detectContentTypeOfFile($headFilePath, $announcedContentType, $fileName);
+            $contentRefusalReason = $driveTypePolicy !== null && $driveTypePolicy->isRestricted()
+                ? $driveTypePolicy->findContentRefusalReason($fileName, $contentType, static::sniffContentTypeOfFile($headFilePath))
+                : null;
+            return [$contentType, $contentRefusalReason];
+        } finally {
+            @unlink($headFilePath);
+        }
+    }
+
+    /**
+     * A blob the ingest blocks (type policy, scan limit): its hash, type, readable reason, typed reason and the scan
+     * limit stored, the pending expiry cleared
+     */
+    protected function storeBlockedBlob(DriveBlob $driveBlob, string $contentType, string $stateReason, string $stateReasonCode, ?int $scanLimitBytes = null): DriveBlob
+    {
+        $driveBlob->contentType = $contentType;
+        $driveBlob->state = DriveBlob::STATE_BLOCKED;
+        $driveBlob->stateReason = mb_substr($stateReason, 0, 1000);
+        $driveBlob->stateReasonCode = $stateReasonCode;
+        $driveBlob->scanLimitBytes = $scanLimitBytes;
+        $driveBlob->expiresAt = null;
+        $driveBlob->updatePartialIgnoringRights('sha256', 'contentType', 'state', 'stateReason', 'stateReasonCode', 'scanLimitBytes', 'expiresAt');
+        return $driveBlob;
+    }
+
+    /** FAILED with the readable and the typed reason ({@see markFailed()} without a code stays for the other paths) */
+    protected function markFailedWithCode(DriveBlob $driveBlob, string $reason, string $stateReasonCode): void
+    {
+        $driveBlob->state = DriveBlob::STATE_FAILED;
+        $driveBlob->stateReason = mb_substr($reason, 0, 1000);
+        $driveBlob->stateReasonCode = $stateReasonCode;
+        $driveBlob->updatePartialIgnoringRights('state', 'stateReason', 'stateReasonCode');
+    }
+
+    /**
+     * The stored object as chunks without a local copy: the store's stream, or byte ranges of a store that cannot stream.
+     *
+     * @return iterable<string>|null null when the object is missing
+     */
+    protected function readStoredChunks(string $storageKey, int $storedBytes): ?iterable
+    {
+        $objectStorage = $this->getObjectStorage();
+        if ($objectStorage instanceof StreamingObjectStorage) {
+            return $objectStorage->readObjectChunks($storageKey, null, self::STREAMED_HASH_CHUNK_BYTES);
+        }
+        $firstChunk = $objectStorage->getObjectContentRange($storageKey, 0, self::STREAMED_HASH_CHUNK_BYTES);
+        if ($firstChunk === null) {
+            return null;
+        }
+        return (function () use ($objectStorage, $storageKey, $storedBytes, $firstChunk): \Generator {
+            yield $firstChunk;
+            for ($offset = strlen($firstChunk); $firstChunk !== '' && $offset < $storedBytes; $offset += strlen($chunk)) {
+                $chunk = (string)$objectStorage->getObjectContentRange($storageKey, $offset, self::STREAMED_HASH_CHUNK_BYTES);
+                if ($chunk === '') {
+                    return;
+                }
+                yield $chunk;
+            }
+        })();
+    }
+
+    /**
+     * The local room an ingest may fill, in bytes: the smaller of `CloudDrive.settings.ingest.localScratchBytes` (the
+     * worker's ephemeral storage minus what else lives there; a size such as `1024M`) and the free space of the
+     * temporary directory. Null when neither is known.
+     */
+    public function findLocalScratchBytes(): ?int
+    {
+        $limits = [];
+        $configuredScratch = Config::get('CloudDrive.settings.ingest.localScratchBytes');
+        if (is_int($configuredScratch)) {
+            $limits[] = $configuredScratch;
+        } elseif (is_string($configuredScratch) && trim($configuredScratch) !== '') {
+            $configuredScratchBytes = ClamscanDriveMalwareScannerService::parseSizeBytes($configuredScratch);
+            if ($configuredScratchBytes !== null) {
+                $limits[] = $configuredScratchBytes;
+            }
+        }
+        $freeBytes = @disk_free_space(sys_get_temp_dir());
+        if ($freeBytes !== false) {
+            $limits[] = (int)$freeBytes;
+        }
+        return $limits === [] ? null : min($limits);
+    }
+
+    public function getDriveMalwareScannersService(): DriveMalwareScannersService
+    {
+        /** @var DriveMalwareScannersService $driveMalwareScannersService */
+        $driveMalwareScannersService = DDDService::instance()->getService(DriveMalwareScannersService::class);
+        return $driveMalwareScannersService;
     }
 
     /**
@@ -673,6 +935,53 @@ class DriveBlobsService extends EntitiesService
     }
 
     /**
+     * Blobs blocked only because they were above the scanner's limit (`stateReasonCode` SCAN_TOO_LARGE) that the
+     * current limit allows: size at most `$maxScannableBytes`, and the limit of their last check lower than it or
+     * unknown (`scanLimitBytes` null: written before the field). Oldest first.
+     */
+    public function findBlobsBlockedByScanLimit(int $maxScannableBytes, int $limit = 100): DriveBlobs
+    {
+        $repoClass = $this->getEntitySetRepoClassInstance();
+        $queryBuilder = $repoClass::createQueryBuilder(true);
+        $alias = $repoClass::getBaseModelAlias();
+        $queryBuilder->andWhere("{$alias}.state = :state")->setParameter('state', DriveBlob::STATE_BLOCKED)
+            ->andWhere("{$alias}.stateReasonCode = :stateReasonCode")->setParameter('stateReasonCode', DriveBlob::STATE_REASON_CODE_SCAN_TOO_LARGE)
+            ->andWhere("{$alias}.sizeBytes <= :maxScannableBytes")->setParameter('maxScannableBytes', $maxScannableBytes)
+            ->andWhere($queryBuilder->expr()->orX("{$alias}.scanLimitBytes IS NULL", "{$alias}.scanLimitBytes < :maxScannableBytes"))
+            ->orderBy("{$alias}.id", 'ASC')->setMaxResults(max(1, $limit));
+        $driveBlobs = $repoClass->find($queryBuilder, false);
+        return $driveBlobs instanceof DriveBlobs ? $driveBlobs : new DriveBlobs();
+    }
+
+    /**
+     * Puts a blob {@see findBlobsBlockedByScanLimit()} found back on the scan path (SCAN_FAILED; reason, code and limit
+     * kept until the scan writes new ones): compare-and-set from BLOCKED with the code SCAN_TOO_LARGE, so a blob another
+     * process changed meanwhile is left alone.
+     *
+     * @return bool true when this call moved it
+     */
+    public function markScanLimitBlockForRescan(DriveBlob $driveBlob): bool
+    {
+        if (!$driveBlob->isBlockedByScanLimit()) {
+            return false;
+        }
+        $repoClass = $this->getEntitySetRepoClassInstance();
+        $alias = $repoClass::getBaseModelAlias();
+        $movedRowCount = (int)$repoClass::createQueryBuilder()
+            ->update(DBDriveBlob::BASE_ORM_MODEL, $alias)
+            ->set("{$alias}.state", ':scanFailedState')->setParameter('scanFailedState', DriveBlob::STATE_SCAN_FAILED)
+            ->andWhere("{$alias}.id = :driveBlobId")->setParameter('driveBlobId', (int)$driveBlob->id)
+            ->andWhere("{$alias}.state = :blockedState")->setParameter('blockedState', DriveBlob::STATE_BLOCKED)
+            ->andWhere("{$alias}.stateReasonCode = :stateReasonCode")->setParameter('stateReasonCode', DriveBlob::STATE_REASON_CODE_SCAN_TOO_LARGE)
+            ->getQuery()->execute();
+        if ($movedRowCount === 1) {
+            $driveBlob->state = DriveBlob::STATE_SCAN_FAILED;
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * Puts a blob {@see findBlobsBlockedByFailedScan()} found back on the retry path (SCAN_FAILED, reason kept):
      * compare-and-set from BLOCKED, so a blob another process changed meanwhile is left alone.
      *
@@ -696,16 +1005,71 @@ class DriveBlobsService extends EntitiesService
         return false;
     }
 
-    /** Blobs whose scan failed, oldest first: the maintenance scans them again */
+    /**
+     * Blobs whose scan failed, oldest first: the maintenance scans them again. A blob whose last ingest message still
+     * waits is left out ({@see addNoPendingIngestMessageCondition()}).
+     */
     public function findBlobsWithFailedScan(int $limit = 100): DriveBlobs
     {
         $repoClass = $this->getEntitySetRepoClassInstance();
         $queryBuilder = $repoClass::createQueryBuilder(true);
         $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.state = :state")->setParameter('state', DriveBlob::STATE_SCAN_FAILED)
-            ->orderBy("{$alias}.id", 'ASC')->setMaxResults(max(1, $limit));
+        $queryBuilder->andWhere("{$alias}.state = :state")->setParameter('state', DriveBlob::STATE_SCAN_FAILED);
+        $this->addNoPendingIngestMessageCondition($queryBuilder, $alias);
+        $queryBuilder->orderBy("{$alias}.id", 'ASC')->setMaxResults(max(1, $limit));
         $driveBlobs = $repoClass->find($queryBuilder, false);
         return $driveBlobs instanceof DriveBlobs ? $driveBlobs : new DriveBlobs();
+    }
+
+    /**
+     * Keeps only blobs without a waiting ingest message: never dispatched, handled since the last dispatch, or the last
+     * dispatch older than `ingestLostMessageHours` (a lost message). The same rule as
+     * {@see DriveBlob::hasPendingIngestMessage()}; the maintenance filters in SQL so a batch never fills with blobs it
+     * skips.
+     */
+    public function addNoPendingIngestMessageCondition(DoctrineQueryBuilder $queryBuilder, string $blobAlias, string $parameterSuffix = ''): DoctrineQueryBuilder
+    {
+        $lostBeforeParameter = 'ingestLostBefore' . $parameterSuffix;
+        return $queryBuilder
+            ->andWhere($queryBuilder->expr()->orX(
+                "{$blobAlias}.ingestDispatchedAt IS NULL",
+                "{$blobAlias}.ingestHandledAt >= {$blobAlias}.ingestDispatchedAt",
+                "{$blobAlias}.ingestDispatchedAt < :{$lostBeforeParameter}"
+            ))
+            ->setParameter($lostBeforeParameter, DateTime::fromTimestamp(time() - static::findIngestLostMessageHours() * 3600)->format('Y-m-d H:i:s'));
+    }
+
+    /** `CloudDrive.settings.ingestLostMessageHours`: after this long an unhandled ingest message counts as lost (default 6) */
+    public static function findIngestLostMessageHours(): int
+    {
+        return max(1, (int)(Config::get('CloudDrive.settings.ingestLostMessageHours') ?? 6));
+    }
+
+    /**
+     * Stamps the dispatch of an ingest message for the blob (database time), before the message is sent; `$isDispatched`
+     * false clears it again when the dispatch failed.
+     */
+    public function markIngestDispatched(int $driveBlobId, bool $isDispatched = true): void
+    {
+        $repoClass = $this->getEntitySetRepoClassInstance();
+        $alias = $repoClass::getBaseModelAlias();
+        $repoClass::createQueryBuilder()
+            ->update(DBDriveBlob::BASE_ORM_MODEL, $alias)
+            ->set("{$alias}.ingestDispatchedAt", $isDispatched ? 'CURRENT_TIMESTAMP()' : 'NULL')
+            ->andWhere("{$alias}.id = :driveBlobId")->setParameter('driveBlobId', $driveBlobId)
+            ->getQuery()->execute();
+    }
+
+    /** Stamps that an ingest worker finished a message for the blob (database time; also after a failed ingest) */
+    public function markIngestHandled(int $driveBlobId): void
+    {
+        $repoClass = $this->getEntitySetRepoClassInstance();
+        $alias = $repoClass::getBaseModelAlias();
+        $repoClass::createQueryBuilder()
+            ->update(DBDriveBlob::BASE_ORM_MODEL, $alias)
+            ->set("{$alias}.ingestHandledAt", 'CURRENT_TIMESTAMP()')
+            ->andWhere("{$alias}.id = :driveBlobId")->setParameter('driveBlobId', $driveBlobId)
+            ->getQuery()->execute();
     }
 
     /**

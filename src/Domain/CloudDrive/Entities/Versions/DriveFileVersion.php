@@ -11,9 +11,14 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
+use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersion;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
+use DDD\Domain\AI\Entities\Connections\AgentConnection;
+use DDD\Infrastructure\Services\DDDService;
+use ReflectionClass;
+use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
 
@@ -26,6 +31,9 @@ use Symfony\Component\Validator\Constraints\NotNull;
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'driveBlobId'])]
 class DriveFileVersion extends Entity
 {
+    /** @var string The source name of a copy from a connected drive (the item id at the provider is the reference) */
+    public const string IMPORT_SOURCE_NAME_EXTERNAL = 'external';
+
     use ChangeHistoryTrait, QueryOptionsTrait;
 
     public const string SERVICE_NAME = DriveVersionsService::class;
@@ -90,4 +98,68 @@ class DriveFileVersion extends Entity
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $copiedFromVersionId = null;
+
+    /**
+     * @var string|null Import: the file source the content came from (a registered `FileSource` name, or
+     * `external` for a connected drive); null for every version that is no import or predates the typed origin
+     */
+    #[Choice(callback: [self::class, 'getImportSourceNames'])]
+    #[Length(max: 32)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $importSourceName = null;
+
+    /** @var string|null Import: the file's id in that source (the item id at the provider for a connected drive) */
+    #[Length(max: 255)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $importSourceReference = null;
+
+    /** @var int|null Import from a connected drive: the connection it came through (a snapshot; the row may be gone) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    public ?int $importAgentConnectionId = null;
+
+    /** @var string|null Import from a connected drive: its provider (`AgentConnection::PROVIDER_*`), outlives the connection */
+    #[Choice(callback: [self::class, 'getImportProviders'])]
+    #[Length(max: 32)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $importProvider = null;
+
+    /**
+     * The source names an import may store: the registered file sources plus the connected drives.
+     *
+     * @return string[]
+     */
+    public static function getImportSourceNames(): array
+    {
+        /** @var FileSourcesService $fileSourcesService */
+        $fileSourcesService = DDDService::instance()->getService(FileSourcesService::class);
+        $sourceNames = $fileSourcesService->getSourceNames();
+        $sourceNames[] = self::IMPORT_SOURCE_NAME_EXTERNAL;
+        return array_values(array_unique($sourceNames));
+    }
+
+    /**
+     * The providers of the agent connections (`AgentConnection::PROVIDER_*`); empty without ddd-agents.
+     *
+     * @return string[]
+     */
+    public static function getImportProviders(): array
+    {
+        if (!class_exists(AgentConnection::class)) {
+            return [];
+        }
+        $providers = [];
+        foreach ((new ReflectionClass(AgentConnection::class))->getConstants() as $constantName => $constantValue) {
+            if (str_starts_with($constantName, 'PROVIDER_') && is_string($constantValue)) {
+                $providers[] = $constantValue;
+            }
+        }
+        return $providers;
+    }
+
+    /** True for a version written by an import with a typed origin (versions before the typed origin have none) */
+    public function hasTypedImportOrigin(): bool
+    {
+        return $this->origin === DriveNode::ORIGIN_IMPORT && $this->importSourceName !== null;
+    }
 }

@@ -55,8 +55,43 @@ class DriveBlob extends Entity
     public const string SCAN_STATUS_INFECTED = 'INFECTED';
     public const string SCAN_STATUS_FAILED = 'FAILED';
     public const string SCAN_STATUS_PURGING = 'PURGING';
-    /** Refused by the space's type policy (the bytes do not fit the name, a program …), not by the malware scan */
+    /**
+     * Refused by the space's type policy (the bytes do not fit the name, a program …), or too large for the malware
+     * scan ({@see isBlockedByScanLimit()}): blocked, but not by a finding
+     */
     public const string SCAN_STATUS_BLOCKED = 'BLOCKED';
+
+    /** The start of the readable state reason of a scan that hit the scanner's time limit ({@see STATE_REASON_CODE_SCAN_TIME_LIMIT}) */
+    public const string STATE_REASON_SCAN_TIME_LIMIT_PREFIX = 'scan time limit: ';
+
+    /** The start of the readable state reason of a blob above the scanner's limit ({@see buildScanLimitReason()}) */
+    public const string STATE_REASON_SCAN_LIMIT_PREFIX = 'scan limit: ';
+
+    /** Blocked by a finding of the malware scan */
+    public const string STATE_REASON_CODE_SCAN_INFECTED = 'SCAN_INFECTED';
+    /** Above the scanner's limit: stored, not checked, nobody can read it; scanned again once the limit allows its size */
+    public const string STATE_REASON_CODE_SCAN_TOO_LARGE = 'SCAN_TOO_LARGE';
+    /** Not checked yet: the worker had not enough local room for the file and the scan; tried again by the maintenance */
+    public const string STATE_REASON_CODE_SCAN_NO_LOCAL_ROOM = 'SCAN_NO_LOCAL_ROOM';
+    /** The scan could not run (scanner missing, no signatures, timeout); tried again by the maintenance */
+    public const string STATE_REASON_CODE_SCAN_FAILED = 'SCAN_FAILED';
+    /**
+     * Not checked yet: the scan ran longer than the scanner's time limit (clamd MaxScanTime, finding
+     * `Heuristics.Limits.Exceeded.MaxScanTime`). Not a size limit and not a finding: the blob waits in SCAN_FAILED and
+     * the maintenance scans it again
+     */
+    public const string STATE_REASON_CODE_SCAN_TIME_LIMIT = 'SCAN_TIME_LIMIT';
+    /** Refused by the space's type policy */
+    public const string STATE_REASON_CODE_TYPE_POLICY = 'TYPE_POLICY';
+    /** The object is missing in the store */
+    public const string STATE_REASON_CODE_STORE_OBJECT_MISSING = 'STORE_OBJECT_MISSING';
+    /** The stored bytes do not match the announced SHA-256 */
+    public const string STATE_REASON_CODE_CONTENT_MISMATCH = 'CONTENT_MISMATCH';
+    public const array STATE_REASON_CODES = [
+        self::STATE_REASON_CODE_SCAN_INFECTED, self::STATE_REASON_CODE_SCAN_TOO_LARGE, self::STATE_REASON_CODE_SCAN_NO_LOCAL_ROOM,
+        self::STATE_REASON_CODE_SCAN_FAILED, self::STATE_REASON_CODE_TYPE_POLICY, self::STATE_REASON_CODE_STORE_OBJECT_MISSING,
+        self::STATE_REASON_CODE_CONTENT_MISMATCH, self::STATE_REASON_CODE_SCAN_TIME_LIMIT,
+    ];
 
     /** The start of the state reason of a blob the type policy refused */
     public const string STATE_REASON_TYPE_POLICY_PREFIX = 'type policy: ';
@@ -110,13 +145,52 @@ class DriveBlob extends Entity
     #[Length(max: 128)]
     public ?string $idempotencyKey = null;
 
-    /** @var string|null Why the scan blocked it, or the failure */
+    /** @var string|null Why the scan blocked it, or the failure, for people (the wording may change; code reads {@see $stateReasonCode}) */
     #[Length(max: 1000)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $stateReason = null;
 
+    /** @var string|null Why it is blocked or not checked, typed ({@see self::STATE_REASON_CODES}); null = released, pending, or written before the code */
+    #[Choice(choices: self::STATE_REASON_CODES)]
+    #[Length(max: 32)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $stateReasonCode = null;
+
+    /** @var int|null The malware scanner's limit in bytes when the blob was last checked; null = unknown */
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?int $scanLimitBytes = null;
+
     /** @var DateTime|null An unfinished upload or an unreferenced staged blob is swept after this */
     public ?DateTime $expiresAt = null;
+
+    /**
+     * @var DateTime|null When the last ingest message for this blob was dispatched (database time): while it waits, the
+     *     maintenance does not send another ({@see hasPendingIngestMessage()})
+     */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?DateTime $ingestDispatchedAt = null;
+
+    /** @var DateTime|null When an ingest worker last finished a message for this blob (database time, also on failure) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?DateTime $ingestHandledAt = null;
+
+    /**
+     * True while the last dispatched ingest message has not been handled and is younger than `$lostMessageHours`: the
+     * maintenance does not send another one (the same rule as {@see \DDD\Domain\CloudDrive\Services\DriveBlobsService::addNoPendingIngestMessageCondition()}).
+     */
+    public function hasPendingIngestMessage(int $nowTimestamp, int $lostMessageHours): bool
+    {
+        $ingestDispatchedAt = $this->ingestDispatchedAt ?? null;
+        if (!$ingestDispatchedAt instanceof DateTime) {
+            return false;
+        }
+        $ingestHandledAt = $this->ingestHandledAt ?? null;
+        if ($ingestHandledAt instanceof DateTime && $ingestHandledAt->getTimestamp() >= $ingestDispatchedAt->getTimestamp()) {
+            return false;
+        }
+        return $ingestDispatchedAt->getTimestamp() >= $nowTimestamp - max(1, $lostMessageHours) * 3600;
+    }
 
     public function isReadableByPeople(): bool
     {
@@ -133,11 +207,41 @@ class DriveBlob extends Entity
         return match ($this->state) {
             self::STATE_UPLOADING => self::SCAN_STATUS_UPLOADING,
             self::STATE_RELEASED => self::SCAN_STATUS_CLEAN,
-            self::STATE_BLOCKED => str_starts_with((string)$this->stateReason, self::STATE_REASON_TYPE_POLICY_PREFIX)
+            self::STATE_BLOCKED => ($this->stateReasonCode ?? null) === self::STATE_REASON_CODE_TYPE_POLICY
+                || str_starts_with((string)$this->stateReason, self::STATE_REASON_TYPE_POLICY_PREFIX)
+                || $this->isBlockedByScanLimit()
                 ? self::SCAN_STATUS_BLOCKED : self::SCAN_STATUS_INFECTED,
             self::STATE_SCAN_FAILED, self::STATE_FAILED => self::SCAN_STATUS_FAILED,
             self::STATE_PURGING => self::SCAN_STATUS_PURGING,
             default => self::SCAN_STATUS_PENDING,
         };
+    }
+
+    /**
+     * Blocked because it is above the malware scanner's limit, not because of a finding: the scan-limit reason, or a
+     * clamscan limit finding stored as `malware: …Heuristics.Limits.Exceeded…` before that reason existed.
+     */
+    public function isBlockedByScanLimit(): bool
+    {
+        return $this->state === self::STATE_BLOCKED && ($this->stateReasonCode ?? null) === self::STATE_REASON_CODE_SCAN_TOO_LARGE;
+    }
+
+    /**
+     * The readable state reason of a blob above the scanner's limit: stored, not checked, locked (for people; the limit
+     * the code reads is {@see $scanLimitBytes}).
+     *
+     * @param int|null $limitBytes the scanner's limit (null = unknown)
+     * @param int $fileBytes the file's size
+     * @param string|null $scannerOutput the scanner's own words, if it ran
+     */
+    public static function buildScanLimitReason(?int $limitBytes, int $fileBytes, ?string $scannerOutput = null): string
+    {
+        $reason = self::STATE_REASON_SCAN_LIMIT_PREFIX . sprintf(
+            'too large for the malware scan (%sfile %d bytes); stored and locked until a scan with a higher limit',
+            $limitBytes !== null ? 'limit ' . $limitBytes . ' bytes, ' : '',
+            $fileBytes
+        );
+        $scannerOutput = trim((string)$scannerOutput);
+        return mb_substr($scannerOutput !== '' ? $reason . ': ' . $scannerOutput : $reason, 0, 1000);
     }
 }

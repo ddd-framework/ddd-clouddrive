@@ -26,4 +26,10 @@ class DriveExternalNodeListItem extends DriveNodeListItem
 
     /** @var string|null The provider's revision of the content (sent back to replace exactly this content) */
     public ?string $revision = null;
+
+    /** @var string|null The path the agent reads the item under: `drivespaces/<mount>/<filesystem names below the root>` (native documents as their view, e.g. `Plan.gdoc.md`) */
+    public ?string $agentPath = null;
+
+    /** @var string|null Who changed the item last, as the provider names that person; null when the provider does not say */
+    public ?string $modifiedByName = null;
 }

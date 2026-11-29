@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Api\Admin\CloudDrive\Dtos;
 
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
+use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Presentation\Base\Dtos\RequestDto;
 use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 
@@ -73,4 +75,45 @@ class DriveSearchGetRequestDto extends RequestDto
     /** @var int|null Only what lies anywhere below this folder (a node id) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?int $inFolderId = null;
+
+    /** @var string|null Comma list of FILE, FOLDER, PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT, GOOGLE_DOC, GOOGLE_SHEET, GOOGLE_SLIDES (a node of one of them; wins over `family`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $kinds = null;
+
+    /** @var string|null Changed on or after this day (`Y-m-d`; wins over `modifiedFrom`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $changedSince = null;
+
+    /** @var string|null Changed on or before this day (`Y-m-d`; wins over `modifiedTo`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $changedUntil = null;
+
+    /** @var bool|null Also search the content: our spaces have no content search, `true` is answered in `unsupportedFilters` */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $inContent = null;
+
+    /** @var string|null The `nextContinuation` (or `nextCursor`) of the previous page (wins over `cursor`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $continuation = null;
+
+    /**
+     * The request in the one shape of every search; the older names (`modifiedFrom`, `modifiedTo`) stand in for the
+     * new ones when those are absent.
+     *
+     * @throws BadRequestException
+     */
+    public function buildSearchRequest(): DriveSearchRequest
+    {
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = $this->query;
+        $driveSearchRequest->kinds = DriveSearchRequest::parseKinds($this->kinds);
+        $driveSearchRequest->changedSince = DriveSearchRequest::parseDay($this->changedSince ?? $this->modifiedFrom, $this->changedSince !== null ? 'changedSince' : 'modifiedFrom');
+        $driveSearchRequest->changedUntil = DriveSearchRequest::parseDay($this->changedUntil ?? $this->modifiedTo, $this->changedUntil !== null ? 'changedUntil' : 'modifiedTo');
+        $driveSearchRequest->minSizeBytes = $this->minSizeBytes;
+        $driveSearchRequest->maxSizeBytes = $this->maxSizeBytes;
+        $driveSearchRequest->inContent = $this->inContent;
+        $driveSearchRequest->continuation = $this->continuation ?? $this->cursor;
+        $driveSearchRequest->limit = $this->limit;
+        return $driveSearchRequest;
+    }
 }

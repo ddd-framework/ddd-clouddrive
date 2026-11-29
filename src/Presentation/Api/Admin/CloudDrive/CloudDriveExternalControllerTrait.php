@@ -140,8 +140,11 @@ trait CloudDriveExternalControllerTrait
     public function listExternalDriveSpaces(): DriveExternalSpacesGetResponseDto
     {
         $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $managesSystemConnections = $this->mayManageSystemConnectionsOfExternalDrives();
         $responseDto = new DriveExternalSpacesGetResponseDto();
-        $responseDto->items = $this->getExternalDriveAdminService()->findSpaceListItemsOfAccount($accountId, $this->mayManageSystemConnectionsOfExternalDrives());
+        $responseDto->items = $externalDriveAdminService->findSpaceListItemsOfAccount($accountId, $managesSystemConnections);
+        $responseDto->connections = $externalDriveAdminService->findConnectionListItemsOfAccount($accountId, $managesSystemConnections, $responseDto->items);
         return $responseDto;
     }
 
@@ -225,25 +228,25 @@ trait CloudDriveExternalControllerTrait
         $accountId = $this->prepareCloudDriveExternalAction();
         $externalDriveAdminService = $this->getExternalDriveAdminService();
         $driveSpace = $externalDriveAdminService->requireSpace($requestDto->driveSpaceId);
+        $driveSearchRequest = $requestDto->buildSearchRequest();
         try {
-            $searchFilters = new AgentConnectionDriveSearchFilters(
-                modifiedFrom: $requestDto->modifiedFrom,
-                modifiedTo: $requestDto->modifiedTo,
+            // what only this route knows: the creation window, a folder of the space, the SHARED_DRIVE type
+            $placeFilters = new AgentConnectionDriveSearchFilters(
                 createdFrom: $requestDto->createdFrom,
                 createdTo: $requestDto->createdTo,
-                types: $requestDto->getTypeNames(),
-                minSizeBytes: $requestDto->minSizeBytes,
-                maxSizeBytes: $requestDto->maxSizeBytes,
+                types: $requestDto->getProviderOnlyTypeNames(),
                 inFolderId: $requestDto->inFolderId !== null ? $externalDriveAdminService->requireProviderFolderIdOfItem($driveSpace, $accountId, $requestDto->inFolderId) : null,
             );
         } catch (AgentConnectionRefusedException $refused) {
             throw new BadRequestException($refused->getMessage());
         }
-        $driveExternalItemsPage = $externalDriveAdminService->search($driveSpace, $accountId, $requestDto->query, $requestDto->continuation, $requestDto->limit, $searchFilters);
+        $driveExternalItemsPage = $externalDriveAdminService->searchPlace($driveSpace, $accountId, $driveSearchRequest, $placeFilters);
         $responseDto = new DriveExternalSearchGetResponseDto();
         $responseDto->items = $driveExternalItemsPage->items;
         $responseDto->nextContinuation = $driveExternalItemsPage->nextCursor;
-        $responseDto->supportedSearchFilters = $externalDriveAdminService->findSupportedSearchFilters($driveSpace, $accountId);
+        $responseDto->supportedSearchFilters = $externalDriveAdminService->findSupportedSearchRequestFilters($driveSpace, $accountId);
+        $responseDto->unsupportedFilters = $driveExternalItemsPage->unsupportedFilters;
+        $responseDto->isCut = $driveExternalItemsPage->isCut;
         return $responseDto;
     }
 

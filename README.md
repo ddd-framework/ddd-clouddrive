@@ -350,6 +350,40 @@ before the bytes (write right, facts, flow rule, consent) without writing anythi
 when a source is a reference of another file source; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the
 consent of the flow rule.
 
+## External drives in the file manager (with AgentConnections)
+
+A host mounts `CloudDriveExternalControllerTrait` beside the drive's controller
+(`#[Route('/common/cloudDrive/external')]`, admin audience only; partners never get it). Who sees and changes what is
+the connection's answer alone (the owner, or a release to an agent space the account is a member of), never the
+drive's space rights; another account's private connection is never listed, whatever the caller's role.
+
+| Route | Answer |
+|---|---|
+| `GET /spaces/list` | `items` (`DriveExternalSpaceListItems`, each with `external`: `DriveExternalSpaceFacts`) and `connections` (`DriveExternalConnectionListItems`): every drive connection the account reaches, also one without a released root or expired, with `agentConnectionId`, `provider`, `connectionName`, `accountLabel`, `status`, `statusSince`, `visibility`, `ownerLabel`, `isOwn`, `canReconnect`, `canManage`, `placeCount`. No provider call for the connections |
+| `GET /spaces/{id}` | one space with its facts; the facts carry `statusSince` (the last error while not CONNECTED), `canReconnect` (owner; for a system connection a manager of system connections) and `agentMountName` (the agent reads the place as `drivespaces/<agentMountName>/`) |
+| `GET /spaces/{id}/children`, `/folders`, `/search`, `GET /items/{id}` | items as `DriveExternalNodeListItem` with `agentPath` (`drivespaces/<mount>/<filesystem names below the root>`, a native document under its view name such as `Plan.gdoc.md`) and `modifiedByName` (the provider's last editor; null while the adapter does not deliver it) |
+
+**An unusable place is refused before any provider call.** Every content and write route answers 403
+`DriveExternalSpaceUnavailableException` with a machine-readable reason:
+`{"reasonCode": "CONNECTION_EXPIRED" | "CONNECTION_PAUSED" | "CONNECTION_ERROR" | "ROOT_GONE", "agentConnectionId": 41, "driveSpaceId": 101, "error": "…"}`
+(`ROOT_GONE`: the root's row is LOST, the provider no longer has it). Only an account that reaches the connection gets
+the reason; anyone else gets the plain refusal. List and space routes still answer the facts.
+
+**One request shape for every person's search** (`DriveSearchRequest`): `query`, `kinds` (comma list of `FILE`,
+`FOLDER`, `GOOGLE_DOC`, `GOOGLE_SHEET`, `GOOGLE_SLIDES`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `IMAGE`,
+`TEXT`, the kinds of the agent's `findFiles`), `changedSince`, `changedUntil` (`Y-m-d`), `minSizeBytes`,
+`maxSizeBytes`, `inContent`, `continuation`, `limit`, on `GET /spaces/{id}/search` of both controllers and on
+`GET /search`. The older names stay valid (`types`, `modifiedFrom`, `modifiedTo`, `family`, `cursor`). Every answer
+names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An external search hands
+`inContent` to the provider's search (name and content); `inContent=false` keeps the hits whose name holds every word.
+Our spaces have no content search: `inContent=true` is answered in `unsupportedFilters`.
+
+**`GET /search` of `CloudDriveControllerTrait`** (`searchDriveNodesAcrossSpaces`, `DriveSearchService`) searches
+every space of ours the caller reads (the drive's space rights and audience; at most 500 spaces, more set `isCut`)
+in one query, optionally only those of `spaceIds` (an id the caller does not read yields no hit); external spaces
+never. Answer: `items` (`DriveNodeListItems`, each with `driveSpaceId`), `nextContinuation`, `supportedSearchFilters`,
+`unsupportedFilters`, `isCut`.
+
 ## Frontend
 
 The npm package `@mgamadeus/ddd-clouddrive` lives in `web/` and is released with the same tag and version: the RTK Query

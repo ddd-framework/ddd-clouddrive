@@ -698,7 +698,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     public static function buildExternalItemRefusal(string $argument, string $workspacePath): string
     {
         return sprintf(
-            '"%s" (%s) lies in a connected external drive: the drive management tools work on our drive only. Read or show it with readDocument / showFiles (Agent.Files); rename, move, trash or upload with the tools of its connection (Agent.Connections.Files).',
+            '"%s" (%s) lies in a connected external drive: the drive management tools work on our drive only. Read or show it with readDocument / showFiles (Agent.Files); change it with the tools of its connection (Agent.Connections.Files): renameFile, moveItem (into another folder of the same drive), trashDriveItem, createFile (a new text file); a copy into it with copyFiles (Agent.Files).',
             $argument,
             $workspacePath
         );

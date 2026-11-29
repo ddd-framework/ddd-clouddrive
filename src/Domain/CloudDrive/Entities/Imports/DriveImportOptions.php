@@ -23,4 +23,10 @@ class DriveImportOptions extends ValueObject
 
     /** @var float|null How long the import waits for the scan decision of what it wrote, in seconds; null = the default */
     public ?float $scanWaitSeconds = null;
+
+    /** @var int|null The connection a copy from a connected drive came through (stored on the version as a snapshot) */
+    public ?int $importAgentConnectionId = null;
+
+    /** @var string|null The provider of that connection (`AgentConnection::PROVIDER_*`, a snapshot that outlives it) */
+    public ?string $importProvider = null;
 }

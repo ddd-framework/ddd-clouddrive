@@ -50,8 +50,17 @@ return [
     // app:drive:maintain dispatches rescans and lost ingests to the `drive_ingest` worker, one message per version; a
     // version it dispatched is not dispatched again for this long (a lost message is sent again after it)
     'ingestDispatchLockMinutes' => 60,
+    // the maintenance sends a waiting blob again only when its last ingest message was handled, or after this many
+    // hours (a lost message): a backlog never grows by repeated messages for the same blob (DriveBlob::$ingestDispatchedAt)
+    'ingestLostMessageHours' => 6,
+    // bulk ingests (DriveIngestVersionMessage::$isBulk: the maintenance's rescans and lost ingests, many files of a
+    // download job) on their own transport `drive_ingest_bulk` with its own consumer, so a person's upload never waits
+    // behind them. Switch on only together with that transport and its consumer (a stamp for a transport that does
+    // not exist fails the dispatch); off, every ingest takes the message's routing.
+    'bulkIngestTransport' => false,
     // the malware scanner of the ingest, by name (DriveMalwareScanner::getScannerName(), or its class): 'clamscan'
-    // (the module's, settings below) or a host's own scanner. Fails closed: an unknown or empty name, a scanner that
+    // (the module's, a process per file, settings below), 'clamd' (the module's, a running clamd, streamed; block
+    // `clamd`) or a host's own scanner. Fails closed: an unknown or empty name, a scanner that
     // cannot run or times out leaves the blob SCAN_FAILED (never released; app:drive:maintain scans it again).
     // 'none' releases unscanned: development only.
     // (deprecated: `malwareScannerCommand`, a command string, is still split into words and run by the clamscan scanner)
@@ -69,6 +78,27 @@ return [
         'alertExceedsMax' => true,
         'alertEncrypted' => true,
         'timeoutSeconds' => 600,
+    ],
+    // `malwareScanner: clamd`: a running clamd over its socket (INSTREAM), streamed from the store: no local copy, no
+    // signature load per file. The limits mirror clamd.conf (MaxFileSize, MaxScanSize, StreamMaxLength; clamd's own
+    // defaults when unset): a file above the smallest is not sent (BLOCKED with the scan-limit reason). clamd.conf
+    // needs AlertExceedsMax / AlertEncrypted yes (otherwise a file beyond the limits passes as scanned).
+    'clamd' => [
+        // tcp://host:port or unix:///path/to/clamd.sock; null = no clamd (every scan FAILED)
+        'address' => null,
+        'connectTimeoutSeconds' => 5,
+        // a refused connection is tried again every 2 s for this long (clamd restarting loads its signatures for
+        // ~40 s); after it the scan is FAILED and the maintenance scans the blob again. 0 = no waiting
+        'unreachableRetrySeconds' => 0,
+        // the longest wait for clamd on one read or write (its answer comes after the whole stream is scanned): keep it
+        // above clamd.conf MaxScanTime (clamd's default 120 s)
+        'timeoutSeconds' => 300,
+        'chunkBytes' => '1M',
+        'maxFileSize' => '100M',
+        'maxScanSize' => '400M',
+        'streamMaxLength' => '25M',
+        // signatures older than this (clamd's VERSION date) fail the scan; null = not checked
+        'maxSignatureAgeHours' => null,
     ],
     // PDF renditions of Office files (docx, xlsx, pptx, odt, ods, odp), so a reader sees them in the PDF viewer:
     // GET …/nodes/{id}/rendition answers READY, PENDING or FAILED; the PDF is stored next to the blob, once per

@@ -66,6 +66,8 @@ import type {
   DriveExternalSpacesResponse,
   DriveExternalTrashResponse,
   DriveExternalUploadCompleteArg,
+  DriveCrossSpaceSearchArg,
+  DriveCrossSpaceSearchResponse,
 } from './types.ts';
 
 /** The cache tag type of the cloud drive operations (ids `SPACES`, `NODES`, `EXTERNAL_ITEMS`). */
@@ -168,6 +170,13 @@ export interface CloudDriveApi {
   useTrashExternalDriveItemMutation: ApiMutationHook<DriveExternalItemIdArg, DriveExternalTrashResponse>;
   /** `POST {external}/items/{id}/copyToDrive`: a copy as a file of our drive. */
   useCopyExternalDriveItemToDriveMutation: ApiMutationHook<DriveExternalCopyToDriveArg, DriveExternalCopyToDriveResponse>;
+  /**
+   * `GET /search`: one page of a search over our spaces (not cached; a started call is aborted when the words change).
+   * The search over every place calls it once for all our spaces. Absent on an api built without it.
+   */
+  useFetchDriveCrossSpaceSearchMutation?: ApiMutationHook<DriveCrossSpaceSearchArg, DriveCrossSpaceSearchResponse>;
+  /** `GET {external}/spaces/{id}/search`, as a call (not cached): the search over every place asks each connected drive with it. */
+  useFetchExternalDriveSearchMutation?: ApiMutationHook<DriveExternalSearchArg, DriveExternalSearchResponse>;
   /** Who the drive answers as (`createCloudDriveApi({ audience })`); absent = staff. */
   audience?: CloudDriveAudience;
   /** The host mounts the external drive routes (`createCloudDriveApi({ externalApiPrefix })`): the screen lists connected drives. */
@@ -273,6 +282,9 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
       url: `${external}/spaces/${idOf(driveSpaceId)}/children${toQueryString({ parentItemId, cursor, limit })}`,
     }),
     externalFolders: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}/folders` }),
+    crossSpaceSearch: ({ query, continuation, limit, ...filters }: DriveCrossSpaceSearchArg): InjectedRequest => ({
+      url: `${prefix}/search${toQueryString({ query, continuation, limit, ...filters })}`,
+    }),
     externalSearch: ({ driveSpaceId, query, continuation, limit, ...filters }: DriveExternalSearchArg): InjectedRequest => ({
       url: `${external}/spaces/${idOf(driveSpaceId)}/search${toQueryString({ query, continuation, limit, ...filters })}`,
     }),
@@ -355,6 +367,9 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveExternalChildren: { kind: 'query', request: requests.externalChildren, providesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalFolders: { kind: 'query', request: requests.externalFolders, providesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalSearch: { kind: 'query', request: requests.externalSearch, providesTags: [EXTERNAL_ITEMS] },
+    // the search over every place: calls, so one hook asks many places at once (GET, nothing invalidated)
+    adminUiDriveCrossSpaceSearchFetch: { kind: 'mutation', request: requests.crossSpaceSearch },
+    adminUiDriveExternalSearchFetch: { kind: 'mutation', request: requests.externalSearch },
     adminUiDriveExternalItem: { kind: 'query', request: requests.externalItem, providesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalContent: { kind: 'mutation', request: requests.externalContent },
     adminUiDriveExternalRendition: { kind: 'mutation', request: requests.externalRendition },
@@ -424,6 +439,8 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useExternalDriveChildrenQuery: hookOf('adminUiDriveExternalChildren') as CloudDriveApi['useExternalDriveChildrenQuery'],
     useExternalDriveFoldersQuery: hookOf('adminUiDriveExternalFolders') as CloudDriveApi['useExternalDriveFoldersQuery'],
     useExternalDriveSearchQuery: hookOf('adminUiDriveExternalSearch') as CloudDriveApi['useExternalDriveSearchQuery'],
+    useFetchDriveCrossSpaceSearchMutation: hookOf('adminUiDriveCrossSpaceSearchFetch') as NonNullable<CloudDriveApi['useFetchDriveCrossSpaceSearchMutation']>,
+    useFetchExternalDriveSearchMutation: hookOf('adminUiDriveExternalSearchFetch') as NonNullable<CloudDriveApi['useFetchExternalDriveSearchMutation']>,
     useExternalDriveItemQuery: hookOf('adminUiDriveExternalItem') as CloudDriveApi['useExternalDriveItemQuery'],
     useExternalDriveContentMutation: hookOf('adminUiDriveExternalContent') as CloudDriveApi['useExternalDriveContentMutation'],
     useExternalDriveRenditionMutation: hookOf('adminUiDriveExternalRendition') as CloudDriveApi['useExternalDriveRenditionMutation'],
@@ -459,6 +476,10 @@ export interface StaticCloudDriveData {
   externalFolders?: (arg: DriveSpaceIdArg) => DriveExternalFoldersResponse | StaticQueryFailure | undefined;
   externalSearch?: (arg: DriveExternalSearchArg) => DriveExternalSearchResponse | StaticQueryFailure | undefined;
   externalItem?: (arg: DriveExternalItemIdArg) => DriveExternalItemResponse | StaticQueryFailure | undefined;
+  /** The search over our spaces (`/search`); absent = no hit. */
+  crossSpaceSearch?: (arg: DriveCrossSpaceSearchArg) => DriveCrossSpaceSearchResponse;
+  /** The search over a connected drive as a call; default `externalSearch`. */
+  externalSearchFetch?: (arg: DriveExternalSearchArg) => DriveExternalSearchResponse;
   /** The audience the static api answers as. */
   audience?: CloudDriveAudience;
 }
@@ -519,6 +540,14 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useMoveExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
   useTrashExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
   useCopyExternalDriveItemToDriveMutation: staticMutationHook(NOT_AVAILABLE),
+  useFetchDriveCrossSpaceSearchMutation: staticMutationHook(arg => data.crossSpaceSearch?.(arg) ?? { items: { elements: [] } }),
+  useFetchExternalDriveSearchMutation: staticMutationHook(arg => {
+    const answer = data.externalSearchFetch?.(arg) ?? data.externalSearch?.(arg);
+    if (answer === undefined) return { items: { elements: [] } };
+    // a static failure of the query answer is the call's error
+    if (!('items' in answer)) throw (answer as StaticQueryFailure).error;
+    return answer;
+  }),
   ...(data.audience ? { audience: data.audience } : {}),
   ...(data.externalSpaces ? { hasExternalDrives: true } : {}),
 });

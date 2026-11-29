@@ -10,6 +10,7 @@ use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionDriveRoot;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
+use DDD\Domain\AI\Entities\Connections\AgentConnections;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionsConfiguration;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
@@ -113,7 +114,9 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             if ($isUsable) {
                 foreach ($rootNamesById as $rootId => $rootName) {
                     $spaceTitle = $this->buildSpaceTitle($agentConnection, (string)$rootName, count($rootNamesById) + $keptSpaces->count());
-                    $keptSpaces->add($this->createBoundSpace($agentConnection, (string)$rootId, $spaceTitle));
+                    // ObjectSet::add() takes its elements by reference: a variable, never a call
+                    $boundSpace = $this->createBoundSpace($agentConnection, (string)$rootId, $spaceTitle);
+                    $keptSpaces->add($boundSpace);
                 }
             }
         } finally {
@@ -161,12 +164,33 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
      */
     public function findReachableSpacesOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider = null): DriveSpaces
     {
-        $reachableSpaces = DriveSpaces::newInstance();
         if (!AgentConnectionsConfiguration::current()->isEnabled()) {
-            return $reachableSpaces;
+            return DriveSpaces::newInstance();
         }
-        $agentConnectionsService = $this->getAgentConnectionsService();
-        foreach ($agentConnectionsService->findUsableConnectionsOfAccount($accountId, $agentConnectionReach)->getElements() as $agentConnection) {
+        $usableConnections = $this->getAgentConnectionsService()->findUsableConnectionsOfAccount($accountId, $agentConnectionReach);
+        return $this->findSpacesOfConnections($usableConnections, $accountId, $agentConnectionReach, $onlyProvider);
+    }
+
+    /**
+     * The EXTERNAL spaces a person's list shows ({@see AgentConnectionsService::findListedConnectionsOfAccount()}):
+     * those of {@see findReachableSpacesOfAccount()} and also the places of a connection in ERROR, listed with its
+     * state (nothing of them is read). Only for lists: the agent and every read ask
+     * {@see findReachableSpacesOfAccount()}.
+     */
+    public function findListedSpacesOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach): DriveSpaces
+    {
+        if (!AgentConnectionsConfiguration::current()->isEnabled()) {
+            return DriveSpaces::newInstance();
+        }
+        $listedConnections = $this->getAgentConnectionsService()->findListedConnectionsOfAccount($accountId, $agentConnectionReach);
+        return $this->findSpacesOfConnections($listedConnections, $accountId, $agentConnectionReach, null);
+    }
+
+    /** The spaces of the roots `$agentConnections` allow the account with the reach (see {@see findReachableSpacesOfAccount()}) */
+    protected function findSpacesOfConnections(AgentConnections $agentConnections, int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider): DriveSpaces
+    {
+        $reachableSpaces = DriveSpaces::newInstance();
+        foreach ($agentConnections->getElements() as $agentConnection) {
             if ($onlyProvider !== null && (string)$agentConnection->provider !== $onlyProvider) {
                 continue;
             }

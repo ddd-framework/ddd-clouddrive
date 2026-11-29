@@ -58,6 +58,9 @@ class DriveNodeListQuery extends ValueObject
     /** @var string[] Tags every node carries (lower case) */
     public array $tags = [];
 
+    /** @var string[] Of {@see DriveSearchRequest::KINDS}: a node of one of them (FOLDER, FILE, a file family); empty = every kind */
+    public array $kinds = [];
+
     /** @var string[] The filter names a space's search takes (the external search's names; file types go by `family`) */
     public const array SEARCH_FILTERS = ['modifiedFrom', 'modifiedTo', 'createdFrom', 'createdTo', 'minSizeBytes', 'maxSizeBytes', 'inFolderId'];
 
@@ -90,11 +93,11 @@ class DriveNodeListQuery extends ValueObject
             && $this->createdByAccountId === null && $this->driveNodeIds === [] && !$this->hasSearchFilters();
     }
 
-    /** True when a change window, a size range or a folder narrows the list */
+    /** True when a change window, a size range, a folder, tags or kinds narrow the list */
     public function hasSearchFilters(): bool
     {
         return $this->modifiedFrom !== null || $this->modifiedTo !== null || $this->minSizeBytes !== null
-            || $this->maxSizeBytes !== null || $this->belowFolderNodeId !== null || $this->tags !== [];
+            || $this->maxSizeBytes !== null || $this->belowFolderNodeId !== null || $this->tags !== [] || $this->kinds !== [];
     }
 
     /** True when the list is a plain folder listing (the name cursor of findChildren() applies) */

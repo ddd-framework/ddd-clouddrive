@@ -75,6 +75,7 @@ class DriveMaintenanceService extends Service
                 ...$this->purgeExpiredTrash($isDryRun),
                 ...$this->purgeVersionsBeyondRetention($isDryRun),
                 ...$this->repairScanFailuresStoredAsBlocked($isDryRun),
+                ...$this->rescanBlobsBlockedByScanLimit($isDryRun),
                 ...$this->rescanFailedScans($isDryRun),
                 ...$this->reingestStaleVersions($isDryRun),
                 ...$this->sweepBlobs($isDryRun),
@@ -285,6 +286,49 @@ class DriveMaintenanceService extends Service
     }
 
     /**
+     * Puts blobs that were blocked only because they were above the scanner's limit back on the scan path once the
+     * limit allows them (`stateReasonCode` SCAN_TOO_LARGE, size at most the current limit, `scanLimitBytes` lower or
+     * unknown: an unknown limit counts as raised). The next step ({@see rescanFailedScans()}) scans them; a finding
+     * (SCAN_INFECTED) never matches. Answers one line per blob and a count.
+     *
+     * @return string[]
+     */
+    public function rescanBlobsBlockedByScanLimit(bool $isDryRun): array
+    {
+        $maxScannableBytes = $this->getDriveBlobsService()->getDriveMalwareScannersService()->findMaxScannableFileBytes();
+        if ($maxScannableBytes === null) {
+            return [];
+        }
+        $resultLines = [];
+        $movedCount = 0;
+        // the query already keeps only blobs the current limit allows and whose limit was lower or unknown
+        foreach ($this->getDriveBlobsService()->findBlobsBlockedByScanLimit($maxScannableBytes, self::BATCH_SIZE)->getElements() as $blockedBlob) {
+            $limitWhenBlocked = $blockedBlob->scanLimitBytes ?? null;
+            $line = sprintf(
+                'blob %d of space %d back to the scan (%d bytes, blocked above the scan limit %s, the limit is now %d)',
+                (int)$blockedBlob->id,
+                (int)$blockedBlob->driveSpaceId,
+                (int)$blockedBlob->sizeBytes,
+                $limitWhenBlocked !== null ? (string)$limitWhenBlocked : 'unknown',
+                $maxScannableBytes
+            );
+            if ($isDryRun) {
+                $resultLines[] = 'would put ' . $line;
+                $movedCount++;
+                continue;
+            }
+            if ($this->getDriveBlobsService()->markScanLimitBlockForRescan($blockedBlob)) {
+                $resultLines[] = 'put ' . $line;
+                $movedCount++;
+            }
+        }
+        if ($movedCount > 0) {
+            $resultLines[] = sprintf('%s %d blob(s) blocked above the scan limit back to the scan', $isDryRun ? 'would put' : 'put', $movedCount);
+        }
+        return $resultLines;
+    }
+
+    /**
      * Scans blobs again whose scan failed (scanner missing, no signatures): one ingest message per version of such a
      * blob to the transport `drive_ingest` ({@see dispatchIngestOfVersions()}); the worker scans and releases (or
      * blocks). No scan runs in the maintenance process. A failed blob without a version is left to the blob sweep.
@@ -296,7 +340,13 @@ class DriveMaintenanceService extends Service
         $failedBlobs = $this->getDriveBlobsService()->findBlobsWithFailedScan(self::BATCH_SIZE);
         $versionsToRescan = new DriveFileVersions();
         $resultLines = [];
+        $nowTimestamp = time();
+        $lostMessageHours = DriveBlobsService::findIngestLostMessageHours();
         foreach ($failedBlobs->getElements() as $failedBlob) {
+            // the query leaves them out already; kept here for blobs read before their message was dispatched
+            if ($failedBlob->hasPendingIngestMessage($nowTimestamp, $lostMessageHours)) {
+                continue;
+            }
             $versionsOfBlob = $this->getDriveVersionsService()->findVersionsOfBlob($failedBlob);
             if ($versionsOfBlob->count() === 0) {
                 $resultLines[] = sprintf('blob %d of space %d failed its scan and has no version: left to the blob sweep', (int)$failedBlob->id, (int)$failedBlob->driveSpaceId);
@@ -313,7 +363,8 @@ class DriveMaintenanceService extends Service
      * Redoes the ingest of versions whose blob still waits (PENDING or STAGED) longer than `staleIngestMinutes`: a worker
      * run that was lost (retries exhausted, a crash). One ingest message per version to the transport `drive_ingest`
      * ({@see dispatchIngestOfVersions()}), never the ingest in this process. The age is the blob's last change, or its
-     * creation when no change was stamped (partial writes leave `updated` empty); a second ingest is harmless.
+     * creation when no change was stamped (partial writes leave `updated` empty); a second ingest is harmless. A blob
+     * whose last ingest message was not handled yet is left out until `ingestLostMessageHours` (lost message).
      *
      * @return string[]
      */
@@ -324,9 +375,12 @@ class DriveMaintenanceService extends Service
         $queryBuilder = $repoClass::createQueryBuilder(true);
         $alias = $repoClass::getBaseModelAlias();
         $blobModel = DBDriveBlob::BASE_ORM_MODEL;
-        $queryBuilder->andWhere("{$alias}.driveBlobId IN (SELECT staleBlob.id FROM {$blobModel} staleBlob WHERE staleBlob.state IN (:waitingStates) AND COALESCE(staleBlob.updated, staleBlob.created) < :staleBefore)")
+        // a blob whose last ingest message still waits is not sent again (DriveBlob::hasPendingIngestMessage()): a backlog
+        // longer than the dispatch lock would otherwise grow by one message per version and maintenance run
+        $queryBuilder->andWhere("{$alias}.driveBlobId IN (SELECT staleBlob.id FROM {$blobModel} staleBlob WHERE staleBlob.state IN (:waitingStates) AND COALESCE(staleBlob.updated, staleBlob.created) < :staleBefore AND (staleBlob.ingestDispatchedAt IS NULL OR staleBlob.ingestHandledAt >= staleBlob.ingestDispatchedAt OR staleBlob.ingestDispatchedAt < :ingestLostBefore))")
             ->setParameter('waitingStates', [DriveBlob::STATE_PENDING, DriveBlob::STATE_STAGED])
             ->setParameter('staleBefore', DateTime::fromTimestamp(time() - $staleMinutes * 60)->format('Y-m-d H:i:s'))
+            ->setParameter('ingestLostBefore', DateTime::fromTimestamp(time() - DriveBlobsService::findIngestLostMessageHours() * 3600)->format('Y-m-d H:i:s'))
             ->orderBy("{$alias}.id", 'ASC')
             ->setMaxResults(self::BATCH_SIZE);
         $staleVersions = $repoClass->find($queryBuilder, false);
@@ -339,7 +393,8 @@ class DriveMaintenanceService extends Service
 
     /**
      * Dispatches one {@see DriveIngestVersionMessage} per version to the transport `drive_ingest` (hash, scan, dedup,
-     * release run in its worker). A version dispatched by an earlier run within `ingestDispatchLockMinutes` (default 60)
+     * release run in its worker), as a bulk ingest: with `bulkIngestTransport` on it waits on `drive_ingest_bulk`, never in
+     * front of a person's upload. A version dispatched by an earlier run within `ingestDispatchLockMinutes` (default 60)
      * is not dispatched again (a cache lock per version that expires on its own: a lost message is dispatched again
      * after it); a cache without locks dispatches every time (a second ingest is harmless). A failing dispatch is
      * reported, releases its lock and does not stop the batch. A host that routes the message synchronously runs the
@@ -369,7 +424,7 @@ class DriveMaintenanceService extends Service
             }
             try {
                 $driveNode = $this->getDriveNodesService()->find((int)$driveFileVersion->driveNodeId, false);
-                $this->getDriveVersionsService()->ingestVersion($driveFileVersion, !($driveNode instanceof DriveNode && $driveNode->isSystem), null, true);
+                $this->getDriveVersionsService()->ingestVersion($driveFileVersion, !($driveNode instanceof DriveNode && $driveNode->isSystem), null, true, true);
                 $resultLines[] = sprintf('dispatched the ingest of version %d of node %d: %s', $versionId, (int)$driveFileVersion->driveNodeId, $reason);
                 $dispatchedCount++;
             } catch (Throwable $throwable) {
@@ -383,7 +438,7 @@ class DriveMaintenanceService extends Service
                 '%s %d ingest message(s) to %s (%s), %d already queued, %d failed',
                 $isDryRun ? 'would dispatch' : 'dispatched',
                 $dispatchedCount,
-                DriveIngestVersionHandler::TRANSPORT,
+                DriveIngestVersionMessage::findBulkTransportName() ?? DriveIngestVersionHandler::TRANSPORT,
                 $reason,
                 $alreadyQueuedCount,
                 $failedCount

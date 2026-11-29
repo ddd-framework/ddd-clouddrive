@@ -7,6 +7,7 @@ namespace DDD\Presentation\Api\Admin\CloudDrive\Dtos;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
 use DDD\Presentation\Base\Dtos\RestResponseDto;
 use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
@@ -33,6 +34,10 @@ class DriveNodeGetResponseDto extends RestResponseDto
     /** @var DriveFileVersions|null The versions, newest first */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveFileVersions $driveFileVersions = null;
+
+    /** @var DriveFileCopyOrigin|null Where the file was copied from (a copy with a typed import origin, internal audience only) */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?DriveFileCopyOrigin $copyOrigin = null;
 
     /** @var bool|null A completed upload found a newer version: nothing was written */
     #[Parameter(in: Parameter::RESPONSE, required: false)]

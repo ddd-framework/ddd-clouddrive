@@ -76,6 +76,9 @@ class DBDriveExternalItemModel extends DoctrineModel
 	#[ORM\Column(type: 'datetime')]
 	public ?DateTime $modifiedAt;
 
+	#[ORM\Column(type: 'string')]
+	public ?string $modifiedByName;
+
 	#[ORM\Column(type: 'datetime')]
 	public ?DateTime $syncedAt;
 

@@ -21,7 +21,7 @@ import type {
   FolderView,
 } from '@mgamadeus/ddd-admin-ui/files';
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import { useConfirm } from '@mgamadeus/ddd-admin-ui/logic';
+import { formatDateTime, useConfirm } from '@mgamadeus/ddd-admin-ui/logic';
 import type { ApiQueryHook } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import type { CloudDriveApi } from '../api.ts';
 import { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
@@ -32,6 +32,7 @@ import {
   externalDriveAreaViewOf,
   externalDriveChildrenArgOf,
   externalDriveFileItemsOf,
+  externalDriveFileDetailsOf,
   externalDriveFileViewOf,
   externalDriveFolderViewsOf,
   externalDriveProviderNameOf,
@@ -285,21 +286,24 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
   const useFolders = (areaKey: FileAreaKey): FileQueryState<readonly FolderView[]> => {
     const space = useSpaceItem(areaKey);
     const driveSpaceId = toSpaceId(areaKey);
-    const foldersQuery = api.useExternalDriveFoldersQuery({ driveSpaceId }, { skip: driveSpaceId === 0 });
+    // a place whose connection cannot be used is not asked at all (the server would refuse every read)
+    const isLocked = space.item !== undefined && space.item.external.status !== 'CONNECTED';
+    const foldersQuery = api.useExternalDriveFoldersQuery({ driveSpaceId }, { skip: driveSpaceId === 0 || isLocked });
     // the previous space's tree while this one loads is no tree of this space (its folder ids would be asked here)
     const isStale = foldersQuery.isFetching && foldersQuery.currentData === undefined;
     const folderItems = isStale ? undefined : foldersQuery.data?.items?.elements;
     const rootNodeId = space.item?.rootNodeId;
     const isPathReady = usePathWarmUp(driveSpaceId, rootNodeId, folderItems, foldersQuery.refetch);
     const data = useMemo(() => {
+      if (isLocked) return [];
       if (!folderItems || rootNodeId === undefined || !isPathReady) return undefined;
       rememberItems(folderItems);
       return externalDriveFolderViewsOf(folderItems, rootNodeId);
-    }, [folderItems, rootNodeId, isPathReady]);
+    }, [folderItems, rootNodeId, isPathReady, isLocked]);
     const hasFailed = foldersQuery.isError || space.isError;
     return {
       data,
-      isLoading: driveSpaceId !== 0 && !hasFailed && (foldersQuery.isLoading || space.isLoading || data === undefined),
+      isLoading: driveSpaceId !== 0 && !hasFailed && !isLocked && (foldersQuery.isLoading || space.isLoading || data === undefined),
       isFetching: foldersQuery.isFetching,
       isError: foldersQuery.isError,
     };
@@ -312,7 +316,7 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     const isSearch = isExternalDriveSearch(query);
     // a family the provider has no document type for (video, audio, …) finds nothing there: no request
     const hasNoProviderType = query?.family !== undefined && EXTERNAL_DRIVE_TYPES_BY_FAMILY[query.family] === undefined;
-    const skip = query === null || space.item === undefined;
+    const skip = query === null || space.item === undefined || space.item.external.status !== 'CONNECTED';
     const queryKey = JSON.stringify(query);
     const writes = useSyncExternalStore(writeCounter.subscribe, writeCounter.get, writeCounter.get);
     const folderId = query?.folderId;
@@ -379,11 +383,15 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     const item = skip ? undefined : (itemQuery.data?.item ?? undefined);
     const space = useSpaceItem(item?.driveSpaceId);
     const rootNodeId = space.item?.rootNodeId;
+    const itemPath = skip ? undefined : itemQuery.data?.path;
     const data = useMemo((): FileDetailView | undefined => {
       if (!item || item.nodeType !== 'FILE') return undefined;
       rememberItems([item]);
-      return externalDriveFileViewOf(item, rootNodeId);
-    }, [item, rootNodeId]);
+      return {
+        ...externalDriveFileViewOf(item, rootNodeId),
+        ...externalDriveFileDetailsOf(item, space.item, itemPath, { translate: translateText, formatDateTime: value => formatDateTime(value) }),
+      };
+    }, [item, rootNodeId, space.item, itemPath]);
     return {
       data,
       isLoading: itemQuery.isLoading,

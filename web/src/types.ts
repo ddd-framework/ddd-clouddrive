@@ -151,8 +151,32 @@ export interface DriveNodeResponse {
   driveFileVersions?: { elements?: DriveFileVersion[] } | null;
   /** The node as a list item (ddd-clouddrive ≥ 0.1.0-rc.10). */
   item?: DriveNodeListItem | null;
+  /** Where a copy came from (a typed import origin, internal audience only; ddd-clouddrive ≥ 0.7.1). */
+  copyOrigin?: DriveFileCopyOrigin | null;
   isConflict?: boolean | null;
   conflictReason?: string | null;
+}
+
+/**
+ * Where a file of our spaces was copied from (`DriveFileCopyOrigin`): source and provider always; the connection, its
+ * account, the original name, path and link only while the reader still reaches the connection.
+ */
+export interface DriveFileCopyOrigin {
+  /** The file source (`external` = a connected drive). */
+  sourceName: string;
+  /** The provider of the connected drive (`GOOGLE`, …), a snapshot of the copy. */
+  provider?: string | null;
+  driveFileVersionId: number;
+  versionNumber?: number | null;
+  copiedAt?: string | null;
+  copiedByAccountId?: number | null;
+  isConnectionReachable: boolean;
+  agentConnectionId?: number | null;
+  connectionName?: string | null;
+  accountLabel?: string | null;
+  originalName?: string | null;
+  originalPath?: string | null;
+  webViewLink?: string | null;
 }
 
 export interface DriveUploadReservationResponse {
@@ -298,6 +322,9 @@ export interface DriveNodeListItem {
   createdAt?: string | null;
   updatedAt?: string | null;
   trashedAt?: string | null;
+  /** A copy (ddd-clouddrive ≥ 0.7.1): its file source (`external` = a connected drive) and provider; else absent. */
+  copySourceName?: string | null;
+  copyProvider?: string | null;
   trashedByAccountId?: number | null;
   trashedByName?: string | null;
   purgeAfter?: string | null;
@@ -526,7 +553,7 @@ export type DriveExternalRootKind = 'SHARED_DRIVE' | 'FOLDER';
 export type DriveExternalFilesLevel = 'READ' | 'DRAFT' | 'WRITE_WITH_APPROVAL' | 'DELETE_WITH_APPROVAL' | 'SEND_WITH_APPROVAL' | 'SEND_BY_RULE';
 
 /** The state of the connection behind an external space; not `CONNECTED`: listed, every other route answers 403. */
-export type DriveExternalConnectionStatus = 'CONNECTED' | 'EXPIRED' | 'PAUSED';
+export type DriveExternalConnectionStatus = 'CONNECTED' | 'EXPIRED' | 'PAUSED' | 'ERROR' | (string & {});
 
 /** Who sees the connection: its owner alone, or everyone in the agent space it is released to. */
 export type DriveExternalVisibility = 'OWNER_ONLY' | 'AGENT_SPACE';
@@ -561,7 +588,36 @@ export interface DriveExternalSpaceFacts {
   ownerLabel?: string | null;
   /** The root at the provider (absent until the root was read once). */
   webViewLink?: string | null;
+  /** Since when the connection is not usable (its last error); `null` while connected or unknown. */
+  statusSince?: string | null;
+  /** The viewer may connect it again (its owner; for a system connection a manager of system connections). */
+  canReconnect?: boolean;
+  /** The folder name the agent reads this place under (`/drives/<agentMountName>/…`). */
+  agentMountName?: string | null;
 }
+
+/**
+ * A connection the viewer sees, with or without places (`DriveExternalConnectionListItem`): the navigator's node of
+ * its places, also when none is released yet. A private connection of another admin is never listed.
+ */
+export interface DriveExternalConnectionListItem {
+  agentConnectionId: number;
+  provider: DriveExternalProvider;
+  connectionName: string;
+  accountLabel?: string | null;
+  status: DriveExternalConnectionStatus;
+  statusSince?: string | null;
+  visibility?: DriveExternalVisibility | string | null;
+  ownerLabel?: string | null;
+  isOwn: boolean;
+  canReconnect: boolean;
+  canManage: boolean;
+  /** The places of the connection the viewer sees. */
+  placeCount: number;
+}
+
+/** Why a read of a connected drive was refused before the provider was asked (`DriveExternalSpaceUnavailableException`). */
+export type DriveExternalUnavailableReason = 'CONNECTION_EXPIRED' | 'CONNECTION_PAUSED' | 'CONNECTION_ERROR' | 'ROOT_GONE';
 
 /** An external space as the picker and the file manager read it (`ExternalSpaceItem`): a space list item with `external`. */
 export interface DriveExternalSpaceListItem extends DriveSpaceListItem {
@@ -583,10 +639,16 @@ export interface DriveExternalItem extends Omit<DriveNodeListItem, 'family'> {
   canTrash: boolean;
   /** The provider's revision of the content: sent back as `expectedRevision` when replacing it. */
   revision?: string | null;
+  /** The path the agent reads the item under (`/drives/<place>/Reports/Plan.pdf`). */
+  agentPath?: string | null;
+  /** Who changed it last at the provider. */
+  modifiedByName?: string | null;
 }
 
 export interface DriveExternalSpacesResponse {
   items: { elements?: DriveExternalSpaceListItem[] };
+  /** Every connection the viewer sees, also those without places (ddd-clouddrive with the admin storage navigator). */
+  connections?: { elements?: DriveExternalConnectionListItem[] } | null;
 }
 
 export interface DriveExternalSpaceResponse {
@@ -610,6 +672,45 @@ export interface DriveExternalSearchResponse {
   items: { elements?: DriveExternalItem[] };
   /** Pass as `continuation` for the next page; absent at the end. */
   nextContinuation?: string | null;
+  /** The filters this search applies. */
+  supportedSearchFilters?: string[] | null;
+  /** Filters of the request that were set but not applied (named under the place's hits). */
+  unsupportedFilters?: string[] | null;
+  /** The provider stopped early: more hits may exist than it looked at. */
+  isCut?: boolean | null;
+}
+
+/**
+ * The one request shape of every drive search (our spaces across spaces, a connected drive): words, kinds, a changed
+ * range, sizes, the content switch, a continuation. Days are `YYYY-MM-DD`, both ends inclusive.
+ */
+export interface DriveSearchFilters {
+  query: string;
+  /** Comma list: FILE, FOLDER, PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT, GOOGLE_DOC, GOOGLE_SHEET, GOOGLE_SLIDES. */
+  kinds?: string;
+  changedSince?: string;
+  changedUntil?: string;
+  minSizeBytes?: number;
+  maxSizeBytes?: number;
+  inContent?: boolean;
+  continuation?: string | null;
+  limit?: number;
+}
+
+/** `GET /search`: our spaces the caller reads (or those of `spaceIds`), one request. */
+export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
+  /** Comma list of space ids; absent = every readable space. */
+  spaceIds?: string;
+}
+
+/** One page of hits over our spaces, each with its `driveSpaceId`. */
+export interface DriveCrossSpaceSearchResponse {
+  items: { elements?: DriveNodeListItem[] };
+  nextContinuation?: string | null;
+  supportedSearchFilters?: string[] | null;
+  unsupportedFilters?: string[] | null;
+  /** Not every readable space was searched. */
+  isCut?: boolean | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */
@@ -665,6 +766,11 @@ export interface DriveExternalSearchArg {
   maxSizeBytes?: number;
   /** A folder of the space (its item id): the search stays below it. */
   inFolderId?: number;
+  /** The unified names (`DriveSearchFilters`); the server takes both. */
+  kinds?: string;
+  changedSince?: string;
+  changedUntil?: string;
+  inContent?: boolean;
 }
 
 export interface DriveExternalItemIdArg {
