@@ -29,6 +29,7 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalItems;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItemDetails;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItemsPage;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalNodeListItem;
@@ -425,7 +426,7 @@ class ExternalDriveAdminService extends Service
     {
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
-        $children = $this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId);
+        $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
         usort($children, static fn (DriveExternalItem $childItem, DriveExternalItem $otherChildItem): int
             => [$childItem->isFolder() ? 0 : 1, mb_strtolower((string)$childItem->displayName), (int)$childItem->id]
             <=> [$otherChildItem->isFolder() ? 0 : 1, mb_strtolower((string)$otherChildItem->displayName), (int)$otherChildItem->id]);
@@ -433,7 +434,7 @@ class ExternalDriveAdminService extends Service
         $offset = static::parseOffsetCursor($cursor);
         $pageItems = array_slice($children, $offset, $limit);
         $driveExternalItemsPage = new DriveExternalItemsPage();
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, $pageItems, $this->findLevel($driveReach, $accountId));
+        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet($pageItems), $this->findLevel($driveReach, $accountId));
         if ($offset + count($pageItems) < count($children)) {
             $driveExternalItemsPage->nextCursor = (string)($offset + count($pageItems));
         }
@@ -454,7 +455,7 @@ class ExternalDriveAdminService extends Service
         $folderItems = array_values($contentService->findKnownFolders($driveSpace, static::MAX_KNOWN_FOLDERS + 1)->getElements());
         $driveExternalItemsPage = new DriveExternalItemsPage();
         $driveExternalItemsPage->isTruncated = count($folderItems) > static::MAX_KNOWN_FOLDERS;
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, array_slice($folderItems, 0, static::MAX_KNOWN_FOLDERS), $this->findLevel($driveReach, $accountId));
+        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet(array_slice($folderItems, 0, static::MAX_KNOWN_FOLDERS)), $this->findLevel($driveReach, $accountId));
         return $driveExternalItemsPage;
     }
 
@@ -562,7 +563,7 @@ class ExternalDriveAdminService extends Service
             }
         }
         $driveExternalItemsPage = new DriveExternalItemsPage();
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, [...$fileItems, ...$folderItems], $this->findLevel($driveReach, $accountId));
+        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet([...$fileItems, ...$folderItems]), $this->findLevel($driveReach, $accountId));
         $driveExternalItemsPage->nextCursor = $foundItems->nextPageToken;
         return $driveExternalItemsPage;
     }
@@ -1018,7 +1019,7 @@ class ExternalDriveAdminService extends Service
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
         $name = static::requireValidName($name);
         $existingItem = null;
-        foreach ($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId) as $childItem) {
+        foreach ($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements() as $childItem) {
             if ((string)$childItem->displayName === $name) {
                 $existingItem = $childItem;
                 break;
@@ -1305,20 +1306,19 @@ class ExternalDriveAdminService extends Service
     /**
      * Mirror rows as a file manager draws them, in the shape of our own nodes.
      *
-     * @param DriveExternalItem[] $driveExternalItems
      * @param string $level the account's FILES level for the space's root
      */
-    public function buildListItems(DriveSpace $driveSpace, array $driveExternalItems, string $level): DriveExternalNodeListItems
+    public function buildListItems(DriveSpace $driveSpace, DriveExternalItems $driveExternalItems, string $level): DriveExternalNodeListItems
     {
         $mirrorItemIdsByProviderItemId = [];
-        foreach ($driveExternalItems as $driveExternalItem) {
+        foreach ($driveExternalItems->getElements() as $driveExternalItem) {
             $mirrorItemIdsByProviderItemId[(string)$driveExternalItem->providerItemId] = (int)$driveExternalItem->id;
         }
         $canWrite = static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE);
         $canTrash = static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_DELETE);
         $contentService = $this->getContentService();
         $driveExternalNodeListItems = new DriveExternalNodeListItems();
-        foreach ($driveExternalItems as $driveExternalItem) {
+        foreach ($driveExternalItems->getElements() as $driveExternalItem) {
             $parentProviderItemId = $driveExternalItem->parentProviderItemId ?? null;
             $parentItemId = null;
             if ($parentProviderItemId !== null) {
@@ -1397,7 +1397,7 @@ class ExternalDriveAdminService extends Service
                 $pathSegments[] = (string)$pathItem->displayName;
             }
         }
-        $listItems = $this->buildListItems($driveSpace, [...$ancestorItems, $driveExternalItem], $level);
+        $listItems = $this->buildListItems($driveSpace, static::toItemSet([...$ancestorItems, $driveExternalItem]), $level);
         $driveExternalItemDetails = new DriveExternalItemDetails();
         $driveExternalItemDetails->path = '/' . implode('/', $pathSegments);
         foreach ($listItems->getElements() as $listItem) {
@@ -1510,16 +1510,23 @@ class ExternalDriveAdminService extends Service
      * The children of a folder as the mirror holds them, listed at the provider again when the mirror is older than
      * {@see ExternalDriveContentService::FOLDER_REFRESH_SECONDS} (as {@see ExternalDriveContentService::listFolder()}).
      *
-     * @return DriveExternalItem[]
      */
-    protected function findFreshChildren(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $folderItem, int $accountId): array
+    protected function findFreshChildren(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $folderItem, int $accountId): DriveExternalItems
     {
         $contentService = $this->getContentService();
         $syncedAt = ($folderItem->syncedAt ?? null)?->getTimestamp() ?? 0;
         $children = $syncedAt < $this->getCurrentTimestamp() - ExternalDriveContentService::FOLDER_REFRESH_SECONDS
             ? $contentService->refreshFolder($driveSpace, $driveReach, $folderItem, $accountId)
             : $contentService->findChildren($driveSpace, (string)$folderItem->providerItemId);
-        return array_values($children->getElements());
+        return $children;
+    }
+
+    /** @param DriveExternalItem[] $itemList */
+    protected static function toItemSet(array $itemList): DriveExternalItems
+    {
+        $driveExternalItems = new DriveExternalItems();
+        $driveExternalItems->add(...$itemList);
+        return $driveExternalItems;
     }
 
     /**

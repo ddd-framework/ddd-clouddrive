@@ -672,6 +672,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($agentDriveMount === null || $agentDriveMount->storeName !== CloudDriveAgentDriveStoreService::STORE_NAME) {
             throw new BadRequestException(sprintf('"%s" is no path of the drive.', $argument));
         }
+        if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
+            throw new BadRequestException(static::buildExternalItemRefusal($argument, $agentDrivePath->getWorkspacePath()));
+        }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
         $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_READ);
@@ -685,6 +688,20 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveMountedNode->agentDriveMount = $agentDriveMount;
         $driveMountedNode->driveNode = $driveNode;
         return $driveMountedNode;
+    }
+
+    /**
+     * The refusal for a file or folder of a connected external drive (`external/<id>` or a path below its mount): these
+     * tools manage our drive only; the item is read and shown with the base file tools and changed with the tools of
+     * its connection.
+     */
+    public static function buildExternalItemRefusal(string $argument, string $workspacePath): string
+    {
+        return sprintf(
+            '"%s" (%s) lies in a connected external drive: the drive management tools work on our drive only. Read or show it with readDocument / showFiles (Agent.Files); rename, move, trash or upload with the tools of its connection (Agent.Connections.Files).',
+            $argument,
+            $workspacePath
+        );
     }
 
     /**

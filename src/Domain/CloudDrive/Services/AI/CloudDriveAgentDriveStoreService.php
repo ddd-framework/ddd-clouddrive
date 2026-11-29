@@ -17,6 +17,7 @@ use DDD\Domain\AI\Services\Drives\AgentDriveFileContentReader;
 use DDD\Domain\AI\Services\Drives\AgentDriveStore;
 use DDD\Domain\AI\Services\Drives\AgentDriveTransferTarget;
 use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
+use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveTransferSource;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
@@ -305,10 +306,9 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
      * The released bytes of a file of OUR drive as the source of a transfer into an external drive, with its name:
      * readable for the caller, committed (an uncommitted workspace file is committed first), not blocked.
      *
-     * @return array{0: string, 1: DriveBlob}
      * @throws NotFoundException|BadRequestException
      */
-    public function requireSourceBlobForTransfer(AgentToolCallProvenance $callProvenance, AgentDrivePath $sourcePath): array
+    public function requireSourceBlobForTransfer(AgentToolCallProvenance $callProvenance, AgentDrivePath $sourcePath): DriveTransferSource
     {
         if ($this->findFileReferenceOfAnotherSource($sourcePath) !== null) {
             throw new BadRequestException('a file of another source goes into a connected drive only from the own drive: copy it there first');
@@ -337,7 +337,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if (!$sourceBlob->isReadableByPeople()) {
             throw new BadRequestException('its virus check is still running: copy it again in a minute');
         }
-        return [(string)$sourceNode->name, $sourceBlob];
+        return DriveTransferSource::of((string)$sourceNode->name, $sourceBlob);
     }
 
     protected function findFileReferenceOfAnotherSource(AgentDrivePath $sourcePath): ?FileReference

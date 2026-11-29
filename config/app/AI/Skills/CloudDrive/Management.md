@@ -1,14 +1,13 @@
 ---
-decisionCriteria: "Files: the own drive (the workspace), the library and other mounted spaces (also a file area shared with partners, a file or version named only by its number); find, read facts and history, read a document's text (PDF, Word, Excel, PowerPoint) or look at its pages, commit, copy, organize, folders, trash, quota and write lock, rescan, show."
-shortDescription: "works with the drive: your files, the library and shared spaces"
+decisionCriteria: "Our drive beyond finding and reading: facts, versions and history of a file (also one named only by its number), commit, organize, folders, trash and restore, a space's quota or write lock, a failed malware scan, a folder opened beside the chat."
+shortDescription: "manages our drive: versions, history, folders, trash, quota and write lock"
 description: >-
-  The cloud drive: the own drive is the workspace (shell, commit, conflicts), further spaces are
-  mounted below drivespaces/ (the library, file areas shared with partners). Find files by name or tag, read their
-  facts, versions and history (who did what) without a download, read the text of a document (PDF, Word, Excel,
-  PowerPoint, OpenDocument, text) page by page and look at PDF pages as images, a space's quota, use and write lock; copy files
-  between spaces, organize, create folders, trash and restore in mounted spaces, re-run a failed malware scan, set a
-  space's write lock and quota, show files as cards and open a folder beside
-  the chat for the owner.
+  Managing OUR drive, not finding, listing, reading, copying or showing files (Agent.Files, always there) and never a
+  connected Google Drive (Agent.Connections.Files): the own drive is the workspace (shell, commit, conflicts), further
+  spaces are mounted below drivespaces/ (the library, file areas shared with partners). Facts, versions and history
+  (who did what) without a download, a space's quota, use and write lock; organize, create folders, trash and restore
+  in mounted spaces, re-run a failed malware scan, set a space's write lock and quota, open a folder beside the chat
+  for the owner.
 providesWidgetTypes:
   - DriveFiles
   - DriveFolder
