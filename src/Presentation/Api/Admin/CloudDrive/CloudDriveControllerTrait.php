@@ -561,11 +561,14 @@ trait CloudDriveControllerTrait
             $responseDto = new DriveNodesGetResponseDto();
             $responseDto->driveNodes = $driveNodesService->searchNodesByName([(int)$driveSpace->id], $requestDto->query, $requestDto->limit ?? 50);
             $responseDto->items = $driveNodesService->buildListItems($responseDto->driveNodes, $driveSpace);
+            $responseDto->supportedSearchFilters = DriveNodeListQuery::SEARCH_FILTERS;
             return $responseDto;
         }
         $driveNodeListQuery->isRecursive = true;
-        $driveNodeListQuery->nameQuery = $requestDto->query;
-        return $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $requestDto->cursor, $driveNodesService);
+        $driveNodeListQuery->nameQuery = $requestDto->query !== '' ? $requestDto->query : null;
+        $responseDto = $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $requestDto->cursor, $driveNodesService);
+        $responseDto->supportedSearchFilters = DriveNodeListQuery::SEARCH_FILTERS;
+        return $responseDto;
     }
 
     /**
@@ -973,6 +976,13 @@ trait CloudDriveControllerTrait
                 throw new BadRequestException(sprintf('At most %d driveNodeIds.', DriveNodeListQuery::MAX_NODE_IDS));
             }
             $driveNodeListQuery->driveNodeIds = array_values(array_unique($driveNodeIds));
+        }
+        if ($requestDto instanceof DriveSearchGetRequestDto) {
+            $driveNodeListQuery->modifiedFrom = $this->parseDriveListDate($requestDto->modifiedFrom, 'modifiedFrom');
+            $driveNodeListQuery->modifiedTo = $this->parseDriveListDate($requestDto->modifiedTo, 'modifiedTo');
+            $driveNodeListQuery->minSizeBytes = $requestDto->minSizeBytes;
+            $driveNodeListQuery->maxSizeBytes = $requestDto->maxSizeBytes;
+            $driveNodeListQuery->belowFolderNodeId = $requestDto->inFolderId;
         }
         if ($requestDto->orderDirection !== null && $requestDto->orderDirection !== '') {
             $orderDirection = strtolower($requestDto->orderDirection);

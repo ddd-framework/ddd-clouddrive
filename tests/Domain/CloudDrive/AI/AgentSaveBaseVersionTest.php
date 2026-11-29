@@ -10,7 +10,7 @@ use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryVersionsCloudDriveAgent
 use PHPUnit\Framework\TestCase;
 
 /**
- * The agent's direct save (saveDriveFile) knows which version of the target its copy was made from: a target someone
+ * The agent's direct save (copyFiles) knows which version of the target its copy was made from: a target someone
  * else wrote since is refused, never written over.
  */
 class AgentSaveBaseVersionTest extends TestCase

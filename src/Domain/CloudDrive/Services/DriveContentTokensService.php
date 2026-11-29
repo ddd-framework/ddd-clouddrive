@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Services;
 
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Libs\Config;
@@ -68,6 +69,54 @@ class DriveContentTokensService extends Service
         $driveContentToken->onBehalfOfAccountId = is_int($decodedPayload['o'] ?? null) ? $decodedPayload['o'] : null;
         $driveContentToken->expiresAt = $decodedPayload['e'];
         return $driveContentToken->isExpired($now) ? null : $driveContentToken;
+    }
+
+    /**
+     * The token of an EXTERNAL item's content ({@see DriveExternalContentToken}): the same signature, its own payload
+     * keys (`x` the mirror item, `r` the provider revision, `f` the stored form, `c` the converted PDF), so
+     * {@see readToken()} never reads it as a node's token and {@see readExternalToken()} never reads a node's.
+     */
+    public function createExternalToken(DriveExternalContentToken $driveExternalContentToken): string
+    {
+        $payload = static::encodeBase64Url((string)json_encode([
+            'x' => $driveExternalContentToken->driveExternalItemId,
+            'r' => $driveExternalContentToken->providerRevision,
+            'f' => $driveExternalContentToken->format,
+            'c' => $driveExternalContentToken->isOfficeRendition,
+            'p' => $driveExternalContentToken->purpose,
+            'a' => $driveExternalContentToken->accountId,
+            'e' => $driveExternalContentToken->expiresAt,
+        ], JSON_THROW_ON_ERROR));
+        return $payload . '.' . static::encodeBase64Url(hash_hmac('sha256', $payload, $this->getSigningKey(), true));
+    }
+
+    /** The token of a valid, unexpired content URL of an external item; null for anything else (a node's token included) */
+    public function readExternalToken(string $token, ?int $now = null): ?DriveExternalContentToken
+    {
+        if ($token === '' || strlen($token) > self::MAX_TOKEN_LENGTH || substr_count($token, '.') !== 1) {
+            return null;
+        }
+        [$payload, $signature] = explode('.', $token);
+        $expectedSignature = static::encodeBase64Url(hash_hmac('sha256', $payload, $this->getSigningKey(), true));
+        if (!hash_equals($expectedSignature, $signature)) {
+            return null;
+        }
+        $decodedPayload = json_decode((string)static::decodeBase64Url($payload), true);
+        if (!is_array($decodedPayload) || !is_int($decodedPayload['x'] ?? null) || !is_string($decodedPayload['r'] ?? null) || !is_string($decodedPayload['f'] ?? null)
+            || !is_int($decodedPayload['a'] ?? null) || !is_int($decodedPayload['e'] ?? null)
+            || !in_array($decodedPayload['p'] ?? null, DriveContentGrant::PEOPLE_PURPOSES, true)
+        ) {
+            return null;
+        }
+        $driveExternalContentToken = new DriveExternalContentToken();
+        $driveExternalContentToken->driveExternalItemId = $decodedPayload['x'];
+        $driveExternalContentToken->providerRevision = $decodedPayload['r'];
+        $driveExternalContentToken->format = $decodedPayload['f'];
+        $driveExternalContentToken->isOfficeRendition = ($decodedPayload['c'] ?? false) === true;
+        $driveExternalContentToken->purpose = $decodedPayload['p'];
+        $driveExternalContentToken->accountId = $decodedPayload['a'];
+        $driveExternalContentToken->expiresAt = $decodedPayload['e'];
+        return $driveExternalContentToken->isExpired($now) ? null : $driveExternalContentToken;
     }
 
     /** The URL of a token below the host's mount of the content route */

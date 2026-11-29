@@ -53,4 +53,24 @@ class DriveSearchGetRequestDto extends RequestDto
     /** @var string|null Only these files and folders, comma-separated node ids (at most 500): e.g. the ones an application linked to something */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $driveNodeIds = null;
+
+    /** @var string|null Changed on or after this day (`Y-m-d`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $modifiedFrom = null;
+
+    /** @var string|null Changed on or before this day (`Y-m-d`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $modifiedTo = null;
+
+    /** @var int|null Files of at least this many bytes */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?int $minSizeBytes = null;
+
+    /** @var int|null Files of at most this many bytes */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?int $maxSizeBytes = null;
+
+    /** @var int|null Only what lies anywhere below this folder (a node id) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?int $inFolderId = null;
 }

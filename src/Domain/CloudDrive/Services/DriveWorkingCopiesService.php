@@ -489,7 +489,7 @@ class DriveWorkingCopiesService extends EntitiesService
                 return;
             }
             $this->getDriveNodesService()->trashNode($baseNode, $driveWorkingCopy->workingCopyKey);
-            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $baseNode);
+            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $baseNode, null, $baseNode->latestVersionId !== null ? (int)$baseNode->latestVersionId : null);
             $this->deleteEntry($driveWorkingCopyEntry);
             return;
         }
@@ -557,7 +557,9 @@ class DriveWorkingCopiesService extends EntitiesService
         $committedNode = $driveFileWriteResult->driveNode ?? $baseNode;
         if ($committedNode !== null) {
             $freshNode = $this->getDriveNodesService()->find((int)$committedNode->id, false);
-            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $freshNode instanceof DriveNode ? $freshNode : $committedNode, $targetPath);
+            // the version the commit replaced: only when it wrote one (the entry is deleted below)
+            $previousVersionId = $driveFileWriteResult->driveFileVersion !== null ? $driveFileWriteResult->previousVersionId : null;
+            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $freshNode instanceof DriveNode ? $freshNode : $committedNode, $targetPath, $previousVersionId);
         }
         $this->deleteEntry($driveWorkingCopyEntry);
     }
@@ -599,11 +601,17 @@ class DriveWorkingCopiesService extends EntitiesService
         $driveCommitResult->conflictedFiles->add($driveWorkingCopyFile);
     }
 
-    protected function addCommittedFile(DriveCommitResult $driveCommitResult, DriveWorkingCopyEntry $driveWorkingCopyEntry, DriveNode $driveNode, ?string $path = null): void
+    /**
+     * @param int|null $previousVersionId the version that was the file's newest before the commit, when the commit
+     *     wrote a new one or trashed the file
+     */
+    protected function addCommittedFile(DriveCommitResult $driveCommitResult, DriveWorkingCopyEntry $driveWorkingCopyEntry, DriveNode $driveNode, ?string $path = null, ?int $previousVersionId = null): void
     {
         $driveWorkingCopyFile = new DriveWorkingCopyFile();
         $driveWorkingCopyFile->path = $path ?? (string)$driveWorkingCopyEntry->path;
         $driveWorkingCopyFile->previousPath = $driveWorkingCopyEntry->previousPath;
+        $driveWorkingCopyFile->previousVersionId = $previousVersionId;
+        $driveWorkingCopyFile->conversationKey = $driveWorkingCopyEntry->conversationKey ?? null;
         $driveWorkingCopyFile->changeKind = $driveWorkingCopyEntry->driveNodeId === null ? DriveWorkingCopyEntry::CHANGE_ADDED : $driveWorkingCopyEntry->changeKind;
         $driveWorkingCopyFile->driveNodeId = (int)$driveNode->id;
         $this->fillFileFacts($driveWorkingCopyFile, $driveNode);

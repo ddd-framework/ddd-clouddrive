@@ -7,6 +7,7 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\Base\Services\EntitiesService;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Changes\DriveChangeEvent;
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\TypePolicies\DriveTypePolicy;
@@ -24,7 +25,9 @@ use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
 use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersion;
 use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersions;
 use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
@@ -104,6 +107,8 @@ class DriveVersionsService extends EntitiesService
     public function writeVersionOfNode(DriveNode $driveNode, DriveBlob $driveBlob, DriveFileWrite $driveFileWrite): DriveFileWriteResult
     {
         $baseVersionId = $driveFileWrite->ignoresExpectedVersion ? $driveNode->latestVersionId : $driveFileWrite->expectedLatestVersionId;
+        // the newest version before this write (the write head may move in memory with the swap below)
+        $previousVersionId = $driveNode->latestVersionId;
         if (!$driveFileWrite->ignoresExpectedVersion && $baseVersionId !== $driveNode->latestVersionId) {
             return $this->buildConflict($driveNode, $driveNode->latestVersionId, 'the file has a newer version');
         }
@@ -128,6 +133,7 @@ class DriveVersionsService extends EntitiesService
         $driveFileWriteResult = new DriveFileWriteResult();
         $driveFileWriteResult->driveNode = $driveNode;
         $driveFileWriteResult->driveFileVersion = $driveFileVersion;
+        $driveFileWriteResult->previousVersionId = $previousVersionId !== null ? (int)$previousVersionId : null;
         return $driveFileWriteResult;
     }
 
@@ -363,6 +369,60 @@ class DriveVersionsService extends EntitiesService
         $queryBuilder->andWhere("{$alias}.id IN (:driveFileVersionIds)")->setParameter('driveFileVersionIds', $driveFileVersionIds);
         $driveFileVersions = $repoClass->find($queryBuilder, false);
         return $driveFileVersions instanceof DriveFileVersions ? $driveFileVersions : new DriveFileVersions();
+    }
+
+    /**
+     * The bytes of one version of a file, for a caller that compares versions: read through the checks of a download
+     * ({@see DriveContentGrantsService::resolveContentDelivery()}: the read right on the space, the trash rule, a
+     * released blob — never one waiting for or refused by its scan), by the backend, never through a URL. Null when
+     * the version is larger than `$maxBytes` (nothing is read then) or its stored content is missing.
+     *
+     * @param DriveNode $driveNode the file
+     * @param DriveFileVersion $driveFileVersion a version of that file
+     * @param int $maxBytes the most bytes read
+     * @return string|null
+     * @throws NotFoundException the version is not readable for the caller (no content released)
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    public function readVersionContent(DriveNode $driveNode, DriveFileVersion $driveFileVersion, int $maxBytes): ?string
+    {
+        /** @var DriveContentGrantsService $driveContentGrantsService */
+        $driveContentGrantsService = DDDService::instance()->getService(DriveContentGrantsService::class);
+        $driveContentDelivery = $driveContentGrantsService->resolveContentDelivery($driveNode, DriveContentGrant::PURPOSE_DOWNLOAD, $driveFileVersion);
+        if ($driveContentDelivery->sizeBytes === null || $driveContentDelivery->sizeBytes > $maxBytes) {
+            return null;
+        }
+        $contentBytes = $this->getDriveBlobsService()->getObjectStorage()->getObjectContent($driveContentDelivery->storageKey);
+        if ($contentBytes === null || strlen($contentBytes) > $maxBytes) {
+            return null;
+        }
+        return $contentBytes;
+    }
+
+    /**
+     * The version a version replaced: the one of the same file with the next lower number; null for a file's first
+     * version. Under the caller's rights.
+     *
+     * @param DriveFileVersion $driveFileVersion
+     * @return DriveFileVersion|null
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    public function findPreviousVersion(DriveFileVersion $driveFileVersion): ?DriveFileVersion
+    {
+        $repoClass = $this->getEntityRepoClassInstance();
+        $queryBuilder = $repoClass::createQueryBuilder(true);
+        $alias = $repoClass::getBaseModelAlias();
+        $queryBuilder->andWhere("{$alias}.driveNodeId = :driveNodeId")
+            ->andWhere("{$alias}.versionNumber < :versionNumber")
+            ->setParameter('driveNodeId', (int)$driveFileVersion->driveNodeId)
+            ->setParameter('versionNumber', (int)$driveFileVersion->versionNumber)
+            ->addOrderBy("{$alias}.versionNumber", 'DESC')
+            ->setMaxResults(1);
+        $previousVersion = $repoClass->find($queryBuilder, false);
+        return $previousVersion instanceof DriveFileVersion ? $previousVersion : null;
     }
 
     /**

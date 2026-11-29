@@ -66,23 +66,23 @@ folders and versioned files whose bytes live in object storage, working copies f
   (`findChangesSince()`). A conflict is never overwritten: it stays saved until it is resolved with mine, theirs or
   both. `DriveTextMergeService` merges text three-way with `git merge-file`.
 - **Agent part** (only with ddd-agents installed; classes in `Services\AI`, `Entities\AI`, `Repo\DB\AI`): the drive
-  store behind `agent.drive` (`CloudDriveAgentDriveStoreService`; also the content reader of the document tools
-  `readDriveDocument` / `viewDriveDocumentPages`: the released version's bytes read from the store by the backend
+  store behind `agent.files` (`CloudDriveAgentDriveStoreService`; also the content reader of the document tools
+  `readDocument` / `viewDocumentPages`: the released version's bytes read from the store by the backend
   under the caller's download checks, never through a URL), the mount resolver a host overrides
   (`DriveSpaceMountResolverService`; by default one own drive per agent space, created on first use and linked in the
   table `AgentSpaceDriveSpaces`, owned by the agent space's account, `AgentOwnDriveSpaceRightsExtensionService`), the
-  tool package `clouddrive.files` (`CloudDriveMCPPackage`: `driveStatus`, `commitDriveChanges`, `findDriveFiles`,
+  tool package `cloudDrive.management` (`CloudDriveManagementMCPPackage`: `driveStatus`, `commitDriveChanges`, `findDriveFiles`,
   `getDriveFile`, `listDriveFileEvents`, `getDriveSpace`, `organizeDriveFiles`, `createDriveFolder`,
   `trashDriveFiles`, `restoreDriveFiles`, `rescanDriveFileVersion`, `setDriveSpaceSettings`,
   `showDriveFolder`, `showDriveLocation`), the widgets `DriveFolder` (a folder the
   owner browses in the canvas beside the chat) and `DriveLocation` (a link into the drive screen), the skill
-  `CloudDrive.Files` and the right constant `CloudDriveAccountRights::USE_DRIVE`.
+  `CloudDrive.Management` and the right constant `CloudDriveAccountRights::USE_DRIVE`.
 - **People and the agent write the same files** (with ddd-agents): a version a person saves beside an agent
   conversation (`agentConversationId` of `POST …/uploads/{id}/complete`, sent by the canvas of the web package) is
   noted in that conversation as the signal `DRIVE_FILE_CHANGED_BY_PERSON`
   (`CloudDriveConversationSignalSource`, `DriveAgentConversationNotesService`): "version 3 → 4, read it again". The
   note is written by the server from the write's facts, only into a conversation the caller may read; it starts no
-  turn and marks the agent's earlier reads of the file as outdated. The agent's direct save (`saveDriveFile`) and the
+  turn and marks the agent's earlier reads of the file as outdated. The agent's direct save (`copyFiles`) and the
   browser file sink write on top of the newest version they read (compare and swap); a copy made from an older
   version of the target than its newest is refused with the way out
   (`CloudDriveAgentDriveStoreService::findStaleBaseRefusal()`), never written over what someone saved meanwhile.
@@ -184,13 +184,13 @@ composer require mgamadeus/ddd-clouddrive async-aws/s3
    deprecated.
 7. With ddd-agents: the table `AgentSpaceDriveSpaces` (own drives; without it agent spaces get no own drive and
    nothing fails), bind the skill in `config/app/AI/skillPackages.php` by class:
-   `'CloudDrive.Files' => [CloudDriveMCPPackage::class, 'agent.drive']`, and gate it with
+   `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']`, and gate it with
    `CloudDriveAccountRights::USE_DRIVE` where the host maps rights. Override `DriveSpaceMountResolverService` for
    further mounts (e.g. a partner's file area as a shared space), `findOrCreateOwnDriveSpace()` when own drives live
    elsewhere, `findAgentAudienceOfCall()` for an agent that works for a partner, and `findWorkingCopyKeyOfCall()` when
    the sandbox's workspace key is not on every call (without a key the tools use the own drive's newest working copy).
    A working copy entry's `conversationKey` is the id of the delegation tree's root conversation. A partner's file
-   area folds into `CloudDrive.Files`: mount its space, name the mount in the host's skill override.
+   area folds into `CloudDrive.Management`: mount its space, name the mount in the host's skill override.
 8. With ddd-agents ≥ 0.5.0, `php bin/console app:agent:check-installation` covers the drive:
    - **`driveRenditions`** — `officeRenditions.enabled` is on but `DriveOfficeRenditionMessage` is routed to no
      transport a worker consumes (`findRenditionRoutingProblem()`). BLOCKING: the rendition route then answers

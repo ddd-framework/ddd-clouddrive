@@ -6,25 +6,25 @@ namespace DDD\Tests\CloudDrive\Domain\CloudDrive\AI;
 
 use DDD\Domain\AI\Entities\MCPPackages\MCPTool;
 use DDD\Domain\AI\Entities\MCPPackages\MCPToolEffect;
-use DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveMCPPackage;
+use DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
-/** The skill `CloudDrive.Files` and its package `clouddrive.files`: names, tools, effects */
+/** The skill `CloudDrive.Management` and its package `cloudDrive.management`: names, tools, effects */
 class CloudDriveFilesPackageTest extends TestCase
 {
     public function testThePackageIdIsTheSkillNameInLowerCase(): void
     {
-        self::assertSame('clouddrive.files', CloudDriveMCPPackage::$name);
+        self::assertSame('cloudDrive.management', CloudDriveManagementMCPPackage::$name);
         $moduleRoot = dirname(__DIR__, 4);
-        self::assertFileExists($moduleRoot . '/config/app/AI/Skills/CloudDrive/Files.md');
+        self::assertFileExists($moduleRoot . '/config/app/AI/Skills/CloudDrive/Management.md');
         self::assertFileDoesNotExist($moduleRoot . '/config/app/AI/Skills/Assistant/Drive.md');
     }
 
     public function testEveryToolDeclaresItsEffect(): void
     {
         $effectsByToolName = [];
-        foreach ((new ReflectionClass(CloudDriveMCPPackage::class))->getMethods() as $reflectionMethod) {
+        foreach ((new ReflectionClass(CloudDriveManagementMCPPackage::class))->getMethods() as $reflectionMethod) {
             if ($reflectionMethod->getAttributes(MCPTool::class) === []) {
                 continue;
             }
@@ -37,7 +37,7 @@ class CloudDriveFilesPackageTest extends TestCase
             self::assertSame($effect, $effectsByToolName[$toolName] ?? null, $toolName);
         }
         foreach (array_keys($effectsByToolName) as $toolName) {
-            self::assertStringContainsString($toolName, (string)CloudDriveMCPPackage::$description, 'the package description names ' . $toolName);
+            self::assertStringContainsString($toolName, (string)CloudDriveManagementMCPPackage::$description, 'the package description names ' . $toolName);
         }
     }
 }

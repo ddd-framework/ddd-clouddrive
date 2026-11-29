@@ -7,6 +7,8 @@ export {
   cloudDriveEndpointDefinitions,
   createCloudDriveApi,
   createStaticCloudDriveApi,
+  defaultExternalApiPrefixOf,
+  DRIVE_EXTERNAL_SPACE_KIND,
 } from './api.ts';
 export type { CloudDriveApi, CreateCloudDriveApiOptions, StaticCloudDriveData } from './api.ts';
 export type * from './types.ts';

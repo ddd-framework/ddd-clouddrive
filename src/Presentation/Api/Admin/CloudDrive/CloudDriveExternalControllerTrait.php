@@ -1,0 +1,570 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Presentation\Api\Admin\CloudDrive;
+
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
+use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionsAccountRights;
+use DDD\Domain\AI\Services\Conversations\Entitlements\AIConversationEntitlementsService;
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalItemDetails;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
+use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Services\AuthService;
+use DDD\Infrastructure\Services\DDDService;
+use DDD\Modules\CloudDrive\CloudDriveModule;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGrantResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentPostRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalFolderCreateRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalFoldersGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemMoveRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemTrashResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalSearchGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalSearchGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalSpaceGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalSpaceGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalSpacesGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalUploadCompleteRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadBytesResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadContentPutRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartPutRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartsRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReservationResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReserveRequestDto;
+use DDD\Presentation\Base\OpenApi\Attributes\Summary;
+use DDD\Presentation\Base\Router\Routes\Get;
+use DDD\Presentation\Base\Router\Routes\Post;
+use DDD\Presentation\Base\Router\Routes\Put;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * The file manager's backend for EXTERNAL drives (a released root of a drive connection of mgamadeus/ddd-agents, e.g.
+ * a Google Drive folder or shared drive): the spaces with the facts of their connection, folders, the known folder
+ * tree, one item with its path, search, content (download, inline, PDF rendition), uploads (reserve, parts,
+ * complete), new folder, rename and move, trash, and the copy of a file into one of the drive's own spaces. A host
+ * mounts it with one controller beside the one of {@see CloudDriveControllerTrait}
+ * (`#[Route('/common/cloudDrive/external')] class AdminCloudDriveExternalController extends AdminController { use
+ * CloudDriveExternalControllerTrait; }`) with the same access hook.
+ *
+ * Who sees and changes what is decided by the connection alone, for the signed-in account: its owner, or a release
+ * to an agent space the account is a member of, the roots and the FILES level of that reach. The drive's own space
+ * rights never reach an external space. Every provider call runs through the connection gate (level, roots, stage
+ * guard, audit); a person's click is the yes of a write. The items answer in the shape of the node routes
+ * (`DriveNodeListItem` with a few fields more), so a file manager draws both with one mapping.
+ */
+trait CloudDriveExternalControllerTrait
+{
+    /** An application whose rule is an account predicate, not a role, throws ForbiddenException here */
+    protected function throwForbiddenUnlessCloudDriveAccessAllowed(): void
+    {
+    }
+
+    /** The audience the callers of this controller act as when a file is copied into one of the drive's own spaces */
+    protected function getDriveAudience(): string
+    {
+        return DriveSpace::AUDIENCE_INTERNAL;
+    }
+
+    /**
+     * HOST HOOK: whether the signed-in account manages the agent's system connections (the hook of the same name of
+     * the connections admin; default the right `manageSystemAgentConnections`). Such an account, like the owner of
+     * an own connection, sees the path above a released folder root (`external.rootPath`).
+     */
+    protected function mayManageSystemConnectionsOfExternalDrives(): bool
+    {
+        /** @var AIConversationEntitlementsService $aIConversationEntitlementsService */
+        $aIConversationEntitlementsService = DDDService::instance()->getService(AIConversationEntitlementsService::class);
+        $accountRights = $aIConversationEntitlementsService->findComposedAccountRightsOfCurrentAccount();
+        return $accountRights !== null && $accountRights->getMissingRightNames([AgentConnectionsAccountRights::MANAGE_SYSTEM_AGENT_CONNECTIONS]) === [];
+    }
+
+    /**
+     * Runs first in every action: the access hook, external drives available at all, and the signed-in account the
+     * connection is asked for.
+     *
+     * @return int the signed-in account
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    protected function prepareCloudDriveExternalAction(): int
+    {
+        $this->throwForbiddenUnlessCloudDriveAccessAllowed();
+        if (!class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
+            throw new ForbiddenException('External drives are not available.');
+        }
+        $authAccount = AuthService::instance()->getAccount();
+        if ($authAccount === null || !isset($authAccount->id)) {
+            throw new ForbiddenException('External drives need a signed-in account.');
+        }
+        /** @var DriveSpacesService $driveSpacesService */
+        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
+        $driveSpacesService->enableAudience($this->getDriveAudience());
+        return (int)$authAccount->id;
+    }
+
+    protected function getExternalDriveAdminService(): ExternalDriveAdminService
+    {
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        return $externalDriveAdminService;
+    }
+
+    /**
+     * The external drives the signed-in account reaches: its own drive connections and the ones released to an agent
+     * space it works in, one space per released root, each with the facts of its connection and root.
+     *
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/spaces/list')]
+    #[Summary('DriveExternalSpaces List')]
+    public function listExternalDriveSpaces(): DriveExternalSpacesGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $responseDto = new DriveExternalSpacesGetResponseDto();
+        $responseDto->items = $this->getExternalDriveAdminService()->findSpaceListItemsOfAccount($accountId, $this->mayManageSystemConnectionsOfExternalDrives());
+        return $responseDto;
+    }
+
+    /**
+     * One external drive with the facts of its connection and root.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/spaces/{driveSpaceId}', requirements: ['driveSpaceId' => '\d+'])]
+    #[Summary('DriveExternalSpace Details')]
+    public function getExternalDriveSpace(DriveExternalSpaceGetRequestDto $requestDto): DriveExternalSpaceGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $responseDto = new DriveExternalSpaceGetResponseDto();
+        $responseDto->item = $this->getExternalDriveAdminService()->requireSpaceListItem($requestDto->driveSpaceId, $accountId, $this->mayManageSystemConnectionsOfExternalDrives());
+        return $responseDto;
+    }
+
+    /**
+     * One page of a folder (the root when none is named), folders first, then by name. The folder is listed at the
+     * provider again when the stored listing is older than two minutes.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/spaces/{driveSpaceId}/children')]
+    #[Summary('DriveExternalItems List')]
+    public function listExternalDriveChildren(DriveExternalChildrenGetRequestDto $requestDto): DriveExternalChildrenGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveExternalItemsPage = $externalDriveAdminService->listChildren(
+            $externalDriveAdminService->requireSpace($requestDto->driveSpaceId),
+            $accountId,
+            $requestDto->parentItemId,
+            $requestDto->cursor,
+            $requestDto->limit
+        );
+        $responseDto = new DriveExternalChildrenGetResponseDto();
+        $responseDto->items = $driveExternalItemsPage->items;
+        $responseDto->nextCursor = $driveExternalItemsPage->nextCursor;
+        return $responseDto;
+    }
+
+    /**
+     * Every folder of the space that is known so far, the root included, flat (a folder tree in one call; no provider
+     * call). A folder is known once its parent was listed or a search met it.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/spaces/{driveSpaceId}/folders')]
+    #[Summary('DriveExternalFolders List')]
+    public function listExternalDriveFolders(DriveExternalSpaceGetRequestDto $requestDto): DriveExternalFoldersGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveExternalItemsPage = $externalDriveAdminService->listKnownFolders($externalDriveAdminService->requireSpace($requestDto->driveSpaceId), $accountId);
+        $responseDto = new DriveExternalFoldersGetResponseDto();
+        $responseDto->items = $driveExternalItemsPage->items;
+        $responseDto->isTruncated = $driveExternalItemsPage->isTruncated;
+        return $responseDto;
+    }
+
+    /**
+     * A search of the provider inside this space's root only, files first. Every hit has an id and a parent (the
+     * folders above it join the known folders).
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/spaces/{driveSpaceId}/search')]
+    #[Summary('DriveExternalItems Search')]
+    public function searchExternalDriveItems(DriveExternalSearchGetRequestDto $requestDto): DriveExternalSearchGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveSpace = $externalDriveAdminService->requireSpace($requestDto->driveSpaceId);
+        try {
+            $searchFilters = new AgentConnectionDriveSearchFilters(
+                modifiedFrom: $requestDto->modifiedFrom,
+                modifiedTo: $requestDto->modifiedTo,
+                createdFrom: $requestDto->createdFrom,
+                createdTo: $requestDto->createdTo,
+                types: $requestDto->getTypeNames(),
+                minSizeBytes: $requestDto->minSizeBytes,
+                maxSizeBytes: $requestDto->maxSizeBytes,
+                inFolderId: $requestDto->inFolderId !== null ? $externalDriveAdminService->requireProviderFolderIdOfItem($driveSpace, $accountId, $requestDto->inFolderId) : null,
+            );
+        } catch (AgentConnectionRefusedException $refused) {
+            throw new BadRequestException($refused->getMessage());
+        }
+        $driveExternalItemsPage = $externalDriveAdminService->search($driveSpace, $accountId, $requestDto->query, $requestDto->continuation, $requestDto->limit, $searchFilters);
+        $responseDto = new DriveExternalSearchGetResponseDto();
+        $responseDto->items = $driveExternalItemsPage->items;
+        $responseDto->nextContinuation = $driveExternalItemsPage->nextCursor;
+        $responseDto->supportedSearchFilters = $externalDriveAdminService->findSupportedSearchFilters($driveSpace, $accountId);
+        return $responseDto;
+    }
+
+    /**
+     * One item, read fresh at the provider, with its path and the folders above it.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Get('/items/{driveExternalItemId}', requirements: ['driveExternalItemId' => '\d+'])]
+    #[Summary('DriveExternalItem Details')]
+    public function getExternalDriveItem(DriveExternalItemGetRequestDto $requestDto): DriveExternalItemGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        return $this->buildExternalDriveItemResponse($this->getExternalDriveAdminService()->getItemDetails($requestDto->driveExternalItemId, $accountId));
+    }
+
+    /**
+     * A short-lived content URL of an item: DOWNLOAD (the original as an attachment; a Google Doc, Sheet or Slides as
+     * its PDF export) or INLINE (a preview; a native document as its text view). The bytes are fetched from the
+     * provider once per revision, scanned, and served by the backend; the URL holds a signed token and every fetch
+     * checks the account's reach, the item's place in the released folders and its revision again.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Post('/items/{driveExternalItemId}/content')]
+    #[Summary('DriveExternalItem Content')]
+    public function createExternalDriveItemContent(DriveExternalContentPostRequestDto $requestDto): DriveContentGrantResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $purpose = strtoupper((string)($requestDto->purpose ?? DriveContentGrant::PURPOSE_DOWNLOAD));
+        $responseDto = new DriveContentGrantResponseDto();
+        $responseDto->grant = $this->getExternalDriveAdminService()->createContentGrant($requestDto->driveExternalItemId, $accountId, $purpose);
+        return $responseDto;
+    }
+
+    /**
+     * The PDF rendition of an item, with the contract of the node rendition route: READY with a short-lived inline
+     * URL, PENDING while a worker converts an Office file (ask again every few seconds) or FAILED with a reason. A
+     * Google Doc, Sheet or Slides is the provider's PDF export, READY at once. `hasPdfRendition` of the item says
+     * whether the route is worth calling; for any other file it answers 400.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Get('/items/{driveExternalItemId}/rendition')]
+    #[Summary('DriveExternalItem Rendition')]
+    public function getExternalDriveItemRendition(DriveExternalItemGetRequestDto $requestDto): DriveRenditionResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $driveOfficeRendition = $this->getExternalDriveAdminService()->requestRendition($requestDto->driveExternalItemId, $accountId);
+        $responseDto = new DriveRenditionResponseDto();
+        $responseDto->state = $driveOfficeRendition->state;
+        $responseDto->reason = $driveOfficeRendition->reason;
+        $responseDto->grant = $driveOfficeRendition->grant;
+        return $responseDto;
+    }
+
+    /**
+     * A new folder at the provider.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/spaces/{driveSpaceId}/folders')]
+    #[Summary('DriveExternalFolder Creation')]
+    public function createExternalDriveFolder(DriveExternalFolderCreateRequestDto $requestDto): DriveExternalItemGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        return $this->buildExternalDriveItemResponse($externalDriveAdminService->createFolder(
+            $externalDriveAdminService->requireSpace($requestDto->driveSpaceId),
+            $accountId,
+            $requestDto->parentItemId,
+            $requestDto->name
+        ));
+    }
+
+    /**
+     * Reserves an upload into an external drive (the largest file, the type rules): the bytes go to the backend as
+     * for a node upload (`PUT …/uploads/{driveBlobId}/content` or `…/parts/{partNumber}`), then complete the upload.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Post('/spaces/{driveSpaceId}/uploads')]
+    #[Summary('DriveExternalUpload Reservation')]
+    public function reserveExternalDriveUpload(DriveUploadReserveRequestDto $requestDto): DriveUploadReservationResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveUploadRequest = new DriveUploadRequest();
+        $driveUploadRequest->sizeBytes = $requestDto->sizeBytes;
+        $driveUploadRequest->contentType = $requestDto->contentType;
+        $driveUploadRequest->contentMd5 = $requestDto->contentMd5;
+        $driveUploadRequest->sha256 = $requestDto->sha256 !== null ? strtolower($requestDto->sha256) : null;
+        $driveUploadRequest->idempotencyKey = $requestDto->idempotencyKey;
+        $driveUploadRequest->fileName = $requestDto->fileName !== null && trim($requestDto->fileName) !== '' ? trim($requestDto->fileName) : null;
+        $responseDto = new DriveUploadReservationResponseDto();
+        $responseDto->reservation = $externalDriveAdminService->reserveUpload($externalDriveAdminService->requireSpace($requestDto->driveSpaceId), $accountId, $driveUploadRequest);
+        return $responseDto;
+    }
+
+    /**
+     * The state of a running upload, to resume it: the parts the store holds already.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/uploads/{driveBlobId}/parts')]
+    #[Summary('DriveExternalUpload Parts')]
+    public function createExternalDriveUploadParts(DriveUploadPartsRequestDto $requestDto): DriveUploadReservationResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $responseDto = new DriveUploadReservationResponseDto();
+        $responseDto->reservation = $externalDriveAdminService->buildUploadReservation($externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId));
+        return $responseDto;
+    }
+
+    /**
+     * The whole content of a single-part upload, streamed from the request body into the store. Send
+     * `Content-Type: application/octet-stream` and `Content-Length`.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Put('/uploads/{driveBlobId}/content')]
+    #[Summary('DriveExternalUpload Content')]
+    public function putExternalDriveUploadContent(DriveUploadContentPutRequestDto $requestDto, Request $request): DriveUploadBytesResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveBlob = $externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId);
+        $contentLength = $this->requireContentLengthOfExternalUpload($request);
+        $externalDriveAdminService->writeUploadContent($driveBlob, $request->getContent(true), $contentLength);
+        $responseDto = new DriveUploadBytesResponseDto();
+        $responseDto->driveBlobId = (int)$driveBlob->id;
+        $responseDto->sizeBytes = $contentLength;
+        return $responseDto;
+    }
+
+    /**
+     * One part of a multipart upload, streamed from the request body into the store's part. Send
+     * `Content-Type: application/octet-stream`, `Content-Length` and optionally `Content-MD5`.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Put('/uploads/{driveBlobId}/parts/{partNumber}', requirements: ['partNumber' => '\d+'])]
+    #[Summary('DriveExternalUpload Part')]
+    public function putExternalDriveUploadPart(DriveUploadPartPutRequestDto $requestDto, Request $request): DriveUploadBytesResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveBlob = $externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId);
+        $contentLength = $this->requireContentLengthOfExternalUpload($request);
+        $uploadedPart = $externalDriveAdminService->writeUploadPart($driveBlob, $requestDto->partNumber, $request->getContent(true), $contentLength, $request->headers->get('Content-MD5'));
+        $responseDto = new DriveUploadBytesResponseDto();
+        $responseDto->driveBlobId = (int)$driveBlob->id;
+        $responseDto->partNumber = $uploadedPart->partNumber;
+        $responseDto->sizeBytes = (int)($uploadedPart->size ?? $contentLength);
+        return $responseDto;
+    }
+
+    /**
+     * Completes an upload into a file at the provider: a new file in the folder, or new content of the file of that
+     * name when `expectedRevision` or `replaceExisting` is sent. Without either, a file of that name answers
+     * `isConflict` with the file and nothing is written (the upload stays open for the retry). The bytes are scanned
+     * first; refused bytes answer 400 with the reason.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Post('/uploads/{driveBlobId}/complete')]
+    #[Summary('DriveExternalUpload Completion')]
+    public function completeExternalDriveUpload(DriveExternalUploadCompleteRequestDto $requestDto): DriveExternalItemGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $driveBlob = $externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId);
+        return $this->buildExternalDriveItemResponse($externalDriveAdminService->completeUpload(
+            $driveBlob,
+            $accountId,
+            $requestDto->parentItemId,
+            $requestDto->name,
+            $requestDto->expectedRevision !== null && $requestDto->expectedRevision !== '' ? $requestDto->expectedRevision : null,
+            $requestDto->replaceExisting ?? false
+        ));
+    }
+
+    /**
+     * Renames and/or moves an item inside its own drive (the target folder is an item of the SAME space).
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/items/{driveExternalItemId}/move')]
+    #[Summary('DriveExternalItem Move')]
+    public function moveExternalDriveItem(DriveExternalItemMoveRequestDto $requestDto): DriveExternalItemGetResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        return $this->buildExternalDriveItemResponse($this->getExternalDriveAdminService()->moveItem(
+            $requestDto->driveExternalItemId,
+            $accountId,
+            $requestDto->targetParentItemId,
+            $requestDto->name
+        ));
+    }
+
+    /**
+     * Moves an item to the provider's trash (it is restored there); it leaves the lists.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/items/{driveExternalItemId}/trash')]
+    #[Summary('DriveExternalItem Trash')]
+    public function trashExternalDriveItem(DriveExternalItemGetRequestDto $requestDto): DriveExternalItemTrashResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $responseDto = new DriveExternalItemTrashResponseDto();
+        $responseDto->parentNodeId = $this->getExternalDriveAdminService()->trashItem($requestDto->driveExternalItemId, $accountId);
+        $responseDto->trashedItemId = $requestDto->driveExternalItemId;
+        return $responseDto;
+    }
+
+    /**
+     * Copies one file into a folder of one of the drive's OWN spaces: the bytes are read through the connection
+     * (reach, released folders, scan) and written by the drive's import under the caller's rights on the target
+     * space (flow rule, origin in the version comment). A Google Doc or Slides is copied as its markdown view, a
+     * Sheet as CSV. When the flow rule asks for the owner's consent the answer is `needsOwnerConsent`; send the
+     * person's yes as `hasOwnerConsent`.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Post('/items/{driveExternalItemId}/copyToDrive')]
+    #[Summary('DriveExternalItem Copy To Drive')]
+    public function copyExternalDriveItemToDrive(
+        DriveExternalCopyToDriveRequestDto $requestDto,
+        DriveSpacesService $driveSpacesService,
+        DriveNodesService $driveNodesService
+    ): DriveExternalCopyToDriveResponseDto {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DBDriveSpace::RIGHT_WRITE);
+        $targetFolderPath = trim((string)($requestDto->targetFolderPath ?? ''));
+        if ($requestDto->targetFolderNodeId !== null) {
+            $targetFolderNode = $driveNodesService->findNodeOfSpace($targetDriveSpace, $requestDto->targetFolderNodeId);
+            if (!$targetFolderNode instanceof DriveNode || !$targetFolderNode->isFolder()) {
+                throw new NotFoundException('Target folder not found.');
+            }
+            $targetFolderPath = $driveNodesService->buildPath($targetFolderNode);
+        }
+        $driveImportResult = $this->getExternalDriveAdminService()->copyItemToDrive(
+            $requestDto->driveExternalItemId,
+            $accountId,
+            $targetDriveSpace,
+            $targetFolderPath,
+            $requestDto->hasOwnerConsent ?? false
+        );
+        $responseDto = new DriveExternalCopyToDriveResponseDto();
+        $driveImportedFile = $driveImportResult->importedFiles->first();
+        if ($driveImportedFile === null) {
+            $refusalReason = $driveImportResult->refusedLines[0] ?? 'The file was not copied.';
+            if (!$driveImportResult->needsOwnerConsent) {
+                throw new BadRequestException($refusalReason);
+            }
+            $responseDto->needsOwnerConsent = true;
+            $responseDto->refusalReason = $refusalReason;
+            return $responseDto;
+        }
+        $responseDto->driveNode = $driveImportedFile->driveNode;
+        $responseDto->path = $driveImportedFile->path;
+        $responseDto->isUnchanged = $driveImportedFile->isUnchanged;
+        $driveNodes = new DriveNodes();
+        $driveNodes->add($driveImportedFile->driveNode);
+        $responseDto->item = $driveNodesService->buildListItems($driveNodes, $targetDriveSpace)->first();
+        return $responseDto;
+    }
+
+    protected function buildExternalDriveItemResponse(DriveExternalItemDetails $driveExternalItemDetails): DriveExternalItemGetResponseDto
+    {
+        $responseDto = new DriveExternalItemGetResponseDto();
+        $responseDto->item = $driveExternalItemDetails->item;
+        $responseDto->path = $driveExternalItemDetails->path;
+        $responseDto->ancestors = $driveExternalItemDetails->ancestors;
+        $responseDto->isConflict = $driveExternalItemDetails->isConflict;
+        $responseDto->conflictReason = $driveExternalItemDetails->conflictReason;
+        return $responseDto;
+    }
+
+    /**
+     * @throws BadRequestException
+     */
+    protected function requireContentLengthOfExternalUpload(Request $request): int
+    {
+        $contentLength = $request->headers->get('Content-Length');
+        if ($contentLength === null || !ctype_digit((string)$contentLength)) {
+            throw new BadRequestException('Send the bytes with a Content-Length header.');
+        }
+        return (int)$contentLength;
+    }
+}

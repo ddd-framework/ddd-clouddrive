@@ -1,0 +1,400 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import type { ConfirmOptions } from '@mgamadeus/ddd-admin-ui/logic';
+
+import {
+  buildExternalDriveFileActions,
+  type ExternalDriveFileActionTriggers,
+  type ExternalDriveSpaceRights,
+  externalDriveDeleteConfirmOf,
+  externalDrivePurposeOf,
+  externalDriveRefusalOf,
+} from './externalDriveActions.ts';
+import type { ExternalDriveItemFact } from './externalDriveMapping.ts';
+import type {
+  DriveContentGrant,
+  DriveExternalItem,
+  DriveExternalItemMoveArg,
+  DriveExternalItemResponse,
+  DriveExternalUploadCompleteArg,
+  DriveRenditionResponse,
+} from '../types.ts';
+
+const SPACE_ID = 90;
+const ROOT_ID = 500;
+
+const item = (overrides: Partial<DriveExternalItem> = {}): DriveExternalItem => ({
+  id: 812,
+  driveSpaceId: SPACE_ID,
+  parentNodeId: 640,
+  nodeType: 'FILE',
+  name: 'Plan.pdf',
+  extension: 'pdf',
+  family: 'PDF',
+  contentType: 'application/pdf',
+  sizeBytes: 12,
+  scanStatus: 'CLEAN',
+  externalKind: 'FILE',
+  canEdit: true,
+  canTrash: true,
+  revision: 'rev-7',
+  ...overrides,
+});
+
+const fact = (overrides: Partial<ExternalDriveItemFact> = {}): ExternalDriveItemFact => ({
+  parentNodeId: 640,
+  name: 'Plan.pdf',
+  isFolder: false,
+  externalKind: 'FILE',
+  webViewLink: null,
+  canEdit: true,
+  canTrash: true,
+  revision: 'rev-7',
+  ...overrides,
+});
+
+const answer = <TResult>(result: TResult) => ({ unwrap: async () => result });
+const itemResponse = (overrides: Partial<DriveExternalItemResponse> = {}): DriveExternalItemResponse => ({ item: item(), path: '/Reports/Plan.pdf', ...overrides });
+
+interface Recorded {
+  reserved: { driveSpaceId: number; fileName?: string | null }[];
+  sentBodies: Blob[];
+  completed: DriveExternalUploadCompleteArg[];
+  moved: DriveExternalItemMoveArg[];
+  trashed: number[];
+  createdFolders: unknown[];
+  contentRequests: unknown[];
+  renditionRequests: unknown[];
+  confirmations: ConfirmOptions[];
+}
+
+interface Setup {
+  /** The answer of each completed upload, in order (the last one repeats). */
+  completions?: DriveExternalItemResponse[];
+  /** The completion call (1 = the first) the server refuses, and its error answer. */
+  completionRefusal?: { atCall: number; error: unknown };
+  /** What the person answers to each confirmation, in order (default: yes). */
+  confirmAnswers?: boolean[];
+  /** The account and root the confirmation names (default: none). */
+  placeLine?: string;
+  rights?: ExternalDriveSpaceRights | null;
+  facts?: [number, ExternalDriveItemFact][];
+  rendition?: DriveRenditionResponse;
+  grant?: DriveContentGrant;
+  failingMoveIds?: number[];
+}
+
+const setup = (options: Setup = {}) => {
+  const recorded: Recorded = { reserved: [], sentBodies: [], completed: [], moved: [], trashed: [], createdFolders: [], contentRequests: [], renditionRequests: [], confirmations: [] };
+  const completions = options.completions ?? [itemResponse()];
+  const confirmAnswers = [...(options.confirmAnswers ?? [])];
+  let changes = 0;
+  const triggers = {
+    reserveUpload: (arg: { driveSpaceId: number; fileName?: string | null }) => {
+      recorded.reserved.push({ driveSpaceId: arg.driveSpaceId, fileName: arg.fileName });
+      return answer({ reservation: { driveBlobId: 900, sizeBytes: 0 } });
+    },
+    putUploadContent: (arg: { body: Blob }) => {
+      recorded.sentBodies.push(arg.body);
+      return answer({ driveBlobId: 900, sizeBytes: arg.body.size });
+    },
+    putUploadPart: () => {
+      throw new Error('not called in this test');
+    },
+    completeUpload: (arg: DriveExternalUploadCompleteArg) => {
+      recorded.completed.push(arg);
+      if (options.completionRefusal && options.completionRefusal.atCall === recorded.completed.length) {
+        const refusal = options.completionRefusal.error;
+        return { unwrap: async () => Promise.reject(refusal) };
+      }
+      return answer(completions[Math.min(recorded.completed.length, completions.length) - 1] as DriveExternalItemResponse);
+    },
+    requestContent: (arg: unknown) => {
+      recorded.contentRequests.push(arg);
+      return answer({ grant: options.grant ?? { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } });
+    },
+    requestRendition: (arg: unknown) => {
+      recorded.renditionRequests.push(arg);
+      return answer(options.rendition ?? { state: 'PENDING' });
+    },
+    moveItem: (arg: DriveExternalItemMoveArg) => {
+      recorded.moved.push(arg);
+      if (options.failingMoveIds?.includes(arg.driveExternalItemId)) {
+        return { unwrap: async () => Promise.reject({ status: 403, data: { error: 'The provider does not allow it for this item.' } }) };
+      }
+      return answer(itemResponse({ item: item({ id: arg.driveExternalItemId, name: arg.name ?? 'Plan.pdf', parentNodeId: arg.targetParentItemId ?? 640 }) }));
+    },
+    trashItem: (arg: { driveExternalItemId: number }) => {
+      recorded.trashed.push(arg.driveExternalItemId);
+      return answer({ trashedItemId: arg.driveExternalItemId, parentNodeId: 640 });
+    },
+    createFolder: (arg: unknown) => {
+      recorded.createdFolders.push(arg);
+      return answer(itemResponse({ item: item({ id: 650, name: 'Drafts', nodeType: 'FOLDER', externalKind: 'FOLDER', parentNodeId: ROOT_ID }) }));
+    },
+  } as unknown as ExternalDriveFileActionTriggers;
+  const itemFacts = new Map<number, ExternalDriveItemFact>(options.facts ?? [[812, fact()], [640, fact({ name: 'Reports', isFolder: true, externalKind: 'FOLDER', parentNodeId: ROOT_ID })]]);
+  const actions = buildExternalDriveFileActions(triggers, {
+    spaceId: SPACE_ID,
+    rootNodeId: ROOT_ID,
+    getSpaceRights: () => (options.rights === undefined ? { canWrite: true, canTrash: true } : options.rights),
+    getProviderName: () => 'Google Drive',
+    getPlaceLine: () => options.placeLine ?? '',
+    itemFacts,
+    confirm: async confirmation => {
+      recorded.confirmations.push(confirmation);
+      return confirmAnswers.length > 0 ? (confirmAnswers.shift() as boolean) : true;
+    },
+    onChanged: () => {
+      changes += 1;
+    },
+  });
+  return { actions, recorded, itemFacts, changeCount: () => changes };
+};
+
+const upload = (name = 'Plan.pdf'): File => new File(['plan'], name, { type: 'application/pdf', lastModified: 1 });
+
+describe('what the rights allow in a connected drive', () => {
+  it('refuses by the space first, then by the provider, and leaves an unknown item to the server', () => {
+    const provider = 'Google Drive';
+    assert.equal(externalDriveRefusalOf('edit', fact(), { canWrite: true, canTrash: false }, provider), null);
+    assert.match(externalDriveRefusalOf('edit', fact(), { canWrite: false, canTrash: false }, provider) ?? '', /does not include changes/);
+    assert.match(externalDriveRefusalOf('trash', fact(), { canWrite: true, canTrash: false }, provider) ?? '', /does not include deleting/);
+    assert.equal(externalDriveRefusalOf('trash', fact(), { canWrite: true, canTrash: true }, provider), null);
+    assert.equal(externalDriveRefusalOf('edit', fact({ canEdit: false }), { canWrite: true, canTrash: true }, provider), 'Google Drive does not allow changing “Plan.pdf”.');
+    assert.equal(externalDriveRefusalOf('trash', fact({ canTrash: false }), { canWrite: true, canTrash: true }, provider), 'Google Drive does not allow deleting “Plan.pdf”.');
+    assert.equal(externalDriveRefusalOf('addInside', fact({ name: 'Reports', canEdit: false }), { canWrite: true, canTrash: true }, provider), 'Google Drive does not allow adding to “Reports”.');
+    assert.equal(externalDriveRefusalOf('trash', undefined, { canWrite: true, canTrash: true }, provider), null);
+    assert.equal(externalDriveRefusalOf('edit', fact({ canEdit: false }), null, provider), 'Google Drive does not allow changing “Plan.pdf”.');
+  });
+
+  it('trashes an item the space and the provider allow, without a second question', async () => {
+    const { actions, recorded, itemFacts, changeCount } = setup();
+    await actions.trashFiles([812]);
+    assert.deepEqual(recorded.trashed, [812]);
+    assert.equal(recorded.confirmations.length, 0, 'the manager asked already');
+    assert.equal(itemFacts.has(812), false);
+    assert.equal(changeCount(), 1);
+  });
+
+  it('sends no trash request when the space has no delete right or the provider refuses the item', async () => {
+    const withoutTrashRight = setup({ rights: { canWrite: true, canTrash: false } });
+    await assert.rejects(withoutTrashRight.actions.trashFiles([812]), /does not include deleting/);
+    assert.deepEqual(withoutTrashRight.recorded.trashed, []);
+
+    const providerRefuses = setup({ facts: [[812, fact()], [813, fact({ name: 'Locked.pdf', canTrash: false })]] });
+    await assert.rejects(providerRefuses.actions.trashFiles([812, 813]), /does not allow deleting “Locked.pdf”/);
+    assert.deepEqual(providerRefuses.recorded.trashed, [], 'one refused item stops the whole delete before any request');
+
+    await assert.rejects(withoutTrashRight.actions.deleteFolder(640), /does not include deleting/);
+  });
+
+  it('deletes a folder through the trash route', async () => {
+    const { actions, recorded } = setup();
+    assert.deepEqual(await actions.deleteFolder(640), { trashedFiles: 0, deletedFolders: 1 });
+    assert.deepEqual(recorded.trashed, [640]);
+  });
+
+  it('sends no rename or move when the space is read-only or the provider refuses the item', async () => {
+    const readOnly = setup({ rights: { canWrite: false, canTrash: false } });
+    await assert.rejects(readOnly.actions.patchFile(812, { name: 'Plan 2.pdf' }), /does not include changes/);
+    await assert.rejects(readOnly.actions.moveFiles([812], null), /does not include changes/);
+    await assert.rejects(readOnly.actions.createFolder({ areaKey: SPACE_ID, parentFolderId: 640, name: 'Drafts' }), /does not include changes/);
+    await assert.rejects(readOnly.actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}), /does not include changes/);
+    assert.equal(readOnly.recorded.confirmations.length, 0);
+    assert.equal(readOnly.recorded.moved.length + readOnly.recorded.createdFolders.length + readOnly.recorded.reserved.length, 0);
+
+    const locked = setup({ facts: [[812, fact({ canEdit: false })]] });
+    await assert.rejects(locked.actions.patchFile(812, { name: 'Plan 2.pdf' }), /does not allow changing “Plan.pdf”/);
+    assert.equal(locked.recorded.confirmations.length, 0, 'nothing is asked for a change that cannot run');
+    assert.deepEqual(locked.recorded.moved, []);
+  });
+
+  it('refuses a new folder or an upload inside a folder the provider does not let the viewer add to', async () => {
+    const { actions, recorded } = setup({ facts: [[640, fact({ name: 'Reports', isFolder: true, canEdit: false })]] });
+    await assert.rejects(actions.createFolder({ areaKey: SPACE_ID, parentFolderId: 640, name: 'Drafts' }), /does not allow adding to “Reports”/);
+    await assert.rejects(actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}), /does not allow adding to “Reports”/);
+    assert.equal(recorded.createdFolders.length + recorded.reserved.length, 0);
+  });
+});
+
+describe('rename and move in a connected drive', () => {
+  it('asks once that the change is made at the provider, then renames', async () => {
+    const { actions, recorded, changeCount } = setup();
+    await actions.patchFile(812, { name: 'Plan 2026.pdf' });
+    assert.equal(recorded.confirmations.length, 1);
+    assert.equal(recorded.confirmations[0]?.title, 'Rename “Plan.pdf” to “Plan 2026.pdf”?');
+    assert.equal(recorded.confirmations[0]?.description, 'The change is made directly in Google Drive.');
+    assert.deepEqual(recorded.moved, [{ driveExternalItemId: 812, name: 'Plan 2026.pdf' }]);
+    assert.equal(changeCount(), 1);
+  });
+
+  it('changes nothing when the person declines', async () => {
+    const { actions, recorded, changeCount } = setup({ confirmAnswers: [false] });
+    await assert.rejects(actions.patchFile(812, { name: 'Plan 2026.pdf' }), /Nothing was changed/);
+    assert.deepEqual(recorded.moved, []);
+    assert.equal(changeCount(), 0);
+  });
+
+  it('asks once for several files and moves each into the folder (the root by its item id)', async () => {
+    const { actions, recorded } = setup({ facts: [[812, fact()], [813, fact({ name: 'Notes.md' })]] });
+    await actions.moveFiles([812, 813], null);
+    assert.equal(recorded.confirmations.length, 1);
+    assert.equal(recorded.confirmations[0]?.title, 'Move 2 items?');
+    assert.deepEqual(recorded.moved, [
+      { driveExternalItemId: 812, targetParentItemId: ROOT_ID },
+      { driveExternalItemId: 813, targetParentItemId: ROOT_ID },
+    ]);
+  });
+
+  it('names the target folder, the account and the root in the move question', async () => {
+    const { actions, recorded } = setup({ placeLine: 'anna@example.com · Campaigns', facts: [[812, fact()], [640, fact({ name: 'Reports', isFolder: true, externalKind: 'FOLDER', parentNodeId: ROOT_ID })], [641, fact({ name: '2026', isFolder: true, externalKind: 'FOLDER', parentNodeId: 640 })]] });
+    await actions.moveFiles([812], 641);
+    assert.equal(recorded.confirmations[0]?.description, 'Target: “/Reports/2026” in anna@example.com · Campaigns. The change is made directly in Google Drive.');
+    await actions.moveFiles([812], null);
+    assert.match(String(recorded.confirmations[1]?.description), /^Target: “\/” in anna@example\.com · Campaigns\./);
+  });
+
+  it('moves the others when one item fails and reports the failure', async () => {
+    const { actions, recorded, changeCount } = setup({ facts: [[812, fact()], [813, fact({ name: 'Notes.md' })]], failingMoveIds: [812] });
+    await assert.rejects(actions.moveFiles([812, 813], 640), /1 item could not be changed\. The provider does not allow it for this item\./);
+    assert.deepEqual(recorded.moved.map(move => move.driveExternalItemId), [812, 813]);
+    assert.equal(changeCount(), 1);
+  });
+
+  it('renames and moves a folder with one question each', async () => {
+    const { actions, recorded } = setup();
+    await actions.patchFolder(640, { name: 'Reports 2026' });
+    await actions.patchFolder(640, { parentFolderId: null });
+    // the second question names the folder as the rename left it
+    assert.deepEqual(recorded.confirmations.map(confirmation => confirmation.title), ['Rename “Reports” to “Reports 2026”?', 'Move “Reports 2026”?']);
+    assert.deepEqual(recorded.moved, [
+      { driveExternalItemId: 640, name: 'Reports 2026' },
+      { driveExternalItemId: 640, targetParentItemId: ROOT_ID },
+    ]);
+  });
+
+  it('stores no description for a file of the provider', async () => {
+    const { actions, recorded } = setup();
+    await assert.rejects(actions.patchFile(812, { description: 'The plan' }), /has no description here/);
+    assert.deepEqual(recorded.moved, []);
+  });
+});
+
+describe('the delete confirmation of the manager in a connected drive', () => {
+  it('words a delete as a move to the trash of the provider and keeps the title', () => {
+    const decorated = externalDriveDeleteConfirmOf({ title: 'Delete “Plan.pdf”?', description: 'This cannot be undone.', confirmLabel: 'Delete', confirmVariant: 'destructive' }, 'Google Drive');
+    assert.equal(decorated.title, 'Delete “Plan.pdf”?');
+    assert.equal(decorated.confirmLabel, 'Move to the trash of Google Drive');
+    assert.equal(decorated.description, 'What is deleted here moves to the trash of Google Drive and can be restored there. The change is made directly in Google Drive.');
+    assert.equal(decorated.confirmVariant, 'destructive');
+
+    const folder = externalDriveDeleteConfirmOf({ title: 'Delete the folder “Reports”?', confirmLabel: 'Delete folder', confirmVariant: 'destructive' }, 'Google Drive');
+    assert.equal(folder.confirmLabel, 'Move to the trash of Google Drive');
+  });
+
+  it('leaves every other confirmation as it is', () => {
+    const discard: ConfirmOptions = { title: 'Discard changes?', confirmLabel: 'Discard', confirmVariant: 'destructive' };
+    assert.equal(externalDriveDeleteConfirmOf(discard, 'Google Drive'), discard);
+    const rename: ConfirmOptions = { title: 'Rename “Plan.pdf” to “Plan 2.pdf”?', confirmLabel: 'Rename' };
+    assert.equal(externalDriveDeleteConfirmOf(rename, 'Google Drive'), rename);
+    const typed: ConfirmOptions = { title: 'Empty the trash?', confirmLabel: 'Delete', confirmVariant: 'destructive', requirePhrase: 'EMPTY' };
+    assert.equal(externalDriveDeleteConfirmOf(typed, 'Google Drive'), typed);
+  });
+});
+
+describe('an upload into a connected drive', () => {
+  it('reserves, sends the bytes and completes into the folder', async () => {
+    const { actions, recorded, changeCount } = setup();
+    const view = await actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {});
+    assert.deepEqual(recorded.reserved, [{ driveSpaceId: SPACE_ID, fileName: 'Plan.pdf' }]);
+    assert.equal(recorded.sentBodies.length, 1);
+    assert.deepEqual(recorded.completed, [{ driveBlobId: 900, parentItemId: 640, name: 'Plan.pdf' }]);
+    assert.equal(recorded.confirmations.length, 0);
+    assert.equal(view.id, 812);
+    assert.equal(view.scanStatus, 'CLEAN');
+    assert.equal(changeCount(), 1);
+  });
+
+  it('asks before it replaces a file of that name, then completes again with the revision it saw', async () => {
+    const existing = item({ revision: 'rev-7' });
+    const { actions, recorded } = setup({
+      completions: [itemResponse({ item: existing, isConflict: true, conflictReason: 'A file of that name exists.' }), itemResponse({ item: item({ revision: 'rev-8' }) })],
+    });
+    const view = await actions.upload({ areaKey: SPACE_ID, folderId: null, file: upload(), links: [] }, {});
+    assert.equal(recorded.confirmations.length, 1);
+    assert.equal(recorded.confirmations[0]?.title, 'Replace the file?');
+    assert.equal(recorded.confirmations[0]?.description, '“Plan.pdf” exists already in this folder. Replacing it changes the file directly in Google Drive.');
+    assert.deepEqual(recorded.completed, [
+      { driveBlobId: 900, parentItemId: ROOT_ID, name: 'Plan.pdf' },
+      { driveBlobId: 900, parentItemId: ROOT_ID, name: 'Plan.pdf', expectedRevision: 'rev-7' },
+    ]);
+    assert.equal(recorded.reserved.length, 1, 'the upload stays valid for the retry: no second reservation');
+    assert.equal(recorded.sentBodies.length, 1);
+    assert.equal(view.contentVersion, 'rev-8');
+  });
+
+  it('replaces by name when the existing file names no revision', async () => {
+    const { actions, recorded } = setup({ completions: [itemResponse({ item: item({ revision: null }), isConflict: true }), itemResponse()] });
+    await actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {});
+    assert.deepEqual(recorded.completed[1], { driveBlobId: 900, parentItemId: 640, name: 'Plan.pdf', replaceExisting: true });
+  });
+
+  it('writes nothing when the person keeps the existing file: the upload counts as cancelled', async () => {
+    const { actions, recorded, changeCount } = setup({ completions: [itemResponse({ isConflict: true })], confirmAnswers: [false] });
+    await assert.rejects(
+      actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}),
+      (error: Error) => error.name === 'AbortError' && /a file with this name exists already/.test(error.message)
+    );
+    assert.equal(recorded.completed.length, 1);
+    assert.equal(changeCount(), 0);
+  });
+
+  it('replaces nothing when the file changed again meanwhile and says why', async () => {
+    const { actions, recorded } = setup({
+      completions: [itemResponse({ isConflict: true }), itemResponse({ item: item({ revision: 'rev-9' }), isConflict: true, conflictReason: 'The file changed since you looked at it.' })],
+    });
+    await assert.rejects(actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}), /The file changed since you looked at it\./);
+    assert.equal(recorded.completed.length, 2);
+    assert.equal(recorded.confirmations.length, 1, 'asked once, never in a loop');
+  });
+
+  it('hands on the refusal when the file changed at the provider during the replace: the upload is gone, nothing is sent again', async () => {
+    const refusal = { status: 400, data: { error: 'The file changed at the provider. Upload it again.' } };
+    const { actions, recorded, changeCount } = setup({ completions: [itemResponse({ isConflict: true })], completionRefusal: { atCall: 2, error: refusal } });
+    await assert.rejects(actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}), (error: unknown) => error === refusal);
+    assert.equal(recorded.completed.length, 2, 'the refused upload is not completed a third time');
+    assert.equal(recorded.reserved.length, 1, 'and not reserved again by itself: the person uploads again');
+    assert.equal(recorded.sentBodies.length, 1);
+    assert.equal(changeCount(), 0);
+  });
+});
+
+describe('content of a connected drive', () => {
+  it('asks a preview as INLINE and everything else as DOWNLOAD', () => {
+    assert.equal(externalDrivePurposeOf({ disposition: 'inline', variant: 'PREVIEW' }), 'INLINE');
+    assert.equal(externalDrivePurposeOf({ disposition: 'attachment', variant: 'PREVIEW' }), 'INLINE');
+    assert.equal(externalDrivePurposeOf({ disposition: 'attachment' }), 'DOWNLOAD');
+    assert.equal(externalDrivePurposeOf({ disposition: 'attachment', variant: 'ORIGINAL' }), 'DOWNLOAD');
+  });
+
+  it('hands out the content URL of a download', async () => {
+    const { actions, recorded } = setup({ grant: { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: '2026-11-28 12:00:00' } });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'attachment' }), { url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: '2026-11-28 12:00:00' });
+    assert.deepEqual(recorded.contentRequests, [{ driveExternalItemId: 812, purpose: 'DOWNLOAD' }]);
+  });
+
+  it('asks the rendition route for the PDF of an Office or native document', async () => {
+    const pending = setup();
+    assert.deepEqual(await pending.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'pending', message: null });
+    assert.deepEqual(pending.recorded.renditionRequests, [{ driveExternalItemId: 812 }]);
+    assert.equal(pending.recorded.contentRequests.length, 0);
+
+    const ready = setup({ rendition: { state: 'READY', grant: { purpose: 'INLINE', url: '/drive/content/pdf', fileName: 'Plan.pdf' } } });
+    assert.deepEqual(await ready.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '/drive/content/pdf', fileName: 'Plan.pdf', expiresAt: null, state: 'ready' });
+
+    const failed = setup({ rendition: { state: 'FAILED', reason: 'No PDF rendition for this file.' } });
+    assert.deepEqual(await failed.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'failed', message: 'No PDF rendition for this file.' });
+  });
+});

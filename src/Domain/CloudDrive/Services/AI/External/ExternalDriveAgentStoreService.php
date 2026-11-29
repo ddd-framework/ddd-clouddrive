@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI\External;
 
+use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
@@ -13,6 +14,16 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveListing;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
+use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItems;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionProviderCall;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionAction;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDriveScopeService;
+use DDD\Domain\AI\Services\Connections\AgentConnectionOperationsService;
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
+use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
+use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -24,6 +35,18 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Domain\AI\Entities\Drives\AgentConnectionItemReference;
+use DDD\Domain\AI\Services\Drives\AgentConnectionItemReferenceResolver;
+use DDD\Domain\AI\Entities\Drives\AgentDriveSaveResult;
+use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
+use DDD\Domain\AI\Services\Connections\AgentConnectionOperation;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionStepArguments;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDriveStepsService;
+use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 
 /**
  * The EXTERNAL spaces inside the agent's drive mounts: one read-only mount per space the acting account reaches through
@@ -32,7 +55,7 @@ use DDD\Infrastructure\Services\Service;
  * reach) and goes to the provider through {@see ExternalDriveContentService} (the gate, the roots walk, the intake).
  * Mount keys are `external/<space id>`, references `external/<mirror item id>`.
  */
-class ExternalDriveAgentStoreService extends Service
+class ExternalDriveAgentStoreService extends Service implements AgentDriveReferenceResolver, AgentConnectionItemReferenceResolver
 {
     public const string SPACE_KEY_PREFIX = 'external/';
 
@@ -46,15 +69,24 @@ class ExternalDriveAgentStoreService extends Service
     {
         $agentDriveMounts = new AgentDriveMounts();
         $accountId = $this->findActingAccountId($callProvenance);
-        if ($accountId === null || $callProvenance->workspaceKey !== null) {
-            // an eval case with a scratch drive never reaches a provider
+        if ($accountId === null) {
             return $agentDriveMounts;
         }
+        // an eval case with a scratch drive never reaches a real provider: only FAKE connections mount there
+        $onlyProvider = $callProvenance->workspaceKey !== null ? AgentConnection::PROVIDER_FAKE : null;
         $externalDriveSpacesService = $this->getSpacesService();
-        foreach ($externalDriveSpacesService->findReachableSpacesOfAccount($accountId, AgentConnectionReach::ofCall($callProvenance))->getElements() as $driveSpace) {
+        $driveSpaces = $externalDriveSpacesService->findReachableSpacesOfAccount($accountId, AgentConnectionReach::ofCall($callProvenance), $onlyProvider)->getElements();
+        $titlesBySpaceId = [];
+        $numberedNamesBySpaceId = [];
+        foreach ($driveSpaces as $driveSpace) {
+            $titlesBySpaceId[(int)$driveSpace->id] = (string)$driveSpace->title;
+            $numberedNamesBySpaceId[(int)$driveSpace->id] = $externalDriveSpacesService->buildMountName($driveSpace);
+        }
+        $mountNamesBySpaceId = static::buildReadableMountNames($titlesBySpaceId, $numberedNamesBySpaceId);
+        foreach ($driveSpaces as $driveSpace) {
             $agentDriveMount = new AgentDriveMount();
             $agentDriveMount->storeName = CloudDriveAgentDriveStoreService::STORE_NAME;
-            $agentDriveMount->mountName = $externalDriveSpacesService->buildMountName($driveSpace);
+            $agentDriveMount->mountName = $mountNamesBySpaceId[(int)$driveSpace->id];
             $agentDriveMount->spaceKey = static::SPACE_KEY_PREFIX . $driveSpace->id;
             $agentDriveMount->title = (string)$driveSpace->title;
             $agentDriveMount->mode = AgentDriveMount::MODE_READ_ONLY;
@@ -63,6 +95,52 @@ class ExternalDriveAgentStoreService extends Service
             $agentDriveMounts->add($agentDriveMount);
         }
         return $agentDriveMounts;
+    }
+
+    /** @var string[] Names an external mount never takes (other mounts of the conversation) */
+    public const array RESERVED_MOUNT_NAMES = ['library'];
+
+    /**
+     * Mount names as the owner says them: the released folder's name (`Vertrieb`, the part after the last ` · ` of the
+     * space title), else the whole title (`Test-Postfach-Vertrieb`) where two spaces share the folder name, else the
+     * numbered name ({@see ExternalDriveSpacesService::buildMountName()}). Names compare without case.
+     *
+     * @param array<int, string> $titlesBySpaceId
+     * @param array<int, string> $numberedNamesBySpaceId the unique fallback names by space id
+     * @return array<int, string> by space id
+     */
+    public static function buildReadableMountNames(array $titlesBySpaceId, array $numberedNamesBySpaceId): array
+    {
+        $candidatesBySpaceId = [];
+        foreach ($titlesBySpaceId as $spaceId => $title) {
+            $titleParts = explode(' · ', $title);
+            $candidatesBySpaceId[$spaceId] = [static::slugMountName((string)end($titleParts)), static::slugMountName($title), $numberedNamesBySpaceId[$spaceId]];
+        }
+        $mountNamesBySpaceId = [];
+        foreach ([0, 1, 2] as $candidateLevel) {
+            $counts = [];
+            foreach ($candidatesBySpaceId as $spaceId => $candidates) {
+                if (!isset($mountNamesBySpaceId[$spaceId])) {
+                    $key = strtolower($candidates[$candidateLevel]);
+                    $counts[$key] = ($counts[$key] ?? 0) + 1;
+                }
+            }
+            $takenNames = array_map('strtolower', [...array_values($mountNamesBySpaceId), ...static::RESERVED_MOUNT_NAMES]);
+            foreach ($candidatesBySpaceId as $spaceId => $candidates) {
+                $candidate = $candidates[$candidateLevel];
+                $key = strtolower($candidate);
+                if (!isset($mountNamesBySpaceId[$spaceId]) && $candidate !== '' && ($counts[$key] === 1 || $candidateLevel === 2) && !in_array($key, $takenNames, true)) {
+                    $mountNamesBySpaceId[$spaceId] = $candidate;
+                }
+            }
+        }
+        return $mountNamesBySpaceId;
+    }
+
+    public static function slugMountName(string $title): string
+    {
+        $slug = trim((string)preg_replace('/[^\p{L}\p{N}._-]+/u', '-', $title), '-.');
+        return mb_substr($slug, 0, 60);
     }
 
     /** @throws NotFoundException|ForbiddenException|BadRequestException */
@@ -117,7 +195,7 @@ class ExternalDriveAgentStoreService extends Service
         $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
         $driveExternalItem = $this->resolveItem($driveSpace, $driveReach, $agentDrivePath, $accountId);
         if ($driveExternalItem->isFolder()) {
-            throw new NotFoundException(sprintf('%s is a folder; name a file in it (listDriveFiles shows them).', $agentDrivePath->getWorkspacePath()));
+            throw new NotFoundException(sprintf('%s is a folder; name a file in it (listFiles shows them).', $agentDrivePath->getWorkspacePath()));
         }
         $agentDriveFileContent = $this->getContentService()->readForAgent($driveSpace, $driveReach, $driveExternalItem, $maxBytes, $accountId);
         $agentDriveFileContent->workspacePath = $agentDrivePath->agentDriveMount->getPathPrefix() . (string)$driveExternalItem->path;
@@ -179,6 +257,384 @@ class ExternalDriveAgentStoreService extends Service
         return $accountId;
     }
 
+    /** @var int Known folders handed to the search walk (ends the walk inside at once) */
+    public const int MAXIMUM_KNOWN_FOLDERS = 5000;
+
+    /** @var array<string, string> A findFiles kind → the provider's document type of {@see AgentConnectionDriveSearchFilters::TYPES} */
+    public const array SEARCH_TYPES_BY_KIND = [
+        AgentDriveFindRequest::KIND_FOLDER => 'FOLDER', AgentDriveFindRequest::KIND_PDF => 'PDF',
+        AgentDriveFindRequest::KIND_DOCUMENT => 'DOCUMENT', AgentDriveFindRequest::KIND_SPREADSHEET => 'SPREADSHEET',
+        AgentDriveFindRequest::KIND_PRESENTATION => 'PRESENTATION', AgentDriveFindRequest::KIND_IMAGE => 'IMAGE',
+        AgentDriveFindRequest::KIND_TEXT => 'TEXT', AgentDriveFindRequest::KIND_GOOGLE_DOC => 'GOOGLE_DOC',
+        AgentDriveFindRequest::KIND_GOOGLE_SHEET => 'GOOGLE_SHEET', AgentDriveFindRequest::KIND_GOOGLE_SLIDES => 'GOOGLE_SLIDES',
+    ];
+
+    /**
+     * One page of `findFiles` in an external mount: the provider's search (name and content) inside THIS space's root,
+     * under the reach of the call (level, roots, the gate's read), with the hits mirrored with their ancestors so
+     * their paths and `external/<id>` references hold. Kinds, the change date and a folder go to the provider as
+     * filters; FILE (every non-folder) is applied to the answer.
+     *
+     * @throws BadRequestException|ForbiddenException|NotFoundException
+     */
+    public function findFiles(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResult
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $agentDrivePath = new AgentDrivePath();
+        $agentDrivePath->agentDriveMount = $agentDriveMount;
+        $driveSpace = $this->requireSpaceOfPath($agentDrivePath);
+        $spacesService = $this->getSpacesService();
+        $driveReach = $spacesService->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $contentService = $this->getContentService();
+        $rootItemId = (string)$spacesService->findRootItemIdOfSpace($driveSpace);
+        $searchTypes = [];
+        $onlyFiles = false;
+        foreach ($agentDriveFindRequest->kinds as $kind) {
+            if ($kind === AgentDriveFindRequest::KIND_FILE) {
+                $onlyFiles = true;
+                continue;
+            }
+            $searchTypes[] = static::SEARCH_TYPES_BY_KIND[$kind];
+        }
+        if ($onlyFiles && $searchTypes !== []) {
+            // FILE beside named types: the named types are files already
+            $onlyFiles = false;
+        }
+        $inFolderId = null;
+        if ($agentDriveFindRequest->pathInMount !== '') {
+            $folderPath = new AgentDrivePath();
+            $folderPath->agentDriveMount = $agentDriveMount;
+            if (str_starts_with($agentDriveFindRequest->pathInMount, static::SPACE_KEY_PREFIX)) {
+                $folderPath->reference = $agentDriveFindRequest->pathInMount;
+            } else {
+                $folderPath->pathInMount = $agentDriveFindRequest->pathInMount;
+            }
+            $folderItem = $this->resolveItem($driveSpace, $driveReach, $folderPath, $accountId);
+            if (!$folderItem->isFolder()) {
+                throw new BadRequestException(sprintf('"%s" is a file; `in` names a folder.', $agentDriveFindRequest->pathInMount));
+            }
+            $inFolderId = (string)$folderItem->providerItemId !== $rootItemId ? (string)$folderItem->providerItemId : null;
+        }
+        // a filter the provider does not take is named as not applied, never sent (the search would be refused)
+        $supportedFilters = $driveReach->driveAdapter->getSupportedDriveItemSearchFilters();
+        $unappliedFilters = $agentDriveFindRequest->tags !== [] ? ['tags'] : [];
+        $optionalFilters = [
+            AgentConnectionDriveSearchFilters::FILTER_MODIFIED_TO => ['changedUntil', $agentDriveFindRequest->changedUntil?->format('Y-m-d')],
+            AgentConnectionDriveSearchFilters::FILTER_MIN_SIZE_BYTES => ['minSizeBytes', $agentDriveFindRequest->minSizeBytes],
+            AgentConnectionDriveSearchFilters::FILTER_MAX_SIZE_BYTES => ['maxSizeBytes', $agentDriveFindRequest->maxSizeBytes],
+        ];
+        $appliedOptionalFilters = [];
+        foreach ($optionalFilters as $filterName => [$requestName, $filterValue]) {
+            if ($filterValue === null) {
+                continue;
+            }
+            if (in_array($filterName, $supportedFilters, true)) {
+                $appliedOptionalFilters[$filterName] = $filterValue;
+            } else {
+                $unappliedFilters[] = $requestName;
+            }
+        }
+        try {
+            $searchFilters = new AgentConnectionDriveSearchFilters(
+                modifiedFrom: $agentDriveFindRequest->changedSince?->format('Y-m-d'),
+                modifiedTo: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MODIFIED_TO] ?? null,
+                types: array_values(array_unique($searchTypes)),
+                minSizeBytes: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MIN_SIZE_BYTES] ?? null,
+                maxSizeBytes: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MAX_SIZE_BYTES] ?? null,
+                inFolderId: $inFolderId
+            );
+            if (!$searchFilters->isEmpty()) {
+                $searchFilters->requireSupported($driveReach->driveAdapter->getSupportedDriveItemSearchFilters());
+            }
+        } catch (AgentConnectionRefusedException $refused) {
+            throw new BadRequestException($refused->getMessage());
+        }
+        $knownInsideItemIds = [];
+        foreach ($contentService->findKnownFolders($driveSpace, static::MAXIMUM_KNOWN_FOLDERS)->getElements() as $knownFolderItem) {
+            $knownInsideItemIds[] = (string)$knownFolderItem->providerItemId;
+        }
+        /** @var AgentConnectionOperationsService $operationsService */
+        $operationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
+        /** @var AgentConnectionDriveScopeService $driveScopeService */
+        $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
+        /** @var AgentConnectionDriveItems $foundItems */
+        $foundItems = $operationsService->runRead(
+            $contentService->buildReadOperation($driveReach, $accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
+            AgentConnectionProviderCall::of(
+                $driveScopeService,
+                'searchInsideRoots',
+                $driveReach->driveAdapter,
+                $driveReach->agentConnection,
+                $driveReach->agentConnectionAccess,
+                $agentDriveFindRequest->query,
+                $agentDriveFindRequest->limit,
+                $agentDriveFindRequest->continuation,
+                $rootItemId,
+                $knownInsideItemIds,
+                $searchFilters->isEmpty() ? null : $searchFilters
+            ),
+            'search'
+        );
+        $agentDriveFindResult = new AgentDriveFindResult();
+        $agentDriveFindResult->agentDriveMount = $agentDriveMount;
+        $agentDriveFindResult->placeLine = $this->buildPlaceLine($agentDriveMount, $driveReach, (string)$driveSpace->title);
+        foreach ($foundItems->getElements() as $foundItem) {
+            if ($foundItem->isTrashed || $foundItem->itemId === $rootItemId) {
+                continue;
+            }
+            $driveExternalItem = $contentService->mirrorItemWithAncestors($driveSpace, $driveReach, $foundItem, $accountId);
+            if ($driveExternalItem === null || ($onlyFiles && $driveExternalItem->isFolder())) {
+                continue;
+            }
+            $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveExternalItem);
+            $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
+        }
+        $agentDriveFindResult->continuation = $foundItems->nextPageToken !== null && $foundItems->nextPageToken !== '' ? $foundItems->nextPageToken : null;
+        $agentDriveFindResult->unappliedFilters = [...$agentDriveFindResult->unappliedFilters, ...$unappliedFilters];
+        return $agentDriveFindResult;
+    }
+
+    /** The identity card of an external mount: its path, the drive root, the connection and the account it reads as */
+    public function buildPlaceLine(AgentDriveMount $agentDriveMount, AgentConnectionDriveReach $driveReach, string $rootTitle): string
+    {
+        $agentConnection = $driveReach->agentConnection;
+        return sprintf(
+            '%s · Google Drive "%s" · connection %s · account %s · read-only here',
+            rtrim($agentDriveMount->getPathPrefix(), '/'),
+            $rootTitle,
+            $agentConnection->getLabel(),
+            (string)($agentConnection->externalAddress ?? '?')
+        );
+    }
+
+    /**
+     * An external file into a folder of one of OUR spaces for the agent: under the call's reach (roots, level, the
+     * gate's read), materialised and written by the drive's import (write right, flow rule, origin, scan).
+     *
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function copyItemIntoDrive(AgentToolCallProvenance $callProvenance, AgentDrivePath $sourcePath, DriveSpace $targetSpace, string $targetFolderPath, bool $hasOwnerConsent): DriveImportResult
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($sourcePath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $driveExternalItem = $this->resolveItem($driveSpace, $driveReach, $sourcePath, $accountId);
+        if ($driveExternalItem->isFolder()) {
+            throw new BadRequestException('a folder is copied by its files');
+        }
+        return $this->getAdminService()->importItemIntoDrive($driveSpace, $driveReach, $driveExternalItem, $accountId, $targetSpace, $targetFolderPath, $hasOwnerConsent);
+    }
+
+    /**
+     * A whole transfer into an external mount as ONE gated step ({@see AgentConnectionDriveStepsService::STEP_COPY_BATCH}):
+     * one approval names account, connection, drive and target ({@see AgentConnectionOperationsService::addFileTargetLine()}).
+     * A source of the same connection goes as its provider item with the revision read now (the provider copies it, a
+     * moved revision is refused at the write); every other source as a snapshot of its bytes in the target's space.
+     * Folders of the target path that do not exist yet are created by the step.
+     *
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function transferIntoMount(AgentToolCallProvenance $callProvenance, AgentFileTransferPlan $agentFileTransferPlan, CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService): AgentDriveSaveResult
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $targetPath = $agentFileTransferPlan->targetPath;
+        $targetMount = $targetPath->agentDriveMount;
+        $targetSpace = $this->requireSpaceOfPath($targetPath);
+        $targetReach = $this->getSpacesService()->requireReachOfSpace($targetSpace, $accountId, $callProvenance);
+        $targetConnectionId = (int)$targetReach->agentConnection->id;
+        [$targetFolderItem, $missingFolderPath] = $this->findDeepestExistingFolder($targetSpace, $targetReach, $targetPath, $accountId);
+        $agentDriveSaveResult = new AgentDriveSaveResult();
+        $agentDriveSaveResult->savedFiles = new AgentDriveFiles();
+        $copyParts = [];
+        $partLabels = [];
+        foreach ($agentFileTransferPlan->parts as $agentFileTransferPart) {
+            $sourcePath = $agentFileTransferPart->sourcePath;
+            $folderPath = static::joinPath($missingFolderPath, substr($agentFileTransferPart->targetFolderPath, strlen(trim((string)$targetPath->pathInMount, '/'))));
+            try {
+                if (static::isExternalMount($sourcePath->agentDriveMount)) {
+                    $copyPart = $this->buildExternalCopyPart($callProvenance, $sourcePath, $targetSpace, $targetConnectionId, $accountId);
+                } else {
+                    [$sourceName, $sourceBlob] = $cloudDriveAgentDriveStoreService->requireSourceBlobForTransfer($callProvenance, $sourcePath);
+                    $copyPart = $this->buildOwnCopyPart($sourceName, $sourceBlob, $targetSpace);
+                }
+            } catch (NotFoundException|BadRequestException|ForbiddenException|AgentConnectionRefusedException $partRefusal) {
+                $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $partRefusal->getMessage();
+                continue;
+            }
+            $copyPart['folderPath'] = $folderPath;
+            $copyParts[] = $copyPart;
+            $partLabels[] = static::joinPath($folderPath, (string)$copyPart['name']);
+        }
+        if ($copyParts === []) {
+            return $agentDriveSaveResult;
+        }
+        $agentConnectionOperation = AgentConnectionOperation::create($targetReach->agentConnection, AgentConnectionPermission::CAPABILITY_FILES, AgentConnectionAction::OPERATION_CREATE, 'copyFiles', $accountId, $callProvenance);
+        $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_COPY_BATCH);
+        $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
+        $stepArguments->copyPartsJson = (string)json_encode($copyParts);
+        $agentConnectionOperation->stepArguments = $stepArguments;
+        $agentConnectionOperation->approvalSummary = sprintf('Copy %d file(s) into %s (%s)', count($copyParts), $targetPath->getWorkspacePath(), $targetReach->agentConnection->getLabel());
+        $agentConnectionOperation->approvalContent = 'Copies: ' . implode(', ', array_slice($partLabels, 0, 20)) . (count($partLabels) > 20 ? sprintf(' and %d more', count($partLabels) - 20) : '') . '. Names that exist there already are not overwritten.';
+        $sendResult = $this->getAgentConnectionOperationsService()->runOutwardStep($agentConnectionOperation);
+        foreach ($sendResult->writtenLines as $writtenLine) {
+            $agentDriveFile = new AgentDriveFile();
+            $agentDriveFile->storeName = CloudDriveAgentDriveStoreService::STORE_NAME;
+            $writtenPath = trim(explode(' → ', $writtenLine)[0]);
+            $agentDriveFile->path = $targetMount->getPathPrefix() . static::joinPath((string)$targetFolderItem->path, $writtenPath);
+            $agentDriveFile->name = basename($writtenPath);
+            $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+        }
+        $agentDriveSaveResult->refusedLines = [...$agentDriveSaveResult->refusedLines, ...$sendResult->refusedLines];
+        return $agentDriveSaveResult;
+    }
+
+    /**
+     * The deepest folder of the target path that exists in the mirror, and the rest of the path (created by the step).
+     *
+     * @return array{0: DriveExternalItem, 1: string}
+     * @throws NotFoundException|BadRequestException
+     */
+    protected function findDeepestExistingFolder(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, AgentDrivePath $targetPath, int $accountId): array
+    {
+        $segments = array_values(array_filter(explode('/', trim((string)$targetPath->pathInMount, '/')), static fn (string $segment): bool => $segment !== ''));
+        $missingSegments = [];
+        while (true) {
+            try {
+                $folderItem = $this->getContentService()->requireItemByPath($driveSpace, $driveReach, implode('/', $segments), $accountId);
+            } catch (NotFoundException $notThere) {
+                if ($segments === []) {
+                    throw $notThere;
+                }
+                array_unshift($missingSegments, array_pop($segments));
+                continue;
+            }
+            if (!$folderItem->isFolder()) {
+                throw new BadRequestException(sprintf('%s is a file, not a folder: nothing was copied.', $targetPath->getWorkspacePath()));
+            }
+            return [$folderItem, implode('/', $missingSegments)];
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    protected function buildExternalCopyPart(AgentToolCallProvenance $callProvenance, AgentDrivePath $sourcePath, DriveSpace $targetSpace, int $targetConnectionId, int $accountId): array
+    {
+        $sourceSpace = $this->requireSpaceOfPath($sourcePath);
+        $sourceReach = $this->getSpacesService()->requireReachOfSpace($sourceSpace, $accountId, $callProvenance);
+        $sourceItem = $this->resolveItem($sourceSpace, $sourceReach, $sourcePath, $accountId);
+        if ($sourceItem->isFolder()) {
+            throw new BadRequestException('a folder is copied by its files');
+        }
+        if ((int)$sourceReach->agentConnection->id === $targetConnectionId) {
+            // the same connection: the provider copies, checked against this revision when the step runs
+            return ['name' => (string)$sourceItem->displayName, 'sourceItemId' => (string)$sourceItem->providerItemId, 'sourceRevisionId' => (string)$sourceItem->providerRevision];
+        }
+        $driveExternalRendition = $this->getContentService()->materialize($sourceSpace, $sourceReach, $sourceItem, $accountId);
+        $sourceBlob = $this->getAdminService()->requireReleasedBlob($driveExternalRendition);
+        $partName = $driveExternalRendition->format === DriveExternalRendition::FORMAT_ORIGINAL ? (string)$sourceItem->displayName : (string)$driveExternalRendition->fileName;
+        return $this->buildOwnCopyPart($partName, $sourceBlob, $targetSpace);
+    }
+
+    /**
+     * A snapshot of bytes in the target's space, which the step uploads (`driveBlob/<id>`, opened only for that space's
+     * connection by {@see ExternalDriveStepContentSourceService}).
+     *
+     * @param DriveBlob $sourceBlob released content
+     * @return array<string, string>
+     */
+    protected function buildOwnCopyPart(string $name, DriveBlob $sourceBlob, DriveSpace $targetSpace): array
+    {
+        /** @var DriveBlobsService $driveBlobsService */
+        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
+        // an external space and its blobs are system rows the drive's rights never grant: the caller proved the source
+        // readable, the gate proves the reach before the step uploads the snapshot
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            $snapshotBlob = $driveBlobsService->copyBlobIntoSpace($sourceBlob, $targetSpace);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        return ['name' => $name, 'contentReference' => ExternalDriveStepContentSourceService::buildContentReference($snapshotBlob)];
+    }
+
+    public static function joinPath(string $folderPath, string $name): string
+    {
+        $folderPath = trim($folderPath, '/');
+        $name = trim($name, '/');
+        return $folderPath === '' ? $name : ($name === '' ? $folderPath : $folderPath . '/' . $name);
+    }
+
+    protected function getAdminService(): ExternalDriveAdminService
+    {
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        return $externalDriveAdminService;
+    }
+
+    protected function getAgentConnectionOperationsService(): AgentConnectionOperationsService
+    {
+        /** @var AgentConnectionOperationsService $agentConnectionOperationsService */
+        $agentConnectionOperationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
+        return $agentConnectionOperationsService;
+    }
+
+    public function getReferencePrefix(): string
+    {
+        return static::SPACE_KEY_PREFIX;
+    }
+
+    /** The call's mount of the item's space (`external/<space id>`); null when the item is unknown or its space is not mounted */
+    public function findMountOfReference(AgentDriveMounts $agentDriveMounts, int $itemId): ?AgentDriveMount
+    {
+        $driveSpaceId = $this->getContentService()->findSpaceIdOfItem($itemId);
+        if ($driveSpaceId === null) {
+            return null;
+        }
+        foreach ($agentDriveMounts->getElements() as $agentDriveMount) {
+            if ($agentDriveMount->spaceKey === static::SPACE_KEY_PREFIX . $driveSpaceId) {
+                return $agentDriveMount;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * `external/<id>` for the connection tools: the connection and provider item, only for a space the call reaches
+     * (one of its mounts). The tools check the item against the roots again.
+     */
+    public function resolveConnectionItemReference(string $reference, AgentToolCallProvenance $callProvenance): ?AgentConnectionItemReference
+    {
+        if (preg_match('#^external/(\d+)$#', trim($reference), $referenceMatches) !== 1) {
+            return null;
+        }
+        $agentDriveMount = $this->findMountOfReference($this->buildMountsOfCall($callProvenance), (int)$referenceMatches[1]);
+        if ($agentDriveMount === null) {
+            return null;
+        }
+        $driveSpace = $this->requireSpaceOfMountKey($agentDriveMount->spaceKey);
+        $driveExternalItem = $this->getContentService()->findItemById($driveSpace, (int)$referenceMatches[1]);
+        $driveExternalSpace = $this->getSpacesService()->findBindingOfSpace((int)$driveSpace->id);
+        if ($driveExternalItem === null || $driveExternalSpace === null || (string)$driveExternalItem->providerItemId === '') {
+            return null;
+        }
+        $agentConnectionItemReference = new AgentConnectionItemReference();
+        $agentConnectionItemReference->agentConnectionId = (int)$driveExternalSpace->agentConnectionId;
+        $agentConnectionItemReference->providerItemId = (string)$driveExternalItem->providerItemId;
+        return $agentConnectionItemReference;
+    }
+
+    /** @throws NotFoundException */
+    protected function requireSpaceOfMountKey(string $spaceKey): DriveSpace
+    {
+        $agentDrivePath = new AgentDrivePath();
+        $agentDrivePath->argument = $spaceKey;
+        $agentDrivePath->agentDriveMount = new AgentDriveMount();
+        $agentDrivePath->agentDriveMount->spaceKey = $spaceKey;
+        return $this->requireSpaceOfPath($agentDrivePath);
+    }
+
     /** The mirror item a path or an `external/<id>` reference of the space names */
     protected function resolveItem(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, AgentDrivePath $agentDrivePath, int $accountId): DriveExternalItem
     {
@@ -188,8 +644,10 @@ class ExternalDriveAgentStoreService extends Service
                 throw new NotFoundException(sprintf('"%s" is no reference of an external drive.', $agentDrivePath->reference));
             }
             $driveExternalItem = $contentService->findItemById($driveSpace, (int)$referenceMatches[1]);
+            // a reference may be old: the provider's item now, proved inside the roots (moved out = gone for the agent)
+            $driveExternalItem = $driveExternalItem !== null ? $contentService->refreshItem($driveSpace, $driveReach, $driveExternalItem, $accountId) : null;
             if ($driveExternalItem === null) {
-                throw new NotFoundException('This item is no longer in the external drive.');
+                throw new NotFoundException(sprintf('%s is no longer in the released folders of this drive.', $agentDrivePath->reference));
             }
             return $driveExternalItem;
         }

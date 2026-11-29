@@ -26,4 +26,19 @@ class DriveOfficeRenditionMessage extends AppMessage
         parent::__construct();
         $this->driveFileVersionId = $driveFileVersionId;
     }
+
+    /** @var int|null Instead of a version: a released blob that belongs to no version (the stored bytes of an external drive's file) */
+    public ?int $driveBlobId = null;
+
+    /** @var string|null The name of that blob's file: its extension tells the format */
+    public ?string $fileName = null;
+
+    /** The conversion of a blob that belongs to no version ({@see \DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService::renderRenditionOfBlob()}) */
+    public static function forBlob(int $driveBlobId, string $fileName): static
+    {
+        $message = new static();
+        $message->driveBlobId = $driveBlobId;
+        $message->fileName = $fileName;
+        return $message;
+    }
 }

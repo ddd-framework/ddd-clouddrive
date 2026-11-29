@@ -15,10 +15,13 @@ use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Entities\Drives\AgentDriveSaveResult;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileContentReader;
 use DDD\Domain\AI\Services\Drives\AgentDriveStore;
+use DDD\Domain\AI\Services\Drives\AgentDriveTransferTarget;
+use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
@@ -32,6 +35,7 @@ use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
+use DDD\Domain\CloudDrive\Services\AI\FileChanges\CloudDriveAgentFileChangesService;
 use DDD\Domain\Common\Entities\Files\Sources\FileReference;
 use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
@@ -47,7 +51,7 @@ use Throwable;
  * and the spaces {@see DriveSpaceMountResolverService} mounts. Paths of a mount are paths below its space's root;
  * references are `drive/<node id>`. Everything runs under the rights of the account the call acts for.
  */
-class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader
+class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget
 {
     public const string STORE_NAME = 'clouddrive';
 
@@ -192,7 +196,22 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             try {
                 $sourceMount = $this->requireMount($sourcePath);
                 if (ExternalDriveAgentStoreService::isExternalMount($sourceMount)) {
-                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': a file of an external drive is not copied into this drive; read it and write what is needed';
+                    // the call's reach materialises it, the drive's import writes it (flow rule, origin, scan); a target
+                    // that asks for consent had its yes asked by the tool for the whole copy
+                    $driveImportResult = $this->getExternalDriveAgentStoreService()->copyItemIntoDrive(
+                        $callProvenance,
+                        $sourcePath,
+                        $targetSpace,
+                        $targetFolderPath,
+                        $targetMount->getEffectiveWriteMode() === AgentDriveMount::MODE_WRITE_WITH_CONSENT
+                    );
+                    foreach ($driveImportResult->importedFiles->getElements() as $driveImportedFile) {
+                        $agentDriveFile = $this->buildAgentDriveFile($targetMount, $driveImportedFile->driveNode);
+                        $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+                    }
+                    foreach ($driveImportResult->refusedLines as $refusedLine) {
+                        $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $refusedLine;
+                    }
                     continue;
                 }
                 $sourceSpace = $this->requireSpaceOfMount($sourceMount);
@@ -254,6 +273,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 $savedNode = $this->getDriveNodesService()->find((int)$driveFileWriteResult->driveNode->id, false) ?? $driveFileWriteResult->driveNode;
                 $agentDriveFile = $this->buildAgentDriveFile($targetMount, $savedNode);
                 $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+                $this->recordSavedFile($callProvenance, $targetMount, $savedNode, $driveFileWriteResult->driveFileVersion, $driveFileWriteResult->previousVersionId, $sourceNode, $sourceVersion instanceof DriveFileVersion ? $sourceVersion : null);
             } catch (NotFoundException|BadRequestException $refusal) {
                 $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $refusal->getMessage();
             }
@@ -268,6 +288,58 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
      * The file reference of a source argument that names a file of another file source (`media/901`): resolved by
      * the agent's file source adapter, so its mount is not one of this store.
      */
+    /** @var float Seconds between two looks at a blob that waits for its virus check */
+    public const float RELEASE_POLL_SECONDS = 0.5;
+
+    public function handlesTransferInto(AgentDriveMount $agentDriveMount): bool
+    {
+        return ExternalDriveAgentStoreService::isExternalMount($agentDriveMount);
+    }
+
+    public function transferIntoMount(AgentToolCallProvenance $callProvenance, AgentFileTransferPlan $agentFileTransferPlan): AgentDriveSaveResult
+    {
+        return $this->getExternalDriveAgentStoreService()->transferIntoMount($callProvenance, $agentFileTransferPlan, $this);
+    }
+
+    /**
+     * The released bytes of a file of OUR drive as the source of a transfer into an external drive, with its name:
+     * readable for the caller, committed (an uncommitted workspace file is committed first), not blocked.
+     *
+     * @return array{0: string, 1: DriveBlob}
+     * @throws NotFoundException|BadRequestException
+     */
+    public function requireSourceBlobForTransfer(AgentToolCallProvenance $callProvenance, AgentDrivePath $sourcePath): array
+    {
+        if ($this->findFileReferenceOfAnotherSource($sourcePath) !== null) {
+            throw new BadRequestException('a file of another source goes into a connected drive only from the own drive: copy it there first');
+        }
+        $sourceMount = $this->requireMount($sourcePath);
+        $sourceSpace = $this->requireSpaceOfMount($sourceMount);
+        $commitRefusal = $this->commitUncommittedSource($callProvenance, $sourceMount, $sourceSpace, $sourcePath);
+        if ($commitRefusal !== null) {
+            throw new BadRequestException($commitRefusal);
+        }
+        $sourceNode = $this->findNodeOfPath($sourceSpace, $sourcePath);
+        if ($sourceNode === null || !$sourceNode->isFile() || $sourceNode->latestVersionId === null) {
+            throw new NotFoundException('no file of the drive (commit it first, or check the path)');
+        }
+        $sourceVersion = $this->getDriveVersionsService()->find((int)$sourceNode->latestVersionId, false);
+        $sourceBlob = $sourceVersion !== null ? $this->getDriveBlobsService()->find((int)$sourceVersion->driveBlobId, false) : null;
+        // a file saved just now waits for its virus check: the copy waits as long as an upload does, then says so
+        $scanWaitEndsAt = microtime(true) + DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS;
+        while ($sourceBlob instanceof DriveBlob && !$sourceBlob->isReadableByPeople() && $sourceBlob->state !== DriveBlob::STATE_BLOCKED && microtime(true) + static::RELEASE_POLL_SECONDS < $scanWaitEndsAt) {
+            usleep((int)(static::RELEASE_POLL_SECONDS * 1000000));
+            $sourceBlob = $this->getDriveBlobsService()->find((int)$sourceBlob->id, false);
+        }
+        if (!$sourceBlob instanceof DriveBlob || $sourceBlob->state === DriveBlob::STATE_BLOCKED) {
+            throw new BadRequestException('its content is blocked or missing');
+        }
+        if (!$sourceBlob->isReadableByPeople()) {
+            throw new BadRequestException('its virus check is still running: copy it again in a minute');
+        }
+        return [(string)$sourceNode->name, $sourceBlob];
+    }
+
     protected function findFileReferenceOfAnotherSource(AgentDrivePath $sourcePath): ?FileReference
     {
         if ($sourcePath->reference === null || ($sourcePath->agentDriveMount?->storeName ?? self::STORE_NAME) === self::STORE_NAME) {
@@ -306,8 +378,75 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         foreach ($driveImportResult->importedFiles->getElements() as $driveImportedFile) {
             $agentDriveFile = $this->buildAgentDriveFile($targetMount, $driveImportedFile->driveNode);
             $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+            if (!$driveImportedFile->isUnchanged) {
+                $this->recordImportedFile($callProvenance, $targetMount, $driveImportedFile->driveNode);
+            }
         }
         $agentDriveSaveResult->refusedLines = [...$agentDriveSaveResult->refusedLines, ...$driveImportResult->refusedLines];
+    }
+
+    /**
+     * Records a file this store saved as a version in the agent's record of file changes
+     * ({@see CloudDriveAgentFileChangesService::recordSavedFile()}); nothing where the installed agents package keeps
+     * no such record. Never fails the save. A host that keeps no record of drive saves overrides this with an empty
+     * method.
+     *
+     * @param AgentToolCallProvenance $callProvenance
+     * @param AgentDriveMount $targetMount
+     * @param DriveNode $savedNode the file as it is now
+     * @param DriveFileVersion|null $writtenVersion the version the save wrote; null = none
+     * @param int|null $previousVersionId the version it replaced; null for a new file
+     * @param DriveNode|null $contentSourceNode the file the content was copied from
+     * @param DriveFileVersion|null $contentSourceVersion the version the content was copied from
+     * @return void
+     */
+    protected function recordSavedFile(
+        AgentToolCallProvenance $callProvenance,
+        AgentDriveMount $targetMount,
+        DriveNode $savedNode,
+        ?DriveFileVersion $writtenVersion,
+        ?int $previousVersionId,
+        ?DriveNode $contentSourceNode = null,
+        ?DriveFileVersion $contentSourceVersion = null
+    ): void {
+        if (!CloudDriveAgentFileChangesService::isAvailable()) {
+            return;
+        }
+        /** @var CloudDriveAgentFileChangesService $cloudDriveAgentFileChangesService */
+        $cloudDriveAgentFileChangesService = DDDService::instance()->getService(CloudDriveAgentFileChangesService::class);
+        $cloudDriveAgentFileChangesService->recordSavedFile($callProvenance, $targetMount, $savedNode, $writtenVersion, $previousVersionId, $contentSourceNode, $contentSourceVersion);
+    }
+
+    /**
+     * Records a file the import of another file source wrote: its newest version and the one before it. A failed
+     * lookup is logged and leaves no record.
+     *
+     * @param AgentToolCallProvenance $callProvenance
+     * @param AgentDriveMount $targetMount
+     * @param DriveNode $importedNode
+     * @return void
+     */
+    protected function recordImportedFile(AgentToolCallProvenance $callProvenance, AgentDriveMount $targetMount, DriveNode $importedNode): void
+    {
+        if (!CloudDriveAgentFileChangesService::isAvailable() || $importedNode->latestVersionId === null) {
+            return;
+        }
+        try {
+            $driveVersionsService = $this->getDriveVersionsService();
+            $writtenVersion = $driveVersionsService->find((int)$importedNode->latestVersionId, false);
+            $previousVersion = $writtenVersion instanceof DriveFileVersion ? $driveVersionsService->findPreviousVersion($writtenVersion) : null;
+        } catch (Throwable $lookupFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] file change not recorded', [
+                'what' => 'an imported file',
+                'driveNodeId' => $importedNode->id ?? null,
+                'exception' => get_class($lookupFailure),
+                'message' => mb_substr($lookupFailure->getMessage(), 0, 500),
+            ]);
+            return;
+        }
+        if ($writtenVersion instanceof DriveFileVersion) {
+            $this->recordSavedFile($callProvenance, $targetMount, $importedNode, $writtenVersion, $previousVersion?->id !== null ? (int)$previousVersion->id : null);
+        }
     }
 
     /**
@@ -383,11 +522,11 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $this->commitUncommittedSource($callProvenance, $agentDriveMount, $driveSpace, $agentDrivePath);
         $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
-            throw new NotFoundException(sprintf('%s does not exist. Check the path with listDriveFiles.', $agentDrivePath->getWorkspacePath()));
+            throw new NotFoundException(sprintf('%s does not exist. Check the path with listFiles.', $agentDrivePath->getWorkspacePath()));
         }
         $agentDriveMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $agentDrivePath), $agentDrivePath, $driveNode);
         if (!$driveNode->isFile()) {
-            throw new NotFoundException(sprintf('%s is a folder; name a file in it (listDriveFiles shows them).', $agentDrivePath->getWorkspacePath()));
+            throw new NotFoundException(sprintf('%s is a folder; name a file in it (listFiles shows them).', $agentDrivePath->getWorkspacePath()));
         }
         $driveContentDelivery = $this->getDriveContentGrantsService()->resolveContentDelivery($driveNode, DriveContentGrant::PURPOSE_DOWNLOAD);
         $workspacePath = $agentDriveMount->getPathPrefix() . $this->getDriveNodesService()->buildPath($driveNode);

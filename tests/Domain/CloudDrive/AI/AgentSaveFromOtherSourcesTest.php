@@ -28,7 +28,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * saveDriveFile with a source of another file source (`media/901`): the agent's store hands it to the drive's import
+ * copyFiles with a source of another file source (`media/901`): the agent's store hands it to the drive's import
  * and answers the written file by its workspace path.
  */
 class AgentSaveFromOtherSourcesTest extends TestCase

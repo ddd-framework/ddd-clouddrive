@@ -5,7 +5,7 @@ the Composer package `mgamadeus/ddd-clouddrive` (same repository, same version, 
 
 | Entry | What it holds | Peers |
 |---|---|---|
-| `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience? })` — the drive routes of `CloudDriveControllerTrait` injected into the host's RTK Query api — and the payload types | `@mgamadeus/ddd-admin-ui` |
+| `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api — and the payload types | `@mgamadeus/ddd-admin-ui` |
 | `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui`, `react`, `lucide-react` |
 | `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
 | `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api, screenRoute?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` | `@mgamadeus/ddd-agents` ≥ 0.3.14, `@mgamadeus/ddd-admin-ui` ≥ 0.8.0, `react`, `lucide-react` |
@@ -43,6 +43,59 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
 - The texts are the keys of `@mgamadeus/ddd-admin-ui`'s translation store (English keys, the host translates).
 - Tailwind scans the class names in `dist`: add the package to the host's sources
   (`@source "../node_modules/@mgamadeus/ddd-clouddrive/dist";`) next to `@mgamadeus/ddd-admin-ui`.
+
+## Connected drives (a drive of another provider)
+
+Where the backend mounts `CloudDriveExternalControllerTrait` (the drives of AgentConnections, e.g. Google Drive), the
+host switches them on with one option and may name its connection settings:
+
+```tsx
+export const cloudDriveApi = createCloudDriveApi({
+  baseApi: adminApi,
+  apiPrefix: '/api/admin/common/cloudDrive',
+  externalApiPrefix: '/api/admin/common/cloudDrive/external', // set = connected drives are listed
+});
+
+<CloudDriveScreen
+  api={cloudDriveApi}
+  buildConnectionHref={(agentConnectionId, driveRootId) => `/agent/connections?connection=${agentConnectionId}`}
+  {/* … */}
+/>
+```
+
+- **Client.** The external routes are endpoints of the same api (`useExternalDriveSpacesQuery`, `…SpaceQuery`,
+  `…ChildrenQuery`, `…FoldersQuery`, `…SearchQuery`, `…ItemQuery`, content / rendition / upload / move / trash /
+  `useCopyExternalDriveItemToDriveMutation`), types `DriveExternalSpaceListItem`, `DriveExternalSpaceFacts`,
+  `DriveExternalItem`. Without `externalApiPrefix` the screen never asks them (`api.hasExternalDrives`); a partner
+  mount (`audience: 'shared'`) never does.
+- **Screen.** Connected drives stand in the space picker in their own group ("Connected drives"): the space's name
+  (the stored title: the connection's name, with the root's name when the connection has several roots) and, on a
+  second line, what the name leaves out of connection, address and root (`externalDriveSpaceDetailOf`). Such a space
+  (`spaceKind === 'externalDrive'`) runs on `useExternalDriveFileAdapter`. Above the
+  list `ExternalDriveSpaceBanner` names the connection, the released root (a shared drive or a folder, its path when
+  the server names it), who sees the connection, the viewer's rights, a warning while the connection is not
+  `CONNECTED`, the root at the provider (a link in a new tab) and, with `buildConnectionHref`, "Manage connection"
+  (a path without the host's base path, rendered with the provider's link component; `driveRootId` is passed only
+  when the server names an active root row, so the builder must answer for the connection alone too).
+- **Adapter** (`createExternalDriveFileAdapter` / `useExternalDriveFileAdapter({ api, spaceId, initialPath?,
+  onOpenDriveNode? })`): folders from `/folders` (the list grows as folders are listed; it is read again when a
+  listing names folders it lacks), files from `/children` by cursor, a name search from `/search` by continuation,
+  download and preview through `/content` and `/rendition` (a native document of the provider previews as PDF).
+  Files count as released. No trash view, versions, activity, working copy, links, filters or location lookup.
+  Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
+  provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload
+  onto an existing name asks "Replace the file?" and completes again with the revision it saw (once: a refusal of
+  that second call is shown, the person uploads again). A write the space or the provider does not allow is refused
+  with a sentence before any request. Every external route counts as a write for a host's write guard, the reads
+  included: a refused read shows the file manager's error state.
+- **File actions** "Open in <provider>" (a dialog with links the person clicks) and "Copy to the drive" (a writable
+  space of ours and a folder, `POST …/items/{id}/copyToDrive`; files the file flow rule wants the owner's yes for
+  — `needsOwnerConsent` — are asked about once with the rule's reason and sent again with `hasOwnerConsent`,
+  `copyExternalDriveItems`) are copy targets of the file manager
+  (`capabilities.exports`): they need `@mgamadeus/ddd-admin-ui` ≥ 0.9.0 in the host; an older file manager ignores
+  them. A host's own copy sources and targets (`FileTransfersProvider`) do not apply inside a connected drive.
+- **URL state.** `space`, `path` and `file` work as for our spaces; a deep link's `path` is resolved by reading the
+  folders along it. `?node=<id>` names a node of our drive only (an item of a connected drive has another id space).
 
 ## DriveFiles cards in the agent chat
 

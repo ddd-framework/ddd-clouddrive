@@ -513,3 +513,203 @@ export interface DriveNodeMetadataArg {
   tags?: string[] | null;
   description?: string | null;
 }
+
+// ─── External drives (`CloudDriveExternalControllerTrait`: a connected drive of AgentConnections as a space) ─────────
+
+/** The provider of a connected drive (`GOOGLE`; `FAKE` in tests). */
+export type DriveExternalProvider = 'GOOGLE' | (string & {});
+
+/** What the released root is at the provider. */
+export type DriveExternalRootKind = 'SHARED_DRIVE' | 'FOLDER';
+
+/** The FILES level of the signed-in account for a root (never `OFF`: such a space is not listed). */
+export type DriveExternalFilesLevel = 'READ' | 'DRAFT' | 'WRITE_WITH_APPROVAL' | 'DELETE_WITH_APPROVAL' | 'SEND_WITH_APPROVAL' | 'SEND_BY_RULE';
+
+/** The state of the connection behind an external space; not `CONNECTED`: listed, every other route answers 403. */
+export type DriveExternalConnectionStatus = 'CONNECTED' | 'EXPIRED' | 'PAUSED';
+
+/** Who sees the connection: its owner alone, or everyone in the agent space it is released to. */
+export type DriveExternalVisibility = 'OWNER_ONLY' | 'AGENT_SPACE';
+
+/** What an external item is at the provider; `GOOGLE_*` are native documents without bytes of their own. */
+export type DriveExternalKind = 'FILE' | 'FOLDER' | 'GOOGLE_DOC' | 'GOOGLE_SHEET' | 'GOOGLE_SLIDES' | 'GOOGLE_OTHER';
+
+/** The connection and the root behind an external space (`ExternalSpaceFacts`). */
+export interface DriveExternalSpaceFacts {
+  provider: DriveExternalProvider;
+  agentConnectionId: number;
+  /** The label of the connection. */
+  connectionName: string;
+  /** The connected address (`anna@example.com`). */
+  accountLabel?: string | null;
+  /** The id of the released root's row; absent when the root is the connection's own folder boundary. */
+  driveRootId?: number | null;
+  /** The provider's id of the root. */
+  rootItemId: string;
+  rootName: string;
+  rootKind: DriveExternalRootKind;
+  /** A folder root's path in the account (`My Drive/Clients/Reports`); only for the connection's owner or a manager of it. */
+  rootPath?: string | null;
+  level: DriveExternalFilesLevel;
+  /** New folder, upload, replace, rename, move (level and a connected connection). */
+  canWrite: boolean;
+  /** Trash (level and a connected connection). */
+  canTrash: boolean;
+  status: DriveExternalConnectionStatus;
+  visibility?: DriveExternalVisibility | null;
+  /** The name of the account that owns the connection. */
+  ownerLabel?: string | null;
+  /** The root at the provider (absent until the root was read once). */
+  webViewLink?: string | null;
+}
+
+/** An external space as the picker and the file manager read it (`ExternalSpaceItem`): a space list item with `external`. */
+export interface DriveExternalSpaceListItem extends DriveSpaceListItem {
+  external: DriveExternalSpaceFacts;
+}
+
+/**
+ * One file or folder of an external space (`ExternalItem`): a node list item (`id` = the mirror item id of the item
+ * routes) with the provider's facts. `family` may be `OTHER` (a native type without a view).
+ */
+export interface DriveExternalItem extends Omit<DriveNodeListItem, 'family'> {
+  family?: DriveFileFamily | 'OTHER' | null;
+  externalKind: DriveExternalKind;
+  /** The item at the provider. */
+  webViewLink?: string | null;
+  /** Rename, move, replace the content; for a folder also "create inside" (the provider's answer and the space's right). */
+  canEdit: boolean;
+  /** Move to the provider's trash; always false for the root. */
+  canTrash: boolean;
+  /** The provider's revision of the content: sent back as `expectedRevision` when replacing it. */
+  revision?: string | null;
+}
+
+export interface DriveExternalSpacesResponse {
+  items: { elements?: DriveExternalSpaceListItem[] };
+}
+
+export interface DriveExternalSpaceResponse {
+  item: DriveExternalSpaceListItem;
+}
+
+/** `GET /spaces/{id}/children`: one page, folders first, then by name. */
+export interface DriveExternalChildrenResponse {
+  items: { elements?: DriveExternalItem[] };
+  nextCursor?: string | null;
+}
+
+/** `GET /spaces/{id}/folders`: every folder known so far (the root included), flat; it grows as folders are listed. */
+export interface DriveExternalFoldersResponse {
+  items: { elements?: DriveExternalItem[] };
+  isTruncated: boolean;
+}
+
+/** `GET /spaces/{id}/search`: one page of the provider's search inside the space's root. */
+export interface DriveExternalSearchResponse {
+  items: { elements?: DriveExternalItem[] };
+  /** Pass as `continuation` for the next page; absent at the end. */
+  nextContinuation?: string | null;
+}
+
+/** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */
+export interface DriveExternalItemResponse {
+  item: DriveExternalItem;
+  path: string;
+  ancestors?: { elements?: DriveExternalItem[] } | null;
+  /** A completed upload met a file of that name (or a changed one): nothing was written, `item` is that file. */
+  isConflict?: boolean | null;
+  conflictReason?: string | null;
+}
+
+export interface DriveExternalTrashResponse {
+  trashedItemId: number;
+  parentNodeId?: number | null;
+}
+
+/**
+ * `POST /items/{id}/copyToDrive`: the copy as a node of our drive. When the file flow rule wants the owner's yes the
+ * answer carries `needsOwnerConsent` and the reason instead of a node: ask the person, then call again with
+ * `hasOwnerConsent`. Every other refusal is an error answer with the reason.
+ */
+export interface DriveExternalCopyToDriveResponse {
+  driveNode?: DriveNode | null;
+  item?: DriveNodeListItem | null;
+  path?: string | null;
+  isUnchanged?: boolean;
+  needsOwnerConsent?: boolean;
+  refusalReason?: string | null;
+}
+
+export interface DriveExternalChildrenArg {
+  driveSpaceId: number;
+  /** Omitted = the root. */
+  parentItemId?: number | null;
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface DriveExternalSearchArg {
+  driveSpaceId: number;
+  query: string;
+  continuation?: string | null;
+  limit?: number;
+  /** Days `YYYY-MM-DD`, both ends inclusive. */
+  modifiedFrom?: string;
+  modifiedTo?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  /** Comma list of the server's document types (`PDF,GOOGLE_DOC`). */
+  types?: string;
+  minSizeBytes?: number;
+  maxSizeBytes?: number;
+  /** A folder of the space (its item id): the search stays below it. */
+  inFolderId?: number;
+}
+
+export interface DriveExternalItemIdArg {
+  driveExternalItemId: number;
+}
+
+export interface DriveExternalContentArg {
+  driveExternalItemId: number;
+  /** `DOWNLOAD` (default): the original, a native document as its PDF export; `INLINE`: the view a preview shows. */
+  purpose?: 'DOWNLOAD' | 'INLINE';
+}
+
+export interface DriveExternalFolderCreateArg {
+  driveSpaceId: number;
+  /** Omitted = the root. */
+  parentItemId?: number | null;
+  name: string;
+}
+
+export interface DriveExternalUploadCompleteArg {
+  driveBlobId: number;
+  /** Omitted = the root. */
+  parentItemId?: number | null;
+  name: string;
+  /** Replace the file of that name only while it still has this revision. */
+  expectedRevision?: string | null;
+  /** Replace the file of that name whatever its revision. */
+  replaceExisting?: boolean;
+}
+
+/** Rename and / or move: at least one of the two. */
+export interface DriveExternalItemMoveArg {
+  driveExternalItemId: number;
+  targetParentItemId?: number | null;
+  name?: string | null;
+}
+
+export interface DriveExternalCopyToDriveArg {
+  driveExternalItemId: number;
+  /** A space of our drive the viewer may write. */
+  targetDriveSpaceId: number;
+  /** One of the two folder fields; none = the space's root. */
+  targetFolderNodeId?: number | null;
+  /** A path inside the space, created when missing. */
+  targetFolderPath?: string | null;
+  /** The person said yes to a copy the file flow rule asks the owner about (`needsOwnerConsent` of the answer before). */
+  hasOwnerConsent?: boolean;
+}

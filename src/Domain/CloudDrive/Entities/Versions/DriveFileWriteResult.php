@@ -27,4 +27,7 @@ class DriveFileWriteResult extends ValueObject
 
     /** @var bool The content equals the newest version: no version was written */
     public bool $isUnchanged = false;
+
+    /** @var int|null The version the new one replaced as the newest; null for a new file and when no version was written */
+    public ?int $previousVersionId = null;
 }

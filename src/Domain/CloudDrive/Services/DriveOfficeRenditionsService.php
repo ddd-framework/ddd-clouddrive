@@ -222,6 +222,19 @@ class DriveOfficeRenditionsService extends Service
             && static::isRenditionSourceContentType($contentType ?? $driveNode->contentType);
     }
 
+    /**
+     * {@see isRenditionOffered()} for content that is no node of the drive (the stored bytes of an external drive's
+     * file): by its name, size and type alone.
+     */
+    public function isRenditionOfferedForFile(string $fileName, int $sizeBytes, ?string $contentType): bool
+    {
+        $driveOfficeRenditionSettings = $this->getSettings();
+        return $driveOfficeRenditionSettings->enabled
+            && static::findExportFilter($fileName) !== null
+            && $sizeBytes <= $driveOfficeRenditionSettings->maxSourceBytes
+            && static::isRenditionSourceContentType($contentType);
+    }
+
     /** The key of a blob's PDF rendition: next to the blob, deleted with it */
     public static function buildRenditionStorageKey(string $storageKey): string
     {
@@ -373,6 +386,19 @@ class DriveOfficeRenditionsService extends Service
                 $this->getDriveContentGrantsService()->createContentGrantOfDelivery($renditionDelivery)
             );
         }
+        return $this->findStoredMarkerState($driveBlob, $isPendingMarkerRead);
+    }
+
+    /**
+     * What the markers next to a blob without a stored PDF say: PENDING (a conversion is under way), FAILED (a failure
+     * that is still kept), or null when a conversion has to be dispatched. A lost pending marker and a failure past
+     * its retry time are removed here.
+     *
+     * @param bool $isPendingMarkerRead false right after this request wrote the marker itself
+     * @throws InternalErrorException
+     */
+    protected function findStoredMarkerState(DriveBlob $driveBlob, bool $isPendingMarkerRead): ?DriveOfficeRendition
+    {
         $objectStorage = $this->getDriveBlobsService()->getObjectStorage();
         $currentTimestamp = $this->getCurrentTimestamp();
         if ($isPendingMarkerRead) {
@@ -411,17 +437,33 @@ class DriveOfficeRenditionsService extends Service
      */
     public function findRenditionDelivery(DriveNode $driveNode, DriveFileVersion $driveFileVersion, DriveBlob $driveBlob): ?DriveContentDelivery
     {
+        $driveContentDelivery = $this->findRenditionDeliveryOfBlob($driveBlob, (string)$driveNode->name);
+        if ($driveContentDelivery === null) {
+            return null;
+        }
+        $driveContentDelivery->driveNodeId = (int)$driveNode->id;
+        $driveContentDelivery->driveFileVersionId = (int)$driveFileVersion->id;
+        return $driveContentDelivery;
+    }
+
+    /**
+     * The stored PDF of a blob's content as a delivery, under `$fileName` with `.pdf`; null while the blob has none.
+     * It names no file and no version: the caller that checked who may read the content sets what it belongs to
+     * ({@see findRenditionDelivery()} for a node; the external drive for the stored bytes of one of its files).
+     *
+     * @throws InternalErrorException
+     */
+    public function findRenditionDeliveryOfBlob(DriveBlob $driveBlob, string $fileName): ?DriveContentDelivery
+    {
         $renditionStorageKey = static::buildRenditionStorageKey((string)$driveBlob->storageKey);
         $renditionObject = $this->getDriveBlobsService()->getObjectStorage()->headObject($renditionStorageKey);
         if ($renditionObject === null) {
             return null;
         }
         $driveContentDelivery = new DriveContentDelivery();
-        $driveContentDelivery->driveNodeId = (int)$driveNode->id;
-        $driveContentDelivery->driveFileVersionId = (int)$driveFileVersion->id;
         $driveContentDelivery->purpose = DriveContentGrant::PURPOSE_RENDITION;
         $driveContentDelivery->storageKey = $renditionStorageKey;
-        $driveContentDelivery->fileName = static::buildRenditionFileName((string)$driveNode->name);
+        $driveContentDelivery->fileName = static::buildRenditionFileName($fileName);
         $driveContentDelivery->sizeBytes = $renditionObject->size;
         $driveContentDelivery->contentType = DriveContentGrantsService::PDF_CONTENT_TYPE;
         $driveContentDelivery->etag = $renditionObject->etag !== null && $renditionObject->etag !== '' ? $renditionObject->etag : null;
@@ -458,6 +500,28 @@ class DriveOfficeRenditionsService extends Service
             $this->logRenditionFailure($driveFileVersion, null, self::FAILURE_UNAVAILABLE, 'the file or its content no longer exists');
             return DriveOfficeRendition::create(DriveOfficeRendition::STATE_FAILED, static::findFailureReason(self::FAILURE_UNAVAILABLE));
         }
+        return $this->renderRenditionOfContent($driveBlob, (string)$driveNode->name, $driveFileVersion);
+    }
+
+    /**
+     * The conversion of a blob that belongs to no version: the stored bytes of an external drive's file
+     * ({@see requestRenditionOfBlob()}), in the worker, with the checks and the outcome of {@see renderRendition()}.
+     * `$fileName` only tells the format (its extension).
+     *
+     * @return DriveOfficeRendition READY or FAILED (without a grant: there is no reader here)
+     */
+    public function renderRenditionOfBlob(DriveBlob $driveBlob, string $fileName): DriveOfficeRendition
+    {
+        return $this->renderRenditionOfContent($driveBlob, $fileName, null);
+    }
+
+    /**
+     * The conversion itself, for a version's blob (`$driveFileVersion` set: failures are logged with it) or a blob
+     * alone: renditions on, the blob released, of a supported type and within the size; convert; store the PDF
+     * create-only or the failure marker; remove the pending marker.
+     */
+    protected function renderRenditionOfContent(DriveBlob $driveBlob, string $fileName, ?DriveFileVersion $driveFileVersion): DriveOfficeRendition
+    {
         $objectStorage = $this->getDriveBlobsService()->getObjectStorage();
         $storageKey = (string)$driveBlob->storageKey;
         $pendingMarkerStorageKey = static::buildPendingMarkerStorageKey($storageKey);
@@ -465,7 +529,7 @@ class DriveOfficeRenditionsService extends Service
         if (!$driveOfficeRenditionSettings->enabled || !$driveBlob->isReadableByPeople() || !static::isRenditionSourceContentType($driveBlob->contentType)) {
             // nothing to tell a reader about the file: no failure marker, the next request decides again
             $objectStorage->deleteObject($pendingMarkerStorageKey);
-            $this->logRenditionFailure($driveFileVersion, $driveBlob, self::FAILURE_UNAVAILABLE, 'renditions are off, or the content is not released or no Office container');
+            $this->logRenditionFailureOfContent($driveFileVersion, $driveBlob, self::FAILURE_UNAVAILABLE, 'renditions are off, or the content is not released or no Office container');
             return DriveOfficeRendition::create(DriveOfficeRendition::STATE_FAILED, static::findFailureReason(self::FAILURE_UNAVAILABLE));
         }
         if ($objectStorage->objectExists(static::buildRenditionStorageKey($storageKey))) {
@@ -475,7 +539,7 @@ class DriveOfficeRenditionsService extends Service
         }
         $workingDirectory = null;
         try {
-            $extension = DriveFileFamily::findExtension((string)$driveNode->name);
+            $extension = DriveFileFamily::findExtension($fileName);
             if (!isset(self::EXPORT_FILTERS_BY_EXTENSION[$extension])) {
                 throw DriveOfficeRenditionFailedException::forReason(self::FAILURE_NOT_A_DOCUMENT, 'the file has no supported extension');
             }
@@ -493,7 +557,7 @@ class DriveOfficeRenditionsService extends Service
             return DriveOfficeRendition::create(DriveOfficeRendition::STATE_READY);
         } catch (Throwable $throwable) {
             $reasonCode = $throwable instanceof DriveOfficeRenditionFailedException ? $throwable->reasonCode : self::FAILURE_UNAVAILABLE;
-            $this->logRenditionFailure($driveFileVersion, $driveBlob, $reasonCode, $throwable::class . ': ' . $throwable->getMessage());
+            $this->logRenditionFailureOfContent($driveFileVersion, $driveBlob, $reasonCode, $throwable::class . ': ' . $throwable->getMessage());
             $this->storeFailureMarker($objectStorage, $storageKey, $reasonCode);
             $objectStorage->deleteObject($pendingMarkerStorageKey);
             return DriveOfficeRendition::create(DriveOfficeRendition::STATE_FAILED, static::findFailureReason($reasonCode));
@@ -749,6 +813,70 @@ class DriveOfficeRenditionsService extends Service
     }
 
     /**
+     * Dispatches the conversion of a blob that belongs to no version (the same message and transport; the worker
+     * calls {@see renderRenditionOfBlob()}).
+     *
+     * @throws InternalErrorException
+     */
+    protected function dispatchRenditionOfBlob(DriveBlob $driveBlob, string $fileName): void
+    {
+        DriveOfficeRenditionMessage::forBlob((int)$driveBlob->id, $fileName)->dispatch();
+    }
+
+    /**
+     * Where the rendition of a released blob stands that belongs to no node (the stored bytes of an external drive's
+     * file), with the rules of {@see requestRendition()}: READY, FAILED with the reason, or PENDING — the first
+     * PENDING dispatches the conversion, a web request never converts, and where derived objects may not be written
+     * only a stored PDF is answered. The caller checked who may read the content; READY carries no grant (the caller
+     * signs its own, {@see findRenditionDeliveryOfBlob()}).
+     *
+     * @throws ForbiddenException a blob that is not released
+     * @throws BadRequestException content the server offers no rendition for
+     * @throws InternalErrorException
+     */
+    public function requestRenditionOfBlob(DriveBlob $driveBlob, string $fileName): DriveOfficeRendition
+    {
+        if (!$driveBlob->isReadableByPeople()) {
+            throw new ForbiddenException('The content is not released.');
+        }
+        if (!$this->isRenditionOfferedForFile($fileName, (int)$driveBlob->sizeBytes, $driveBlob->contentType)) {
+            throw new BadRequestException('This file has no PDF rendition.');
+        }
+        $objectStorage = $this->getDriveBlobsService()->getObjectStorage();
+        if ($objectStorage->objectExists(static::buildRenditionStorageKey((string)$driveBlob->storageKey))) {
+            return DriveOfficeRendition::create(DriveOfficeRendition::STATE_READY);
+        }
+        if (!$this->getDriveBlobsService()->isDerivedObjectWriteAllowed()) {
+            return DriveOfficeRendition::create(DriveOfficeRendition::STATE_FAILED, static::findFailureReason(self::FAILURE_NOT_STARTED_HERE));
+        }
+        $storedMarkerState = $this->findStoredMarkerState($driveBlob, true);
+        if ($storedMarkerState !== null) {
+            return $storedMarkerState;
+        }
+        if (!$this->isConversionInsideThisProcessAllowed() && !$this->isRenditionMessageRoutedToWorker()) {
+            $this->logRenditionRoutingProblemOnce();
+            return DriveOfficeRendition::create(DriveOfficeRendition::STATE_FAILED, static::findFailureReason(self::FAILURE_NOT_ROUTED_TO_WORKER));
+        }
+        $pendingMarkerStorageKey = static::buildPendingMarkerStorageKey((string)$driveBlob->storageKey);
+        $pendingMarker = DriveOfficeRenditionMarker::createPending($this->getCurrentTimestamp());
+        if (!$objectStorage->putObjectIfAbsent($pendingMarkerStorageKey, $pendingMarker->toStoredJson(), self::MARKER_CONTENT_TYPE)) {
+            return DriveOfficeRendition::create(DriveOfficeRendition::STATE_PENDING);
+        }
+        try {
+            $this->dispatchRenditionOfBlob($driveBlob, $fileName);
+        } catch (Throwable $throwable) {
+            // nothing was dispatched: without the marker the next request tries again
+            $objectStorage->deleteObject($pendingMarkerStorageKey);
+            throw $throwable;
+        }
+        // a host that routes the message nowhere converted inside this call: the answer is in the store already
+        if ($objectStorage->objectExists(static::buildRenditionStorageKey((string)$driveBlob->storageKey))) {
+            return DriveOfficeRendition::create(DriveOfficeRendition::STATE_READY);
+        }
+        return $this->findStoredMarkerState($driveBlob, false) ?? DriveOfficeRendition::create(DriveOfficeRendition::STATE_PENDING);
+    }
+
+    /**
      * Whether a conversion may run inside this process when the message is handled synchronously: on the command line
      * (a console command, a worker), never inside a web request.
      */
@@ -805,6 +933,21 @@ class DriveOfficeRenditionsService extends Service
             'driveFileVersionId' => $driveFileVersion->id ?? null,
             'driveNodeId' => $driveFileVersion->driveNodeId ?? null,
             'driveBlobId' => $driveBlob?->id,
+            'reasonCode' => $reasonCode,
+            'detail' => mb_substr($detail, 0, 2500),
+        ]);
+    }
+
+    /** {@see logRenditionFailure()} of a version's conversion; a blob without a version is logged by its own id */
+    protected function logRenditionFailureOfContent(?DriveFileVersion $driveFileVersion, DriveBlob $driveBlob, string $reasonCode, string $detail): void
+    {
+        if ($driveFileVersion !== null) {
+            $this->logRenditionFailure($driveFileVersion, $driveBlob, $reasonCode, $detail);
+            return;
+        }
+        DDDService::instance()->getLogger()->warning('[CloudDrive] office rendition failed', [
+            'driveBlobId' => $driveBlob->id ?? null,
+            'driveSpaceId' => $driveBlob->driveSpaceId ?? null,
             'reasonCode' => $reasonCode,
             'detail' => mb_substr($detail, 0, 2500),
         ]);

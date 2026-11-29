@@ -27,4 +27,7 @@ class DriveNodesGetResponseDto extends RestResponseDto
     /** @var int|null About how many entries the whole list has (from counters, for "about N"); null for a filtered list */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?int $approximateTotalCount = null;
+
+    /** @var string[] The filters this list takes (set by the search) */
+    public array $supportedSearchFilters = [];
 }

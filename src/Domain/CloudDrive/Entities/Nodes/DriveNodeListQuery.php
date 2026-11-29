@@ -40,6 +40,27 @@ class DriveNodeListQuery extends ValueObject
     /** @var Date|null Created on or before this day */
     public ?Date $createdTo = null;
 
+    /** @var Date|null Changed (never changed: created) on or after this day */
+    public ?Date $modifiedFrom = null;
+
+    /** @var Date|null Changed on or before this day */
+    public ?Date $modifiedTo = null;
+
+    /** @var int|null Files of at least this many bytes (folders and links drop out) */
+    public ?int $minSizeBytes = null;
+
+    /** @var int|null Files of at most this many bytes (folders and links drop out) */
+    public ?int $maxSizeBytes = null;
+
+    /** @var int|null Only nodes anywhere below this folder (with `isRecursive`) */
+    public ?int $belowFolderNodeId = null;
+
+    /** @var string[] Tags every node carries (lower case) */
+    public array $tags = [];
+
+    /** @var string[] The filter names a space's search takes (the external search's names; file types go by `family`) */
+    public const array SEARCH_FILTERS = ['modifiedFrom', 'modifiedTo', 'createdFrom', 'createdTo', 'minSizeBytes', 'maxSizeBytes', 'inFolderId'];
+
     /** @var int|null Only nodes this account created */
     public ?int $createdByAccountId = null;
 
@@ -66,7 +87,14 @@ class DriveNodeListQuery extends ValueObject
     public function isUnfiltered(): bool
     {
         return $this->nameQuery === null && $this->family === null && $this->createdFrom === null && $this->createdTo === null
-            && $this->createdByAccountId === null && $this->driveNodeIds === [];
+            && $this->createdByAccountId === null && $this->driveNodeIds === [] && !$this->hasSearchFilters();
+    }
+
+    /** True when a change window, a size range or a folder narrows the list */
+    public function hasSearchFilters(): bool
+    {
+        return $this->modifiedFrom !== null || $this->modifiedTo !== null || $this->minSizeBytes !== null
+            || $this->maxSizeBytes !== null || $this->belowFolderNodeId !== null || $this->tags !== [];
     }
 
     /** True when the list is a plain folder listing (the name cursor of findChildren() applies) */
@@ -74,6 +102,6 @@ class DriveNodeListQuery extends ValueObject
     {
         return !$this->isRecursive && $this->nameQuery === null && $this->family === null && $this->createdFrom === null
             && $this->createdTo === null && $this->createdByAccountId === null && $this->driveNodeIds === []
-            && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC;
+            && !$this->hasSearchFilters() && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC;
     }
 }

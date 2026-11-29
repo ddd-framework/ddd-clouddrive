@@ -145,8 +145,8 @@ installation check `driveRenditions` of ddd-agents reports it.
 
 ## The agent part (with mgamadeus/ddd-agents)
 
-- `CloudDriveAgentDriveStoreService` is the drive store behind `agent.drive` and the content reader of
-  `readDriveDocument` / `viewDriveDocumentPages`. `saveDriveFiles()` copies a source that is a reference of another
+- `CloudDriveAgentDriveStoreService` is the drive store behind `agent.files` and the content reader of
+  `readDocument` / `viewDocumentPages`. `saveDriveFiles()` copies a source that is a reference of another
   file source through `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow
   rule's consent.
 - `importFilesOfOtherSources()` (protected, override point) builds the import for the agent: `hasOwnerConsent` =
@@ -154,13 +154,13 @@ installation check `driveRenditions` of ddd-agents reports it.
   space's own drive, `workingCopyKey` = the sandbox's own working copy of the call (marked for a pull, so the script
   sees the files at its next call); a refused import becomes refused lines of the tool's answer, copied files its saved
   files.
-- `CloudDriveAgentDriveSavePrecheckService` (ddd-agents ≥ 0.7.9, `AgentDriveSavePrecheck`): before `saveDriveFile` asks
+- `CloudDriveAgentDriveSavePrecheckService` (ddd-agents ≥ 0.7.9, `AgentDriveSavePrecheck`): before `copyFiles` asks
   the owner for a consent mount, it runs `DriveImportsService::findImportRefusals()` (write right, facts, flow rule; no
   byte read, nothing written) for the files of other sources, so a copy the rule refuses is never put to the owner.
   The mount consent itself stays: writing into a space outside people see asks the owner even for a PUBLIC file.
 - Mounts: `DriveSpaceMountResolverService` (a host overrides it); by default one own drive per agent space, created
   on first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`.
-- Tools `clouddrive.files` (`CloudDriveMCPPackage`), widgets `DriveFolder` / `DriveLocation`, skill `CloudDrive.Files`,
+- Tools `cloudDrive.management` (`CloudDriveManagementMCPPackage`), widgets `DriveFolder` / `DriveLocation`, skill `CloudDrive.Management`,
   right `CloudDriveAccountRights::USE_DRIVE`.
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
 - The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools

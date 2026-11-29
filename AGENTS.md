@@ -30,8 +30,8 @@ applies its schema diff): `DriveActivityEventsService` checks the table once per
 
 Everything that needs ddd-agents lives below `Services\AI\`, `Entities\AI\`, `Repo\DB\AI\` and
 `Presentation\Mcp\Client\CloudDrive\`, keyed in `CloudDriveModule::getNamespacesRequiringClasses()`; the browser sink
-below `Services\AI\Browser\` needs ddd-agent-browser as well. The skill is `CloudDrive.Files`, its package id
-`clouddrive.files` (the skill name in lower case); hosts bind it by class. The drive store's name `clouddrive`
+below `Services\AI\Browser\` needs ddd-agent-browser as well. The skill is `CloudDrive.Management`, its package id
+`cloudDrive.management` (the skill name in lower case); hosts bind it by class. The drive store's name `clouddrive`
 (`CloudDriveAgentDriveStoreService::STORE_NAME`) is stored in widget payloads and never changes. New tables of the agent
 part degrade: a missing table answers "none" (`AgentSpaceDriveSpacesService::isTableAvailable()`), never an error.
 `Services\Installation\` takes part in `app:agent:check-installation` of ddd-agents ≥ 0.5.0 and is keyed to its port

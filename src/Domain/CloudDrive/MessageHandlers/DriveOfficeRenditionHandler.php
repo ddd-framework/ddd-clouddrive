@@ -6,7 +6,9 @@ namespace DDD\Domain\CloudDrive\MessageHandlers;
 
 use DDD\Domain\Base\Entities\MessageHandlers\AppMessageHandler;
 use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRenditionSettings;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Infrastructure\Services\DDDService;
@@ -32,6 +34,10 @@ class DriveOfficeRenditionHandler extends AppMessageHandler
         // the PDF is read into memory once to be stored create-only (at most DriveOfficeRenditionsService::MAX_RENDITION_BYTES)
         DDDService::instance()->raiseMemoryLimitToAtLeast('768M');
         $this->setAuthAccountFromMessage($message);
+        if ($message->driveBlobId !== null) {
+            $this->renderRenditionOfBlob($message->driveBlobId, (string)$message->fileName);
+            return;
+        }
         $this->getLogger()->info("PDF rendition of drive version {$message->driveFileVersionId}");
         DDDService::instance()->deactivateEntityRightsRestrictions();
         try {
@@ -48,6 +54,30 @@ class DriveOfficeRenditionHandler extends AppMessageHandler
             $this->getLogger()->info("PDF rendition of drive version {$message->driveFileVersionId}: {$driveOfficeRendition->state}");
         } catch (Throwable $throwable) {
             $this->logShortException($this->getLogger(), "PDF rendition of drive version {$message->driveFileVersionId}", $throwable);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+    }
+
+    /** The conversion of a blob that belongs to no version (the stored bytes of an external drive's file) */
+    protected function renderRenditionOfBlob(int $driveBlobId, string $fileName): void
+    {
+        $this->getLogger()->info("PDF rendition of drive blob {$driveBlobId}");
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            /** @var DriveBlobsService $driveBlobsService */
+            $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
+            $driveBlob = $driveBlobsService->find($driveBlobId, false);
+            if (!$driveBlob instanceof DriveBlob) {
+                $this->getLogger()->warning("PDF rendition of drive blob {$driveBlobId} skipped: the blob does not exist");
+                return;
+            }
+            /** @var DriveOfficeRenditionsService $driveOfficeRenditionsService */
+            $driveOfficeRenditionsService = DDDService::instance()->getService(DriveOfficeRenditionsService::class);
+            $driveOfficeRendition = $driveOfficeRenditionsService->renderRenditionOfBlob($driveBlob, $fileName);
+            $this->getLogger()->info("PDF rendition of drive blob {$driveBlobId}: {$driveOfficeRendition->state}");
+        } catch (Throwable $throwable) {
+            $this->logShortException($this->getLogger(), "PDF rendition of drive blob {$driveBlobId}", $throwable);
         } finally {
             DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
         }

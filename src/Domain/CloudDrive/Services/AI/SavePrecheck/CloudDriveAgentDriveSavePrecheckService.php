@@ -24,7 +24,7 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
 /**
- * The precheck of the drive's agent store (ddd-agents ≥ 0.7.9): before `saveDriveFile` asks the owner for a copy into
+ * The precheck of the drive's agent store (ddd-agents ≥ 0.7.9): before `copyFiles` asks the owner for a copy into
  * a consent mount, the files of other sources the import would refuse anyway (not readable for the caller, kept out
  * by the application's flow rule) are named here, so the owner is never asked for a step that cannot happen. Copies
  * inside the drive have no flow rule and are never refused here. Registered only beside ddd-agents' precheck port

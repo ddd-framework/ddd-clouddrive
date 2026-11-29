@@ -10,7 +10,9 @@ use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItem;
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItems;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionAction;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionProviderCall;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFileContent;
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionRootedDriveCall;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveScopeService;
@@ -52,6 +54,11 @@ class ExternalDriveContentService extends Service
     public const int MAXIMUM_FOLDER_ITEMS = 2000;
 
         public const int MAXIMUM_READ_CHARACTERS = 200000;
+
+    /** @var string What the mirror row of a space's root holds as its type when the root is a shared drive (never a provider type) */
+    public const string SHARED_DRIVE_ROOT_MIME_TYPE = 'application/x.external-drive-root.shared-drive';
+
+    public const string PDF_CONTENT_TYPE = 'application/pdf';
 
     /** @var array<string, string> the view suffix of a native document in listings and the sandbox */
     public const array VIEW_SUFFIX_BY_KIND = [
@@ -98,10 +105,200 @@ class ExternalDriveContentService extends Service
         return $currentItem;
     }
 
+    /**
+     * The mirror row of an item of the space: metadata as of the last listing, no proof that the item still lies
+     * inside the roots. Content is only ever read through {@see materialize()}, which proves it first
+     * ({@see refreshItem()}).
+     */
+    /** The space of a mirror item (rights not applied: the caller proves the reach of that space); null when unknown */
+    public function findSpaceIdOfItem(int $driveExternalItemId): ?int
+    {
+        $driveExternalItem = $this->findItemWithoutRights($driveExternalItemId);
+        return $driveExternalItem instanceof DriveExternalItem && $driveExternalItem->driveSpaceId !== null ? (int)$driveExternalItem->driveSpaceId : null;
+    }
+
     public function findItemById(DriveSpace $driveSpace, int $driveExternalItemId): ?DriveExternalItem
     {
         $driveExternalItem = $this->findItemWithoutRights($driveExternalItemId);
         return $driveExternalItem instanceof DriveExternalItem && (int)$driveExternalItem->driveSpaceId === (int)$driveSpace->id ? $driveExternalItem : null;
+    }
+
+    /**
+     * The item as the provider holds it now, proved inside the roots of the reach (a walk to a root, through the
+     * gate), with its mirror row brought up to date. Null when it is gone, trashed, outside the roots or no longer
+     * below a folder this space knows: its mirror rows are dropped then (never the space's root), so nothing serves a
+     * cached copy of it.
+     *
+     * @throws AgentConnectionRefusedException when the gate refuses the read (level, stage, a connection not usable)
+     */
+    public function refreshItem(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, int $actingAccountId): ?DriveExternalItem
+    {
+        $providerItemId = (string)$driveExternalItem->providerItemId;
+        /** @var AgentConnectionOperationsService $agentConnectionOperationsService */
+        $agentConnectionOperationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
+        /** @var AgentConnectionDriveItem|null $driveItem */
+        $driveItem = $agentConnectionOperationsService->runRead(
+            $this->buildReadOperation($driveReach, $actingAccountId, AgentConnectionAction::OPERATION_READ, 'drive.checkItem'),
+            AgentConnectionProviderCall::of($this, 'findProviderItemInsideRoots', $driveReach, $providerItemId),
+            $providerItemId
+        );
+        $isRootItem = ($driveExternalItem->parentProviderItemId ?? null) === null;
+        if ($driveItem === null) {
+            if (!$isRootItem) {
+                $this->deleteMirrorSubtree($driveSpace, $driveExternalItem);
+            }
+            return null;
+        }
+        if ($isRootItem) {
+            return $this->storeRootFacts($driveExternalItem, $driveItem);
+        }
+        $parentItem = null;
+        foreach ($driveItem->parentIds as $parentProviderItemId) {
+            $candidateParentItem = $this->findItemByProviderId($driveSpace, (string)$parentProviderItemId);
+            if ($candidateParentItem !== null && $candidateParentItem->isFolder()) {
+                $parentItem = $candidateParentItem;
+                break;
+            }
+        }
+        if ($parentItem === null) {
+            // moved to a folder this space does not know: it is found again where it lies now (a listing, a search)
+            $this->deleteMirrorSubtree($driveSpace, $driveExternalItem);
+            return null;
+        }
+        $hasMoved = (string)$driveExternalItem->parentProviderItemId !== (string)$parentItem->providerItemId;
+        $refreshedItem = $this->mirrorItemBelow($driveSpace, $driveItem, $parentItem);
+        if ($hasMoved && $refreshedItem->isFolder()) {
+            $this->forgetFolderListing($driveSpace, $refreshedItem);
+        }
+        return $refreshedItem;
+    }
+
+    /**
+     * {@see refreshItem()}, or not found.
+     *
+     * @throws NotFoundException
+     */
+    public function requireItemInsideRoots(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, int $actingAccountId): DriveExternalItem
+    {
+        $displayName = (string)$driveExternalItem->displayName;
+        $refreshedItem = $this->refreshItem($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
+        if ($refreshedItem === null) {
+            throw new NotFoundException(sprintf('"%s" no longer lies inside the released folders of this drive.', $displayName));
+        }
+        return $refreshedItem;
+    }
+
+    /**
+     * The provider's item when it exists, is not trashed and lies inside the roots of the reach; null otherwise. The
+     * provider call of {@see refreshItem()}: it runs only inside the gate.
+     *
+     * @throws AgentConnectionRefusedException when the reach has no roots
+     */
+    public function findProviderItemInsideRoots(AgentConnectionDriveReach $driveReach, string $providerItemId): ?AgentConnectionDriveItem
+    {
+        /** @var AgentConnectionDriveScopeService $agentConnectionDriveScopeService */
+        $agentConnectionDriveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
+        $agentConnectionDriveScopeService->requireRootIds($driveReach->agentConnection, $driveReach->agentConnectionAccess);
+        try {
+            $driveItem = $driveReach->driveAdapter->getDriveItem($providerItemId);
+        } catch (AgentConnectionRefusedException) {
+            // the provider no longer shows the item to this token (deleted, unshared): it is gone for the mirror
+            return null;
+        }
+        if ($driveItem->isTrashed) {
+            return null;
+        }
+        return $agentConnectionDriveScopeService->isInsideRoots($driveReach->driveAdapter, $driveReach->agentConnection, $driveReach->agentConnectionAccess, $driveItem) ? $driveItem : null;
+    }
+
+    /**
+     * One provider item into the mirror below a folder of the space (a search hit, the result of a write): its
+     * filesystem name stays unique among the folder's rows.
+     */
+    public function mirrorItemBelow(DriveSpace $driveSpace, AgentConnectionDriveItem $driveItem, DriveExternalItem $parentItem): DriveExternalItem
+    {
+        $folderNames = DriveExternalFolderNames::newInstance();
+        foreach ($this->findChildren($driveSpace, (string)$parentItem->providerItemId)->getElements() as $siblingItem) {
+            if ((string)$siblingItem->providerItemId !== $driveItem->itemId) {
+                $folderNames->take((string)$siblingItem->filesystemName);
+            }
+        }
+        return $this->upsertMirrorItem($driveSpace, $driveItem, $parentItem, $folderNames);
+    }
+
+    /**
+     * A provider item inside the roots (a search hit) into the mirror together with the folders above it that the
+     * mirror does not know yet, so it has an id and a path. Every folder on the way is read through the gate (proved
+     * inside the roots). Null when no folder of this space is met within {@see AgentConnectionDriveScopeService::MAXIMUM_ANCESTRY_DEPTH}.
+     *
+     * @throws AgentConnectionRefusedException
+     */
+    public function mirrorItemWithAncestors(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, AgentConnectionDriveItem $driveItem, int $actingAccountId): ?DriveExternalItem
+    {
+        $rootItem = $this->findOrCreateRootItem($driveSpace);
+        if ($driveItem->itemId === (string)$rootItem->providerItemId) {
+            return $rootItem;
+        }
+        /** @var AgentConnectionDriveItem[] $itemsBelowAnchor the hit last, its unknown folders before it */
+        $itemsBelowAnchor = [$driveItem];
+        $currentItem = $driveItem;
+        $anchorItem = null;
+        for ($depth = 0; $depth < AgentConnectionDriveScopeService::MAXIMUM_ANCESTRY_DEPTH; $depth++) {
+            foreach ($currentItem->parentIds as $parentProviderItemId) {
+                $candidateAnchorItem = $this->findItemByProviderId($driveSpace, (string)$parentProviderItemId);
+                if ($candidateAnchorItem !== null && $candidateAnchorItem->isFolder()) {
+                    $anchorItem = $candidateAnchorItem;
+                    break 2;
+                }
+            }
+            $parentProviderItemId = $currentItem->parentIds[0] ?? null;
+            if ($parentProviderItemId === null) {
+                return null;
+            }
+            /** @var AgentConnectionDriveItem $currentItem */
+            $currentItem = $this->runProviderRead($driveReach, $actingAccountId, AgentConnectionAction::OPERATION_READ, 'drive.readFolderAbove', (string)$parentProviderItemId, $driveReach->driveAdapter, 'getDriveItem', [(string)$parentProviderItemId]);
+            array_unshift($itemsBelowAnchor, $currentItem);
+        }
+        if ($anchorItem === null) {
+            return null;
+        }
+        foreach ($itemsBelowAnchor as $itemBelowAnchor) {
+            $anchorItem = $this->mirrorItemBelow($driveSpace, $itemBelowAnchor, $anchorItem);
+        }
+        return $anchorItem;
+    }
+
+    /** Drops what the mirror holds below a folder and marks it as never listed (after a move: paths below it changed) */
+    public function forgetFolderListing(DriveSpace $driveSpace, DriveExternalItem $folderItem): void
+    {
+        foreach ($this->findChildren($driveSpace, (string)$folderItem->providerItemId)->getElements() as $childItem) {
+            $this->deleteMirrorSubtree($driveSpace, $childItem);
+        }
+        $this->storeSyncTime($folderItem, null);
+    }
+
+    /** Drops the mirror rows of an item and everything below it (it was trashed or left the space) */
+    public function forgetItem(DriveSpace $driveSpace, DriveExternalItem $driveExternalItem): void
+    {
+        $this->deleteMirrorSubtree($driveSpace, $driveExternalItem);
+    }
+
+    /**
+     * What the provider says about the space's root, kept on its mirror row: the link, what the token may do there,
+     * and whether it is the root of a shared drive ({@see SHARED_DRIVE_ROOT_MIME_TYPE}). Name and path stay ours.
+     */
+    protected function storeRootFacts(DriveExternalItem $rootItem, AgentConnectionDriveItem $driveItem): DriveExternalItem
+    {
+        $rootItem->mimeType = $driveItem->driveId !== null && $driveItem->driveId === $driveItem->itemId ? static::SHARED_DRIVE_ROOT_MIME_TYPE : mb_substr($driveItem->mimeType, 0, 255);
+        $rootItem->canEdit = $driveItem->canEdit;
+        $rootItem->canComment = $driveItem->canComment;
+        $rootItem->canShare = $driveItem->canShare;
+        $rootItem->canTrash = false;
+        $rootItem->webViewLink = $driveItem->webViewLink;
+        $rootItem->modifiedAt = $driveItem->modifiedAt;
+        /** @var DriveExternalItem $storedRoot */
+        $storedRoot = $this->storeWithoutRights($rootItem);
+        return $storedRoot;
     }
 
     /** Lists a folder at the provider (all pages up to the cap) into the mirror; children that went are dropped */
@@ -127,36 +324,66 @@ class ExternalDriveContentService extends Service
             }
             $children->add($childItem);
         }
-        $folderItem->syncedAt = new DateTime();
-        $folderItem->updatePartialIgnoringRights('syncedAt');
+        $this->storeSyncTime($folderItem, new DateTime());
         return $children;
     }
 
     /**
      * The bytes of an item at its current revision in our store: a binary as it is, a native document as its view
      * (markdown or CSV). Cached per item, revision and format; the bytes pass the intake (type policy, malware scan)
-     * into a blob of the space and are served only when RELEASED.
+     * into a blob of the space and are served only when RELEASED. Before anything is served, cached or not, the item
+     * is read at the provider and proved inside the roots of the reach ({@see refreshItem()}): an item moved out of
+     * them is never delivered from the cache.
      *
      * @throws BadRequestException a blocked or unscanned rendition
+     * @throws NotFoundException an item that no longer lies inside the roots
      */
     public function materialize(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, int $actingAccountId): DriveExternalRendition
+    {
+        return $this->materializeAs($driveSpace, $driveReach, $driveExternalItem, static::findViewFormat($driveExternalItem), $actingAccountId);
+    }
+
+    /**
+     * The format an item is read as: a binary as it is, a Google Doc or Slides as markdown, a Sheet as CSV.
+     *
+     * @throws BadRequestException a folder, a native type without a view
+     */
+    public static function findViewFormat(DriveExternalItem $driveExternalItem): string
     {
         if ($driveExternalItem->isFolder()) {
             throw new BadRequestException('A folder has no content.');
         }
-        $format = match ((string)$driveExternalItem->kind) {
+        return match ((string)$driveExternalItem->kind) {
             AgentConnectionDriveItem::KIND_GOOGLE_DOC, AgentConnectionDriveItem::KIND_GOOGLE_SLIDES => DriveExternalRendition::FORMAT_MARKDOWN,
             AgentConnectionDriveItem::KIND_GOOGLE_SHEET => DriveExternalRendition::FORMAT_CSV,
             AgentConnectionDriveItem::KIND_GOOGLE_OTHER => throw new BadRequestException(sprintf('"%s" is a native type without a view here.', $driveExternalItem->displayName)),
             default => DriveExternalRendition::FORMAT_ORIGINAL,
         };
+    }
+
+    /**
+     * {@see materialize()} in one format: the item's view format, or {@see DriveExternalRendition::FORMAT_PDF} for a
+     * Google Doc, Sheet or Slides (the provider's PDF export, the preview and download of a native document).
+     *
+     * @throws BadRequestException a format the item has not, a blocked or unscanned rendition
+     * @throws NotFoundException an item that no longer lies inside the roots
+     */
+    public function materializeAs(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): DriveExternalRendition
+    {
+        $viewFormat = static::findViewFormat($driveExternalItem);
+        $isPdfExport = $format === DriveExternalRendition::FORMAT_PDF && $driveExternalItem->isNativeDocument();
+        if ($format !== $viewFormat && !$isPdfExport) {
+            throw new BadRequestException(sprintf('"%s" has no %s form.', $driveExternalItem->displayName, strtolower($format)));
+        }
+        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
         $existingRendition = $this->findRendition($driveExternalItem, $format);
         if ($existingRendition !== null) {
             return $existingRendition;
         }
+        $renditionFileName = $isPdfExport ? mb_substr((string)$driveExternalItem->displayName, 0, 250) . '.pdf' : (string)$driveExternalItem->filesystemName;
         $driveDownload = $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
         $content = $driveDownload->content;
-        $driveBlob = $this->storeThroughIntake($driveSpace, $content, $driveDownload->contentType, (string)$driveExternalItem->filesystemName);
+        $driveBlob = $this->storeThroughIntake($driveSpace, $content, $driveDownload->contentType, $renditionFileName);
         if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
             throw new BadRequestException(sprintf('"%s" was not released by the intake (%s): %s', $driveExternalItem->displayName, $driveBlob->state, (string)$driveBlob->stateReason));
         }
@@ -169,7 +396,7 @@ class ExternalDriveContentService extends Service
         $driveExternalRendition->sizeBytes = strlen($content);
         $driveExternalRendition->storageKey = $driveBlob->storageKey;
         $driveExternalRendition->driveBlobId = (int)$driveBlob->id;
-        $driveExternalRendition->fileName = $driveExternalItem->filesystemName;
+        $driveExternalRendition->fileName = $renditionFileName;
         /** @var DriveExternalRendition $storedRendition */
         $storedRendition = $this->storeWithoutRights($driveExternalRendition);
         return $storedRendition;
@@ -237,6 +464,55 @@ class ExternalDriveContentService extends Service
             ->orderBy("$alias.path", 'ASC')->setMaxResults($maximumItems);
         $items = $this->findWithoutRights($repository, $queryBuilder);
         return $items instanceof DriveExternalItems ? $items : DriveExternalItems::newInstance();
+    }
+
+    /** Every folder the mirror knows of the space, the root included, by path (a folder appears once its parent was listed) */
+    public function findKnownFolders(DriveSpace $driveSpace, int $maximumItems): DriveExternalItems
+    {
+        $repository = $this->getItemsService()->getEntitySetRepoClassInstance();
+        $alias = $repository::getBaseModelAlias();
+        $queryBuilder = $repository::createQueryBuilder(true);
+        $queryBuilder->andWhere("$alias.driveSpaceId = :driveSpaceId")->setParameter('driveSpaceId', (int)$driveSpace->id)
+            ->andWhere("$alias.kind = :folderKind")->setParameter('folderKind', AgentConnectionDriveItem::KIND_FOLDER)
+            ->orderBy("$alias.path", 'ASC')->setMaxResults($maximumItems);
+        $folders = $this->findWithoutRights($repository, $queryBuilder);
+        return $folders instanceof DriveExternalItems ? $folders : DriveExternalItems::newInstance();
+    }
+
+    /** The renditions that keep a blob (a blob one of them holds is never purged) */
+    public function isBlobHeldByRendition(int $driveBlobId): bool
+    {
+        $repository = $this->getRenditionsService()->getEntitySetRepoClassInstance();
+        $alias = $repository::getBaseModelAlias();
+        $queryBuilder = $repository::createQueryBuilder(true);
+        $queryBuilder->andWhere("$alias.driveBlobId = :driveBlobId")->setParameter('driveBlobId', $driveBlobId)->setMaxResults(1);
+        $renditions = $this->findWithoutRights($repository, $queryBuilder);
+        return $renditions?->first() instanceof DriveExternalRendition;
+    }
+
+    /**
+     * Keeps bytes this server already holds as the item's rendition at its current revision (an upload that just
+     * became that revision at the provider): nothing is fetched again for its first preview or download.
+     */
+    public function storeRenditionOfBlob(DriveExternalItem $driveExternalItem, DriveBlob $driveBlob, string $format): DriveExternalRendition
+    {
+        $existingRendition = $this->findRendition($driveExternalItem, $format);
+        if ($existingRendition !== null) {
+            return $existingRendition;
+        }
+        $driveExternalRendition = DriveExternalRendition::newInstance();
+        $driveExternalRendition->driveExternalItemId = (int)$driveExternalItem->id;
+        $driveExternalRendition->providerRevision = (string)$driveExternalItem->providerRevision;
+        $driveExternalRendition->format = $format;
+        $driveExternalRendition->contentType = $driveBlob->contentType;
+        $driveExternalRendition->sha256 = $driveBlob->sha256;
+        $driveExternalRendition->sizeBytes = (int)$driveBlob->sizeBytes;
+        $driveExternalRendition->storageKey = $driveBlob->storageKey;
+        $driveExternalRendition->driveBlobId = (int)$driveBlob->id;
+        $driveExternalRendition->fileName = $driveExternalItem->filesystemName;
+        /** @var DriveExternalRendition $storedRendition */
+        $storedRendition = $this->storeWithoutRights($driveExternalRendition);
+        return $storedRendition;
     }
 
     public function findRendition(DriveExternalItem $driveExternalItem, string $format): ?DriveExternalRendition
@@ -311,7 +587,7 @@ class ExternalDriveContentService extends Service
     protected function fetchContent(AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): AgentConnectionDriveDownload
     {
         $providerItemId = (string)$driveExternalItem->providerItemId;
-        if ($driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_DOC || $driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_SLIDES) {
+        if ($format !== DriveExternalRendition::FORMAT_PDF && ($driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_DOC || $driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_SLIDES)) {
             $methodName = $driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_DOC ? 'readGoogleDoc' : 'readSlides';
             /** @var AgentConnectionDocumentRead $documentRead */
             $documentRead = $this->runProviderRead($driveReach, $actingAccountId, AgentConnectionAction::OPERATION_READ, 'drive.materialize', $providerItemId, $driveReach->documentsAdapter, $methodName, [$providerItemId, static::MAXIMUM_READ_CHARACTERS]);
@@ -323,7 +599,11 @@ class ExternalDriveContentService extends Service
             $documentDownload->content = "# {$documentRead->title}\n\nrevision: {$documentRead->revisionId}\n\n" . $documentRead->markdown;
             return $documentDownload;
         }
-        $exportMimeType = $format === DriveExternalRendition::FORMAT_CSV ? 'text/csv' : null;
+        $exportMimeType = match ($format) {
+            DriveExternalRendition::FORMAT_CSV => 'text/csv',
+            DriveExternalRendition::FORMAT_PDF => static::PDF_CONTENT_TYPE,
+            default => null,
+        };
         /** @var AgentConnectionDriveDownload $driveDownload */
         $driveDownload = $this->runProviderRead($driveReach, $actingAccountId, AgentConnectionAction::OPERATION_READ, 'drive.materialize', $providerItemId, $driveReach->driveAdapter, 'downloadDriveItem', [$providerItemId, $exportMimeType, ExternalDriveSpacesService::EXTERNAL_MAXIMUM_FILE_BYTES]);
         return $driveDownload;
@@ -364,10 +644,15 @@ class ExternalDriveContentService extends Service
 
     /**
      * The gated operation of one provider read: it carries the tool call the reach serves, so the space of the call
-     * decides which release counts and the audience rule sees the conversation.
+     * decides which release counts and the audience rule sees the conversation. A person's reach (the file manager,
+     * {@see ExternalDriveSpacesService::requireReachOfSpaceForPerson()}) serves no call: its operation is checked
+     * with the reach the drive reach carries.
      */
     public function buildReadOperation(AgentConnectionDriveReach $driveReach, int $actingAccountId, string $operation, string $toolName): AgentConnectionOperation
     {
+        if ($driveReach->agentConnectionReach !== null) {
+            return AgentConnectionOperation::createForPerson($driveReach->agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $operation, $toolName, $actingAccountId, $driveReach->agentConnectionReach);
+        }
         return AgentConnectionOperation::create($driveReach->agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $operation, $toolName, $actingAccountId, $driveReach->callProvenance);
     }
 
@@ -386,7 +671,7 @@ class ExternalDriveContentService extends Service
         );
     }
 
-    protected function findItemByProviderId(DriveSpace $driveSpace, string $providerItemId): ?DriveExternalItem
+    public function findItemByProviderId(DriveSpace $driveSpace, string $providerItemId): ?DriveExternalItem
     {
         $repository = $this->getItemsService()->getEntitySetRepoClassInstance();
         $alias = $repository::getBaseModelAlias();
@@ -396,6 +681,13 @@ class ExternalDriveContentService extends Service
         $items = $this->findWithoutRights($repository, $queryBuilder);
         $item = $items?->first();
         return $item instanceof DriveExternalItem ? $item : null;
+    }
+
+    /** When a folder was listed last (null = never, or its listing was dropped) */
+    protected function storeSyncTime(DriveExternalItem $folderItem, ?DateTime $syncedAt): void
+    {
+        $folderItem->syncedAt = $syncedAt;
+        $folderItem->updatePartialIgnoringRights('syncedAt');
     }
 
     protected function findChildByFilesystemName(DriveSpace $driveSpace, string $parentProviderItemId, string $filesystemName): ?DriveExternalItem

@@ -35,6 +35,9 @@ class CloudDriveModule extends DDDModule
      */
     public const string FEATURE_TABLE_CONDITION_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Installation\\AgentFeatureTableConditionProvider';
 
+    /** @var string The record of file changes of ddd-agents: the drive tools' record registers only beside it */
+    public const string AGENT_FILE_CHANGES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AIConversationFileChangesService';
+
     public static function getSourcePath(): string
     {
         return __DIR__ . '/../..';
@@ -66,6 +69,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Browser\\' => self::BROWSER_FILE_SINK_CLASS,
             // a class below SavePrecheck\\ needs the save precheck port of ddd-agents >= 0.7.9
             'DDD\\Domain\\CloudDrive\\Services\\AI\\SavePrecheck\\' => self::AGENTS_SAVE_PRECHECK_CLASS,
+            // a class below FileChanges\\ needs the record of file changes of ddd-agents (all matching prefixes apply)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\FileChanges\\' => self::AGENT_FILE_CHANGES_CLASS,
             // external drives (spaces of a drive connection) need AgentConnections of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\External\\' => self::AGENT_CONNECTIONS_CLASS,

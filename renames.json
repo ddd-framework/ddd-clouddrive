@@ -1,0 +1,25 @@
+{
+    "$schema": "https://raw.githubusercontent.com/ddd-framework/ddd/main/tools/Renames/renames.schema.json",
+    "format": 1,
+    "package": "mgamadeus/ddd-clouddrive",
+    "renames": [
+        {
+            "version": "0.7.0",
+            "kind": "skillName",
+            "old": "CloudDrive.Files",
+            "new": "CloudDrive.Management"
+        },
+        {
+            "version": "0.7.0",
+            "kind": "packageId",
+            "old": "clouddrive.files",
+            "new": "cloudDrive.management"
+        },
+        {
+            "version": "0.7.0",
+            "kind": "class",
+            "old": "DDD\\Presentation\\Mcp\\Client\\CloudDrive\\CloudDriveMCPPackage",
+            "new": "DDD\\Presentation\\Mcp\\Client\\CloudDrive\\CloudDriveManagementMCPPackage"
+        }
+    ]
+}

@@ -50,10 +50,29 @@ import type {
   CloudDriveAudience,
   DriveLocationResolveArg,
   DriveLocationResolveResponse,
+  DriveExternalChildrenArg,
+  DriveExternalChildrenResponse,
+  DriveExternalContentArg,
+  DriveExternalCopyToDriveArg,
+  DriveExternalCopyToDriveResponse,
+  DriveExternalFolderCreateArg,
+  DriveExternalFoldersResponse,
+  DriveExternalItemIdArg,
+  DriveExternalItemMoveArg,
+  DriveExternalItemResponse,
+  DriveExternalSearchArg,
+  DriveExternalSearchResponse,
+  DriveExternalSpaceResponse,
+  DriveExternalSpacesResponse,
+  DriveExternalTrashResponse,
+  DriveExternalUploadCompleteArg,
 } from './types.ts';
 
-/** The cache tag type of the cloud drive operations (ids `SPACES`, `NODES`). */
+/** The cache tag type of the cloud drive operations (ids `SPACES`, `NODES`, `EXTERNAL_ITEMS`). */
 export const CLOUD_DRIVE_TAG = 'AdminUiCloudDrive';
+
+/** The kind of a space that is a connected drive of another provider (`DriveSpace::EXTERNAL_SPACE_KIND`). */
+export const DRIVE_EXTERNAL_SPACE_KIND = 'externalDrive';
 
 /** The hooks `createCloudDriveApi` returns; the drive screen takes them as its `api`. */
 export interface CloudDriveApi {
@@ -115,8 +134,44 @@ export interface CloudDriveApi {
   useEmptyDriveTrashMutation: ApiMutationHook<DriveSpaceIdArg, DriveNodeBulkResponse>;
   /** `GET /spaces/{id}/resolve?path=`: where a path, `drive/<id>` or a workspace path leads (not cached; 404 = a miss). */
   useResolveDriveLocationMutation: ApiMutationHook<DriveLocationResolveArg, DriveLocationResolveResponse>;
+  /** `GET {external}/spaces/list`: the connected drives the viewer reaches, by display name. */
+  useExternalDriveSpacesQuery: ApiQueryHook<void, DriveExternalSpacesResponse>;
+  /** `GET {external}/spaces/{id}`: one connected drive with its connection, root and the viewer's rights. */
+  useExternalDriveSpaceQuery: ApiQueryHook<DriveSpaceIdArg, DriveExternalSpaceResponse>;
+  /** `GET {external}/spaces/{id}/children?parentItemId&cursor&limit`: one page of a folder (folders first, then by name). */
+  useExternalDriveChildrenQuery: ApiQueryHook<DriveExternalChildrenArg, DriveExternalChildrenResponse>;
+  /** `GET {external}/spaces/{id}/folders`: every folder known so far (the root included), flat; it grows as folders are listed. */
+  useExternalDriveFoldersQuery: ApiQueryHook<DriveSpaceIdArg, DriveExternalFoldersResponse>;
+  /** `GET {external}/spaces/{id}/search?query&continuation&limit`: one page of the provider's search inside the root. */
+  useExternalDriveSearchQuery: ApiQueryHook<DriveExternalSearchArg, DriveExternalSearchResponse>;
+  /** `GET {external}/items/{id}`: one item, read fresh from the provider, with its path and the folders above it. */
+  useExternalDriveItemQuery: ApiQueryHook<DriveExternalItemIdArg, DriveExternalItemResponse>;
+  /** `POST {external}/items/{id}/content`: a short-lived content URL (not cached). */
+  useExternalDriveContentMutation: ApiMutationHook<DriveExternalContentArg, DriveContentGrantResponse>;
+  /** `GET {external}/items/{id}/rendition`: the PDF of an Office or native document, or its state (not cached). */
+  useExternalDriveRenditionMutation: ApiMutationHook<DriveExternalItemIdArg, DriveRenditionResponse>;
+  /** `POST {external}/spaces/{id}/folders`. */
+  useCreateExternalDriveFolderMutation: ApiMutationHook<DriveExternalFolderCreateArg, DriveExternalItemResponse>;
+  /** `POST {external}/spaces/{id}/uploads`: the bytes go in one request or in parts (see `sendDriveUpload`). */
+  useReserveExternalDriveUploadMutation: ApiMutationHook<DriveUploadReserveArg, DriveUploadReservationResponse>;
+  /** `PUT {external}/uploads/{blobId}/content`. */
+  usePutExternalDriveUploadContentMutation: ApiMutationHook<DriveUploadContentArg, DriveUploadBytesResponse>;
+  /** `PUT {external}/uploads/{blobId}/parts/{partNumber}`. */
+  usePutExternalDriveUploadPartMutation: ApiMutationHook<DriveUploadPartArg, DriveUploadBytesResponse>;
+  /** `POST {external}/uploads/{blobId}/parts`: the state of a running upload, to resume it. */
+  useExternalDriveUploadStateMutation: ApiMutationHook<DriveUploadStateArg, DriveUploadReservationResponse>;
+  /** `POST {external}/uploads/{blobId}/complete`: the file at the provider (a file of that name answers `isConflict`, nothing written). */
+  useCompleteExternalDriveUploadMutation: ApiMutationHook<DriveExternalUploadCompleteArg, DriveExternalItemResponse>;
+  /** `POST {external}/items/{id}/move`: rename and / or move inside the space. */
+  useMoveExternalDriveItemMutation: ApiMutationHook<DriveExternalItemMoveArg, DriveExternalItemResponse>;
+  /** `POST {external}/items/{id}/trash`: into the provider's trash. */
+  useTrashExternalDriveItemMutation: ApiMutationHook<DriveExternalItemIdArg, DriveExternalTrashResponse>;
+  /** `POST {external}/items/{id}/copyToDrive`: a copy as a file of our drive. */
+  useCopyExternalDriveItemToDriveMutation: ApiMutationHook<DriveExternalCopyToDriveArg, DriveExternalCopyToDriveResponse>;
   /** Who the drive answers as (`createCloudDriveApi({ audience })`); absent = staff. */
   audience?: CloudDriveAudience;
+  /** The host mounts the external drive routes (`createCloudDriveApi({ externalApiPrefix })`): the screen lists connected drives. */
+  hasExternalDrives?: boolean;
 }
 
 export interface CreateCloudDriveApiOptions {
@@ -129,13 +184,27 @@ export interface CreateCloudDriveApiOptions {
    * (purge, empty trash, space settings and maintenance). Default `internal`.
    */
   audience?: CloudDriveAudience;
+  /**
+   * Where the host mounts `CloudDriveExternalControllerTrait` (connected drives of AgentConnections), without a
+   * trailing slash (`/api/admin/common/cloudDrive/external`). Set: the drive screen lists the connected drives beside
+   * the spaces. Absent: no request goes to those routes (their hooks exist, on `{apiPrefix}/external`).
+   */
+  externalApiPrefix?: string;
 }
 
 const idOf = (id: number): string => encodeURIComponent(String(id));
 
-/** The request of every operation, on `apiPrefix`. Pure: no RTK runtime. */
-export const buildCloudDriveRequests = (apiPrefix: string) => {
+/** A JSON body without its `null` and `undefined` values (the external routes read an absent field as "not given"). */
+const withoutEmptyValues = <TBody extends object>(body: TBody): Partial<TBody> =>
+  Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null && value !== undefined)) as Partial<TBody>;
+
+/** Where the external drive routes are mounted when the host names no prefix. */
+export const defaultExternalApiPrefixOf = (apiPrefix: string): string => `${trimApiPrefix(apiPrefix)}/external`;
+
+/** The request of every operation, on `apiPrefix` (the external drive routes on `externalApiPrefix`). Pure: no RTK runtime. */
+export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: string) => {
   const prefix = trimApiPrefix(apiPrefix);
+  const external = trimApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix));
   return {
     spaces: (): InjectedRequest => ({ url: `${prefix}/spaces/list` }),
     children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, createdFrom, createdTo, createdByMe, orderBy, orderDirection }: DriveChildrenArg): InjectedRequest => ({
@@ -198,15 +267,59 @@ export const buildCloudDriveRequests = (apiPrefix: string) => {
     trash: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/trash`, method: 'POST' }),
     restore: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/restore`, method: 'POST' }),
     cards: (body: DriveFileCardsArg): InjectedRequest => ({ url: `${prefix}/cards`, method: 'POST', body }),
+    externalSpaces: (): InjectedRequest => ({ url: `${external}/spaces/list` }),
+    externalSpace: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}` }),
+    externalChildren: ({ driveSpaceId, parentItemId, cursor, limit }: DriveExternalChildrenArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/children${toQueryString({ parentItemId, cursor, limit })}`,
+    }),
+    externalFolders: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}/folders` }),
+    externalSearch: ({ driveSpaceId, query, continuation, limit, ...filters }: DriveExternalSearchArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/search${toQueryString({ query, continuation, limit, ...filters })}`,
+    }),
+    externalItem: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}` }),
+    externalContent: ({ driveExternalItemId, ...body }: DriveExternalContentArg): InjectedRequest => ({
+      url: `${external}/items/${idOf(driveExternalItemId)}/content`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalRendition: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}/rendition` }),
+    externalCreateFolder: ({ driveSpaceId, ...body }: DriveExternalFolderCreateArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/folders`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalReserveUpload: ({ driveSpaceId, ...body }: DriveUploadReserveArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/uploads`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalPutUploadContent: ({ driveBlobId, body }: DriveUploadContentArg): InjectedRequest => ({
+      url: `${external}/uploads/${idOf(driveBlobId)}/content`, method: 'PUT', body,
+    }),
+    externalPutUploadPart: ({ driveBlobId, partNumber, body }: DriveUploadPartArg): InjectedRequest => ({
+      url: `${external}/uploads/${idOf(driveBlobId)}/parts/${idOf(partNumber)}`, method: 'PUT', body,
+    }),
+    externalUploadState: ({ driveBlobId }: DriveUploadStateArg): InjectedRequest => ({
+      url: `${external}/uploads/${idOf(driveBlobId)}/parts`, method: 'POST', body: {},
+    }),
+    externalCompleteUpload: ({ driveBlobId, ...body }: DriveExternalUploadCompleteArg): InjectedRequest => ({
+      url: `${external}/uploads/${idOf(driveBlobId)}/complete`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalMove: ({ driveExternalItemId, ...body }: DriveExternalItemMoveArg): InjectedRequest => ({
+      url: `${external}/items/${idOf(driveExternalItemId)}/move`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalTrash: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}/trash`, method: 'POST' }),
+    externalCopyToDrive: ({ driveExternalItemId, ...body }: DriveExternalCopyToDriveArg): InjectedRequest => ({
+      url: `${external}/items/${idOf(driveExternalItemId)}/copyToDrive`, method: 'POST', body: withoutEmptyValues(body),
+    }),
   };
 };
 
 const SPACES = { type: CLOUD_DRIVE_TAG, id: 'SPACES' } as const;
 const NODES = { type: CLOUD_DRIVE_TAG, id: 'NODES' } as const;
+/** The lists of connected drives: their own id, so a write in our drive never asks a provider again. */
+const EXTERNAL_ITEMS = { type: CLOUD_DRIVE_TAG, id: 'EXTERNAL_ITEMS' } as const;
 
-/** The operations as injected. Every write invalidates `NODES` and `SPACES` (counters); content URLs are never cached. */
-export const cloudDriveEndpointDefinitions = (apiPrefix: string) => {
-  const requests = buildCloudDriveRequests(apiPrefix);
+/**
+ * The operations as injected. Every write invalidates `NODES` and `SPACES` (counters); content URLs are never cached.
+ * A write in a connected drive invalidates `EXTERNAL_ITEMS` only; a copy into our drive `NODES` and `SPACES`.
+ */
+export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPrefix?: string) => {
+  const requests = buildCloudDriveRequests(apiPrefix, externalApiPrefix);
   return {
     adminUiDriveSpaces: { kind: 'query', request: requests.spaces, providesTags: [SPACES] },
     adminUiDriveChildren: { kind: 'query', request: requests.children, providesTags: [NODES] },
@@ -237,6 +350,23 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string) => {
     adminUiDriveNodesPurge: { kind: 'mutation', request: requests.bulkPurge, invalidatesTags: [NODES, SPACES] },
     adminUiDriveTrashEmpty: { kind: 'mutation', request: requests.emptyTrash, invalidatesTags: [NODES, SPACES] },
     adminUiDriveResolve: { kind: 'mutation', request: requests.resolve },
+    adminUiDriveExternalSpaces: { kind: 'query', request: requests.externalSpaces, providesTags: [SPACES] },
+    adminUiDriveExternalSpace: { kind: 'query', request: requests.externalSpace, providesTags: [SPACES] },
+    adminUiDriveExternalChildren: { kind: 'query', request: requests.externalChildren, providesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalFolders: { kind: 'query', request: requests.externalFolders, providesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalSearch: { kind: 'query', request: requests.externalSearch, providesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalItem: { kind: 'query', request: requests.externalItem, providesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalContent: { kind: 'mutation', request: requests.externalContent },
+    adminUiDriveExternalRendition: { kind: 'mutation', request: requests.externalRendition },
+    adminUiDriveExternalFolderCreate: { kind: 'mutation', request: requests.externalCreateFolder, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalUploadReserve: { kind: 'mutation', request: requests.externalReserveUpload },
+    adminUiDriveExternalUploadContent: { kind: 'mutation', request: requests.externalPutUploadContent },
+    adminUiDriveExternalUploadPart: { kind: 'mutation', request: requests.externalPutUploadPart },
+    adminUiDriveExternalUploadState: { kind: 'mutation', request: requests.externalUploadState },
+    adminUiDriveExternalUploadComplete: { kind: 'mutation', request: requests.externalCompleteUpload, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalItemMove: { kind: 'mutation', request: requests.externalMove, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalItemTrash: { kind: 'mutation', request: requests.externalTrash, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalCopyToDrive: { kind: 'mutation', request: requests.externalCopyToDrive, invalidatesTags: [NODES, SPACES] },
   } as const satisfies Record<string, InjectedEndpointDefinition<never>>;
 };
 
@@ -244,13 +374,22 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string) => {
  * Injects the cloud drive operations into the host's RTK Query api and returns their hooks. Call it once at module
  * scope: `export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix: '/api/admin/common/cloudDrive' });`
  */
-export const createCloudDriveApi = ({ baseApi, apiPrefix, audience }: CreateCloudDriveApiOptions): CloudDriveApi => {
-  const hooks = injectCloudDriveEndpoints(baseApi, apiPrefix);
-  return audience ? { ...hooks, audience } : hooks;
+export const createCloudDriveApi = ({ baseApi, apiPrefix, audience, externalApiPrefix }: CreateCloudDriveApiOptions): CloudDriveApi => {
+  const hooks = injectCloudDriveEndpoints(baseApi, apiPrefix, externalApiPrefix);
+  if (!audience && externalApiPrefix === undefined) return hooks;
+  return { ...hooks, ...(audience ? { audience } : {}), ...(externalApiPrefix === undefined ? {} : { hasExternalDrives: true }) };
 };
 
-const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string): CloudDriveApi =>
-  injectEndpointsOnce(baseApi, `clouddrive:${trimApiPrefix(apiPrefix)}`, [CLOUD_DRIVE_TAG], cloudDriveEndpointDefinitions(apiPrefix), hookOf => ({
+/**
+ * The memo key of an injection: the drive's prefix and the RESOLVED external one, so a caller without
+ * `externalApiPrefix` (the cards source) and one naming the default share one injection; two keys on one api would
+ * inject the same endpoint names twice (RTK warns per endpoint "without overrideExisting").
+ */
+const cloudDriveMemoKeyOf = (apiPrefix: string, externalApiPrefix?: string): string =>
+  `clouddrive:${trimApiPrefix(apiPrefix)}|${trimApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix))}`;
+
+const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string, externalApiPrefix?: string): CloudDriveApi =>
+  injectEndpointsOnce(baseApi, cloudDriveMemoKeyOf(apiPrefix, externalApiPrefix), [CLOUD_DRIVE_TAG], cloudDriveEndpointDefinitions(apiPrefix, externalApiPrefix), hookOf => ({
     useDriveSpacesQuery: hookOf('adminUiDriveSpaces') as CloudDriveApi['useDriveSpacesQuery'],
     useDriveChildrenQuery: hookOf('adminUiDriveChildren') as CloudDriveApi['useDriveChildrenQuery'],
     useDriveSearchQuery: hookOf('adminUiDriveSearch') as CloudDriveApi['useDriveSearchQuery'],
@@ -280,6 +419,23 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     usePurgeDriveNodesMutation: hookOf('adminUiDriveNodesPurge') as CloudDriveApi['usePurgeDriveNodesMutation'],
     useEmptyDriveTrashMutation: hookOf('adminUiDriveTrashEmpty') as CloudDriveApi['useEmptyDriveTrashMutation'],
     useResolveDriveLocationMutation: hookOf('adminUiDriveResolve') as CloudDriveApi['useResolveDriveLocationMutation'],
+    useExternalDriveSpacesQuery: hookOf('adminUiDriveExternalSpaces') as CloudDriveApi['useExternalDriveSpacesQuery'],
+    useExternalDriveSpaceQuery: hookOf('adminUiDriveExternalSpace') as CloudDriveApi['useExternalDriveSpaceQuery'],
+    useExternalDriveChildrenQuery: hookOf('adminUiDriveExternalChildren') as CloudDriveApi['useExternalDriveChildrenQuery'],
+    useExternalDriveFoldersQuery: hookOf('adminUiDriveExternalFolders') as CloudDriveApi['useExternalDriveFoldersQuery'],
+    useExternalDriveSearchQuery: hookOf('adminUiDriveExternalSearch') as CloudDriveApi['useExternalDriveSearchQuery'],
+    useExternalDriveItemQuery: hookOf('adminUiDriveExternalItem') as CloudDriveApi['useExternalDriveItemQuery'],
+    useExternalDriveContentMutation: hookOf('adminUiDriveExternalContent') as CloudDriveApi['useExternalDriveContentMutation'],
+    useExternalDriveRenditionMutation: hookOf('adminUiDriveExternalRendition') as CloudDriveApi['useExternalDriveRenditionMutation'],
+    useCreateExternalDriveFolderMutation: hookOf('adminUiDriveExternalFolderCreate') as CloudDriveApi['useCreateExternalDriveFolderMutation'],
+    useReserveExternalDriveUploadMutation: hookOf('adminUiDriveExternalUploadReserve') as CloudDriveApi['useReserveExternalDriveUploadMutation'],
+    usePutExternalDriveUploadContentMutation: hookOf('adminUiDriveExternalUploadContent') as CloudDriveApi['usePutExternalDriveUploadContentMutation'],
+    usePutExternalDriveUploadPartMutation: hookOf('adminUiDriveExternalUploadPart') as CloudDriveApi['usePutExternalDriveUploadPartMutation'],
+    useExternalDriveUploadStateMutation: hookOf('adminUiDriveExternalUploadState') as CloudDriveApi['useExternalDriveUploadStateMutation'],
+    useCompleteExternalDriveUploadMutation: hookOf('adminUiDriveExternalUploadComplete') as CloudDriveApi['useCompleteExternalDriveUploadMutation'],
+    useMoveExternalDriveItemMutation: hookOf('adminUiDriveExternalItemMove') as CloudDriveApi['useMoveExternalDriveItemMutation'],
+    useTrashExternalDriveItemMutation: hookOf('adminUiDriveExternalItemTrash') as CloudDriveApi['useTrashExternalDriveItemMutation'],
+    useCopyExternalDriveItemToDriveMutation: hookOf('adminUiDriveExternalCopyToDrive') as CloudDriveApi['useCopyExternalDriveItemToDriveMutation'],
   }));
 
 /** Fixed answers of a `createStaticCloudDriveApi`; a query without one stays loading. */
@@ -296,6 +452,13 @@ export interface StaticCloudDriveData {
   events?: (arg: DriveEventsArg) => DriveListItemsResponse<DriveChangeEventListItem> | StaticQueryFailure | undefined;
   /** The answer of a path lookup; `undefined` = not found. */
   resolve?: (arg: DriveLocationResolveArg) => DriveLocationResolveResponse | undefined;
+  /** The connected drives; given: the static api reports `hasExternalDrives`. */
+  externalSpaces?: DriveExternalSpacesResponse | StaticQueryFailure;
+  externalSpace?: (arg: DriveSpaceIdArg) => DriveExternalSpaceResponse | StaticQueryFailure | undefined;
+  externalChildren?: (arg: DriveExternalChildrenArg) => DriveExternalChildrenResponse | StaticQueryFailure | undefined;
+  externalFolders?: (arg: DriveSpaceIdArg) => DriveExternalFoldersResponse | StaticQueryFailure | undefined;
+  externalSearch?: (arg: DriveExternalSearchArg) => DriveExternalSearchResponse | StaticQueryFailure | undefined;
+  externalItem?: (arg: DriveExternalItemIdArg) => DriveExternalItemResponse | StaticQueryFailure | undefined;
   /** The audience the static api answers as. */
   audience?: CloudDriveAudience;
 }
@@ -339,5 +502,23 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
     if (!answer) throw { status: 404, data: { error: 'Not found', missingSegment: arg.path } };
     return answer;
   }),
+  useExternalDriveSpacesQuery: staticQueryHook(() => data.externalSpaces),
+  useExternalDriveSpaceQuery: staticQueryHook(arg => data.externalSpace?.(arg)),
+  useExternalDriveChildrenQuery: staticQueryHook(arg => data.externalChildren?.(arg)),
+  useExternalDriveFoldersQuery: staticQueryHook(arg => data.externalFolders?.(arg)),
+  useExternalDriveSearchQuery: staticQueryHook(arg => data.externalSearch?.(arg)),
+  useExternalDriveItemQuery: staticQueryHook(arg => data.externalItem?.(arg)),
+  useExternalDriveContentMutation: staticMutationHook(NOT_AVAILABLE),
+  useExternalDriveRenditionMutation: staticMutationHook(NOT_AVAILABLE),
+  useCreateExternalDriveFolderMutation: staticMutationHook(NOT_AVAILABLE),
+  useReserveExternalDriveUploadMutation: staticMutationHook(NOT_AVAILABLE),
+  usePutExternalDriveUploadContentMutation: staticMutationHook(NOT_AVAILABLE),
+  usePutExternalDriveUploadPartMutation: staticMutationHook(NOT_AVAILABLE),
+  useExternalDriveUploadStateMutation: staticMutationHook(NOT_AVAILABLE),
+  useCompleteExternalDriveUploadMutation: staticMutationHook(NOT_AVAILABLE),
+  useMoveExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
+  useTrashExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
+  useCopyExternalDriveItemToDriveMutation: staticMutationHook(NOT_AVAILABLE),
   ...(data.audience ? { audience: data.audience } : {}),
+  ...(data.externalSpaces ? { hasExternalDrives: true } : {}),
 });

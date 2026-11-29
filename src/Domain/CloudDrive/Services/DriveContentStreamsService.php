@@ -7,9 +7,11 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Domain\Common\Services\AccountsService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
@@ -20,6 +22,7 @@ use DDD\Infrastructure\ObjectStorage\StreamingObjectStorage;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Presentation\Base\Dtos\ObjectStorageStreamResponseDto;
 use Symfony\Component\HttpFoundation\Request;
 use Throwable;
@@ -41,10 +44,14 @@ class DriveContentStreamsService extends Service
     public function createContentStreamResponse(string $contentToken, Request $request): ObjectStorageStreamResponseDto
     {
         $driveContentToken = $this->getDriveContentTokensService()->readToken($contentToken);
-        if ($driveContentToken === null) {
+        // the token of an external drive's item (its own payload) is the other kind this route serves
+        $driveExternalContentToken = $driveContentToken === null ? $this->getDriveContentTokensService()->readExternalToken($contentToken) : null;
+        if ($driveContentToken === null && $driveExternalContentToken === null) {
             throw new ForbiddenException('The content link is invalid or has expired; open the file again.');
         }
-        $driveContentDelivery = $this->resolveDeliveryOfToken($driveContentToken, $request);
+        $driveContentDelivery = $driveContentToken !== null
+            ? $this->resolveDeliveryOfToken($driveContentToken, $request)
+            : $this->resolveDeliveryOfExternalToken($driveExternalContentToken);
         $driveTransferSettings = DriveTransferSettings::fromConfig();
         $objectStorageObject = null;
         if ($driveContentDelivery->sizeBytes !== null && ($driveContentDelivery->etag !== null || $driveContentDelivery->sha256 !== null)) {
@@ -64,9 +71,43 @@ class DriveContentStreamsService extends Service
             false,
             $driveContentDelivery->inlineContentType,
             $objectStorageObject,
-            max(0, $driveContentToken->expiresAt - time()),
+            max(0, ($driveContentToken?->expiresAt ?? $driveExternalContentToken->expiresAt) - time()),
             $driveTransferSettings->streamChunkBytes
         );
+    }
+
+    /**
+     * The checks of an external item's grant, again, on every fetch and as the account of the token: the account's
+     * reach of the space through its drive connection (never the drive's space rights), the item read at the provider
+     * and proved inside the released roots, its revision, a released blob
+     * ({@see ExternalDriveAdminService::resolveContentDelivery()}). Every provider read of it is audited by the
+     * connection gate.
+     *
+     * @throws ForbiddenException a revoked release, an item that left the released folders or changed, external drives off
+     * @throws NotFoundException
+     * @throws InternalErrorException
+     */
+    protected function resolveDeliveryOfExternalToken(DriveExternalContentToken $driveExternalContentToken): DriveContentDelivery
+    {
+        if (!class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
+            throw new ForbiddenException('External drives are not available.');
+        }
+        $previousAccount = AuthService::instance()->getAccount();
+        try {
+            $accountToken = new DriveContentToken();
+            $accountToken->accountId = $driveExternalContentToken->accountId;
+            $this->enterAccountOfToken($accountToken);
+            return $this->getExternalDriveAdminService()->resolveContentDelivery($driveExternalContentToken);
+        } finally {
+            AuthService::instance()->setAccount($previousAccount);
+        }
+    }
+
+    protected function getExternalDriveAdminService(): ExternalDriveAdminService
+    {
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        return $externalDriveAdminService;
     }
 
     /**

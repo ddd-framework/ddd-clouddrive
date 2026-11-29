@@ -42,3 +42,48 @@ export {
 export type { DriveEmptyTrashOutcome, DriveSpaceGroup } from './driveFileMapping.ts';
 export { formatDriveSize, parseDriveTime, sendDriveUpload } from './upload.ts';
 export type { DriveUploadProgress } from './upload.ts';
+// A connected drive of another provider (`createCloudDriveApi({ externalApiPrefix })`) in the file manager.
+export {
+  createExternalDriveFileAdapter,
+  EXTERNAL_DRIVE_FILE_CAPABILITIES,
+  useExternalDriveFileAdapter,
+} from './useExternalDriveFileAdapter.tsx';
+export type { ExternalDriveFileAdapterContext, UseExternalDriveFileAdapterOptions } from './useExternalDriveFileAdapter.tsx';
+export { ExternalDriveProviderIcon, ExternalDriveSpaceBanner } from './ExternalDriveSpaceBanner.tsx';
+export type { ExternalDriveConnectionHrefBuilder, ExternalDriveProviderIconProps, ExternalDriveSpaceBannerProps } from './ExternalDriveSpaceBanner.tsx';
+export { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
+export type { ExternalDriveCopyDialogProps, ExternalDriveOpenDialogProps } from './ExternalDriveDialogs.tsx';
+export { copyExternalDriveItems } from './externalDriveCopy.ts';
+export type {
+  ExternalDriveCopy,
+  ExternalDriveCopyConsentRequest,
+  ExternalDriveCopyFailure,
+  ExternalDriveCopyOutcome,
+  ExternalDriveCopySource,
+  ExternalDriveCopyTarget,
+} from './externalDriveCopy.ts';
+export { buildExternalDriveFileActions, externalDriveDeleteConfirmOf, externalDrivePurposeOf, externalDriveRefusalOf } from './externalDriveActions.ts';
+export type { ExternalDriveFileActionContext, ExternalDriveFileActionTriggers, ExternalDriveSpaceRights } from './externalDriveActions.ts';
+export {
+  driveAreaRefsOf,
+  EXTERNAL_DRIVE_CHILDREN_PAGE_SIZE,
+  EXTERNAL_DRIVE_GROUP_LABEL,
+  EXTERNAL_DRIVE_RIGHTS_LABELS,
+  EXTERNAL_DRIVE_RIGHTS_TONES,
+  EXTERNAL_DRIVE_SEARCH_PAGE_SIZE,
+  externalDriveAreaViewOf,
+  externalDriveConnectionLabelOf,
+  externalDriveFileViewOf,
+  externalDriveFolderViewsOf,
+  externalDriveProviderNameOf,
+  externalDriveRightsOf,
+  externalDriveSpaceDetailOf,
+  externalDriveStatusNoticeOf,
+  hasExternalDocumentView,
+  isExternalDriveSpace,
+  isNativeExternalDocument,
+  mergeDriveSpaceItems,
+  safeExternalLinkOf,
+} from './externalDriveMapping.ts';
+export type { ExternalDriveItemFact, ExternalDriveRights } from './externalDriveMapping.ts';
+export type { DriveFileExportDialogProps, DriveFileExportTarget, DriveFileTransferCapabilities } from './fileExportsContract.ts';

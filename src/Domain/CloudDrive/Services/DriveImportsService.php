@@ -160,6 +160,61 @@ class DriveImportsService extends Service
         return $driveImportResult;
     }
 
+    /**
+     * Copies ONE file whose bytes the caller already holds into the folder, with the write of {@see importFiles()}:
+     * the caller's write right on the space, the flow rule on the given facts (a consent it asks for), the size cap,
+     * the drive's own write (origin IMPORT, the comment and the history event name `containerLabel` and the reference
+     * of the facts), ingest and scan. For content that is no registered file source — the released bytes of an
+     * external drive's file, read through its connection: the reference of the facts only labels where the copy came
+     * from, it is never resolved. The caller answers for who may read these bytes and that they are released.
+     *
+     * @throws BadRequestException When the folder path leaves the space
+     * @throws NotFoundException When the space does not exist for the caller
+     * @throws ForbiddenException When the caller may not write the space
+     * @throws InternalErrorException
+     */
+    public function importFileContentOfOrigin(FileContent $fileContent, DriveSpace $driveSpace, string $folderPath, ?DriveImportOptions $driveImportOptions = null): DriveImportResult
+    {
+        $driveImportOptions ??= new DriveImportOptions();
+        $fileFacts = $fileContent->fileFacts;
+        $fileReference = $fileFacts->fileReference;
+        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
+        $normalizedFolderPath = implode('/', DriveNodesService::splitPath($folderPath));
+        $fileFlowTarget = $this->buildImportFlowTarget($driveSpace, $normalizedFolderPath, $driveImportOptions);
+        $driveImportResult = new DriveImportResult();
+        try {
+            $fileFlowDecision = $this->decideImportOfFacts($fileFacts, $fileFlowTarget, $driveSpace, $driveImportOptions, $driveImportResult);
+            if ($fileFlowDecision === null) {
+                return $driveImportResult;
+            }
+            $maxBytes = min($this->getMaxImportBytes(), $driveSpace->getEffectiveMaxFileSizeBytes());
+            if (strlen($fileContent->getContent()) > $maxBytes) {
+                $driveImportResult->addRefusal($fileReference, sprintf('larger than the %d MB a copy into this space takes', intdiv($maxBytes, 1048576)));
+                return $driveImportResult;
+            }
+            $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $normalizedFolderPath);
+            $scanWaitEndsAt = microtime(true) + ($driveImportOptions->scanWaitSeconds ?? static::DEFAULT_SCAN_WAIT_SECONDS);
+            $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt);
+            if ($driveImportedFile === null) {
+                $driveImportResult->addRefusal($fileReference, 'not written, the file in the folder changed at the same moment; try again');
+                return $driveImportResult;
+            }
+            if (in_array($driveImportedFile->contentState, [DriveBlob::STATE_BLOCKED, DriveBlob::STATE_SCAN_FAILED, DriveBlob::STATE_FAILED], true)) {
+                $driveImportResult->addRefusal($fileReference, sprintf(
+                    'copied to %s, but the drive did not release its content (%s); it cannot be read or used',
+                    $driveImportedFile->path,
+                    strtolower(str_replace('_', ' ', $driveImportedFile->contentState))
+                ));
+                return $driveImportResult;
+            }
+            $driveImportResult->importedFiles->add($driveImportedFile);
+            $this->requestPullOfWorkingCopies($driveSpace, $driveImportOptions->workingCopyKey);
+        } catch (NotFoundException|BadRequestException|ForbiddenException $refusal) {
+            $driveImportResult->addRefusal($fileReference, $refusal->getMessage());
+        }
+        return $driveImportResult;
+    }
+
     /** The flow target of an import into this folder: the drive, the audience of the folder's path */
     public function buildImportFlowTarget(DriveSpace $driveSpace, string $normalizedFolderPath, DriveImportOptions $driveImportOptions): FileFlowTarget
     {
@@ -185,7 +240,18 @@ class DriveImportsService extends Service
         DriveImportOptions $driveImportOptions,
         DriveImportResult $driveImportResult
     ): ?FileFlowDecision {
-        $fileFacts = $this->getFileSourcesService()->requireFileFacts($fileReference);
+        return $this->decideImportOfFacts($this->getFileSourcesService()->requireFileFacts($fileReference), $fileFlowTarget, $driveSpace, $driveImportOptions, $driveImportResult);
+    }
+
+    /** {@see decideImportOfFile()} for facts the caller holds: the flow rule and a consent it asks for */
+    protected function decideImportOfFacts(
+        FileFacts $fileFacts,
+        FileFlowTarget $fileFlowTarget,
+        DriveSpace $driveSpace,
+        DriveImportOptions $driveImportOptions,
+        DriveImportResult $driveImportResult
+    ): ?FileFlowDecision {
+        $fileReference = $fileFacts->fileReference;
         $fileFlowDecision = $this->getFileFlowPolicyService()->decideFileFlow($fileFacts, $fileFlowTarget);
         if (!$fileFlowDecision->isAllowed) {
             $driveImportResult->addRefusal($fileReference, $fileFlowDecision->refusalReason ?? 'this file must not be copied into this space');

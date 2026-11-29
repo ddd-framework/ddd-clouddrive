@@ -23,6 +23,16 @@ class DriveWorkingCopyFile extends ValueObject
 
     public ?int $versionNumber = null;
 
+    /**
+     * @var int|null A committed file: the version that was the file's newest before the commit (the version a new one
+     * replaced, the last version of a trashed file); null for a new file, a move without new content and a commit
+     * that wrote no version
+     */
+    public ?int $previousVersionId = null;
+
+    /** @var string|null A committed file: the conversation key its saved change carried */
+    public ?string $conversationKey = null;
+
     public ?string $sha256 = null;
 
     public ?int $sizeBytes = null;

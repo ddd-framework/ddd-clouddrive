@@ -19,6 +19,7 @@ use DDD\Domain\AI\Services\Connections\Adapters\GoogleDocumentsAgentConnectionAd
 use DDD\Domain\AI\Services\Connections\AgentConnectionAdaptersService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveReleasesService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveScopeService;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDriveRootRulesService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
 use DDD\Domain\AI\Services\Connections\AgentConnectionsService;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpace;
@@ -34,8 +35,9 @@ use DDD\Infrastructure\Services\Service;
  * EXTERNAL drive spaces: one space (spaceKind externalDrive, bound by a DriveExternalSpace row) per ACTIVE root of a drive connection (AgentConnections capability FILES). The space
  * is authorized only through its connection's access check (owner, or a release to a space the account belongs to,
  * the host's membership hook; fail closed) and the roots of that reach, never through the drive's own space rights.
- * When the roots of a connection change, its spaces are rebuilt: a new root gets a space, a removed root's space is
- * deleted with its binding, mirror and renditions (our copies only; the provider's items are never touched).
+ * When the roots of a connection change, its spaces are synced: a new root gets a space, a removed root's space stays
+ * dormant (unreachable, kept with binding and mirror) and is reused when that root is released again.
+ * A disconnected (REVOKED) connection's spaces are deleted with binding, mirror and renditions (our copies only).
  */
 class ExternalDriveSpacesService extends Service implements AgentConnectionDriveRootsChangedListener
 {
@@ -49,15 +51,32 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         $this->syncSpacesOfConnection($agentConnection);
     }
 
-    /** One space per ACTIVE root; spaces of roots that went are deleted (cascade: binding, mirror, renditions) */
+    /**
+     * One space per (connection, root): an ACTIVE root without a space gets one; the space of a root that went (or of
+     * a connection that is not usable) stays dormant and comes back unchanged when the root is released again. Returns
+     * the spaces of the ACTIVE roots.
+     */
     public function syncSpacesOfConnection(AgentConnection $agentConnection): DriveSpaces
     {
         /** @var AgentConnectionDriveReleasesService $agentConnectionDriveReleasesService */
         $agentConnectionDriveReleasesService = DDDService::instance()->getService(AgentConnectionDriveReleasesService::class);
         $rootNamesById = [];
+        $ruleValues = [];
         foreach ($agentConnectionDriveReleasesService->findRootsOfConnection($agentConnection)->getElements() as $agentConnectionDriveRoot) {
-            if ($agentConnectionDriveRoot->status === AgentConnectionDriveRoot::STATUS_ACTIVE) {
-                $rootNamesById[(string)$agentConnectionDriveRoot->itemId] = (string)$agentConnectionDriveRoot->itemName;
+            if ($agentConnectionDriveRoot->status !== AgentConnectionDriveRoot::STATUS_ACTIVE) {
+                continue;
+            }
+            if (AgentConnectionDriveRootRulesService::isRuleRoot($agentConnectionDriveRoot)) {
+                $ruleValues[] = (string)$agentConnectionDriveRoot->rootKind;
+                continue;
+            }
+            $rootNamesById[(string)$agentConnectionDriveRoot->itemId] = (string)$agentConnectionDriveRoot->itemName;
+        }
+        // a rule root fans out: one space per item it stands for now (each shared drive; My Drive for WHOLE_ACCOUNT);
+        // an item no longer listed leaves its space dormant like a removed root
+        if ($ruleValues !== [] && $agentConnection->status !== AgentConnection::STATUS_REVOKED) {
+            foreach ($this->getRootRulesService()->resolveRuleItems($agentConnection, $ruleValues)->getElements() as $ruleItem) {
+                $rootNamesById[$ruleItem->itemId] ??= $ruleItem->name !== '' ? $ruleItem->name : $ruleItem->itemId;
             }
         }
         foreach ($agentConnection->getScopeBoundaryValues(AgentConnectionDriveScopeService::BOUNDARY_KIND_FOLDER) as $folderId) {
@@ -74,8 +93,16 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
                     $driveExternalSpace->delete();
                     continue;
                 }
-                if (!$isUsable || !isset($rootNamesById[$rootId])) {
+                if ($agentConnection->status === AgentConnection::STATUS_REVOKED) {
+                    // disconnected for good: its spaces go with binding, mirror and renditions (our rows only;
+                    // nothing at the provider is touched)
                     $driveSpace->delete();
+                    continue;
+                }
+                if (!$isUsable || !isset($rootNamesById[$rootId])) {
+                    // dormant, not deleted: one space per (connection, root) for good, so a root released again gets
+                    // the same space back (deep links, mirror). Unreachable meanwhile: listing and every access check
+                    // the root against the roots of the reach.
                     continue;
                 }
                 $driveSpace->title = $this->buildSpaceTitle($agentConnection, $rootNamesById[$rootId], count($rootNamesById));
@@ -130,8 +157,9 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     /**
      * The EXTERNAL spaces the account reaches with a reach (a call: its space and conversation): its usable drive
      * connections there (own connections where nobody else reads, releases to that space), their roots of that reach. Nothing while AgentConnections is off.
+     * `$onlyProvider` keeps the connections of one provider (an eval run: FAKE only).
      */
-    public function findReachableSpacesOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach): DriveSpaces
+    public function findReachableSpacesOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider = null): DriveSpaces
     {
         $reachableSpaces = DriveSpaces::newInstance();
         if (!AgentConnectionsConfiguration::current()->isEnabled()) {
@@ -139,14 +167,24 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         }
         $agentConnectionsService = $this->getAgentConnectionsService();
         foreach ($agentConnectionsService->findUsableConnectionsOfAccount($accountId, $agentConnectionReach)->getElements() as $agentConnection) {
-            $allowedRootIds = $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach);
+            if ($onlyProvider !== null && (string)$agentConnection->provider !== $onlyProvider) {
+                continue;
+            }
+            $this->syncRuleSpacesIfStale($agentConnection);
+            // a view across the member spaces asks per root: the release that holds a root decides it, so the roots
+            // of a second release (another space, other roots) are not lost behind the release with the higher level
+            $allowedRootIds = $agentConnectionReach->acrossMemberSpaces ? [] : $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach);
             if ($allowedRootIds === null) {
                 continue;
             }
             DDDService::instance()->deactivateEntityRightsRestrictions();
             try {
                 foreach ($this->findBindingsOfConnection((int)$agentConnection->id)->getElements() as $driveExternalSpace) {
-                    if (!in_array((string)$driveExternalSpace->externalRootItemId, $allowedRootIds, true)) {
+                    $rootItemId = (string)$driveExternalSpace->externalRootItemId;
+                    $rootIdsOfReach = $agentConnectionReach->acrossMemberSpaces
+                        ? $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach->withDriveRoot($rootItemId))
+                        : $allowedRootIds;
+                    if ($rootIdsOfReach === null || !in_array($rootItemId, $rootIdsOfReach, true)) {
                         continue;
                     }
                     $driveSpace = $this->getDriveSpacesService()->find((int)$driveExternalSpace->driveSpaceId, false);
@@ -171,6 +209,31 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
      */
     public function requireReachOfSpace(DriveSpace $driveSpace, int $accountId, ?AgentToolCallProvenance $callProvenance): AgentConnectionDriveReach
     {
+        return $this->requireReachOfSpaceThroughReach($driveSpace, $accountId, $callProvenance, false);
+    }
+
+    /**
+     * The reach of an EXTERNAL space for a person in a management screen (the file manager; never a tool call): the
+     * same checks as {@see requireReachOfSpace()} with the person's reach for THIS space's root
+     * ({@see AgentConnectionReach::ofPerson()}: the owner, or a release — to a space the account is a member of —
+     * whose roots hold the root, so level and roots come from the same release). The drive reach carries that reach;
+     * every provider call built from it is checked with it.
+     *
+     * @throws ForbiddenException
+     */
+    public function requireReachOfSpaceForPerson(DriveSpace $driveSpace, int $accountId): AgentConnectionDriveReach
+    {
+        return $this->requireReachOfSpaceThroughReach($driveSpace, $accountId, null, true);
+    }
+
+    /**
+     * The checks both ways share: `$isPersonRequest` false = the reach of the tool call, true = the person's reach
+     * for the space's root.
+     *
+     * @throws ForbiddenException
+     */
+    protected function requireReachOfSpaceThroughReach(DriveSpace $driveSpace, int $accountId, ?AgentToolCallProvenance $callProvenance, bool $isPersonRequest): AgentConnectionDriveReach
+    {
         if (!AgentConnectionsConfiguration::current()->isEnabled()) {
             throw new ForbiddenException('External drives are not available.');
         }
@@ -183,7 +246,10 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         if (!$agentConnection instanceof AgentConnection || !$agentConnection->isUsable()) {
             throw new ForbiddenException('The drive connection of this space is not usable (disconnected, expired or paused).');
         }
-        $agentConnectionReach = AgentConnectionReach::ofCall($callProvenance);
+        $this->syncRuleSpacesIfStale($agentConnection);
+        $agentConnectionReach = $isPersonRequest
+            ? AgentConnectionReach::ofPerson((string)$driveExternalSpace->externalRootItemId)
+            : AgentConnectionReach::ofCall($callProvenance);
         $allowedRootIds = $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach);
         if ($allowedRootIds === null) {
             throw new ForbiddenException('This external drive is not released for you here.');
@@ -201,7 +267,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         if ($agentConnectionAccess === null) {
             throw new ForbiddenException('This external drive is not released for you here.');
         }
-        return new AgentConnectionDriveReach($agentConnection, $agentConnectionAccess, $adapter, $adapter, $callProvenance);
+        return new AgentConnectionDriveReach($agentConnection, $agentConnectionAccess, $adapter, $adapter, $callProvenance, $isPersonRequest ? $agentConnectionReach : null);
     }
 
     /** The provider's root of an EXTERNAL space (null for a space of our own) */
@@ -268,6 +334,35 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             return null;
         }
         return $agentConnectionAccess->getAllowedBoundaryValues($agentConnection, AgentConnectionDriveScopeService::BOUNDARY_KIND_FOLDER) ?? [];
+    }
+
+    /**
+     * A connection with a rule root follows the provider: when this process has no resolution of its rules yet (a new
+     * worker) or an old one, its spaces are synced first, so a new shared drive gets its space and a gone one turns
+     * dormant before a space list or an access is answered. Nothing for a connection without a rule root.
+     */
+    public function syncRuleSpacesIfStale(AgentConnection $agentConnection): void
+    {
+        /** @var AgentConnectionDriveReleasesService $agentConnectionDriveReleasesService */
+        $agentConnectionDriveReleasesService = DDDService::instance()->getService(AgentConnectionDriveReleasesService::class);
+        $ruleValues = [];
+        foreach ($agentConnectionDriveReleasesService->findRootsOfConnection($agentConnection)->getElements() as $agentConnectionDriveRoot) {
+            if ($agentConnectionDriveRoot->status === AgentConnectionDriveRoot::STATUS_ACTIVE && AgentConnectionDriveRootRulesService::isRuleRoot($agentConnectionDriveRoot)) {
+                $ruleValues[] = (string)$agentConnectionDriveRoot->rootKind;
+            }
+        }
+        if ($ruleValues === [] || !$this->getRootRulesService()->isResolutionStale($agentConnection, $ruleValues)) {
+            return;
+        }
+        $this->getRootRulesService()->forgetResolutions($agentConnection);
+        $this->syncSpacesOfConnection($agentConnection);
+    }
+
+    protected function getRootRulesService(): AgentConnectionDriveRootRulesService
+    {
+        /** @var AgentConnectionDriveRootRulesService $agentConnectionDriveRootRulesService */
+        $agentConnectionDriveRootRulesService = DDDService::instance()->getService(AgentConnectionDriveRootRulesService::class);
+        return $agentConnectionDriveRootRulesService;
     }
 
     protected function getDriveSpacesService(): DriveSpacesService

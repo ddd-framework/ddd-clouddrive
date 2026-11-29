@@ -4,6 +4,54 @@
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
     {
+      "key": "%path% in %space% already holds this file.",
+      "text": "%path% in %space% already holds this file.",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, toast after \"Copy to the drive\" with one file: nothing was written because the file at %path% in the space %space% already has the same content. German: \"%path% in %space% enthält diese Datei bereits.\""
+    },
+    {
+      "key": "%provider% does not allow adding to “%name%”.",
+      "text": "%provider% does not allow adding to “%name%”.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the provider (%provider%) does not let this account upload or create folders inside the folder %name%. German: \"%provider% erlaubt kein Hinzufügen in „%name%“.\""
+    },
+    {
+      "key": "%provider% does not allow changing “%name%”.",
+      "text": "%provider% does not allow changing “%name%”.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the provider (%provider%) does not let this account rename or move the file or folder %name%. German: \"%provider% erlaubt keine Änderung an „%name%“.\""
+    },
+    {
+      "key": "%provider% does not allow deleting “%name%”.",
+      "text": "%provider% does not allow deleting “%name%”.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the provider (%provider%, e.g. Google Drive) does not let this account delete the file or folder %name%. German: \"%provider% erlaubt das Löschen von „%name%“ nicht.\""
+    },
+    {
+      "key": "A document or a presentation of the provider is copied as text (Markdown), a spreadsheet as CSV of its first sheet.",
+      "text": "A document or a presentation of the provider is copied as text (Markdown), a spreadsheet as CSV of its first sheet.",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": note when a selected file is a native document of the provider (e.g. Google Docs, Slides, Sheets), which has no file of its own. German: \"Ein Dokument oder eine Präsentation des Anbieters wird als Text (Markdown) kopiert, eine Tabelle als CSV des ersten Tabellenblatts.\""
+    },
+    {
+      "key": "A file of %provider% has no description here.",
+      "text": "A file of %provider% has no description here.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the user tries to save a description for a file; %provider% is the product name (Google Drive). German: \"Eine Datei aus %provider% hat hier keine Beschreibung.\""
+    },
+    {
       "key": "A file with this name exists already in this folder.",
       "text": "A file with this name exists already in this folder.",
       "files": [
@@ -30,6 +78,15 @@
       "hint": "Agent chat, file card of the drive: state line of a file the malware check blocked (cannot be opened or downloaded)."
     },
     {
+      "key": "Cancel__action",
+      "text": "Cancel",
+      "context": "action",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Button: closes a dialog without doing anything (verb). German: \"Abbrechen\"."
+    },
+    {
       "key": "Choose a space",
       "text": "Choose a space",
       "files": [
@@ -38,12 +95,80 @@
       "hint": "Drive screen: placeholder of the space picker button when no space is chosen (a space = one storage area of the drive)."
     },
     {
+      "key": "Close__action",
+      "text": "Close",
+      "context": "action",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Button: closes a dialog (verb). German: \"Schließen\"."
+    },
+    {
+      "key": "Connected drives",
+      "text": "Connected drives",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, space picker: group heading of the drives of other providers (e.g. Google Drive) reached through a connection. German: \"Verbundene Laufwerke\"."
+    },
+    {
+      "key": "Copied to %path% in %space%.",
+      "text": "Copied to %path% in %space%.",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, toast after \"Copy to the drive\" with one file: %path% is the path of the copy (e.g. /Reports/Plan.pdf), %space% the name of the target space. German: \"Nach %path% in %space% kopiert.\""
+    },
+    {
+      "key": "Copy to the drive",
+      "text": "Copy to the drive",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx",
+        "screen/useExternalDriveFileAdapter.tsx"
+      ],
+      "hint": "Drive screen, connected drive: file action (row menu, bulk bar) and title of the dialog that copies files of the provider into a space of the application's own drive. German: \"In Drive kopieren\"."
+    },
+    {
+      "key": "Copy__action",
+      "text": "Copy",
+      "context": "action",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Button: copies the selected files (verb). German: \"Kopieren\"."
+    },
+    {
+      "key": "Copying…",
+      "text": "Copying…",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": label of the confirm button while the copies run. German: \"Wird kopiert …\""
+    },
+    {
       "key": "Current versions",
       "text": "Current versions",
       "files": [
         "screen/driveFileMapping.ts"
       ],
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by the current version of each file."
+    },
+    {
+      "key": "Delete folder",
+      "text": "Delete folder",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Button: deletes the chosen folder. Used to recognise the file manager's own delete confirmation; translate exactly as the file manager's button. German: \"Ordner löschen\"."
+    },
+    {
+      "key": "Delete__action",
+      "text": "Delete",
+      "context": "action",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Button: deletes the selected file (verb). Used to recognise the file manager's own delete confirmation; translate exactly as the file manager's button. German: \"Löschen\"."
     },
     {
       "key": "Downloaded__file-event",
@@ -63,6 +188,72 @@
       "hint": "Drive screen (cloud drive of the admin): page title of the file storage screen."
     },
     {
+      "key": "Folder “%name%”",
+      "text": "Folder “%name%”",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: the released root is one folder of the provider's drive; %name% is its name. German: \"Ordner „%name%“\"."
+    },
+    {
+      "key": "Folder__drive-copy-target",
+      "text": "Folder",
+      "context": "drive-copy-target",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": label of the select with the target folder inside the chosen space. German: \"Ordner\"."
+    },
+    {
+      "key": "For everyone in the space",
+      "text": "For everyone in the space",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: who sees this connection: every member of the agent space (workspace). German: \"Für alle im Space\"."
+    },
+    {
+      "key": "Loading the spaces…",
+      "text": "Loading the spaces…",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": shown while the list of target spaces loads. German: \"Spaces werden geladen …\""
+    },
+    {
+      "key": "Manage connection",
+      "text": "Manage connection",
+      "files": [
+        "screen/ExternalDriveSpaceBanner.tsx"
+      ],
+      "hint": "Drive screen, banner above a connected drive: link to the settings of the connection (account, released folders, rights). German: \"Verbindung verwalten\"."
+    },
+    {
+      "key": "Move to the trash of %provider%",
+      "text": "Move to the trash of %provider%",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: label of the confirm button of the delete confirmation; %provider% is the product name (Google Drive). German: \"In den Papierkorb von %provider%\"."
+    },
+    {
+      "key": "Move “%name%”?",
+      "text": "Move “%name%”?",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the confirmation before one file or folder is moved; %name% is its name. German: \"„%name%“ verschieben?\""
+    },
+    {
+      "key": "Move__action",
+      "text": "Move",
+      "context": "action",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Button: confirms a move into another folder (verb). German: \"Verschieben\"."
+    },
+    {
       "key": "No free name was found for the copy. Rename a copy in this folder and retry.",
       "text": "No free name was found for the copy. Rename a copy in this folder and retry.",
       "files": [
@@ -79,12 +270,54 @@
       "hint": "Drive screen, space picker: shown when the search finds no space."
     },
     {
+      "key": "Not uploaded: a file with this name exists already in this folder.",
+      "text": "Not uploaded: a file with this name exists already in this folder.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: state of an upload the user did not want to replace an existing file with. German: \"Nicht hochgeladen: In diesem Ordner gibt es bereits eine Datei mit diesem Namen.\""
+    },
+    {
+      "key": "Nothing was changed.",
+      "text": "Nothing was changed.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: message after the user declined the confirmation of a rename or move. German: \"Es wurde nichts geändert.\""
+    },
+    {
       "key": "Older versions",
       "text": "Older versions",
       "files": [
         "screen/driveFileMapping.ts"
       ],
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by older, kept versions of files."
+    },
+    {
+      "key": "Only for %name%",
+      "text": "Only for %name%",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: who sees this connection: only its owner; %name% is the owner's name. German: \"Nur für %name%\"."
+    },
+    {
+      "key": "Only for the owner of the connection",
+      "text": "Only for the owner of the connection",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: who sees this connection: only the person who connected the account (the name is not known). German: \"Nur für die Person, der die Verbindung gehört\"."
+    },
+    {
+      "key": "Open in %provider%",
+      "text": "Open in %provider%",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx",
+        "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/useExternalDriveFileAdapter.tsx"
+      ],
+      "hint": "Drive screen, connected drive: link in the banner and file action in the row menu that opens the folder or file at the provider in a new tab; %provider% is the product name (Google Drive). Also the title of the dialog that lists the links. German: \"In %provider% öffnen\"."
     },
     {
       "key": "Open the file again and retry.",
@@ -103,6 +336,49 @@
       "hint": "File manager details drawer, history: event type: the AI agent read the file."
     },
     {
+      "key": "Read only__external-drive-rights",
+      "text": "Read only",
+      "context": "external-drive-rights",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive (e.g. Google Drive): chip naming what the user may do there: only read. German: \"Nur lesen\"."
+    },
+    {
+      "key": "Rename “%name%” to “%newName%”?",
+      "text": "Rename “%name%” to “%newName%”?",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the confirmation before a rename; %name% is the current name, %newName% the new one. German: \"„%name%“ in „%newName%“ umbenennen?\""
+    },
+    {
+      "key": "Rename__action",
+      "text": "Rename",
+      "context": "action",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Button: confirms a rename (verb). German: \"Umbenennen\"."
+    },
+    {
+      "key": "Replace the file?",
+      "text": "Replace the file?",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the question after an upload found a file of the same name in the folder. German: \"Datei ersetzen?\""
+    },
+    {
+      "key": "Replace__action",
+      "text": "Replace",
+      "context": "action",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Button: confirms replacing an existing file with the uploaded one (verb). German: \"Ersetzen\"."
+    },
+    {
       "key": "Search spaces…",
       "text": "Search spaces…",
       "files": [
@@ -111,21 +387,128 @@
       "hint": "Drive screen, space picker: placeholder of the search field."
     },
     {
+      "key": "Shared drive “%name%”",
+      "text": "Shared drive “%name%”",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: the released root is a shared drive of the provider; %name% is its name. Use Google's own German term as in the drive picker: \"Geteilte Ablage „%name%“\" (never \"Shared Drive\")."
+    },
+    {
       "key": "Show in the drive",
       "text": "Show in the drive",
       "files": [
         "canvas/CloudDriveFileCanvasBody.tsx",
-        "canvas/CloudDriveFolderCanvasBody.tsx"
+        "canvas/CloudDriveFolderCanvasBody.tsx",
+        "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "File canvas beside the agent chat (one drive file opened from a file list of the agent): link to the file's place in the drive screen."
+    },
+    {
+      "key": "Space__drive-copy-target",
+      "text": "Space",
+      "context": "drive-copy-target",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": label of the picker of the target space (a space = one storage area of the drive). German: \"Space\"."
+    },
+    {
+      "key": "Target: “%path%” in %place%.",
+      "text": "Target: “%path%” in %place%.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen of a connected Google Drive, confirmation before moving files: names the target folder; %path% is the folder path, %place% the account or connection with the drive root (e.g. \"owner@firma.de · Vertrieb\"). German: \"Ziel: „%path%“ in %place%.\""
+    },
+    {
+      "key": "The change is made directly in %provider%.",
+      "text": "The change is made directly in %provider%.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: sentence in the confirmation before a rename or a move; %provider% is the product name (Google Drive). German: \"Die Änderung erfolgt direkt in %provider%.\""
+    },
+    {
+      "key": "The connection cannot be used right now.",
+      "text": "The connection cannot be used right now.",
+      "files": [
+        "screen/CloudDriveSpacePicker.tsx"
+      ],
+      "hint": "Drive screen, space picker: accessible label of the warning icon beside a connected drive whose connection is expired or paused. German: \"Verbindung derzeit nicht nutzbar.\""
+    },
+    {
+      "key": "The connection cannot be used right now. Check it in the connection settings.",
+      "text": "The connection cannot be used right now. Check it in the connection settings.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: warning when the connection is in a state other than connected, expired or paused (e.g. revoked). German: \"Verbindung derzeit nicht nutzbar – in den Verbindungseinstellungen prüfen.\""
+    },
+    {
+      "key": "The connection has expired. Reconnect it in the connection settings.",
+      "text": "The connection has expired. Reconnect it in the connection settings.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: warning when the sign-in of the connection to the provider has expired. German: \"Verbindung abgelaufen – in den Verbindungseinstellungen neu verbinden.\""
+    },
+    {
+      "key": "The connection is paused. Reconnect it in the connection settings.",
+      "text": "The connection is paused. Reconnect it in the connection settings.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: warning when the connection to the provider was paused. German: \"Verbindung pausiert – in den Verbindungseinstellungen neu verbinden.\""
     },
     {
       "key": "The drive answered without the file.",
       "text": "The drive answered without the file.",
       "files": [
-        "screen/driveFileActions.ts"
+        "screen/driveFileActions.ts",
+        "screen/externalDriveActions.ts"
       ],
       "hint": "Drive screen: error when the server confirmed an upload but returned no file."
+    },
+    {
+      "key": "The drive answered without the folder.",
+      "text": "The drive answered without the folder.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the server confirmed a new folder but returned none. German: \"Das Laufwerk hat ohne den Ordner geantwortet.\""
+    },
+    {
+      "key": "The drive is still loading. Retry in a moment.",
+      "text": "The drive is still loading. Retry in a moment.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when an action was started before the drive's root folder was loaded. German: \"Das Laufwerk lädt noch. Gleich erneut versuchen.\""
+    },
+    {
+      "key": "The file was changed in the meantime. Nothing was replaced. Upload it again.",
+      "text": "The file was changed in the meantime. Nothing was replaced. Upload it again.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the existing file changed at the provider between the question \"Replace the file?\" and the answer. German: \"Die Datei wurde inzwischen geändert. Es wurde nichts ersetzt. Bitte erneut hochladen.\""
+    },
+    {
+      "key": "The file was not copied.",
+      "text": "The file was not copied.",
+      "files": [
+        "screen/externalDriveCopy.ts"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": reason shown beside a file when the server gave no message for the failed copy. German: \"Die Datei wurde nicht kopiert.\""
+    },
+    {
+      "key": "The link opens the file at %provider% in a new tab.",
+      "text": "The link opens the file at %provider% in a new tab.",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Open in %provider%\": explanation under the title; %provider% is the product name (Google Drive). German: \"Der Link öffnet die Datei in %provider% in einem neuen Tab.\""
     },
     {
       "key": "The location could not be opened.",
@@ -142,6 +525,14 @@
         "screen/CloudDriveScreen.tsx"
       ],
       "hint": "Drive screen: error message when the list of storage spaces failed to load."
+    },
+    {
+      "key": "There is no space of the drive you may write to.",
+      "text": "There is no space of the drive you may write to.",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": shown when the user has no write right in any space of the application's own drive. German: \"Es gibt keinen Space im Drive mit Schreibrecht.\""
     },
     {
       "key": "There is no space you may read.",
@@ -202,6 +593,40 @@
       "hint": "File manager details drawer, history: event type: someone opened the file's preview."
     },
     {
+      "key": "What is deleted here moves to the trash of %provider% and can be restored there. The change is made directly in %provider%.",
+      "text": "What is deleted here moves to the trash of %provider% and can be restored there. The change is made directly in %provider%.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: text of the confirmation before a file or folder is deleted; %provider% is the product name (Google Drive). German: \"Was hier gelöscht wird, landet im Papierkorb von %provider% und lässt sich dort wiederherstellen. Die Änderung erfolgt direkt in %provider%.\""
+    },
+    {
+      "key": "What you may do in this connected drive.",
+      "text": "What you may do in this connected drive.",
+      "files": [
+        "screen/ExternalDriveSpaceBanner.tsx"
+      ],
+      "hint": "Drive screen, banner above a connected drive: tooltip of the rights chip (Read only / Write / Write and delete). German: \"Was in diesem verbundenen Laufwerk erlaubt ist.\""
+    },
+    {
+      "key": "Write and delete__external-drive-rights",
+      "text": "Write and delete",
+      "context": "external-drive-rights",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: chip naming what the user may do there: change and delete. German: \"Schreiben und Löschen\"."
+    },
+    {
+      "key": "Write__external-drive-rights",
+      "text": "Write",
+      "context": "external-drive-rights",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: chip naming what the user may do there: read and change (upload, rename, move), not delete. German: \"Schreiben\"."
+    },
+    {
       "key": "Written by a third party__drive-card-state",
       "text": "Written by a third party",
       "context": "drive-card-state",
@@ -220,12 +645,76 @@
       "hint": "Notice above the drive's file list when the user may open and download files of this space but not upload, rename, move or delete."
     },
     {
+      "key": "Your access to this drive does not include changes.",
+      "text": "Your access to this drive does not include changes.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the user tries to upload, rename, move or create a folder but the connection grants read access only. German: \"Der Zugriff auf dieses Laufwerk umfasst keine Änderungen.\""
+    },
+    {
+      "key": "Your access to this drive does not include deleting.",
+      "text": "Your access to this drive does not include deleting.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error when the user tries to delete but the connection grants no delete right. German: \"Der Zugriff auf dieses Laufwerk umfasst kein Löschen.\""
+    },
+    {
+      "key": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
+      "text": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, toast after \"Copy to the drive\" with several files. ICU plural; # is the number of copied files, %space% the name of the target space. German: \"# Datei nach %space% kopiert.\" / \"# Dateien nach %space% kopiert.\""
+    },
+    {
+      "key": "{count, plural, one {# file is copied into a space of the drive. The original stays where it is.} other {# files are copied into a space of the drive. The originals stay where they are.}}",
+      "text": "{count, plural, one {# file is copied into a space of the drive. The original stays where it is.} other {# files are copied into a space of the drive. The originals stay where they are.}}",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": explanation under the title. ICU plural; # is the number of files. German: \"# Datei wird in einen Space des Drives kopiert. Das Original bleibt, wo es ist.\" / \"# Dateien werden in einen Space des Drives kopiert. Die Originale bleiben, wo sie sind.\""
+    },
+    {
       "key": "{count, plural, one {# file} other {# files}}",
       "text": "{count, plural, one {# file} other {# files}}",
       "files": [
         "screen/CloudDriveSpacePicker.tsx"
       ],
       "hint": "File manager (the admin's file area: folder tree, file list as grid or table, uploads, trash). ICU plural; # is the number."
+    },
+    {
+      "key": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",
+      "text": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: error after a move or delete of several files or folders when some failed. ICU plural; # is the number of failed items; the server's reason follows. German: \"# Element konnte nicht geändert werden.\" / \"# Elemente konnten nicht geändert werden.\""
+    },
+    {
+      "key": "{count, plural, one {Copy this file to a space that people outside can see too?} other {Copy # files to a space that people outside can see too?}}",
+      "text": "{count, plural, one {Copy this file to a space that people outside can see too?} other {Copy # files to a space that people outside can see too?}}",
+      "files": [
+        "screen/ExternalDriveDialogs.tsx"
+      ],
+      "hint": "Drive screen, dialog \"Copy to the drive\": question before files of a connected drive are copied into a space that partners or other people outside the company can see too; the server's reason follows as text. ICU plural; # is the number of files. German: \"Diese Datei in einen Bereich kopieren, den auch Externe sehen?\" / \"# Dateien in einen Bereich kopieren, den auch Externe sehen?\""
+    },
+    {
+      "key": "{count, plural, one {Move # item?} other {Move # items?}}",
+      "text": "{count, plural, one {Move # item?} other {Move # items?}}",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the confirmation before several files are moved. ICU plural; # is the number. German: \"# Element verschieben?\" / \"# Elemente verschieben?\""
+    },
+    {
+      "key": "“%name%” exists already in this folder. Replacing it changes the file directly in %provider%.",
+      "text": "“%name%” exists already in this folder. Replacing it changes the file directly in %provider%.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: text of the question \"Replace the file?\"; %name% is the file name, %provider% the product name (Google Drive). German: \"„%name%“ gibt es in diesem Ordner bereits. Beim Ersetzen wird die Datei direkt in %provider% geändert.\""
     }
   ]
 }

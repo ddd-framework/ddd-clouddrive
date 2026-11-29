@@ -412,7 +412,8 @@ class DriveNodesService extends EntitiesService
     }
 
     /**
-     * Live nodes of the given spaces whose folded name contains the folded query, files first.
+     * Live nodes of the given spaces whose folded name contains EVERY word of the folded query (in any order), files
+     * before folders, then by name.
      *
      * @param int[] $driveSpaceIds
      */
@@ -428,17 +429,33 @@ class DriveNodesService extends EntitiesService
         $queryBuilder->andWhere("{$alias}.driveSpaceId IN (:driveSpaceIds)")
             ->andWhere("{$alias}.trashedAt IS NULL")
             ->andWhere("{$alias}.parentNodeId IS NOT NULL")
-            ->andWhere("{$alias}.nameFolded LIKE :foldedQuery")
             ->setParameter('driveSpaceIds', array_values(array_map('intval', $driveSpaceIds)))
-            ->setParameter('foldedQuery', '%' . addcslashes($foldedQuery, '%_\\') . '%')
-            ->orderBy("{$alias}.nodeType", 'DESC')
-            ->addOrderBy("{$alias}.nameSlot", 'ASC')
             ->setMaxResults(max(1, min(200, $limit)));
+        static::applyNameSearch($queryBuilder, $alias, $foldedQuery);
         if (!$includeSystem) {
             $queryBuilder->andWhere("{$alias}.isSystem = :isSystem")->setParameter('isSystem', false);
         }
         $driveNodes = $repoClass->find($queryBuilder, false);
         return $driveNodes instanceof DriveNodes ? $driveNodes : new DriveNodes();
+    }
+
+    /** @var int The words of a name search that are matched; further words are ignored */
+    public const int MAX_NAME_SEARCH_WORDS = 8;
+
+    /**
+     * The name condition and the order of {@see searchNodesByName()}: one LIKE per word of the folded query, all of
+     * them required, and files (`FILE`) before folders (`FOLDER`) before links, then by name.
+     */
+    public static function applyNameSearch(DoctrineQueryBuilder $queryBuilder, string $alias, string $foldedQuery): void
+    {
+        $words = array_slice(array_values(array_unique(array_filter(explode(' ', $foldedQuery), static fn (string $word): bool => $word !== ''))), 0, static::MAX_NAME_SEARCH_WORDS);
+        foreach ($words as $index => $word) {
+            $queryBuilder->andWhere("{$alias}.nameFolded LIKE :foldedQueryWord{$index}")
+                ->setParameter('foldedQueryWord' . $index, '%' . addcslashes($word, '%_\\') . '%');
+        }
+        // the node types sort FILE, FOLDER, LINK
+        $queryBuilder->orderBy("{$alias}.nodeType", 'ASC')
+            ->addOrderBy("{$alias}.nameSlot", 'ASC');
     }
 
     /**
@@ -501,6 +518,12 @@ class DriveNodesService extends EntitiesService
         if ($driveNodeListQuery->createdTo !== null) {
             $queryBuilder->andWhere("{$alias}.created <= :createdTo")->setParameter('createdTo', $driveNodeListQuery->createdTo->format('Y-m-d') . ' 23:59:59');
         }
+        static::applySearchFilters(
+            $queryBuilder,
+            $alias,
+            $driveNodeListQuery,
+            $driveNodeListQuery->belowFolderNodeId !== null ? $this->findFolderSubtreeIds($driveSpace, $driveNodeListQuery->belowFolderNodeId) : []
+        );
         if ($driveNodeListQuery->createdByAccountId !== null) {
             $queryBuilder->andWhere("{$alias}.createdByAccountId = :createdByAccountId")->setParameter('createdByAccountId', $driveNodeListQuery->createdByAccountId);
         }
@@ -523,6 +546,84 @@ class DriveNodesService extends EntitiesService
             ->setMaxResults($limit);
         $driveNodes = $repoClass->find($queryBuilder, false);
         return $driveNodes instanceof DriveNodes ? $driveNodes : new DriveNodes();
+    }
+
+    /**
+     * The change window, the size range (files only) and the folder of a list query; `$belowFolderNodeIds` is the
+     * folder and every folder below it ({@see findFolderSubtreeIds()}).
+     *
+     * @param int[] $belowFolderNodeIds
+     * @throws BadRequestException
+     */
+    public static function applySearchFilters(DoctrineQueryBuilder $queryBuilder, string $alias, DriveNodeListQuery $driveNodeListQuery, array $belowFolderNodeIds = []): void
+    {
+        if ($driveNodeListQuery->modifiedFrom !== null) {
+            $queryBuilder->andWhere("COALESCE({$alias}.updated, {$alias}.created) >= :modifiedFrom")->setParameter('modifiedFrom', $driveNodeListQuery->modifiedFrom->format('Y-m-d') . ' 00:00:00');
+        }
+        if ($driveNodeListQuery->modifiedTo !== null) {
+            $queryBuilder->andWhere("COALESCE({$alias}.updated, {$alias}.created) <= :modifiedTo")->setParameter('modifiedTo', $driveNodeListQuery->modifiedTo->format('Y-m-d') . ' 23:59:59');
+        }
+        if ($driveNodeListQuery->minSizeBytes !== null || $driveNodeListQuery->maxSizeBytes !== null) {
+            if (($driveNodeListQuery->minSizeBytes ?? 0) < 0 || ($driveNodeListQuery->maxSizeBytes ?? 0) < 0) {
+                throw new BadRequestException('A size is zero or more bytes.');
+            }
+            $queryBuilder->andWhere("{$alias}.nodeType = :sizeNodeType")->setParameter('sizeNodeType', DriveNode::NODE_TYPE_FILE);
+            if ($driveNodeListQuery->minSizeBytes !== null) {
+                $queryBuilder->andWhere("{$alias}.sizeBytes >= :minSizeBytes")->setParameter('minSizeBytes', $driveNodeListQuery->minSizeBytes);
+            }
+            if ($driveNodeListQuery->maxSizeBytes !== null) {
+                $queryBuilder->andWhere("{$alias}.sizeBytes <= :maxSizeBytes")->setParameter('maxSizeBytes', $driveNodeListQuery->maxSizeBytes);
+            }
+        }
+        if ($driveNodeListQuery->belowFolderNodeId !== null) {
+            $queryBuilder->andWhere("{$alias}.parentNodeId IN (:belowFolderNodeIds)")
+                ->setParameter('belowFolderNodeIds', $belowFolderNodeIds);
+        }
+        // tags are stored as `,tag1,tag2,` (lower case): each named tag must be among them
+        foreach (array_values($driveNodeListQuery->tags) as $tagIndex => $tag) {
+            $queryBuilder->andWhere("{$alias}.tags LIKE :tagPattern{$tagIndex}")
+                ->setParameter('tagPattern' . $tagIndex, '%,' . addcslashes(mb_strtolower(trim($tag)), '%_\\') . ',%');
+        }
+    }
+
+    /**
+     * The ids of a folder and of every live folder below it, read from the space's folder tree in one query.
+     *
+     * @return int[]
+     * @throws NotFoundException
+     */
+    public function findFolderSubtreeIds(DriveSpace $driveSpace, int $folderNodeId): array
+    {
+        $folderNode = $this->findNodeOfSpace($driveSpace, $folderNodeId);
+        if ($folderNode === null || !$folderNode->isFolder()) {
+            throw new NotFoundException('Folder not found.');
+        }
+        $childIdsByParentId = [];
+        foreach ($this->findFoldersOfSpace($driveSpace, self::MAX_FOLDER_TREE_SIZE, true)->getElements() as $folder) {
+            if ($folder->parentNodeId !== null) {
+                $childIdsByParentId[(int)$folder->parentNodeId][] = (int)$folder->id;
+            }
+        }
+        return static::collectSubtreeIds((int)$folderNode->id, $childIdsByParentId);
+    }
+
+    /**
+     * A folder and every folder below it, breadth first.
+     *
+     * @param array<int, int[]> $childIdsByParentId
+     * @return int[]
+     */
+    public static function collectSubtreeIds(int $folderNodeId, array $childIdsByParentId): array
+    {
+        $subtreeIds = [$folderNodeId];
+        for ($index = 0; $index < count($subtreeIds); $index++) {
+            foreach ($childIdsByParentId[$subtreeIds[$index]] ?? [] as $childId) {
+                if (!in_array($childId, $subtreeIds, true)) {
+                    $subtreeIds[] = $childId;
+                }
+            }
+        }
+        return $subtreeIds;
     }
 
     /** Orders folders before files and links (a node type's name would sort FILE before FOLDER) */

@@ -11,6 +11,8 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Entities\MCPPackages\MCPPackage;
+use DDD\Domain\AI\Entities\MCPPackages\MCPRequiresAccountRights;
+use DDD\Domain\CloudDrive\Entities\AI\Rights\CloudDriveAccountRights;
 use DDD\Domain\AI\Entities\MCPPackages\MCPTool;
 use DDD\Domain\AI\Entities\MCPPackages\MCPToolEffect;
 use DDD\Domain\AI\Entities\MCPPackages\MCPToolParallelSafe;
@@ -33,6 +35,7 @@ use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
+use DDD\Domain\CloudDrive\Services\AI\FileChanges\CloudDriveAgentFileChangesService;
 use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 use DDD\Domain\CloudDrive\Services\DriveChangesService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
@@ -48,7 +51,6 @@ use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileEventsListRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileVersionRescanRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFolderCreateRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileGetRequestDto;
-use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesFindRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesOrganizeRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesRestoreRequestDto;
 use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesTrashRequestDto;
@@ -61,17 +63,17 @@ use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveStatusRequestDto;
 
 /**
  * The cloud drive's own agent tools: the working copy of the own drive (status, commit with conflict decisions), and
- * finding, reading facts of, organising, trashing and restoring files in the mounted spaces. In the own drive the
- * agent uses the shell (mv, mkdir, rm) and commits; browsing and copying are the `agent.drive` tools of ddd-agents.
+ * reading facts of, organising, trashing and restoring files in the mounted spaces (skill `CloudDrive.Management`).
+ * In the own drive the agent uses the shell (mv, mkdir, rm) and commits; finding, browsing, reading and copying are
+ * the `agent.files` tools of ddd-agents.
  */
-class CloudDriveMCPPackage extends MCPPackage
+#[MCPRequiresAccountRights(CloudDriveAccountRights::USE_DRIVE)]
+class CloudDriveManagementMCPPackage extends MCPPackage
 {
-    public static ?string $name = 'clouddrive.files';
+    public static ?string $name = 'cloudDrive.management';
 
-    public static ?string $description = 'The cloud drive: driveStatus and commitDriveChanges for the own drive (the workspace), findDriveFiles, getDriveFile, listDriveFileEvents and getDriveSpace without a download, organizeDriveFiles, createDriveFolder, trashDriveFiles, restoreDriveFiles, rescanDriveFileVersion and setDriveSpaceSettings in mounted spaces, showDriveFolder to open a folder beside the chat, showDriveLocation as a link.';
+    public static ?string $description = 'The cloud drive: driveStatus and commitDriveChanges for the own drive (the workspace), getDriveFile, listDriveFileEvents and getDriveSpace without a download, organizeDriveFiles, createDriveFolder, trashDriveFiles, restoreDriveFiles, rescanDriveFileVersion and setDriveSpaceSettings in mounted spaces, showDriveFolder to open a folder beside the chat, showDriveLocation as a link.';
 
-    public const int DEFAULT_FIND_LIMIT = 30;
-    public const int MAX_FIND_LIMIT = 100;
     public const int MAX_TRASH_PATHS = 50;
     public const string OWN_SPACE_FILTER = 'own';
     public const int DEFAULT_EVENTS_LIMIT = 30;
@@ -146,44 +148,6 @@ class CloudDriveMCPPackage extends MCPPackage
     }
 
     /**
-     * Finds files and folders by name (case and accents do not matter) or by `#tag` in the own drive and the mounts,
-     * without a download. Answers paths with size, date, version and reference.
-     *
-     * @example {"query": "Gewinncodes"}
-     * @example {"query": "#logo", "space": "library"}
-     */
-    #[MCPTool]
-    #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolParallelSafe('reads of the drive tables')]
-    #[MCPToolSummary('Finds drive files by name or #tag in the own drive and the mounts, without a download.')]
-    public function findDriveFiles(
-        DriveFilesFindRequestDto $requestDto,
-        AgentDriveStoresService $agentDriveStoresService,
-        DriveNodesService $driveNodesService,
-        CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
-        AgentToolCallProvenance $callProvenance
-    ): DriveMcpResponseDto {
-        $query = trim($requestDto->query);
-        if ($query === '') {
-            throw new BadRequestException('findDriveFiles needs a `query`.');
-        }
-        $limit = max(1, min(self::MAX_FIND_LIMIT, $requestDto->limit ?? self::DEFAULT_FIND_LIMIT));
-        $resultLines = [];
-        foreach ($this->findCloudDriveMounts($agentDriveStoresService->findMountsOfCall($callProvenance), $requestDto->space)->getElements() as $agentDriveMount) {
-            $foundNodes = str_starts_with($query, '#')
-                ? $this->findNodesByTag((int)$agentDriveMount->spaceKey, substr($query, 1), $limit)
-                : $driveNodesService->searchNodesByName([(int)$agentDriveMount->spaceKey], $query, $limit);
-            foreach ($foundNodes->getElements() as $foundNode) {
-                $resultLines[] = '- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $foundNode)->buildLlmLine();
-                if (count($resultLines) >= $limit) {
-                    break 2;
-                }
-            }
-        }
-        return DriveMcpResponseDto::withLines($resultLines === [] ? ['(nothing found)'] : $resultLines);
-    }
-
-    /**
      * The facts of one file without a download: path, size, type, tags, description, origin and its versions
      * (number, date, comment, state).
      *
@@ -250,7 +214,7 @@ class CloudDriveMCPPackage extends MCPPackage
         $targetMount = $driveMountedNode->agentDriveMount;
         $targetFolderNode = $driveMountedNode->driveNode;
             if ($targetMount->spaceKey !== $agentDriveMount->spaceKey || !$targetFolderNode->isFolder()) {
-                throw new BadRequestException('`moveTo` must be a folder of the same space; to another space copy with saveDriveFile.');
+                throw new BadRequestException('`moveTo` must be a folder of the same space; to another space copy with copyFiles.');
             }
         }
         $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'organizeDriveFiles', 'organize a file in a shared drive space', $requestDto->path);
@@ -263,6 +227,10 @@ class CloudDriveMCPPackage extends MCPPackage
         }
         if ($ownerConsentReservation !== null) {
             $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
+        }
+        $pathNow = $driveNodesService->buildPath($driveNode);
+        if ($pathNow !== $previousPath) {
+            $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_RENAMED, $pathNow, $previousPath);
         }
         return DriveMcpResponseDto::withLines(
             ['- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $driveNode)->buildLlmLine()],
@@ -298,10 +266,12 @@ class CloudDriveMCPPackage extends MCPPackage
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
             $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'trashDriveFiles', 'trash a file of a shared drive space', $path);
+            $pathBeforeTrash = $driveNodesService->buildPath($driveNode);
             $driveNodesService->trashNode($driveNode);
             if ($ownerConsentReservation !== null) {
                 $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
             }
+            $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_DELETED, $pathBeforeTrash);
             $resultLines[] = '- trashed ' . $path . ' · restore with ' . $driveNode->buildReference();
         }
         return DriveMcpResponseDto::withLines($resultLines);
@@ -337,7 +307,9 @@ class CloudDriveMCPPackage extends MCPPackage
                 throw new ForbiddenException($this->buildReadOnlyRefusal($agentDriveMount, $callProvenance));
             }
             $driveNode = $driveNodesService->restoreNode($driveNode);
-            $resultLines[] = '- restored ' . $agentDriveMount->getPathPrefix() . $driveNodesService->buildPath($driveNode);
+            $restoredPath = $driveNodesService->buildPath($driveNode);
+            $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_ADDED, $restoredPath);
+            $resultLines[] = '- restored ' . $agentDriveMount->getPathPrefix() . $restoredPath;
         }
         return DriveMcpResponseDto::withLines($resultLines);
     }
@@ -364,7 +336,7 @@ class CloudDriveMCPPackage extends MCPPackage
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
         if (!$driveNode->isFolder()) {
-            throw new BadRequestException('showDriveLocation opens a folder; a file is shown with showDriveFiles.');
+            throw new BadRequestException('showDriveLocation opens a folder; a file is shown with showFiles.');
         }
         $driveLocationWidget = new DriveLocationConversationWidget();
         $driveLocationWidget->driveSpaceId = (int)$driveNode->driveSpaceId;
@@ -383,7 +355,7 @@ class CloudDriveMCPPackage extends MCPPackage
     /**
      * Opens a drive folder for the owner in the canvas beside the chat: a small file manager in which they walk into
      * folders, preview and download files and — by their own rights on the space — upload, rename, move and trash. Use
-     * it when the owner should look through a folder, pick from it or tidy it; a few named files are `showDriveFiles`.
+     * it when the owner should look through a folder, pick from it or tidy it; a few named files are `showFiles`.
      *
      * @example {"path": "reports"}
      * @example {"path": "drivespaces/library/Brand", "title": "Logos and templates"}
@@ -399,10 +371,15 @@ class CloudDriveMCPPackage extends MCPPackage
         CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
+        // a folder of a connected external drive has no node of ours: the folder view is ours only (drive lane)
+        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveStoresService->findMountsOfCall($callProvenance), (string)($requestDto->path ?? ''));
+        if (ExternalDriveAgentStoreService::isExternalMount($agentDrivePath->agentDriveMount)) {
+            throw new BadRequestException(sprintf('showDriveFolder opens folders of our drives only; %s lies in a connected external drive: list it with listFiles, show single files with showFiles.', $agentDrivePath->getWorkspacePath()));
+        }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, (string)($requestDto->path ?? ''));
         $driveNode = $driveMountedNode->driveNode;
         if (!$driveNode->isFolder()) {
-            throw new BadRequestException('showDriveFolder opens a folder; a file is shown with showDriveFiles.');
+            throw new BadRequestException('showDriveFolder opens a folder; a file is shown with showFiles.');
         }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
@@ -544,6 +521,7 @@ class CloudDriveMCPPackage extends MCPPackage
         if ($ownerConsentReservation !== null) {
             $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
         }
+        $this->recordNodeChange($callProvenance, $agentDriveMount, $folderNode, CloudDriveAgentFileChangesService::CHANGE_DIRECTORY_CREATED);
         return DriveMcpResponseDto::withLines(
             ['- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $folderNode)->buildLlmLine()],
             'Created the folder.'
@@ -647,6 +625,36 @@ class CloudDriveMCPPackage extends MCPPackage
     }
 
     /**
+     * Records a change one of the write tools made to a file or folder (moved or renamed, trashed, restored, a folder
+     * created) in the agent's record of file changes ({@see CloudDriveAgentFileChangesService::recordNodeChange()});
+     * nothing where the installed agents package keeps no such record. Never fails the tool and never changes its
+     * answer. A host that keeps no record of drive changes overrides this with an empty method.
+     *
+     * @param AgentToolCallProvenance $callProvenance
+     * @param AgentDriveMount $agentDriveMount the mount the node lies in
+     * @param DriveNode $driveNode
+     * @param string $changeType one of the CloudDriveAgentFileChangesService::CHANGE_* constants
+     * @param string|null $path the path of the node in its space; null = read from the node
+     * @param string|null $previousPath the path before a move or rename
+     * @return void
+     */
+    protected function recordNodeChange(
+        AgentToolCallProvenance $callProvenance,
+        AgentDriveMount $agentDriveMount,
+        DriveNode $driveNode,
+        string $changeType,
+        ?string $path = null,
+        ?string $previousPath = null
+    ): void {
+        if (!CloudDriveAgentFileChangesService::isAvailable()) {
+            return;
+        }
+        /** @var CloudDriveAgentFileChangesService $cloudDriveAgentFileChangesService */
+        $cloudDriveAgentFileChangesService = DDDService::instance()->getService(CloudDriveAgentFileChangesService::class);
+        $cloudDriveAgentFileChangesService->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, $changeType, $path, $previousPath);
+    }
+
+    /**
      * The mount and the node a path or reference names.
      *
      * @throws BadRequestException
@@ -669,7 +677,7 @@ class CloudDriveMCPPackage extends MCPPackage
         $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_READ);
         $driveNode = $cloudDriveAgentDriveStoreService->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
-            throw new NotFoundException(sprintf('"%s" does not exist in the drive (commit a new file first, or check the path with listDriveFiles).', $argument));
+            throw new NotFoundException(sprintf('"%s" does not exist in the drive (commit a new file first, or check the path with listFiles).', $argument));
         }
         // a reference names a node of any space: the mount of that node's space decides the write mode, never the own drive
         $agentDriveMount = $cloudDriveAgentDriveStoreService->requireMountOfNode($agentDriveMounts, $agentDrivePath, $driveNode);
@@ -716,7 +724,7 @@ class CloudDriveMCPPackage extends MCPPackage
         /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
         $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         if (!$agentDriveMount->isOwnDrive && $cloudDriveAgentDriveStoreService->isScratchDriveCall($callProvenance)) {
-            $refusal .= ' This run uses a scratch drive (an evaluation): shared spaces are read-only and only the own drive takes writes. Copy the file into the own drive with saveDriveFile and work there.';
+            $refusal .= ' This run uses a scratch drive (an evaluation): shared spaces are read-only and only the own drive takes writes. Copy the file into the own drive with copyFiles and work there.';
         }
         return $refusal;
     }
@@ -791,23 +799,4 @@ class CloudDriveMCPPackage extends MCPPackage
         return null;
     }
 
-    /**
-     * Live nodes of a space with the tag.
-     */
-    protected function findNodesByTag(int $driveSpaceId, string $tag, int $limit): DriveNodes
-    {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        $repoClass = $driveNodesService->getEntitySetRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->andWhere("{$alias}.trashedAt IS NULL")
-            ->andWhere("{$alias}.tags LIKE :tagPattern")
-            ->setParameter('driveSpaceId', $driveSpaceId)
-            ->setParameter('tagPattern', '%,' . addcslashes(mb_strtolower(trim($tag)), '%_\\') . ',%')
-            ->setMaxResults($limit);
-        $driveNodes = $repoClass->find($queryBuilder, false);
-        return $driveNodes instanceof DriveNodes ? $driveNodes : new DriveNodes();
-    }
 }
