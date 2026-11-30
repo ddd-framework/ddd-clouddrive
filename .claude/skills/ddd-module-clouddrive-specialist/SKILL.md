@@ -1,9 +1,9 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, wires, operates and extends mgamadeus/ddd-clouddrive, the file drive of a DDD application: spaces, rights, versions, ingest, malware scan, working copies, renditions, imports. Covers scanners clamscan and clamd (INSTREAM, clamd settings, scan limit), stateReasonCode (SCAN_TOO_LARGE, SCAN_TIME_LIMIT, SCAN_NO_LOCAL_ROOM), rescans by app:drive:maintain, ingest transports drive_ingest and drive_ingest_bulk (bulkIngestTransport), connected drives as places (CloudDriveExternalControllerTrait, CONNECTION_EXPIRED), search over every space (GET search, DriveSearchRequest), copy origin, the browser file sink (web-download, locked, quarantined), the npm screen (placeNavigator, reconnect) and the agent part (findFiles stem search, external mounts). Use when adding the drive, setting up clamd, a file is BLOCKED or stays in its scan, scan messages pile up, showing a connected Google Drive in the file manager, searching every space, asking where a copy came from, or wiring the drive for the agent or browser."
+description: "Installs, wires, operates and extends mgamadeus/ddd-clouddrive, the file drive: spaces, rights, partner audience, versions, ingest, malware scan (clamscan, clamd, stateReasonCode, rescans by app:drive:maintain), drive_ingest and drive_ingest_bulk, working copies, renditions, imports (DriveImportsService, personalFolders), copy origin, connected drives as places (CloudDriveExternalControllerTrait), search over every space, the browser file sink, the npm screen and canvas (places, fileHeaderVariant card head) and the agent part (findFiles, external mounts). Use when adding the drive, granting a team or partner access to a space, setting up clamd, a file is BLOCKED or stays in its scan, scan messages pile up, copying media or attachments into a drive, deciding which folders hold personal data, renditions do not start, showing a connected Google Drive in the file manager, searching every space, where a copy came from, styling the file canvas beside the agent chat, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
-  version: 0.8.0
+  version: 0.9.0
   framework: mgamadeus/ddd-clouddrive >= 0.8.0
 ---
 
@@ -54,12 +54,13 @@ the parts that connect the drive to the rest of the system (file sources, import
    ([references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md)).
 6. **Malware scanner:** `malwareScanner` `clamscan` (default) or `clamd` with its block; fails closed
    ([references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md)).
-7. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; needs `@mgamadeus/ddd-admin-ui` 0.10): `.` the RTK
+7. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; needs `@mgamadeus/ddd-admin-ui` 0.11 and for `./canvas` `@mgamadeus/ddd-agents` 0.14): `.` the RTK
    Query client (`createCloudDriveApi({ …, externalApiPrefix })`), `./screen` the drive screen (`CloudDriveScreen` with
    `placeNavigator`, `buildReconnectHref`, `connectDriveHref`; `CloudDriveSpacePicker`; on the file manager of
    `@mgamadeus/ddd-admin-ui/files`), `./canvas` the viewer beside the agent chat (`registerCloudDriveCanvases()` once
    before the first chat: canvas kinds `cloudDriveFile` and `cloudDriveFolder`, the `DriveFolder` block, the canvas
-   opener for `DriveFiles` rows), `./agents` the source of the `DriveFiles` cards (`createCloudDriveCardsSource` for
+   opener for `DriveFiles` rows; `fileHeaderVariant: 'title'` for the file viewer's card head with the file's place
+   above its name; both canvases name themselves through `useCanvasLabel()`), `./agents` the source of the `DriveFiles` cards (`createCloudDriveCardsSource` for
    `registerDriveFileCardsSource` of ddd-agents). Details: [references/web-screen-and-places.md](references/web-screen-and-places.md).
 8. Nothing else of the files concept: the source `drive` and the import register themselves.
 
@@ -74,7 +75,7 @@ their restore, events), bulk (`/spaces/{id}/nodes/move|trash|restore|purge`, tra
 New columns; apply the schema diff BEFORE the new code runs: `DriveBlobs` `stateReasonCode`, `scanLimitBytes`,
 `ingestDispatchedAt`, `ingestHandledAt`; `DriveFileVersions` `importSourceName`, `importSourceReference`,
 `importAgentConnectionId`, `importProvider`; `DriveExternalItems` `modifiedByName`. Old BLOCKED rows get their code
-from a one-time data update of the host's schema change (the code never parses `stateReason`). Version floors:
+only from the host's own data update (the package ships none; the code never parses `stateReason`). Version floors:
 mgamadeus/ddd 3.49.3, ddd-agents 0.13, ddd-agent-browser 0.7 (conflicts below).
 
 ### Settings (`config/app/CloudDrive/settings.php`)

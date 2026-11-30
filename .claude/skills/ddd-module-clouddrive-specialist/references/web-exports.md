@@ -24,7 +24,7 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `copyExternalDriveItems()` | the copy loop behind the dialog: one request after the other, a failing file never stops the others, consent asked once for all files that need it, a file is never sent a third time. Types `ExternalDriveCopySource`, `ExternalDriveCopyTarget` (space and folder, `null` = its root), `ExternalDriveCopyConsentRequest`, `ExternalDriveCopy`, `ExternalDriveCopyFailure`, `ExternalDriveCopyOutcome` (`copies`, `failures`) |
 | `buildExternalDriveFileActions(triggers, context)` | the manager actions of a connected drive (upload, content and part uploads, download, rename, move, trash); `ExternalDriveFileActionTriggers` are the mutation triggers, `ExternalDriveFileActionContext` the rest, `ExternalDriveSpaceRights` the space's `canWrite` / `canTrash` |
 | `externalDriveRefusalOf(action, fact, spaceRights, providerName)` | the reason an `edit`, `trash` or `addInside` is refused: the space's rights first, then the provider's own `canEdit` / `canTrash` of the item; `null` when allowed |
-| `externalDrivePurposeOf(options)` | the content purpose of a download request: a preview is `INLINE`, everything else `DOWNLOAD` |
+| `externalDrivePurposeOf(options)` | the content purpose of a download request: `DOWNLOAD` where `drivePurposeOf()` answers it, everything else (preview, thumbnail, sanitised image, `disposition: 'inline'`) `INLINE` |
 | `ExternalDriveItemFact` | what the writes and copy targets need of a listed item that the views do not carry |
 
 ## Mapping and labels

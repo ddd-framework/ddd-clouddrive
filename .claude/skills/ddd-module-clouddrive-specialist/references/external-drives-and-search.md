@@ -56,7 +56,7 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /spaces/{id}` | one space with its facts (`statusSince`, `canReconnect`, `agentMountName`, `rootPath`, `canWrite`, `canTrash`, …) |
 | `GET /spaces/{id}/children`, `/folders`, `/search` | items as `DriveExternalNodeListItem` (`agentPath`, `modifiedByName`) |
 | `GET /items/{id}`, `POST /items/{id}/content`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), a content grant, the PDF rendition |
-| `POST /spaces/{id}/folders`, uploads (`/spaces/{id}/uploads`, `/uploads/{blobId}/parts`, content, `/complete`) | create at the provider (bytes pass the drive's intake first) |
+| `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
 | `POST /items/{id}/copyToDrive` | `copyExternalDriveItemToDrive`: into one of our spaces (see below) |
 
@@ -120,8 +120,8 @@ folder or trashed leaves the mirror. The root of a space keeps our name.
 `query`, `kinds` (comma list of `DriveSearchRequest::KINDS`: `FILE`, `FOLDER`, `GOOGLE_DOC`, `GOOGLE_SHEET`,
 `GOOGLE_SLIDES`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `IMAGE`, `TEXT`), `changedSince`, `changedUntil`
 (`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET /spaces/{id}/search` of both
-controllers and on `GET /search`. The older names stay valid (`types`, `modifiedFrom`, `modifiedTo`, `family`,
-`cursor`). Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
+controllers and on `GET /search`. Each route keeps its own older names: `GET /spaces/{id}/search` of our spaces `family`, `cursor`,
+`modifiedFrom`, `modifiedTo`; the external search `types`, `modifiedFrom`, `modifiedTo`; `GET /search` none. Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
 external search hands `inContent` to the provider's search; our spaces have no content search (`inContent=true` is
 answered in `unsupportedFilters`). `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
 

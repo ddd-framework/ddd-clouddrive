@@ -18,7 +18,7 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FO
   from the bytes. The drive delivers such files only through the backend as a download (attachment, nosniff), never
   inline; nothing runs them.
 - The bytes go in like a person's upload (reserve, store, complete; origin UPLOAD), a file on disk is sent from disk,
-  in parts above the drive's single-part size (`PART_MEMORY_BYTES`, retries `PART_RETRY_DELAYS_SECONDS`); equal bytes
+  in parts when the reservation opened a multipart upload (part size `DriveBlobsService::findPartSizeBytes()`; up to `PART_MEMORY_BYTES` of a part are buffered in memory, the rest in a temporary file; retries `PART_RETRY_DELAYS_SECONDS`); equal bytes
   share the blob the space holds.
 - The ingest runs as a **bulk ingest** (`isBulk: true`): with `bulkIngestTransport` on it waits on
   `drive_ingest_bulk` ([ingest-and-bulk-transport.md](ingest-and-bulk-transport.md)).

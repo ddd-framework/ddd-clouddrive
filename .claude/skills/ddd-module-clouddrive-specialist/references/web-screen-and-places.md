@@ -2,9 +2,10 @@
 
 The npm package `@mgamadeus/ddd-clouddrive` (same version as the Composer package; `web/README.md` is the manual).
 This file covers the places navigator, the search over every place, connected drives in the screen and the file
-canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.10 (the file manager's `navigator`, `renderOverview`,
-`renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`) and
-`@mgamadeus/ddd-agents` 0.13 for the canvas title slot.
+canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.11 (the file manager's `navigator`, `renderOverview`,
+`renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
+viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.14 (`useCanvasTitleSlot()` since
+0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import).
 
 ## API client
 
@@ -66,9 +67,11 @@ before with labelled buttons) or `title` (admin-ui `FileViewer` card head: large
 icon buttons with a tooltip, ⋯ menu with the version choice). With `title` "Show in the drive" is an icon button with
 a tooltip too, so it never wraps. The `title` head also gets an eyebrow above the name, „File · ‹space› › ‹folder›“
 (`FileViewer` `eyebrow`, `fileLocationOfDriveNode()`): the space's display name, the parent folder unless it is the
-space's root, no eyebrow while the space's name is unknown. Needs admin-ui with `FileViewer` `headerVariant`; an older admin-ui ignores the prop
-and keeps the row head. The file and folder canvases report the node's name to a host frame through ddd-agents
+space's root, no eyebrow while the space's name (in a subfolder also the folder's name) is not loaded; the text key
+is `File · %location%`. The folder's name is read through the node route the canvas already uses. The file and folder canvases report the node's name to a host frame through ddd-agents
 `useCanvasLabel()` (`canvasLabelOfDriveNode()`: only the loaded node of the expected kind), e.g. as the tab title.
+`titleSlotForRowWidth()`, `fileLocationOfDriveNode()` and `canvasLabelOfDriveNode()` are internal helpers of
+`web/src/canvas/cloudDriveFileCanvas.ts`, not exports.
 
 ## Every export
 

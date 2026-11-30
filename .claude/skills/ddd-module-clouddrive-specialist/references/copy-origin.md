@@ -8,7 +8,7 @@ origin as typed fields on its import version. The readable comment (`imported fr
 | Field | Set by |
 |---|---|
 | `importSourceName` | the import: the `FileSource` name of the reference (`media`, `drive`, …) or `DriveFileVersion::IMPORT_SOURCE_NAME_EXTERNAL` (`external`) for a connected drive |
-| `importSourceReference` | the file's id in that source (the provider's item id for a connected drive) |
+| `importSourceReference` | the file's id in that source (for a connected drive the id of its mirror row `DriveExternalItem`, not the provider's item id; `completeCopyOrigin()` reads it back from `DriveExternalItems`) |
 | `importAgentConnectionId` | a copy from a connected drive: the connection it came through (a snapshot; the row may be gone) |
 | `importProvider` | its provider (`AgentConnection::PROVIDER_*`), outlives the connection |
 

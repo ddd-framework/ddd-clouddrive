@@ -8,7 +8,7 @@ the Composer package `mgamadeus/ddd-clouddrive` (same repository, same version, 
 | `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api — and the payload types | `@mgamadeus/ddd-admin-ui` |
 | `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui`, `react`, `lucide-react` |
 | `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
-| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api, screenRoute?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` | `@mgamadeus/ddd-agents` ≥ 0.3.14, `@mgamadeus/ddd-admin-ui` ≥ 0.8.0, `react`, `lucide-react` |
+| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api, screenRoute?, fileHeaderVariant?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` | `@mgamadeus/ddd-agents` ≥ 0.14.0, `@mgamadeus/ddd-admin-ui` ≥ 0.11.0, `react`, `lucide-react` |
 
 ## Drive screen
 
@@ -125,6 +125,7 @@ import { registerCloudDriveCanvases } from '@mgamadeus/ddd-clouddrive/canvas';
 registerCloudDriveCanvases({
   api: cloudDriveApi,          // the createCloudDriveApi(…) of the drive screen
   screenRoute: '/drive',       // "Show in the drive"; null = no link
+  fileHeaderVariant: 'title',  // the file viewer's card head; default 'row'
   loadPdfJs,
   loadCodeHighlighter,
   renderMarkdown: source => <MarkdownPreview source={source} untrusted />,
@@ -132,12 +133,19 @@ registerCloudDriveCanvases({
 ```
 
 Call it once, outside React, before the first chat (next to `registerDriveFileCardsSource`). It registers, on
-`@mgamadeus/ddd-agents` ≥ 0.3.14 (`registerCanvasKind`, `registerConversationWidgets`, `registerDriveFileCanvasOpener`):
+`@mgamadeus/ddd-agents` ≥ 0.14.0 (`registerCanvasKind`, `registerConversationWidgets`, `registerDriveFileCanvasOpener`;
+`useCanvasTitleSlot`, `useCanvasLabel`):
 
 - **the canvas kind `cloudDriveFile`**: a file of a `DriveFiles` block that has a preview (a picture, a PDF, Markdown,
   source code, text, CSV, video, sound, and an Office document the server renders as PDF) opens beside the chat in
-  `FileViewer` of `@mgamadeus/ddd-admin-ui/files` (≥ 0.8.0) — preview, choice of a stored version, download, "Show in
+  `FileViewer` of `@mgamadeus/ddd-admin-ui/files` (≥ 0.11.0) — preview, choice of a stored version, download, "Show in
   the drive". Files without a preview keep the tab and the download.
+  `fileHeaderVariant` picks the viewer's head: `row` (default; the compact row with labelled buttons) or `title` (the
+  card head: large name, facts line, icon buttons with a tooltip, ⋯ menu; "Show in the drive" becomes an icon button
+  too). The `title` head carries an eyebrow above the name, "File · ‹space› › ‹folder›" (text key `File · %location%`;
+  the folder only when it is not the space's root; none until the space's name, in a subfolder also the folder's
+  name, is loaded). The head moves into the canvas pane's title row when there is one (`row` from 640 px, `title` at
+  any width).
 - **the canvas kind `cloudDriveFolder`**: a folder opens as the compact `FileManager` of admin-ui (no tree, no quota;
   walk into folders with the path bar, open a file in place with a back button, download). Upload, new folder, rename,
   move and trash appear only when the viewer may write in the space (`canWrite` of `GET {apiPrefix}/spaces/{id}`); the
@@ -146,6 +154,9 @@ Call it once, outside React, before the first chat (next to `registerDriveFileCa
   just arrived opens it by itself.
 - **the canvas opener of the store `clouddrive`**: decides per `DriveFiles` row — folder → folder canvas, file with a
   preview → file canvas, else none.
+
+Both canvases report the node's name through `useCanvasLabel()` of ddd-agents (once the node is loaded and of the
+expected kind), so a host frame can show it, e.g. as the tab title.
 
 **Edit in place.** A text file (Markdown, text, CSV, JSON, YAML, source code; UTF-8, at most 1 MB) gets "Edit" when the
 viewer may write in the space and looks at the newest version. Saving writes a new drive version through the upload

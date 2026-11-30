@@ -54,7 +54,8 @@ maintenance always dispatches.
 
 1. **Schema first:** the blob columns `stateReasonCode`, `scanLimitBytes`, `ingestDispatchedAt`, `ingestHandledAt`
    (and the version and external-item columns of the same release, see SKILL.md › Schema) must exist before the new
-   code runs; regenerate the models, apply the schema diff, then the data update that sets the code of old BLOCKED rows.
+   code runs; regenerate the models, apply the schema diff, then the host's own data update that sets the code of old BLOCKED rows (the package ships none;
+   [scan-and-malware-scanners.md](scan-and-malware-scanners.md) › Traps).
 2. **Transport and consumer before the switch:** define `drive_ingest_bulk` in `messenger.yaml` and give it a consumer
    in the host's worker list (one process is enough; `ddd-message-handler-specialist`) BEFORE `bulkIngestTransport` goes on. A
    stamp for a transport that does not exist fails the dispatch.
@@ -87,7 +88,10 @@ The bulk transport needs no routing entry: the stamp sends there.
 
 ## Traps
 
-- `bulkIngestTransport` on without the transport: every maintenance dispatch and every bulk browser file fails.
+- `bulkIngestTransport` on without the transport: every maintenance dispatch fails, and so does every bulk browser
+  file while `asyncIngest` is true (with `asyncIngest` false the sink ingests in the request and dispatches nothing).
+- `DriveIngestVersionMessage` routed to no transport: the maintenance runs each ingest, scan included, in the cron
+  process itself (correct, but the scan's memory counts against the cron).
 - A bulk transport without a consumer: rescans pile up there forever; `app:workers:check` names a transport without
   a consumer.
 - The handler never rethrows: Messenger's failure transport stays empty for ingests; look at the blob's

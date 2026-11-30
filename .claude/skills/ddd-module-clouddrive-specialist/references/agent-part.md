@@ -15,8 +15,9 @@ browser's sink port.
   document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
   `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow rule's consent.
 - Mounts: `DriveSpaceMountResolverService` (a host overrides it); by default one own drive per agent space, created on
-  first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`. Further
-  spaces appear below `drivespaces/<name>/`.
+  first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`; every library space
+  (`spaceKind` `library`) the caller may read is mounted read-only (`findMountsOfAgentSpace()`). Further spaces appear
+  below `drivespaces/<name>/`.
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
 
 ## `findFiles` in the drive
@@ -65,7 +66,7 @@ it never fails the tool.
   `findConnectionItemsOfProviderItem()` (port `AgentConnectionProviderItemResolver`): a bare provider item id maps to
   the mirror items of the mounted spaces with their connection, without asking the provider.
 - `copyItemIntoDrive()`: an external file into one of our spaces via the drive's import (typed origin, scan;
-  [copy-origin.md](copy-origin.md)); a folder is copied by its files.
+  [copy-origin.md](copy-origin.md)); a folder is refused (`a folder is copied by its files`): the caller names its files.
 - `transferIntoMount()`: a whole transfer INTO an external mount as one gated step
   (`AgentConnectionDriveStepsService::STEP_COPY_BATCH`, one approval naming account, connection, drive and target); a
   source of the same connection goes as a provider copy with its revision checked, every other source as a snapshot
@@ -87,8 +88,9 @@ temp file).
 
 ## The skill `CloudDrive.Management`
 
-Tools `cloudDrive.management` (`CloudDriveManagementMCPPackage`), widgets `DriveFolder` / `DriveLocation`, right
-`CloudDriveAccountRights::USE_DRIVE`. Binding: `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class,
+Tools `cloudDrive.management` (`CloudDriveManagementMCPPackage`), widgets `DriveFiles`, `DriveFolder`, `DriveLocation`; right
+`CloudDriveAccountRights::USE_DRIVE` names the right only — nothing in the package checks it: the host gates the skill
+with it in `config/app/AI/skillRequirements.php` of ddd-agents. Binding: `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class,
 'agent.files']`. It manages our drive (facts, versions, history, commit, organize, folders, trash and restore, quota,
 write lock, a failed scan again, a folder beside the chat); finding, listing, reading, copying and showing files are
 `Agent.Files`. An `external/<id>` item or a path below an external mount is refused with a pointer to the read tools
