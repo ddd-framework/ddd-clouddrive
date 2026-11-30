@@ -111,6 +111,45 @@ export const driveNodeIdOfCanvasReference = (reference: string | null | undefine
  */
 export const CANVAS_TITLE_ROW_MIN_WIDTH_PX = 640;
 
-/** The title slot to portal the viewer's head into: only while the row is measured and wide enough, else none. */
-export const titleSlotForRowWidth = <TSlot>(titleSlot: TSlot | null, rowWidth: number | null): TSlot | null =>
-  titleSlot !== null && rowWidth !== null && rowWidth >= CANVAS_TITLE_ROW_MIN_WIDTH_PX ? titleSlot : null;
+/**
+ * The title slot to portal the viewer's head into: only while the row is measured and wide enough, else none. The card
+ * head (`headerVariant: 'title'`) never wraps (its name truncates), so any measured row takes it.
+ */
+export const titleSlotForRowWidth = <TSlot>(
+  titleSlot: TSlot | null,
+  rowWidth: number | null,
+  headerVariant: 'row' | 'title' = 'row',
+): TSlot | null =>
+  titleSlot !== null && rowWidth !== null && (headerVariant === 'title' || rowWidth >= CANVAS_TITLE_ROW_MIN_WIDTH_PX) ? titleSlot : null;
+
+/**
+ * The short name a drive canvas reports for a host's tab or head (`useCanvasLabel`): the node's name once the node the
+ * pointer names is loaded and of the expected kind, else none (still loading, gone, or the other kind).
+ */
+export const canvasLabelOfDriveNode = (
+  item: { id: number; nodeType: string; name?: string | null } | null,
+  driveNodeId: number | null,
+  nodeType: 'FILE' | 'FOLDER',
+): string | null => {
+  if (item === null || driveNodeId === null || item.id !== driveNodeId || item.nodeType !== nodeType) return null;
+  const name = item.name?.trim() ?? '';
+  return name === '' ? null : name;
+};
+
+/**
+ * Where a file lies, for the eyebrow of the file canvas' head ("File · My files › reports"): the space's name, then
+ * the folder the file sits in, unless that is the space's root folder. `null` while the space's name is unknown (no
+ * eyebrow rather than a half one).
+ */
+export const fileLocationOfDriveNode = ({
+  spaceName,
+  folderName,
+}: {
+  spaceName: string | null | undefined;
+  folderName: string | null | undefined;
+}): string | null => {
+  const space = spaceName?.trim() ?? '';
+  if (space === '') return null;
+  const folder = folderName?.trim() ?? '';
+  return folder === '' ? space : `${space} › ${folder}`;
+};

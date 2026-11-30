@@ -3,7 +3,7 @@
 import { ExternalLink } from 'lucide-react';
 import { type ComponentType, useMemo } from 'react';
 
-import { type CanvasBodyProps, referenceOfCanvasInstanceId, useConversationWidgetContext } from '@mgamadeus/ddd-agents/renderer';
+import { type CanvasBodyProps, referenceOfCanvasInstanceId, useCanvasLabel, useConversationWidgetContext } from '@mgamadeus/ddd-agents/renderer';
 import { FileFamilyIcon, FileManager, type FilePreviewLoaders } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import { Button, Skeleton, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
@@ -11,7 +11,7 @@ import type { CloudDriveApi } from '../api.ts';
 import { buildDriveScreenHref } from '../agents/driveScreenHref.ts';
 import { DRIVE_EVENT_LABELS, driveAreaRefOf, driveFolderIdOf } from '../screen/driveFileMapping.ts';
 import { useCloudDriveFileAdapter } from '../screen/useCloudDriveFileAdapter.ts';
-import { driveNodeIdOfCanvasReference } from './cloudDriveFileCanvas.ts';
+import { canvasLabelOfDriveNode, driveNodeIdOfCanvasReference } from './cloudDriveFileCanvas.ts';
 
 export interface CloudDriveFolderCanvasOptions extends FilePreviewLoaders {
   /** `createCloudDriveApi(…)` of the host: the canvas reads and writes the folder through it. */
@@ -110,6 +110,8 @@ export const CloudDriveFolderCanvas = ({ driveNodeId, ...options }: CloudDriveFo
   const nodeQuery = options.api.useDriveNodeQuery({ driveNodeId: driveNodeId ?? 0 }, { skip: driveNodeId === null });
   const item = nodeQuery.data?.item ?? null;
   const isThisFolder = item !== null && item.id === driveNodeId && item.nodeType === 'FOLDER';
+  // the folder's name for a host that frames the canvas with a tab or a head (`sideLabel` of its SplitView)
+  useCanvasLabel(canvasLabelOfDriveNode(item, driveNodeId, 'FOLDER'));
 
   return (
     <div data-slot="cloud-drive-folder-canvas" className="flex h-full min-h-0 flex-col px-3 pb-3">

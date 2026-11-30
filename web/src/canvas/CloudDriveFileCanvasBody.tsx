@@ -3,13 +3,19 @@
 import { ExternalLink } from 'lucide-react';
 import { type ComponentType, useEffect, useState } from 'react';
 
-import { type CanvasBodyProps, referenceOfCanvasInstanceId, useCanvasTitleSlot, useConversationWidgetContext } from '@mgamadeus/ddd-agents/renderer';
-import { FileFamilyIcon, type FilePreviewLoaders, FileViewer } from '@mgamadeus/ddd-admin-ui/files';
+import {
+  type CanvasBodyProps,
+  referenceOfCanvasInstanceId,
+  useCanvasLabel,
+  useCanvasTitleSlot,
+  useConversationWidgetContext,
+} from '@mgamadeus/ddd-agents/renderer';
+import { FileFamilyIcon, type FilePreviewLoaders, FileViewer, type FileViewerHeaderVariant } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
-import { Button, Skeleton, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
+import { Button, Skeleton, Tooltip, TooltipContent, TooltipTrigger, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
 import type { CloudDriveApi } from '../api.ts';
 import { useCloudDriveFileAdapter } from '../screen/useCloudDriveFileAdapter.ts';
-import { driveNodeIdOfCanvasReference, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
+import { canvasLabelOfDriveNode, driveNodeIdOfCanvasReference, fileLocationOfDriveNode, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
 import { buildDriveScreenHref } from '../agents/driveScreenHref.ts';
 
 export interface CloudDriveFileCanvasOptions extends FilePreviewLoaders {
@@ -20,18 +26,26 @@ export interface CloudDriveFileCanvasOptions extends FilePreviewLoaders {
    * link.
    */
   screenRoute?: string | null;
+  /**
+   * The look of the viewer's head (`FileViewer` `headerVariant`): `row` (default) the compact row with labelled
+   * buttons; `title` the card head (large name, facts line, icon buttons with a tooltip, ⋯ menu), for a host that frames
+   * the canvas as a card.
+   */
+  fileHeaderVariant?: FileViewerHeaderVariant;
 }
 
 interface CloudDriveFileViewerProps extends CloudDriveFileCanvasOptions {
   spaceId: number;
   driveNodeId: number;
+  /** The folder the file sits in (`DriveNode.parentNodeId`): named in the eyebrow of the `title` head. */
+  parentNodeId: number | null;
 }
 
 /**
  * The pane's title slot while its row is wide enough for the viewer's head ({@see titleSlotForRowWidth}); the row is
  * measured, so a pane pulled narrow (or the overlay of a phone) gets the head back as the viewer's own first row.
  */
-const useWideTitleSlot = (): HTMLElement | null => {
+const useWideTitleSlot = (headerVariant: FileViewerHeaderVariant): HTMLElement | null => {
   const titleSlot = useCanvasTitleSlot();
   const [rowWidth, setRowWidth] = useState<number | null>(null);
   useEffect(() => {
@@ -45,11 +59,21 @@ const useWideTitleSlot = (): HTMLElement | null => {
     resizeObserver.observe(row);
     return () => resizeObserver.disconnect();
   }, [titleSlot]);
-  return titleSlotForRowWidth(titleSlot, rowWidth);
+  return titleSlotForRowWidth(titleSlot, rowWidth, headerVariant);
 };
 
 /** The viewer once the file's space is known: the file manager's adapter of that space feeds `FileViewer`. */
-const CloudDriveFileViewer = ({ api, spaceId, driveNodeId, screenRoute = '/drive', loadPdfJs, loadCodeHighlighter, renderMarkdown }: CloudDriveFileViewerProps) => {
+const CloudDriveFileViewer = ({
+  api,
+  spaceId,
+  driveNodeId,
+  parentNodeId,
+  screenRoute = '/drive',
+  fileHeaderVariant = 'row',
+  loadPdfJs,
+  loadCodeHighlighter,
+  renderMarkdown,
+}: CloudDriveFileViewerProps) => {
   const { t } = useTranslate();
   // the host's router link (`AdminUiProvider.linkComponent`): the route is given without the app's base path
   const LinkComponent = useLinkComponent();
@@ -59,12 +83,33 @@ const CloudDriveFileViewer = ({ api, spaceId, driveNodeId, screenRoute = '/drive
   // the viewer's right on the file's space decides whether a text file offers "Edit"; the server checks it again
   const spaceQuery = api.useDriveSpaceQuery({ driveSpaceId: spaceId });
   const canWrite = spaceQuery.data?.item?.id === spaceId && spaceQuery.data.item.canWrite === true;
+  // the `title` head's eyebrow says where the file lies ("File · My files › reports"): the space's name, and the
+  // folder unless it is the space's root, both read through the routes the canvas reads anyway
+  const space = spaceQuery.data?.item?.id === spaceId ? spaceQuery.data.item : null;
+  const rootNodeId = space?.rootNodeId ?? spaceQuery.data?.driveSpace?.rootNodeId ?? null;
+  const isInSubfolder = fileHeaderVariant === 'title' && parentNodeId !== null && rootNodeId !== null && parentNodeId !== rootNodeId;
+  const folderQuery = api.useDriveNodeQuery({ driveNodeId: parentNodeId ?? 0 }, { skip: !isInSubfolder });
+  const folder = isInSubfolder && folderQuery.data?.item?.id === parentNodeId ? folderQuery.data.item : null;
+  const location =
+    fileHeaderVariant === 'title'
+      ? fileLocationOfDriveNode({
+          spaceName: space ? space.displayName || space.title : null,
+          // in a subfolder the eyebrow waits for its name, so it does not change under the reader's eyes
+          folderName: folder?.nodeType === 'FOLDER' ? folder.name : null,
+        })
+      : null;
+  const eyebrow =
+    location === null || (isInSubfolder && folder === null) ? undefined : t('File · %location%', { replacements: { location } });
   // the canvas pane's title row beside its close button (behaviour `titleBesideCloseButton`): the viewer's head goes
   // there while the row is wide enough, else it stays the viewer's first row
-  const titleSlot = useWideTitleSlot();
+  const titleSlot = useWideTitleSlot(fileHeaderVariant);
+  const driveScreenHref = screenRoute === null ? null : buildDriveScreenHref({ node: driveNodeId }, screenRoute);
+  const showInDriveLabel = t('Show in the drive');
   return (
     <FileViewer
       headerContainer={titleSlot}
+      headerVariant={fileHeaderVariant}
+      eyebrow={eyebrow}
       adapter={adapter}
       fileId={driveNodeId}
       canWrite={canWrite}
@@ -72,11 +117,24 @@ const CloudDriveFileViewer = ({ api, spaceId, driveNodeId, screenRoute = '/drive
       loadCodeHighlighter={loadCodeHighlighter}
       renderMarkdown={renderMarkdown}
       actions={
-        screenRoute === null ? undefined : (
+        driveScreenHref === null ? undefined : fileHeaderVariant === 'title' ? (
+          // the card head's icon button, round and tinted like the head's own (admin-ui `FileViewerHeadIconButton`):
+          // the label is its accessible name and its tooltip
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button asChild variant="ghost" size="icon" className="size-[34px] rounded-full bg-tint text-foreground hover:bg-tint-strong">
+                <LinkComponent href={driveScreenHref} aria-label={showInDriveLabel}>
+                  <ExternalLink />
+                </LinkComponent>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{showInDriveLabel}</TooltipContent>
+          </Tooltip>
+        ) : (
           <Button asChild variant="ghost" size="sm">
-            <LinkComponent href={buildDriveScreenHref({ node: driveNodeId }, screenRoute)}>
+            <LinkComponent href={driveScreenHref}>
               <ExternalLink />
-              {t('Show in the drive')}
+              {showInDriveLabel}
             </LinkComponent>
           </Button>
         )
@@ -101,11 +159,13 @@ export const CloudDriveFileCanvas = ({ driveNodeId, ...options }: CloudDriveFile
   const nodeQuery = options.api.useDriveNodeQuery({ driveNodeId: driveNodeId ?? 0 }, { skip: driveNodeId === null });
   const item = nodeQuery.data?.item ?? null;
   const isThisFile = item !== null && item.id === driveNodeId && item.nodeType === 'FILE';
+  // the file's name for a host that frames the canvas with a tab or a head (`sideLabel` of its SplitView)
+  useCanvasLabel(canvasLabelOfDriveNode(item, driveNodeId, 'FILE'));
 
   if (driveNodeId !== null && isThisFile) {
     return (
       <div data-slot="cloud-drive-file-canvas" className="flex h-full min-h-0 flex-col px-3 pb-3">
-        <CloudDriveFileViewer {...options} spaceId={item.driveSpaceId} driveNodeId={driveNodeId} />
+        <CloudDriveFileViewer {...options} spaceId={item.driveSpaceId} driveNodeId={driveNodeId} parentNodeId={item.parentNodeId ?? null} />
       </div>
     );
   }

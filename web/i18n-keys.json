@@ -345,6 +345,14 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip/dot of an expired connection. German: „Abgelaufen“."
     },
     {
+      "key": "File · %location%",
+      "text": "File · %location%",
+      "files": [
+        "canvas/CloudDriveFileCanvasBody.tsx"
+      ],
+      "hint": "Eyebrow above the file name in the file canvas beside the agent chat: %location% is the space and the folder the file lies in (e.g. „My files › reports“). German: „Datei · %location%“."
+    },
+    {
       "key": "Folder “%name%”",
       "text": "Folder “%name%”",
       "files": [

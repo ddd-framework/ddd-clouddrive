@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CANVAS_TITLE_ROW_MIN_WIDTH_PX, cloudDriveFileCanvasReferenceOf, cloudDriveFolderCanvasReferenceOf, driveNodeIdOfCanvasReference, parseDriveFolderWidgetPayload, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
+import { CANVAS_TITLE_ROW_MIN_WIDTH_PX, canvasLabelOfDriveNode, cloudDriveFileCanvasReferenceOf, cloudDriveFolderCanvasReferenceOf, driveNodeIdOfCanvasReference, fileLocationOfDriveNode, parseDriveFolderWidgetPayload, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
 
 describe('the file canvas of the cloud drive', () => {
   it('opens for files the viewer previews, by their reference', () => {
@@ -89,5 +89,42 @@ describe('titleSlotForRowWidth', () => {
     assert.equal(titleSlotForRowWidth(slot, 390), null, 'a phone keeps the head in the viewer');
     assert.equal(titleSlotForRowWidth(slot, null), null, 'not measured yet');
     assert.equal(titleSlotForRowWidth(null, 1000), null, 'a canvas without the slot');
+  });
+});
+
+describe('the drive canvases under a host frame', () => {
+  it('lets the card head take any measured title row, the row head only a wide one', () => {
+    const slot = { id: 'slot' };
+    assert.equal(titleSlotForRowWidth(slot, 320, 'title'), slot);
+    assert.equal(titleSlotForRowWidth(slot, null, 'title'), null);
+    assert.equal(titleSlotForRowWidth(null, 900, 'title'), null);
+    assert.equal(titleSlotForRowWidth(slot, 320), null);
+    assert.equal(titleSlotForRowWidth(slot, CANVAS_TITLE_ROW_MIN_WIDTH_PX, 'row'), slot);
+  });
+
+  it('names the canvas after the loaded node of the expected kind only', () => {
+    const file = { id: 812, nodeType: 'FILE', name: ' Angebot 2026.pdf ' };
+    assert.equal(canvasLabelOfDriveNode(file, 812, 'FILE'), 'Angebot 2026.pdf');
+    assert.equal(canvasLabelOfDriveNode(file, 813, 'FILE'), null);
+    assert.equal(canvasLabelOfDriveNode(file, 812, 'FOLDER'), null);
+    assert.equal(canvasLabelOfDriveNode(null, 812, 'FILE'), null);
+    assert.equal(canvasLabelOfDriveNode({ id: 40, nodeType: 'FOLDER', name: '  ' }, 40, 'FOLDER'), null);
+    assert.equal(canvasLabelOfDriveNode({ id: 40, nodeType: 'FOLDER', name: 'Verträge' }, 40, 'FOLDER'), 'Verträge');
+  });
+});
+
+describe('the location of a file in the head of the file canvas', () => {
+  it('names the space and the folder the file sits in', () => {
+    assert.equal(fileLocationOfDriveNode({ spaceName: 'My files', folderName: 'reports' }), 'My files › reports');
+  });
+
+  it('names the space alone for a file in its root folder', () => {
+    assert.equal(fileLocationOfDriveNode({ spaceName: ' My files ', folderName: null }), 'My files');
+    assert.equal(fileLocationOfDriveNode({ spaceName: 'My files', folderName: '  ' }), 'My files');
+  });
+
+  it('says nothing while the space is unknown', () => {
+    assert.equal(fileLocationOfDriveNode({ spaceName: null, folderName: 'reports' }), null);
+    assert.equal(fileLocationOfDriveNode({ spaceName: '', folderName: null }), null);
   });
 });
