@@ -108,7 +108,7 @@ class DriveFileVersion extends Entity
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $importSourceName = null;
 
-    /** @var string|null Import: the file's id in that source (the item id at the provider for a connected drive) */
+    /** @var string|null Import: the file's id in that source (for a connected drive the id of its mirror row `DriveExternalItem`, not the provider's item id) */
     #[Length(max: 255)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $importSourceReference = null;
