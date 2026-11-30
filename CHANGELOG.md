@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Card head for the file canvas** (`./canvas`): `registerCloudDriveCanvases({ fileHeaderVariant: 'title' })` hands
+  admin-ui `FileViewer` `headerVariant: 'title'` (large name, icon buttons with a tooltip, ⋯ menu) and shows "Show in
+  the drive" as an icon button; the card head takes the pane's title row at any width. Default `row` unchanged.
+- **Where the file lies, above its name** (`./canvas`, `title` head only): the file canvas hands `FileViewer` an
+  `eyebrow` „File · ‹space› › ‹folder›“ (text key `File · %location%`; the folder only when it is not the space's root,
+  read through the node route the canvas already uses; nothing while the space's name is unknown;
+  `fileLocationOfDriveNode()`). Needs the admin-ui release with `FileViewer` `eyebrow`.
+- **The drive canvases name themselves** for a host frame: file and folder canvas report the node's name through
+  ddd-agents `useCanvasLabel()` (`canvasLabelOfDriveNode()`). Needs the ddd-agents and admin-ui releases that add
+  `useCanvasLabel` and `FileViewer` `headerVariant` (raise the peer floors at release).
+- docs: the skill covers 0.7.0 and 0.8.0 (`knowledge-check.json`, gate `check --since v0.6.1` green): new references
+  for the scanners and clamd, the reason codes, ingest and the bulk transport, connected drives and the search over
+  every space, the copy origin, the browser file sink, the screen with its places and every web export, the agent
+  part; README: the removed rendition hook sentence is gone.
+
 ## 0.8.0
 
 Breaking: needs `mgamadeus/ddd-agents` 0.13 and `mgamadeus/ddd` 3.49.3; with the browser `mgamadeus/ddd-agent-browser`

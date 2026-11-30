@@ -1,0 +1,145 @@
+# External drives (connected drives) in the file manager, and the search over every place
+
+Contents: what an external space is · mounting the admin routes · the routes · connections in the list · an
+unusable place · the copy into our spaces · the mirror and how it follows the agent · the search request shape ·
+`GET …/search` over our spaces · traps.
+
+Needs mgamadeus/ddd-agents with AgentConnections (the classes below `…\External\` register only while
+`CloudDriveModule::AGENT_CONNECTIONS_CLASS` exists) and `AI.agentConnections.enabled`.
+
+## What an external space is
+
+A released root of a drive connection (capability FILES; e.g. a Google Drive folder, one shared drive, a rule root of
+"all shared drives") is a `DriveSpace` of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`, `isExternal()`),
+bound by a `DriveExternalSpace` row (connection, provider root; unique `driveSpaceId`).
+`ExternalDriveSpacesService::syncSpacesOfConnection()` keeps one space per active root. Root kinds of the facts:
+`DriveExternalSpaceFacts::ROOT_KIND_FOLDER`, `ROOT_KIND_SHARED_DRIVE`.
+
+Registered only beside AgentConnections (prefixes `Services\AI\External`, `Services\External`, `Entities\External`,
+`Repo\DB\External`); every read path answers nothing while `AI.agentConnections.enabled` is off. The tables
+`DriveExternalItems`, `DriveExternalRenditions`, `DriveExternalSpaces` are required by the installation check only
+while the drive AND AgentConnections are enabled. `DriveSpaces` itself carries no column of the feature.
+`syncSpacesOfConnection()` (listener of changed roots) deletes the spaces of roots that are gone, with binding, mirror
+and renditions.
+
+**Who sees and changes what is the connection's answer alone** (owner, or a release to an agent space the account is
+a member of; the roots and the FILES level of that reach). The drive's space rights never reach an external space.
+Every provider call runs through the AgentConnections gate (reads: level READ, roots, audit; writes: the operation's
+level, roots, stage guard, audit; the person's click is the yes). The check is
+`ExternalDriveSpacesService::requireReachOfSpace()` (agent calls) / `requireReachOfSpaceForPerson()` (the admin
+routes); the drive's own rights never reach an external space (`DBDriveSpace` read and update rights and every scoped
+write leave `externalDrive` out, even for an unrestricted caller: `applyExternalSpaceExclusion`), and the external
+services work with the rights switched off after that check.
+
+## Mounting the admin routes
+
+```php
+#[Route('/common/cloudDrive/external')]
+class AdminCloudDriveExternalController extends AdminController
+{
+    use CloudDriveExternalControllerTrait;
+}
+```
+
+Beside the controller of `CloudDriveControllerTrait`, with the same access hook
+`throwForbiddenUnlessCloudDriveAccessAllowed()`; admin audience only (partners never get it). Override points of the
+trait: `getDriveAudience()` (audience of a copy into our spaces, default INTERNAL) and
+`mayManageSystemConnectionsOfExternalDrives()` (default: the right `manageSystemAgentConnections`; such an account,
+like the owner, sees the path above a released folder root, `external.rootPath`). The service behind it is
+`ExternalDriveAdminService`.
+
+## Routes of `CloudDriveExternalControllerTrait`
+
+| Route | Action |
+|---|---|
+| `GET /spaces/list` | `listExternalDriveSpaces`: `items` (`DriveExternalSpaceListItems`, each with `external`: `DriveExternalSpaceFacts`) and `connections` (`DriveExternalConnectionListItems`) |
+| `GET /spaces/{id}` | one space with its facts (`statusSince`, `canReconnect`, `agentMountName`, `rootPath`, `canWrite`, `canTrash`, …) |
+| `GET /spaces/{id}/children`, `/folders`, `/search` | items as `DriveExternalNodeListItem` (`agentPath`, `modifiedByName`) |
+| `GET /items/{id}`, `POST /items/{id}/content`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), a content grant, the PDF rendition |
+| `POST /spaces/{id}/folders`, uploads (`/spaces/{id}/uploads`, `/uploads/{blobId}/parts`, content, `/complete`) | create at the provider (bytes pass the drive's intake first) |
+| `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
+| `POST /items/{id}/copyToDrive` | `copyExternalDriveItemToDrive`: into one of our spaces (see below) |
+
+Items answer in the shape of the node routes (`DriveNodeListItem` with a few fields more), so one file-manager mapping
+draws both. `agentPath` is `drivespaces/<agentMountName>/<filesystem names below the root>`; a native document has
+its view name (`Plan.gdoc.md`, `.gsheet.csv`, `.gslides.md`). `modifiedByName` (column
+`DriveExternalItems.modifiedByName`) is the provider's last editor, null while the adapter does not deliver it.
+
+## Value objects of the routes
+
+- `DriveExternalItemsPage`: one page of items of an external space (a folder, the known folders, search hits) and how
+  to ask for the next (`ExternalDriveAdminService::listChildren()` and the search answer one).
+- `DriveExternalNodeListItems`: the set of `DriveExternalNodeListItem` the list routes answer (`{"elements": [...]}`).
+- `DriveExternalContentToken`: what a content URL of an external item grants, signed like our content tokens
+  (`DriveContentTokensService`): one materialised form of one mirror item at the provider revision it was fetched at,
+  for one purpose and the account that asked, until `expiresAt`. Every fetch checks again the account's reach through
+  the connection, the item's place inside the released roots and the revision.
+
+## Connections in the list
+
+`GET /spaces/list` › `connections` lists every drive connection the account reaches
+(`ExternalDriveAdminService::findConnectionListItemsOfAccount()`, built on ddd-agents'
+`AgentConnectionsService::findListedConnectionsOfAccount()`): also one without a released root, expired or in ERROR,
+with `status`, `statusSince`, `visibility`, `ownerLabel`, `isOwn`, `canReconnect`, `canManage`, `placeCount`. No
+provider call; another account's private connection never appears, whatever the caller's role.
+
+## An unusable place is refused before any provider call
+
+Content and write routes answer 403 `DriveExternalSpaceUnavailableException` (`reasonCode`, `agentConnectionId`,
+`driveSpaceId`, `error`):
+
+| `reasonCode` | Cause |
+|---|---|
+| `CONNECTION_EXPIRED` | the connection's grant expired (reconnect) |
+| `CONNECTION_PAUSED` | paused by its owner |
+| `CONNECTION_ERROR` | the connection is in ERROR |
+| `ROOT_GONE` | the root's row is LOST: the provider no longer has it |
+
+`ExternalDriveAdminService::findUnavailableReasonCode()` decides it. Only an account that reaches the connection gets
+the reason; anyone else the plain refusal. List and space routes still answer the facts.
+
+## Copy into our spaces
+
+`copyToDrive` (`ExternalDriveAdminService::copyItemToDrive()`): the caller's write right on the target space, then
+the drive's import (`DriveImportsService::importFileContentOfOrigin()`: flow rule, origin, scan). A refusal is a 400
+with the refused line; a rule that asks for consent answers `needsOwnerConsent` and `refusalReason`, and the client
+repeats with `hasOwnerConsent`. The copy keeps its typed origin ([copy-origin.md](copy-origin.md)).
+
+## The mirror and how it follows
+
+`ExternalDriveContentService` keeps a metadata mirror per space (`DriveExternalItems`: unique filesystem names per
+folder, native views) and materialises bytes through the drive's intake (`DriveExternalRenditions` for PDFs).
+`ExternalDriveMirrorFollowService` implements ddd-agents' `AgentConnectionDriveItemWrittenListener` (autoconfigured
+tag): after a rename, move or trash a connection tool made (`renameFile`, `moveItem`, `trashDriveItem`), each space
+bound to that connection that knows the item takes the new name, folder and path from the provider's answer without a
+further provider call; a renamed or moved folder drops what the mirror held below it; an item moved into an unknown
+folder or trashed leaves the mirror. The root of a space keeps our name.
+
+## One request shape for every search (`DriveSearchRequest`)
+
+`query`, `kinds` (comma list of `DriveSearchRequest::KINDS`: `FILE`, `FOLDER`, `GOOGLE_DOC`, `GOOGLE_SHEET`,
+`GOOGLE_SLIDES`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `IMAGE`, `TEXT`), `changedSince`, `changedUntil`
+(`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET /spaces/{id}/search` of both
+controllers and on `GET /search`. The older names stay valid (`types`, `modifiedFrom`, `modifiedTo`, `family`,
+`cursor`). Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
+external search hands `inContent` to the provider's search; our spaces have no content search (`inContent=true` is
+answered in `unsupportedFilters`). `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
+
+The node side: `DriveNodeListQuery::$kinds`, `DriveNodesService::applyKindsFilter()` and `buildFamilyCondition()`.
+
+## `GET /search` over our spaces
+
+`CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()` → `DriveSearchService::searchReadableSpaces()`: every space
+of ours the caller reads (space rights and audience; at most `DriveSearchService::MAX_SPACES` = 500, more set
+`isCut`), optionally only `spaceIds`, in one query (`DriveNodesService::findNodesOfSpacesByListQuery()`), offset pages
+(`DEFAULT_LIMIT` 50, `MAX_LIMIT` 200). External spaces never: the screen searches each usable connected drive through
+its own route. No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
+which set filters it did not). Answer: `items` (each with `driveSpaceId`), `nextContinuation`,
+`supportedSearchFilters`, `unsupportedFilters`, `isCut`.
+
+## Traps
+
+- A host whose admin role sees every space still sees only the external spaces its connections reach.
+- The sandbox runner does not mount external drives; the agent reads them through the file tools (read-only mounts),
+  writes through the connection tools.
+- `modifiedByName` stays null until the adapter of ddd-agents delivers it (Google: `lastModifyingUser`).

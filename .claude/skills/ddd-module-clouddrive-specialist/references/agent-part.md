@@ -1,0 +1,104 @@
+# The agent part (with mgamadeus/ddd-agents)
+
+Contents: the drive store and mounts · findFiles in the drive (stem search) · imports for the agent · the save
+precheck · file changes of a call · external drives for the agent · the bytes of a connection step · the Management
+skill · traps.
+
+Classes below `Services\AI\` register only beside ddd-agents (`CloudDriveModule::getNamespacesRequiringClasses()`);
+`…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Browser\` the
+browser's sink port.
+
+## Drive store and mounts
+
+- `CloudDriveAgentDriveStoreService` is the drive store behind the base skill `Agent.Files` of ddd-agents (`listFiles`,
+  `readDocument`, `readDocuments`, `viewDocumentPages`, `showFiles`, `copyFiles`) and the content reader of the
+  document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
+  `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow rule's consent.
+- Mounts: `DriveSpaceMountResolverService` (a host overrides it); by default one own drive per agent space, created on
+  first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`. Further
+  spaces appear below `drivespaces/<name>/`.
+- A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
+
+## `findFiles` in the drive
+
+`CloudDriveAgentDriveFileFinderService` (port `AgentDriveFileFinder`) answers `findFiles` for our spaces through the
+node search (`DriveNodesService::findNodesByListQuery()`: name, family, kinds, change date, size, below a folder,
+offset pages) and, for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name
+and content search inside the space's root).
+
+**Stem search in our spaces:** when the first page has fewer hits than the limit and a query word is long enough,
+one more query takes stem candidates (`DriveNameQuery`, `findStemCandidates()`, `mergeStemHits()`). A word of at least
+`DriveNameQuery::MINIMUM_STEM_LENGTH` (5) letters also matches a name word with the same start when each side then
+ends, ends in an inflection ending (`INFLECTION_ENDINGS`) or goes on into a compound part of at least
+`MINIMUM_COMPOUND_PART_LENGTH` (4) letters. Example: "invoices" finds `invoice-03.pdf`; "contract" does not find
+"contribution". Exact words score higher (`SCORE_EXACT_WORD` 2 vs `SCORE_STEM_WORD` 1) and sort first. Names only,
+never content.
+
+## Imports for the agent
+
+`importFilesOfOtherSources()` (protected, override point of `CloudDriveAgentDriveStoreService`) builds the import:
+`hasOwnerConsent` = the mount's mode is `WRITE_WITH_CONSENT` (the tool already asked), `isOwnDrive` = the mount is the
+agent space's own drive, `workingCopyKey` = the sandbox's own working copy of the call (marked for a pull, so the
+script sees the files at its next call). A refused import becomes refused lines of the tool's answer.
+
+`CloudDriveAgentDriveSavePrecheckService` (port `AgentDriveSavePrecheck`): before `copyFiles` asks the owner for a
+consent mount, `DriveImportsService::findImportRefusals()` runs (write right, facts, flow rule; no byte read), so a
+copy the rule refuses is never put to the owner.
+
+## File changes of a call
+
+`CloudDriveAgentFileChangesService` records what the drive tools changed, for ddd-agents' conversation file changes
+(`AIConversationFileChangesService`; registered only beside it, `CloudDriveModule::AGENT_FILE_CHANGES_CLASS`;
+`isAvailable()` first): `recordSavedFile()` (node, written and replaced version, the two texts up to the recorder's
+limit, read through `DriveVersionsService::readVersionContent()` under the acting account's rights, released content
+only) and `recordNodeChange()` (moved, renamed, trashed, restored, created). A failing record is logged and skipped;
+it never fails the tool.
+
+## External drives for the agent
+
+- `ExternalDriveAgentStoreService`: one **read-only** mount per external space the acting account reaches (mount key
+  `external/<space id>`, references `external/<mirror item id>`, `SPACE_KEY_PREFIX`). Every list and read checks the
+  reach again and goes to the provider through `ExternalDriveContentService`.
+- The place line (`buildPlaceLine()`) names path, drive root, connection and account and says: read-only for the
+  shell; create, rename, move, trash through `Agent.Connections.Files`.
+- It also resolves references for the connection tools: `resolveConnectionItemReference()` (an `external/<id>`) and
+  `findConnectionItemsOfProviderItem()` (port `AgentConnectionProviderItemResolver`): a bare provider item id maps to
+  the mirror items of the mounted spaces with their connection, without asking the provider.
+- `copyItemIntoDrive()`: an external file into one of our spaces via the drive's import (typed origin, scan;
+  [copy-origin.md](copy-origin.md)); a folder is copied by its files.
+- `transferIntoMount()`: a whole transfer INTO an external mount as one gated step
+  (`AgentConnectionDriveStepsService::STEP_COPY_BATCH`, one approval naming account, connection, drive and target); a
+  source of the same connection goes as a provider copy with its revision checked, every other source as a snapshot
+  of its bytes. The plan is a `DriveExternalCopyParts` set of `DriveExternalCopyPart` (a provider item with the
+  revision read at planning, or a snapshot `contentReference` in the target's space); a source of our drive is a
+  `DriveTransferSource` (name and released bytes); `DriveExternalTargetFolder` is the deepest folder of the target path
+  the mirror knows plus the rest of the path the step creates.
+- The mirror follows rename, move and trash of the connection tools (`ExternalDriveMirrorFollowService`,
+  [external-drives-and-search.md](external-drives-and-search.md)).
+- The sandbox runner does not mount external drives.
+
+## The bytes of a connection step
+
+`ExternalDriveStepContentSourceService` (port `AgentConnectionStepContentSource`) opens a step's `contentReference`
+`driveBlob/<id>` for an upload or content replacement at the provider: only a RELEASED blob of an external space bound
+to the operation's connection; a blob of our own spaces, of another connection, or one that waits for or failed its
+scan is refused. The bytes stream from the store into a temporary stream (memory up to `SPOOL_MEMORY_BYTES`, then a
+temp file).
+
+## The skill `CloudDrive.Management`
+
+Tools `cloudDrive.management` (`CloudDriveManagementMCPPackage`), widgets `DriveFolder` / `DriveLocation`, right
+`CloudDriveAccountRights::USE_DRIVE`. Binding: `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class,
+'agent.files']`. It manages our drive (facts, versions, history, commit, organize, folders, trash and restore, quota,
+write lock, a failed scan again, a folder beside the chat); finding, listing, reading, copying and showing files are
+`Agent.Files`. An `external/<id>` item or a path below an external mount is refused with a pointer to the read tools
+and `Agent.Connections.Files`.
+
+The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
+skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.
+
+## Traps
+
+- An agent that should rename a file of a connected drive uses `renameFile` / `moveItem` of the connection tools,
+  never the Management tools (refused) and never the shell (read-only mount).
+- Stem search runs only on the first page and only in our spaces; external search is the provider's.

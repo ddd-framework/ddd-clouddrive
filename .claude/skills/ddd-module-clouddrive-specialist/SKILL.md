@@ -1,10 +1,10 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, wires and extends mgamadeus/ddd-clouddrive, the file drive of a DDD application: spaces, rights extensions, audiences, files, versions, ingest and scan, streamed bytes, working copies, renditions, transfers. Covers the file source drive (drive/<nodeId>, released version only, audience by path, personalFolders), DriveImportsService::importFiles (options, result, refusals, needsOwnerConsent, expiry, scan wait, 50 files / 50 MB), isDerivedObjectWriteAllowed, host duties (rights extension, routes CloudDriveControllerTrait and CloudDriveContentControllerTrait, partner audience), the npm screen and canvas viewer, and the agent part (CloudDriveAgentDriveStoreService, importFilesOfOtherSources). Use when adding the drive to an application, granting a team or partner access to a space, a file is not readable or stays in its scan, copying media or attachments into a drive, deciding which folders hold personal data, renditions do not start, or wiring the drive for the agent."
+description: "Installs, wires, operates and extends mgamadeus/ddd-clouddrive, the file drive of a DDD application: spaces, rights, versions, ingest, malware scan, working copies, renditions, imports. Covers scanners clamscan and clamd (INSTREAM, clamd settings, scan limit), stateReasonCode (SCAN_TOO_LARGE, SCAN_TIME_LIMIT, SCAN_NO_LOCAL_ROOM), rescans by app:drive:maintain, ingest transports drive_ingest and drive_ingest_bulk (bulkIngestTransport), connected drives as places (CloudDriveExternalControllerTrait, CONNECTION_EXPIRED), search over every space (GET search, DriveSearchRequest), copy origin, the browser file sink (web-download, locked, quarantined), the npm screen (placeNavigator, reconnect) and the agent part (findFiles stem search, external mounts). Use when adding the drive, setting up clamd, a file is BLOCKED or stays in its scan, scan messages pile up, showing a connected Google Drive in the file manager, searching every space, asking where a copy came from, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
-  version: 0.5.5
-  framework: mgamadeus/ddd-clouddrive >= 0.5.0
+  version: 0.8.0
+  framework: mgamadeus/ddd-clouddrive >= 0.8.0
 ---
 
 # DDD CloudDrive Specialist
@@ -19,11 +19,17 @@ the parts that connect the drive to the rest of the system (file sources, import
 | Spaces, rights (`DriveSpaceRightsExtension`), audiences INTERNAL / SHARED, type policies, activity, transfers | "What it does"; `Services/DriveSpacesService.php`, `DriveSpaceRightsExtensionsService.php`, `DriveTypePoliciesService.php` |
 | Folders, files, versions, blobs, trash, change feed | "What it does" › Files; `DriveNodesService`, `DriveVersionsService`, `DriveChangesService` |
 | Bytes through the backend: uploads (single / parts), downloads, previews, content grants, inline rules, SVG copies | "What it does" › Bytes, "Host requirements"; `DriveBlobsService`, `DriveContentGrantsService`, `DriveContentStreamsService` |
-| Ingest, SHA-256, type from the bytes, malware scan, release / block | `DriveBlobsService`, `DriveMalwareScannersService`, `ClamscanDriveMalwareScannerService` |
+| Blob states, `stateReasonCode`, scanners (clamscan, clamd, a host's own), scan limit, rescans | [references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md); `DriveBlobsService`, `DriveMalwareScannersService`, `ClamdDriveMalwareScannerService` |
+| Ingest messages, `drive_ingest` / `drive_ingest_bulk`, no repeated messages, `app:drive:maintain`, rollout order | [references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md); `DriveVersionsService::ingestVersion()`, `DriveMaintenanceService` |
 | Working copies of a sandbox (stage, commit with compare and swap, pull, conflicts) | "What it does" › Working copies; `DriveWorkingCopiesService`, `DriveTextMergeService` |
 | Office renditions (PDF preview), the switch for derived objects | "Office renditions"; `DriveOfficeRenditionsService` |
 | Files of other sources: the source `drive`, imports | "Files of other sources"; `Services/Files/CloudDriveFileSourceService.php`, `DriveImportsService` |
-| Agent part | "What it does" › Agent part; `Services/AI/` |
+| Where a copy came from (`copyOrigin`, typed import fields) | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
+| Connected drives in the file manager (routes, reason codes, mirror), one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `DriveSearchService` |
+| Agent part (store, mounts, `findFiles` with stem search, file changes, external mounts, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
+| Files from the agent's browser (sink, states, `web-download` tag) | [references/browser-file-sink.md](references/browser-file-sink.md); `CloudDriveBrowserFileSinkService` |
+| npm screen: places navigator, overview, search over every place, reconnect, canvas head | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
+| npm exports one by one: connected-drive adapter, copy dialogs, mapping helpers, navigator and search types | [references/web-exports.md](references/web-exports.md) |
 | Installation, config files, transports | "Install"; `config/app/CloudDrive/settings.php`, `spaceKinds.php`, `typePolicies.php` |
 
 ## Host duties (installation in short)
@@ -39,17 +45,46 @@ the parts that connect the drive to the rest of the system (file sources, import
    mounts the same actions for partners: reads, writes where the space is not write-locked, no manage actions), and
    one public controller with `CloudDriveContentControllerTrait` (`#[Route('/drive/content')]`, streams bytes for
    short-lived signed content tokens). The file route of Core (`FileSourcesControllerTrait`) serves `drive/<id>` too.
-5. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version): `.` the RTK Query client of the admin endpoints,
-   `./screen` the drive screen (`CloudDriveScreen`, `CloudDriveSpacePicker`, on the file manager of
+   With AgentConnections, a third admin controller with `CloudDriveExternalControllerTrait`
+   (`#[Route('/common/cloudDrive/external')]`) shows connected drives as places
+   ([references/external-drives-and-search.md](references/external-drives-and-search.md)).
+5. **Transports and the cron:** route `DriveIngestVersionMessage` to `drive_ingest` and give it a consumer (also with
+   `asyncIngest: false`, the maintenance always dispatches); `drive_ingest_bulk` with its own consumer before
+   `bulkIngestTransport` goes on; `drive_render` for Office renditions; `app:drive:maintain` every 15 minutes or hourly
+   ([references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md)).
+6. **Malware scanner:** `malwareScanner` `clamscan` (default) or `clamd` with its block; fails closed
+   ([references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md)).
+7. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; needs `@mgamadeus/ddd-admin-ui` 0.10): `.` the RTK
+   Query client (`createCloudDriveApi({ …, externalApiPrefix })`), `./screen` the drive screen (`CloudDriveScreen` with
+   `placeNavigator`, `buildReconnectHref`, `connectDriveHref`; `CloudDriveSpacePicker`; on the file manager of
    `@mgamadeus/ddd-admin-ui/files`), `./canvas` the viewer beside the agent chat (`registerCloudDriveCanvases()` once
    before the first chat: canvas kinds `cloudDriveFile` and `cloudDriveFolder`, the `DriveFolder` block, the canvas
-   opener for `DriveFiles` rows), `./agents` the source of the `DriveFiles` cards (`createCloudDriveCardsSource` for `registerDriveFileCardsSource` of ddd-agents).
-6. Nothing else of the files concept: the source `drive` and the import register themselves.
+   opener for `DriveFiles` rows), `./agents` the source of the `DriveFiles` cards (`createCloudDriveCardsSource` for
+   `registerDriveFileCardsSource` of ddd-agents). Details: [references/web-screen-and-places.md](references/web-screen-and-places.md).
+8. Nothing else of the files concept: the source `drive` and the import register themselves.
 
 Admin endpoints of `CloudDriveControllerTrait` (prefix of the host's controller): spaces (`/spaces/list`,
-`/spaces/{id}`, children, folders, search, trash, resolve), uploads (`/spaces/{id}/uploads`, `/uploads/{blobId}/parts`,
-`/content`, `/complete`), nodes (`/nodes/{id}`, content, rendition, move, metadata, trash, restore, versions and their
-restore, events), bulk (`/spaces/{id}/nodes/move|trash|restore|purge`, transfer preview and transfer) and `/cards`.
+`/spaces/{id}`, children, folders, search, trash, resolve), `GET /search` over every space of ours
+(`searchDriveNodesAcrossSpaces`), uploads (`/spaces/{id}/uploads`, `/uploads/{blobId}/parts`, `/content`,
+`/complete`), nodes (`/nodes/{id}` with `copyOrigin`, content, rendition, move, metadata, trash, restore, versions and
+their restore, events), bulk (`/spaces/{id}/nodes/move|trash|restore|purge`, transfer preview and transfer) and `/cards`.
+
+### Schema (0.8)
+
+New columns; apply the schema diff BEFORE the new code runs: `DriveBlobs` `stateReasonCode`, `scanLimitBytes`,
+`ingestDispatchedAt`, `ingestHandledAt`; `DriveFileVersions` `importSourceName`, `importSourceReference`,
+`importAgentConnectionId`, `importProvider`; `DriveExternalItems` `modifiedByName`. Old BLOCKED rows get their code
+from a one-time data update of the host's schema change (the code never parses `stateReason`). Version floors:
+mgamadeus/ddd 3.49.3, ddd-agents 0.13, ddd-agent-browser 0.7 (conflicts below).
+
+### Settings (`config/app/CloudDrive/settings.php`)
+
+The host's file replaces the module's; copy the keys you keep. Keys of the module file: `objectStorageName`,
+`transfer.*`, `uploadUrlLifetimeSeconds`, `multipartThresholdBytes`, `unfinishedUploadExpiryHours`, `asyncIngest`,
+`asyncTransfer`, `accessEventDedupSeconds`, `accessEventRetentionDays`, `adminLinkTemplate`, `staleIngestMinutes`,
+`ingestDispatchLockMinutes`, `ingestLostMessageHours`, `bulkIngestTransport`, `malwareScanner`, `clamscan.*`,
+`clamd.*`, `officeRenditions.*`, `systemFolders`, `personalFolders`, `maxImportBytes`, `workingCopyExcludedNames`.
+Read but not in the module file: `ingest.localScratchBytes`.
 
 ## Rules that bite
 
@@ -100,15 +135,20 @@ folder (created when missing). 1–50 files (`MAX_FILES_PER_IMPORT`). Per file:
 4. the bytes within `CloudDrive.settings.maxImportBytes` (default 50 MB) and the space's largest file;
 5. image metadata removed when the decision says `stripsMetadata`;
 6. the drive's own write: a version of the file of the same name (same bytes = no new version, `isUnchanged`),
-   origin `IMPORT`, comment `imported from <container> (<reference>)`, history event `IMPORTED`, ingest and scan; the
+   origin `IMPORT`, comment `imported from <container> (<reference>)`, the typed origin (`importSourceName`,
+   `importSourceReference`), history event `IMPORTED`, ingest and scan; the
    call waits up to `scanWaitSeconds` (default 20) for the scan; `expiresAfterDays` of the decision sets the expiry.
 
 `findImportRefusals()` (same arguments) runs only the checks before the bytes — write right, facts, flow rule,
 consent — and answers the refused files without writing anything.
 
+`importFileContentOfOrigin(FileContent $fileContent, DriveSpace $driveSpace, string $folderPath, ?DriveImportOptions
+$driveImportOptions = null)` imports bytes the caller already holds (the copy from a connected drive uses it) with the
+same checks and the same result.
+
 | Type | Fields |
 |---|---|
-| `DriveImportOptions` | `hasOwnerConsent`, `isOwnDrive`, `workingCopyKey` (the caller's own working copy: it is marked for a pull together with the space's newest one, so it sees the files at its next call), `scanWaitSeconds` |
+| `DriveImportOptions` | `hasOwnerConsent`, `isOwnDrive`, `workingCopyKey` (the caller's own working copy: it is marked for a pull together with the space's newest one, so it sees the files at its next call), `scanWaitSeconds`, `importAgentConnectionId` / `importProvider` (the typed origin of a copy from a connected drive, [copy-origin.md](references/copy-origin.md)) |
 | `DriveImportResult` | `importedFiles` (`DriveImportedFiles`), `refusedLines` (one sentence per file not copied), `refusedFileReferences`, `needsOwnerConsent`; `hasImportedFiles()` |
 | `DriveImportedFile` | `sourceFileReference`, `driveNode`, `path`, `isUnchanged`, `isMetadataRemoved`, `contentState` |
 
@@ -139,59 +179,48 @@ file never stops the others; the space's working copies are asked to pull afterw
 `DriveBlobsService::isDerivedObjectWriteAllowed()` decides whether reading a file may write objects derived from it
 (office renditions, sanitised SVG copies). Where it answers false (a read-only environment, a replica), the rendition
 route serves a stored PDF or `FAILED`, an SVG stays an attachment unless its copy exists. A host overrides it in a
-same-path subclass of `DriveBlobsService`. (`DriveOfficeRenditionsService::isConversionStartAllowed()` was removed in
-0.5.0; an override of it decides nothing any more.) Renditions also need their message routed to a worker; the
+same-path subclass of `DriveBlobsService`. Renditions also need their message routed to a worker; the
 installation check `driveRenditions` of ddd-agents reports it.
 
-## The agent part (with mgamadeus/ddd-agents)
+## The agent part (with mgamadeus/ddd-agents) — short
 
-- `CloudDriveAgentDriveStoreService` is the drive store behind `agent.files` and the content reader of
-  `readDocument` / `viewDocumentPages`. `saveDriveFiles()` copies a source that is a reference of another
-  file source through `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow
-  rule's consent.
-- `importFilesOfOtherSources()` (protected, override point) builds the import for the agent: `hasOwnerConsent` =
-  the mount's mode is `WRITE_WITH_CONSENT` (the tool already asked the owner), `isOwnDrive` = the mount is the agent
-  space's own drive, `workingCopyKey` = the sandbox's own working copy of the call (marked for a pull, so the script
-  sees the files at its next call); a refused import becomes refused lines of the tool's answer, copied files its saved
-  files.
-- `CloudDriveAgentDriveSavePrecheckService` (ddd-agents ≥ 0.7.9, `AgentDriveSavePrecheck`): before `copyFiles` asks
-  the owner for a consent mount, it runs `DriveImportsService::findImportRefusals()` (write right, facts, flow rule; no
-  byte read, nothing written) for the files of other sources, so a copy the rule refuses is never put to the owner.
-  The mount consent itself stays: writing into a space outside people see asks the owner even for a PUBLIC file.
-- Mounts: `DriveSpaceMountResolverService` (a host overrides it); by default one own drive per agent space, created
-  on first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`.
-- Tools `cloudDrive.management` (`CloudDriveManagementMCPPackage`), widgets `DriveFolder` / `DriveLocation`, skill `CloudDrive.Management`,
-  right `CloudDriveAccountRights::USE_DRIVE`.
-- A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
-- The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
-  skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.
+- `CloudDriveAgentDriveStoreService` is the drive store behind `Agent.Files` (`agent.files`); `importFilesOfOtherSources()`
+  (protected) builds the agent's imports; `CloudDriveAgentDriveSavePrecheckService` runs `findImportRefusals()` before
+  `copyFiles` asks the owner; mounts by `DriveSpaceMountResolverService` (own drive per agent space).
+- `CloudDriveAgentDriveFileFinderService` answers `findFiles` in our spaces (with stem search, `DriveNameQuery`) and in
+  external mounts; `CloudDriveAgentFileChangesService` records the file changes of a call.
+- External spaces are read-only mounts `external/<space id>` (`ExternalDriveAgentStoreService`); create, rename, move,
+  trash go through `Agent.Connections.Files`; the mirror follows those writes (`ExternalDriveMirrorFollowService`).
+- Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`) manages
+  our drive only and refuses `external/<id>`.
 
-## External drives (with AgentConnections of ddd-agents)
+Details, override points and traps: [references/agent-part.md](references/agent-part.md).
 
-- A drive connection's root (capability FILES) is a space of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`,
-  `isExternal()`); its binding to the connection and the provider's root is a `DriveExternalSpace` row (own table,
-  unique `driveSpaceId`). `DriveSpaces` itself carries no column of the feature.
-- Registered only beside AgentConnections (`CloudDriveModule::AGENT_CONNECTIONS_CLASS`, prefixes `Services\AI\External`,
-  `Services\External`, `Entities\External`, `Repo\DB\External`); every read path answers nothing while
-  `AI.agentConnections.enabled` is off. The tables `DriveExternalItems`, `DriveExternalRenditions`,
-  `DriveExternalSpaces` are required by the installation check only while the drive AND AgentConnections are enabled.
-- Authorization is the connection's alone: `ExternalDriveSpacesService::requireReachOfSpace($driveSpace, $accountId,
-  $agentSpaceId)` (owner, or a release to that agent space; the roots of that reach; FILES level not OFF). The drive's
-  own rights never reach an external space: `DBDriveSpace` read/update rights and every scoped write leave
-  `externalDrive` out, even for an unrestricted caller (`applyExternalSpaceExclusion`). The external services work
-  with the rights switched off after that check.
-- `syncSpacesOfConnection()` (listener of changed roots) keeps one space per active root and deletes the others with
-  binding, mirror and renditions. `ExternalDriveContentService`: metadata mirror (unique filesystem names per folder,
-  native views `.gdoc.md` / `.gsheet.csv` / `.gslides.md`), materialised bytes through the drive's intake.
-- Agent mounts: read-only (`ExternalDriveAgentStoreService`); writes go through the document tools of the connection.
-  The sandbox runner does not mount external drives yet.
+## External drives (with AgentConnections of ddd-agents) — short
+
+A released root of a drive connection is a space of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`) bound by
+`DriveExternalSpace`; who sees and changes it is the connection's answer alone, never the drive's space rights. The
+admin routes are `CloudDriveExternalControllerTrait`; an unusable place answers 403
+`DriveExternalSpaceUnavailableException` with a `reasonCode`. Details:
+[references/external-drives-and-search.md](references/external-drives-and-search.md).
 
 ## Troubleshooting
 
-| Symptom | Check |
+| Symptom | Check / read |
 |---|---|
 | a space or file is invisible for a caller | the rights extensions (`isCallerUnrestricted()`, `buildSpaceRightsCondition()`); the caller's audience |
 | a file has no content / "not found" for the source `drive` | not released yet (scan), blocked, trashed, or no read right |
+| why is a file BLOCKED / INFECTED / FAILED | `DriveBlob::$stateReasonCode`: [scan-and-malware-scanners.md](references/scan-and-malware-scanners.md) |
+| a file stays in its scan (PENDING, SCAN_FAILED) | the ingest worker, the scanner (clamd reachable, signatures), the maintenance cron: [ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md) |
+| every file above 25 MB is BLOCKED with clamd | the clamd limits (smallest of three): [scan-and-malware-scanners.md](references/scan-and-malware-scanners.md) |
+| ingest messages pile up, uploads wait behind rescans | `bulkIngestTransport` and `drive_ingest_bulk` with its consumer: [ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md) |
+| a dispatch fails after switching `bulkIngestTransport` on | the transport `drive_ingest_bulk` is not defined |
+| `SCAN_NO_LOCAL_ROOM` | worker disk vs `ingest.localScratchBytes`; clamd needs no local room |
+| a connected drive answers 403 with `reasonCode` | `CONNECTION_EXPIRED` / `PAUSED` / `ERROR`, `ROOT_GONE`: [external-drives-and-search.md](references/external-drives-and-search.md) |
+| a connected drive is not listed in the screen | `externalApiPrefix` not set, the external controller not mounted, the account does not reach the connection |
+| a search over every place misses a connected drive | `GET …/search` covers our spaces only; the screen asks each usable connected drive itself |
+| where did this file come from | `copyOrigin` / `copySourceName`: [copy-origin.md](references/copy-origin.md) (no origin for copies older than 0.8) |
+| a browser download stays `scanPending` / `locked` | the scan; `locked` = above the scan limit: [browser-file-sink.md](references/browser-file-sink.md) |
 | an import is refused | the refused line names the cause: flow rule (audience, PERSONAL), cap, scan, conflict |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | renditions answer FAILED | `isDerivedObjectWriteAllowed()` false here, or the message is routed to no worker |
@@ -199,4 +228,5 @@ installation check `driveRenditions` of ddd-agents reports it.
 ## Cross-reference
 
 File sources, references, the flow rule: Core skill `ddd-files-specialist` · foreign bytes: `ddd-untrusted-input-specialist`
-· agent tools: `ddd-module-agents-tools-specialist`.
+· transports and workers: `ddd-message-handler-specialist` · agent tools, connected-drive tools: `ddd-module-agents-tools-specialist`
+· web downloads: `ddd-module-agent-browser-specialist` · the sandbox's drive store: `ddd-module-agent-sandbox-specialist`.

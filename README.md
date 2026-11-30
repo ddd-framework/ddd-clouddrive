@@ -30,7 +30,7 @@ folders and versioned files whose bytes live in object storage, working copies f
   reservation, at every write and at the ingest (the bytes must fit the name; programs are refused).
 - **Activity**: accesses (VIEWED, DOWNLOADED, recorded when a content URL is granted, deduplicated), the application's
   own events (`DriveChangesService::recordHostEvent()`) and on-behalf-of context, in the table `DriveActivityEvents`,
-  merged into a node's history. An access keeps the client's public IP (`clientIp`, Symfony's `Request::getClientIp()`
+  merged into a node's history. An access keeps the client's public IP (`clientIp`, the client IP Symfony's request reports
   under the host's trusted proxies; null for agent reads and the console), shown only in INTERNAL answers. Changes are
   kept as long as the space; accesses (VIEWED, DOWNLOADED, READ_BY_AGENT) too, unless the host sets
   `CloudDrive.settings.accessEventRetentionDays` (default 0 = unlimited; e.g. 365), which the maintenance enforces.
@@ -291,9 +291,7 @@ answered for twice as long is dispatched again), `maxPages` (300), `binary` (`so
 could not start), then the next request tries again.
 
 **A host whose reads must write nothing** (a workspace that reads another environment's store and queue) overrides
-`DriveBlobsService::isDerivedObjectWriteAllowed()` in a same-path subclass. (The rendition hook of 0.4.0,
-`DriveOfficeRenditionsService::isConversionStartAllowed()`, is deprecated, still honoured for the rendition and
-removed in 0.5.0; its default answers this switch.) It is the one switch for every object the
+`DriveBlobsService::isDerivedObjectWriteAllowed()` in a same-path subclass. It is the one switch for every object the
 drive derives from a blob while a file is only read. Where it answers false, the rendition route serves a stored PDF
 and otherwise `FAILED` ("This file has no PDF preview yet, and none is created in this environment."): no marker is
 read, written or removed and nothing is dispatched. An SVG is served as its sanitised copy only when the copy
