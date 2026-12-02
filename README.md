@@ -320,14 +320,19 @@ cleared the halt — a process manager sees no exit and no crash loop.
 
 ### Restore drill
 
-When the drive service's database was restored in place (or rebuilt):
+When the drive service's database was restored in place (or rebuilt), failed over to a replica, recovered to a point
+in time, moved to another cluster or filled by an import:
 
-1. **Service:** the service's command app:drive:feed:new-epoch starts a new restore generation, so every host's cursor is refused with
+1. **Service:** after a restore in place the service's command app:drive:feed:new-epoch starts a new restore
+   generation; a failover, a point-in-time recovery, another cluster and an import change the epoch by themselves
+   (timeline, system identifier, the import's generation). Every host's cursor is then refused with
    409 `CURSOR_FROM_OTHER_EPOCH` instead of answering empty pages for good (see the service API (docs/api.md of mgamadeus/ddd-clouddrive-server)).
-2. **Host:** `app:clouddrive:feed:consume` halts and logs CRITICAL. Check the issue log (stored and current epoch),
-   then run `app:clouddrive:feed:reset-cursor --consumer=host --to-start` (without `--to-start` it only shows cursor,
+2. **Host:** `app:clouddrive:feed:consume` halts and logs CRITICAL once. A cron run ends with failure every minute
+   until the reset; a worker (`--loopSeconds`) stays up and waits, nothing to restart. Check the issue log (stored and
+   current epoch), then run `app:clouddrive:feed:reset-cursor --consumer=host --to-start` (without `--to-start` it only shows cursor,
    epoch and halt). Cursor and epoch go, halt and error count are cleared.
-3. **Host:** the next `app:clouddrive:feed:consume` reads the feed from its start and takes the new epoch. The handlers
+3. **Host:** the next cron run, or a waiting worker within `--haltedSleepSeconds` (60), reads the feed from its start
+   and takes the new epoch. The handlers
    are idempotent: purges of rows already gone, re-links to the same target, outbox entries of the same key.
 
 Errors of the service carry its release (`X-App-Release`) in the exception (`serviceRelease`, also in the message) and

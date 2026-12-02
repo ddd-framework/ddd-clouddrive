@@ -41,8 +41,8 @@ class DriveFeedConsumerCursor extends Entity
     public ?string $cursor = null;
 
     /**
-     * @var string|null The feed's epoch `"<system identifier>.<restore generation>"` the cursor belongs to, sent with
-     * every page (J1 `epoch`); null = not known yet, the next page's is taken
+     * @var string|null The feed's epoch `"<system identifier>.<timeline>.<restore generation>"` the cursor belongs to,
+     * sent with every page (J1 `epoch`, compared as a string); null = not known yet, the next page's is taken
      */
     #[Length(max: 64)]
     public ?string $epoch = null;
