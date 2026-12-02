@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
-Breaking (planned as 0.10.0): the package becomes the client of the drive service `mgamadeus/ddd-clouddrive-server`.
+Breaking: the package becomes the client of the drive service `mgamadeus/ddd-clouddrive-server`.
 It owns no drive tables, workers, object store or scanner any more; every drive call goes over HTTP to the service.
 Needs `mgamadeus/ddd` 3.53.0 (`LazyLoadRepo::REMOTE`; until the host pins it the client keeps
 `DriveRemoteRepo::TYPE = 'REMOTE'`), `ext-sodium` and `symfony/http-client`. A host drops the drive's tables, message
