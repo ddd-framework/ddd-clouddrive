@@ -13,6 +13,12 @@ stays, but code never parses it.
 | `importAgentConnectionId` | a copy from a connected drive: the connection it came through (a snapshot; the row may be gone) |
 | `importProvider` | its provider (`AgentConnection::PROVIDER_*`), outlives the connection |
 
+The drive service checks `importSourceName` and `importProvider` by their form only
+(`DriveFileVersion::IMPORT_NAME_PATTERN`: a letter, then letters, digits, `_`, `.`, `-`, at most 32): it knows neither the
+host's file sources nor the providers, so the host decides which source a name stands for. A 400 of the service names
+the refused fields in the client exception's message (`DriveServiceClient::summarizeValidationErrors()`, never the
+received values).
+
 `DriveImportsService` sends them with the upload's completion (the import fields of `DriveFileWriteFields`), from
 the source reference and from `DriveImportOptions`
 (`importAgentConnectionId`, `importProvider`, beside `hasOwnerConsent`, `isOwnDrive`, `workingCopyKey`,

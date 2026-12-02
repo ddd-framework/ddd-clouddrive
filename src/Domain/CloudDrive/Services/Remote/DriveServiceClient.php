@@ -81,6 +81,9 @@ class DriveServiceClient extends Service
     public const string SERVER_ENTITY_NAMESPACE = 'DDD\\Domain\\CloudDrive\\Entities\\Server\\';
     public const string CLIENT_ENTITY_NAMESPACE = 'DDD\\Domain\\CloudDrive\\Entities\\';
 
+    /** @var int The fields of a 400's `validationErrors` named in the exception's message */
+    public const int MAX_VALIDATION_ERRORS_IN_MESSAGE = 5;
+
     protected ?HttpClientInterface $httpClient = null;
 
     protected ?DriveCallContextSigner $driveCallContextSigner = null;
@@ -308,6 +311,10 @@ class DriveServiceClient extends Service
     {
         $hasServiceError = isset($errorBody->error) && is_string($errorBody->error) && $errorBody->error !== '';
         $message = $hasServiceError ? static::removeUrlsFromMessage($errorBody->error) : ('The drive service answered ' . $statusCode . '.');
+        $validationSummary = static::summarizeValidationErrors($errorBody);
+        if ($validationSummary !== null) {
+            $message .= ': ' . $validationSummary;
+        }
         if ($serviceRelease !== null) {
             $message .= ' [drive service release ' . $serviceRelease . ']';
         }
@@ -339,6 +346,38 @@ class DriveServiceClient extends Service
             $exception->epoch = $errorBody->epoch;
         }
         return $exception;
+    }
+
+    /**
+     * The fields a 400 "Request contains invalid data" names (`validationErrors` of the DDD body), as
+     * `field: message; …` — property names and the validator's own sentences only, never the received values;
+     * at most `MAX_VALIDATION_ERRORS_IN_MESSAGE`. Null when the body names none.
+     */
+    public static function summarizeValidationErrors(stdClass $errorBody): ?string
+    {
+        $validationErrors = $errorBody->validationErrors ?? null;
+        $parts = [];
+        foreach (static::listSerializedElements($validationErrors) as $validationError) {
+            foreach (static::listSerializedElements($validationError) as $validationResult) {
+                $propertyName = isset($validationResult->propertyName) && is_string($validationResult->propertyName) ? $validationResult->propertyName : '';
+                $errorMessage = isset($validationResult->errorMessage) && is_string($validationResult->errorMessage) ? $validationResult->errorMessage : '';
+                if ($propertyName === '' && $errorMessage === '') {
+                    continue;
+                }
+                $parts[] = mb_substr(trim($propertyName . ': ' . $errorMessage, ': '), 0, 200);
+                if (count($parts) >= self::MAX_VALIDATION_ERRORS_IN_MESSAGE) {
+                    break 2;
+                }
+            }
+        }
+        return $parts === [] ? null : static::removeUrlsFromMessage(implode('; ', $parts));
+    }
+
+    /** @return stdClass[] the elements of a serialized set (`{"elements": [...]}`) or a plain list */
+    protected static function listSerializedElements(mixed $set): array
+    {
+        $elements = $set instanceof stdClass ? ($set->elements ?? null) : $set;
+        return is_array($elements) ? array_values(array_filter($elements, static fn(mixed $element): bool => $element instanceof stdClass)) : [];
     }
 
     /** The service's release a client exception carries (null for any other throwable) */

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** `DriveFileVersion::$importSourceName` and `$importProvider` are checked by their form
+  (`DriveFileVersion::IMPORT_NAME_PATTERN`) instead of a `Choice` over the file sources and connection providers of the
+  validating process. The drive service validates the entity and knows neither the host's file sources nor ddd-agents,
+  so every import from a host file source (e.g. `media/<id>` into an agent's drive) and every import with a provider
+  was refused with 400 "Request contains invalid data". Takes effect once the service runs with this client.
+- **Fix:** a 400 of the service with `validationErrors` names the refused fields in the client exception's message
+  (`Request contains invalid data: importSourceName: The value you selected is not a valid choice.`), property names
+  and the validator's sentences only, never the received values (`DriveServiceClient::summarizeValidationErrors()`).
+
 ## 0.10.0
 
 Breaking: the package becomes the client of the drive service `mgamadeus/ddd-clouddrive-server`.

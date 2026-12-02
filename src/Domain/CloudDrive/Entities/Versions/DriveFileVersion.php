@@ -19,9 +19,9 @@ use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Infrastructure\Services\DDDService;
 use ReflectionClass;
-use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
+use Symfony\Component\Validator\Constraints\Regex;
 
 /**
  * One version of a file: its blob, the comment (a commit message), author and origin. A version is never changed
@@ -34,6 +34,9 @@ class DriveFileVersion extends Entity
 {
     /** @var string The source name of a copy from a connected drive (the item id at the provider is the reference) */
     public const string IMPORT_SOURCE_NAME_EXTERNAL = 'external';
+
+    /** The form of an import source name and provider: a letter, then letters, digits, `_`, `.`, `-` (≤ 32) */
+    public const string IMPORT_NAME_PATTERN = '/^[A-Za-z][A-Za-z0-9_.-]{0,31}$/';
 
     use ChangeHistoryTrait, QueryOptionsTrait;
 
@@ -104,9 +107,11 @@ class DriveFileVersion extends Entity
 
     /**
      * @var string|null Import: the file source the content came from (a registered `FileSource` name, or
-     * `external` for a connected drive); null for every version that is no import or predates the typed origin
+     * `external` for a connected drive); null for every version that is no import or predates the typed origin.
+     * Checked by its form, not against {@see getImportSourceNames()}: the entity is validated by the drive service,
+     * which knows neither the host's file sources nor ddd-agents (a `Choice` there refused every host source).
      */
-    #[Choice(callback: [self::class, 'getImportSourceNames'])]
+    #[Regex(pattern: self::IMPORT_NAME_PATTERN)]
     #[Length(max: 32)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $importSourceName = null;
@@ -122,13 +127,14 @@ class DriveFileVersion extends Entity
     public ?int $importAgentConnectionId = null;
 
     /** @var string|null Import from a connected drive: its provider (`AgentConnection::PROVIDER_*`), outlives the connection */
-    #[Choice(callback: [self::class, 'getImportProviders'])]
+    #[Regex(pattern: self::IMPORT_NAME_PATTERN)]
     #[Length(max: 32)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $importProvider = null;
 
     /**
-     * The source names an import may store: the registered file sources plus the connected drives.
+     * The source names of this process: the registered file sources plus the connected drives (a host's list; the
+     * stored name is checked by its form, {@see IMPORT_NAME_PATTERN}).
      *
      * @return string[]
      */

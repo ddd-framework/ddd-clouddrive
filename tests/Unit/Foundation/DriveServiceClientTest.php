@@ -137,6 +137,33 @@ class DriveServiceClientTest extends TestCase
         }
     }
 
+    public function testABadRequestNamesTheFieldsItsValidationRefused(): void
+    {
+        $validationBody = [
+            'error' => 'Request contains invalid data',
+            'validationErrors' => ['elements' => [['jsonPath' => '.', 'elements' => [
+                ['propertyName' => 'importSourceName', 'errorMessage' => 'The value you selected is not a valid choice.', 'receivedValue' => 'secret-received-value'],
+            ]]]],
+        ];
+        $driveServiceClient = $this->buildClient(
+            new MockResponse((string)json_encode($validationBody), ['http_code' => 400, 'response_headers' => ['X-App-Release' => 'dev']]),
+            new MockResponse('{"error":"Request contains invalid data"}', ['http_code' => 400])
+        );
+        try {
+            $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.png'], 'op-v', DriveCallContext::forSystem('test'));
+            $this->fail('400 expected');
+        } catch (DriveServiceBadRequestException $exception) {
+            $this->assertSame('Request contains invalid data: importSourceName: The value you selected is not a valid choice. [drive service release dev]', $exception->getMessage());
+            $this->assertStringNotContainsString('secret-received-value', $exception->getMessage(), 'the received value is never repeated');
+        }
+        try {
+            $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.png'], 'op-w', DriveCallContext::forSystem('test'));
+            $this->fail('400 expected');
+        } catch (DriveServiceBadRequestException $exception) {
+            $this->assertSame('Request contains invalid data', $exception->getMessage(), 'a body without validation errors keeps its sentence');
+        }
+    }
+
     public function testTheNewConflictsComeWithTheirReasonCodes(): void
     {
         $this->assertSame('FOLDER_TRASHED', DriveServiceConflictException::REASON_FOLDER_TRASHED);
