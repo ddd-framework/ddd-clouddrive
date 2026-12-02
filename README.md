@@ -74,6 +74,13 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
 | `DriveFeedConsumeResult`, `DriveOutboxSendResult` | what one run of the feed consumer or the outbox sender did |
 | `DriveExternalUpload`, `DriveExternalContentDelivery` | an upload into a connected drive's blob (the token stays with the host); what the content route serves for an external item |
 | `DriveSinkWriteResult` | what one write of the browser's file sink did (file, version, or the lost compare and set) |
+| `DriveSpaceAnswer`, `DriveSpacesAnswer` | one space or several as the service answered them: the space(s) and their list items (names, usage); null when not readable |
+| `DriveNodeWriteAnswer` | the answer of a file write (complete, copy): the written node, or the current one when the compare and set was lost |
+| `DriveReleasedBlob` | a released blob of a space with a hash, and the live files whose current version holds it |
+| `DriveUploadTarget`, `DriveUploadPartRange` / `DriveUploadPartRanges` | where the host streams an upload's bytes (the service's byte path and its upload token); the parts of an upload sent in parts, each with its byte range |
+| `DriveFilePath` | a file path split into its folder path and the file name |
+| `DriveServiceRequestParts`, `DriveServiceBodyStream` | a host request split into the query and the body fields for the service; the body of a byte answer passed on to the reader chunk by chunk |
+| `DriveFeedEventUnit` | one unit of a feed page the consumer handles in its own savepoint (a `TRANSFER_PREPARED` event or a run of `PURGED` events) |
 
 The remote repositories (`RemoteDrive*` below `Repo\Remote\`, one per entity and set) carry only the entity class,
 the read route and the answer's property.
@@ -297,7 +304,7 @@ ends with failure; cursor and epoch are never reused or moved silently.
 
 When the drive service's database was restored in place (or rebuilt):
 
-1. **Service:** `app:drive:feed:new-epoch` starts a new restore generation, so every host's cursor is refused with
+1. **Service:** the service's command app:drive:feed:new-epoch starts a new restore generation, so every host's cursor is refused with
    409 `CURSOR_FROM_OTHER_EPOCH` instead of answering empty pages for good (see the service API (docs/api.md of mgamadeus/ddd-clouddrive-server)).
 2. **Host:** `app:clouddrive:feed:consume` halts and logs CRITICAL. Check the issue log (stored and current epoch),
    then run `app:clouddrive:feed:reset-cursor --consumer=host --to-start` (without `--to-start` it only shows cursor,

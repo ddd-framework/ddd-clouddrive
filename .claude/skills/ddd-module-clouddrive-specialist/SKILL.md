@@ -173,7 +173,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a file has no content / stays in its scan / is BLOCKED | the service's scan: server skill, [scan pointer](references/scan-and-malware-scanners.md) |
 | renditions answer FAILED | the service's rendition worker; `driveRenditions` of `app:agent:check-installation` |
 | purged files stay linked in the host | `app:clouddrive:feed:consume` not running; `DriveNodeLifecycleListener` registered? A listener failing 5 times: issue log ("passed over") |
-| the feed consumer ends with failure, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service was restored (`app:drive:feed:new-epoch`): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start` |
+| the feed consumer ends with failure, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service was restored (its command app:drive:feed:new-epoch): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start` |
 | `DriveServiceProtocolException` `ROUTE_NOT_FOUND` / `METHOD_NOT_ALLOWED` | host and service of different releases (compare `serviceRelease`, `X-App-Release`) or a wrong `CLOUDDRIVE_SERVER_BASE_URL`; not a missing node |
 | 409 `FOLDER_TRASHED` / `BLOB_PURGED` / `NODE_LOCKED_BY_TRANSFER` | `DriveServiceConflictException::REASON_*`: target folder in the trash; reserve the upload again; wait for the transfer's finalize |
 | the feed stays at one cursor and throws each run | an event fails (`failingEventCursor`, `failedAttempts` on the cursor row); after 5 attempts it is passed over |

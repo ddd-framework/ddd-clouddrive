@@ -6,19 +6,19 @@
     "excludedFiles": [],
     "keys": [
         {
+            "key": "A drive space is found or created by its spaceKey.",
+            "text": "A drive space is found or created by its spaceKey.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a space is requested by key without a spaceKey: an integration error of the calling code. spaceKey is a technical field name; keep it unchanged.",
+            "origins": [
+                "DriveSpacesService::findOrCreateSpaceByKey"
+            ]
+        },
+        {
             "key": "A drive space needs the audience INTERNAL or SHARED.",
             "text": "A drive space needs the audience INTERNAL or SHARED.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a space is created with an unknown audience. INTERNAL and SHARED are technical values; keep them unchanged.",
             "origins": [
                 "DriveSpacesService::createSpace"
-            ]
-        },
-        {
-            "key": "A folder cannot be moved into itself.",
-            "text": "A folder cannot be moved into itself.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a folder is dropped onto itself or one of its own subfolders.",
-            "origins": [
-                "DriveNodesService::moveNode"
             ]
         },
         {
@@ -55,20 +55,19 @@
             ]
         },
         {
-            "key": "A search over several spaces takes no folder.",
-            "text": "A search over several spaces takes no folder.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a search across several spaces also names a folder: a folder belongs to one space, so the search over all places cannot be limited to it.",
-            "origins": [
-                "DriveNodesService::findNodesOfSpacesByListQuery"
-            ]
-        },
-        {
             "key": "A size is zero or more bytes.",
             "text": "A size is zero or more bytes.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a search filter gives a negative file size.",
             "origins": [
-                "DriveNodesService::applySearchFilters",
                 "DriveSearchRequest::requireValidSizes"
+            ]
+        },
+        {
+            "key": "A staged blob is completed with the working-copy token of its staged upload.",
+            "text": "A staged blob is completed with the working-copy token of its staged upload.",
+            "hint": "Error message from the server when an agent or sandbox saves files into the drive and the upload is completed without its upload token: an integration error, not of the user. Technical terms (staged blob, working-copy token) may stay as they are.",
+            "origins": [
+                "DriveBlobsService::completeUpload"
             ]
         },
         {
@@ -76,7 +75,7 @@
             "text": "A transfer moves nodes of exactly one space.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files or folders from several spaces are moved to another space in one step.",
             "origins": [
-                "DriveSpaceTransfersService::requireTransferSpaces"
+                "DriveSpaceTransfersService::requireSourceSpaceId"
             ]
         },
         {
@@ -96,14 +95,6 @@
             ]
         },
         {
-            "key": "Content for people is granted for DOWNLOAD, INLINE, THUMBNAIL or RENDITION.",
-            "text": "Content for people is granted for DOWNLOAD, INLINE, THUMBNAIL or RENDITION.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a file is opened in an unknown way. DOWNLOAD, INLINE, THUMBNAIL and RENDITION are technical values; keep them unchanged.",
-            "origins": [
-                "DriveContentGrantsService::resolveReadableVersion"
-            ]
-        },
-        {
             "key": "Content of an external drive is granted for DOWNLOAD or INLINE.",
             "text": "Content of an external drive is granted for DOWNLOAD or INLINE.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file link asks for an unknown kind of access. DOWNLOAD and INLINE are technical values; keep them unchanged.",
@@ -117,7 +108,7 @@
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when external drives are used while the agent connections feature is switched off in this application.",
             "origins": [
                 "CloudDriveExternalControllerTrait::prepareCloudDriveExternalAction",
-                "DriveContentStreamsService::resolveDeliveryOfExternalToken",
+                "DriveContentStreamsService::requestDeliveryOfExternalToken",
                 "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
             ]
         },
@@ -138,12 +129,11 @@
             ]
         },
         {
-            "key": "Folder not found.",
-            "text": "Folder not found.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the opened folder does not exist (anymore) or is not visible to the user.",
+            "key": "Name the files and folders to move (driveNodeIds).",
+            "text": "Name the files and folders to move (driveNodeIds).",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when a move is sent without any selected file or folder. driveNodeIds is a technical field name; keep it unchanged.",
             "origins": [
-                "DriveNodesService::findFolderSubtreeIds",
-                "DriveNodesService::findNodesByListQuery"
+                "CloudDriveControllerTrait::findDriveTransferNodes"
             ]
         },
         {
@@ -171,30 +161,6 @@
             ]
         },
         {
-            "key": "Only a JPEG, PNG, GIF or WebP image has a thumbnail.",
-            "text": "Only a JPEG, PNG, GIF or WebP image has a thumbnail.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a preview picture is requested for a file that is no picture of these formats.",
-            "origins": [
-                "DriveContentGrantsService::resolveContentDelivery"
-            ]
-        },
-        {
-            "key": "Only a file has content.",
-            "text": "Only a file has content.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a folder is to be opened or downloaded as if it were a file.",
-            "origins": [
-                "DriveContentGrantsService::resolveReadableVersion"
-            ]
-        },
-        {
-            "key": "Only a live file has versions to restore.",
-            "text": "Only a live file has versions to restore.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an older version is to be restored for a file that is in the trash or deleted.",
-            "origins": [
-                "DriveVersionsService::restoreVersion"
-            ]
-        },
-        {
             "key": "Only a person's own request writes into an external drive here.",
             "text": "Only a person's own request writes into an external drive here.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when an automatic process (not a person clicking) tries to change files in a connected drive.",
@@ -203,20 +169,12 @@
             ]
         },
         {
-            "key": "Parent folder not found.",
-            "text": "Parent folder not found.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a new folder is to be created inside a folder that does not exist (anymore).",
-            "origins": [
-                "CloudDriveControllerTrait::createDriveFolder"
-            ]
-        },
-        {
             "key": "Send the bytes with a Content-Length header.",
             "text": "Send the bytes with a Content-Length header.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when an upload is sent without its length (a fault of the uploading client, not of the user). Content-Length is a technical term; keep it unchanged.",
             "origins": [
-                "CloudDriveControllerTrait::requireContentLength",
-                "CloudDriveExternalControllerTrait::requireContentLengthOfExternalUpload"
+                "CloudDriveExternalControllerTrait::requireContentLengthOfExternalUpload",
+                "DriveUploadBytesService::requireContentLength"
             ]
         },
         {
@@ -224,8 +182,7 @@
             "text": "Target folder not found in the target space.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are moved to another space but the chosen target folder does not exist there.",
             "origins": [
-                "CloudDriveControllerTrait::findDriveTransferTargetFolder",
-                "DriveSpaceTransfersService::requireTargetFolder"
+                "CloudDriveControllerTrait::findDriveTransferTargetFolder"
             ]
         },
         {
@@ -233,8 +190,6 @@
             "text": "Target folder not found.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are moved or uploaded into a folder that does not exist (anymore).",
             "origins": [
-                "CloudDriveControllerTrait::completeDriveUpload",
-                "CloudDriveControllerTrait::moveDriveNodes",
                 "CloudDriveExternalControllerTrait::copyExternalDriveItemToDrive",
                 "ExternalDriveAdminService::moveItem"
             ]
@@ -244,31 +199,7 @@
             "text": "The account of this content link no longer exists.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened whose requesting account was deleted meanwhile.",
             "origins": [
-                "DriveContentStreamsService::enterAccountOfToken"
-            ]
-        },
-        {
-            "key": "The body does not match the announced Content-MD5.",
-            "text": "The body does not match the announced Content-MD5.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when the uploaded bytes differ from the checksum announced before (the file changed or the transfer was damaged; upload it again). Content-MD5 is a technical term; keep it unchanged.",
-            "origins": [
-                "DriveBlobsService::writeUploadContent"
-            ]
-        },
-        {
-            "key": "The content is not released.",
-            "text": "The content is not released.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a preview of a file is requested whose malware check has not released it.",
-            "origins": [
-                "DriveOfficeRenditionsService::requestRenditionOfBlob"
-            ]
-        },
-        {
-            "key": "The content link is invalid or has expired; open the file again.",
-            "text": "The content link is invalid or has expired; open the file again.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened after its short lifetime or was altered; opening the file again creates a new link.",
-            "origins": [
-                "DriveContentStreamsService::createContentStreamResponse"
+                "DriveContentStreamsService::requireAccount"
             ]
         },
         {
@@ -280,6 +211,63 @@
             ]
         },
         {
+            "key": "The drive service answered no blob.",
+            "text": "The drive service answered no blob.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected blob: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveBlobsService::requireBlobOfAnswer"
+            ]
+        },
+        {
+            "key": "The drive service answered no grant.",
+            "text": "The drive service answered no grant.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected grant: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveContentGrantsService::findContentGrant"
+            ]
+        },
+        {
+            "key": "The drive service answered no node.",
+            "text": "The drive service answered no node.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected node: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveNodesService::hydrateNodeAnswer"
+            ]
+        },
+        {
+            "key": "The drive service answered no reservation.",
+            "text": "The drive service answered no reservation.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected reservation: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveBlobsService::hydrateReservation"
+            ]
+        },
+        {
+            "key": "The drive service answered no restore grant.",
+            "text": "The drive service answered no restore grant.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected restore grant: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveContentGrantsService::createWorkspaceRestoreGrant"
+            ]
+        },
+        {
+            "key": "The drive service answered no space.",
+            "text": "The drive service answered no space.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected space: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveSpacesService::requireSpaceOfAnswer",
+                "ExternalDriveBlobsService::requireSpaceOfResponse"
+            ]
+        },
+        {
+            "key": "The drive service answered no working copy.",
+            "text": "The drive service answered no working copy.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when the drive service answered a call without the expected working copy: a fault between the application and the drive service, not of the user's input. 'Drive service' is the backend that stores the files.",
+            "origins": [
+                "DriveWorkingCopiesService::requireWorkingCopyOfResponse"
+            ]
+        },
+        {
             "key": "The file changed since this content link was made; open it again.",
             "text": "The file changed since this content link was made; open it again.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a download or preview link is used after the file was changed in the connected drive.",
@@ -288,52 +276,11 @@
             ]
         },
         {
-            "key": "The file has no released version yet (it waits for its scan).",
-            "text": "The file has no released version yet (it waits for its scan).",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a new file is opened before the malware scan has released it; try again shortly.",
-            "origins": [
-                "DriveContentGrantsService::resolveReadableVersion"
-            ]
-        },
-        {
             "key": "The file of this content link no longer exists.",
             "text": "The file of this content link no longer exists.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened for a file or version that was deleted meanwhile.",
             "origins": [
-                "DriveContentStreamsService::resolveDeliveryOfToken",
                 "ExternalDriveAdminService::resolveContentDelivery"
-            ]
-        },
-        {
-            "key": "The request has no body.",
-            "text": "The request has no body.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when an upload request arrives without any file bytes (a fault of the uploading client).",
-            "origins": [
-                "DriveBlobsService::requireSeekableStream"
-            ]
-        },
-        {
-            "key": "The reserved blob is missing.",
-            "text": "The reserved blob is missing.",
-            "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a file copied from the external drive could not be stored (the reserved storage slot disappeared); a retry usually helps.",
-            "origins": [
-                "ExternalDriveContentService::storeThroughIntake"
-            ]
-        },
-        {
-            "key": "The root folder cannot be moved or renamed.",
-            "text": "The root folder cannot be moved or renamed.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the top folder of a space is to be moved or renamed.",
-            "origins": [
-                "DriveNodesService::moveNode"
-            ]
-        },
-        {
-            "key": "The root folder cannot be trashed.",
-            "text": "The root folder cannot be trashed.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the top folder of a space is to be moved to the trash.",
-            "origins": [
-                "DriveNodesService::trashNode"
             ]
         },
         {
@@ -353,19 +300,11 @@
             ]
         },
         {
-            "key": "The size of an upload cannot be negative.",
-            "text": "The size of an upload cannot be negative.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload announces a negative file size; a technical error of the uploading client.",
+            "key": "The route does not exist.",
+            "text": "The route does not exist.",
+            "hint": "Error message from the server when the application calls a route the drive service does not know (usually the application and the drive service run different versions); shown in a toast in the file manager of a drive.",
             "origins": [
-                "DriveBlobsService::reserveUpload"
-            ]
-        },
-        {
-            "key": "The space is full: this upload would exceed its quota.",
-            "text": "The space is full: this upload would exceed its quota.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a file is uploaded into a space whose storage limit (quota) it would exceed.",
-            "origins": [
-                "DriveBlobsService::reserveUpload"
+                "DriveServiceProtocolException"
             ]
         },
         {
@@ -393,14 +332,6 @@
             ]
         },
         {
-            "key": "The target is no folder of the same space.",
-            "text": "The target is no folder of the same space.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a file or folder is moved onto something that is no folder of the same space.",
-            "origins": [
-                "DriveNodesService::moveNode"
-            ]
-        },
-        {
             "key": "The target is no folder.",
             "text": "The target is no folder.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file or folder is dropped onto a file instead of a folder.",
@@ -409,43 +340,11 @@
             ]
         },
         {
-            "key": "The target is no live folder of this space.",
-            "text": "The target is no live folder of this space.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are moved into a folder that is in the trash or belongs to another space.",
+            "key": "The upload is not open for bytes (no upload token); reserve it again.",
+            "text": "The upload is not open for bytes (no upload token); reserve it again.",
+            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when an upload is continued after its reservation expired or was completed: the user starts the upload again.",
             "origins": [
-                "DriveNodesService::moveNodes"
-            ]
-        },
-        {
-            "key": "The target is the same space: move inside it instead.",
-            "text": "The target is the same space: move inside it instead.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are transferred to another space but the chosen target is the space they are already in.",
-            "origins": [
-                "DriveSpaceTransfersService::requireTransferSpaces"
-            ]
-        },
-        {
-            "key": "The target space is full: the copy would exceed its quota.",
-            "text": "The target space is full: the copy would exceed its quota.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when files are copied into a space whose storage limit (quota) the copy would exceed.",
-            "origins": [
-                "DriveBlobsService::copyBlobIntoSpace"
-            ]
-        },
-        {
-            "key": "The upload belongs to another space, or the target is no folder.",
-            "text": "The upload belongs to another space, or the target is no folder.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload is finished into a different space than it was started for, or into something that is no folder.",
-            "origins": [
-                "DriveVersionsService::writeUploadedFile"
-            ]
-        },
-        {
-            "key": "The upload has not arrived in the store yet.",
-            "text": "The upload has not arrived in the store yet.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload is finished before its bytes reached the file store; a technical error, try the upload again.",
-            "origins": [
-                "DriveBlobsService::completeUpload"
+                "DriveUploadBytesService::buildUploadTarget"
             ]
         },
         {
@@ -454,14 +353,6 @@
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a link is used after the file was moved out of the folders the drive shares with this app.",
             "origins": [
                 "ExternalDriveAdminService::resolveContentDelivery"
-            ]
-        },
-        {
-            "key": "This drive space no longer exists.",
-            "text": "This drive space no longer exists.",
-            "hint": "Error message from the server when the agent searches a drive space (folders and files of a team or a shared space) that was deleted in the meantime; shown in the chat.",
-            "origins": [
-                "CloudDriveAgentDriveFileFinderService::requireSpace"
             ]
         },
         {
@@ -489,21 +380,10 @@
             ]
         },
         {
-            "key": "This file has no PDF rendition (yet).",
-            "text": "This file has no PDF rendition (yet).",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the PDF preview of an Office file (Word, Excel, PowerPoint, OpenDocument) is opened before the server has created it; \"rendition\" means that PDF copy made for the preview.",
-            "origins": [
-                "DriveContentGrantsService::resolveContentDelivery",
-                "ExternalDriveAdminService::buildContentDelivery"
-            ]
-        },
-        {
             "key": "This file has no PDF rendition.",
             "text": "This file has no PDF rendition.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a PDF preview is requested for a file the server creates none for (no Office document, a file that is too large, or the feature is switched off); \"rendition\" means the PDF copy made for the preview.",
             "origins": [
-                "DriveOfficeRenditionsService::requestRendition",
-                "DriveOfficeRenditionsService::requestRenditionOfBlob",
                 "ExternalDriveAdminService::requestRendition"
             ]
         },
@@ -533,30 +413,6 @@
             ]
         },
         {
-            "key": "This upload is complete or gone; reserve a new one.",
-            "text": "This upload is complete or gone; reserve a new one.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when bytes are sent for an upload that was finished or expired already; the client starts the upload again.",
-            "origins": [
-                "DriveBlobsService::requireOpenUpload"
-            ]
-        },
-        {
-            "key": "This upload is sent in one request: PUT the content to …/content.",
-            "text": "This upload is sent in one request: PUT the content to …/content.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a small upload is sent in parts although it goes in one request (a fault of the uploading client). PUT and …/content are technical; keep them unchanged.",
-            "origins": [
-                "DriveBlobsService::writeUploadPart"
-            ]
-        },
-        {
-            "key": "This upload is sent in parts: PUT each part to …/parts/{partNumber}.",
-            "text": "This upload is sent in parts: PUT each part to …/parts/{partNumber}.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a large upload is sent in one request although it goes in parts (a fault of the uploading client). PUT and …/parts/{partNumber} are technical; keep them unchanged.",
-            "origins": [
-                "DriveBlobsService::writeUploadContent"
-            ]
-        },
-        {
             "key": "This upload is still being completed by an earlier request. Reload the folder in a moment: the file may already have arrived.",
             "text": "This upload is still being completed by an earlier request. Reload the folder in a moment: the file may already have arrived.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload arrives while an earlier attempt is still finishing it.",
@@ -565,30 +421,11 @@
             ]
         },
         {
-            "key": "Upload not found.",
-            "text": "Upload not found.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an upload is finished or cancelled that the server does not know (anymore).",
-            "origins": [
-                "CloudDriveControllerTrait::completeDriveUpload",
-                "CloudDriveControllerTrait::requireUploadingBlob"
-            ]
-        },
-        {
             "key": "Upload not found: it may already have arrived (reload the folder) or it expired (upload the file again).",
             "text": "Upload not found: it may already have arrived (reload the folder) or it expired (upload the file again).",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload refers to an upload the server no longer knows.",
             "origins": [
                 "ExternalDriveAdminService::requireUpload"
-            ]
-        },
-        {
-            "key": "Version not found.",
-            "text": "Version not found.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when an older version of a file is opened or restored that does not exist (anymore).",
-            "origins": [
-                "CloudDriveControllerTrait::getDriveNodeContent",
-                "CloudDriveControllerTrait::getDriveNodeRendition",
-                "CloudDriveControllerTrait::restoreDriveFileVersion"
             ]
         },
         {
@@ -625,14 +462,6 @@
             ]
         },
         {
-            "key": "already in the trash",
-            "text": "already in the trash",
-            "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when a file or folder to be moved to the trash is in the trash already.",
-            "origins": [
-                "DriveNodesService::applyBulkActionToNode"
-            ]
-        },
-        {
             "key": "continuation is the nextContinuation of the previous page.",
             "text": "continuation is the nextContinuation of the previous page.",
             "hint": "Error message from the server in the search over every place of the file manager, shown when the request to load more hits carries a broken continuation value. continuation and nextContinuation are technical parameter names; keep them unchanged.",
@@ -641,35 +470,11 @@
             ]
         },
         {
-            "key": "driveNodeIds are node ids separated by commas.",
-            "text": "driveNodeIds are node ids separated by commas.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the list request carries a malformed id filter; a technical error of the calling client. \"driveNodeIds\" is a parameter name; keep it unchanged.",
-            "origins": [
-                "CloudDriveControllerTrait::buildDriveNodeListQuery"
-            ]
-        },
-        {
-            "key": "it has no released version (it waits for its scan, or the scan blocked it)",
-            "text": "it has no released version (it waits for its scan, or the scan blocked it)",
-            "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when a file is moved to another space before the malware scan has released it, or after the scan blocked it.",
-            "origins": [
-                "DriveSpaceTransfersService::findFileRefusalReason"
-            ]
-        },
-        {
             "key": "its content is blocked or missing",
             "text": "its content is blocked or missing",
             "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the file's malware check blocked it or its stored content is gone.",
             "origins": [
                 "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
-            ]
-        },
-        {
-            "key": "its content is gone",
-            "text": "its content is gone",
-            "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when an older version of a file is restored whose stored content no longer exists.",
-            "origins": [
-                "DriveVersionsService::findRestoreRefusalReason"
             ]
         },
         {
@@ -689,30 +494,6 @@
             ]
         },
         {
-            "key": "not in the trash",
-            "text": "not in the trash",
-            "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when a file or folder to be restored from the trash is not in the trash.",
-            "origins": [
-                "DriveNodesService::applyBulkActionToNode"
-            ]
-        },
-        {
-            "key": "orderDirection is asc or desc.",
-            "text": "orderDirection is asc or desc.",
-            "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when the list request asks for an unknown sort direction; a technical error. \"orderDirection\", \"asc\" and \"desc\" are technical values; keep them unchanged.",
-            "origins": [
-                "CloudDriveControllerTrait::buildDriveNodeListQuery"
-            ]
-        },
-        {
-            "key": "resolution \"both\" needs a valid file name for your version",
-            "text": "resolution \"both\" needs a valid file name for your version",
-            "hint": "Reason why a conflicting file could not be saved when both versions are to be kept: the name given for the own copy is not valid. \"both\" is a technical value; keep it unchanged. Starts lowercase because it follows other text.",
-            "origins": [
-                "DriveWorkingCopiesService::commitEntry"
-            ]
-        },
-        {
             "key": "spaceIds are space ids separated by commas.",
             "text": "spaceIds are space ids separated by commas.",
             "hint": "Error message from the server in the search over every place of the file manager, shown when the list of places to search is not a comma-separated list of space numbers. spaceIds is a technical parameter name; keep it unchanged.",
@@ -721,11 +502,11 @@
             ]
         },
         {
-            "key": "trashed with its folder: restore the folder",
-            "text": "trashed with its folder: restore the folder",
-            "hint": "Reason why a drive action on one file was refused; starts lowercase because it follows the file name in a result list (\"<name>: <reason>\"); shown when a file or folder is to be restored on its own although it went to the trash together with its folder; restore that folder instead.",
+            "key": "the source file of the drive is not named (no node to read)",
+            "text": "the source file of the drive is not named (no node to read)",
+            "hint": "Part of an error message from the server when an agent or a file copy reads a file from the drive without naming which file: an integration error of the calling code, shown inside a longer sentence about the failed read.",
             "origins": [
-                "DriveNodesService::applyBulkActionToNode"
+                "ExternalDriveAgentStoreService::buildOwnCopyPart"
             ]
         }
     ]
