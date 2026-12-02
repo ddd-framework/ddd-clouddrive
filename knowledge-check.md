@@ -1,63 +1,60 @@
-# Knowledge check 0.10.1
+# Knowledge check 0.10.2
 
-Version: 0.10.1
-Since: v0.10.0
+Version: 0.10.2
+Since: v0.10.1
 
 ## Changelog entries
 
-- **Fix:** `DriveFileVersion::$importSourceName` and `$importProvider` checked by their form
-  (`DriveFileVersion::IMPORT_NAME_PATTERN`) instead of a `Choice` over the validating process's file sources and
-  providers; imports from a host file source no longer end with 400 once the service runs this client —
-  `references/copy-origin.md` › "Stored fields" (paragraph after the table); README › "Files of other sources: the
-  source `drive` and imports" (typed-origin paragraph, added by this pass); SKILL.md › Troubleshooting (row "an import
-  or copy into a drive ends with 400 …", added by this pass); doc comments of both properties and of
-  `getImportSourceNames()`
-- **Fix:** a 400 with `validationErrors` names the refused fields and the validator's sentences in the client
-  exception's message, never the received values (`DriveServiceClient::summarizeValidationErrors()`,
-  `MAX_VALIDATION_ERRORS_IN_MESSAGE`) — `references/copy-origin.md` (same paragraph); README › "Restore drill" (last
-  paragraph on errors of the service, added by this pass); SKILL.md › Troubleshooting (same row)
+- **Changed: a halted feed worker stays up.** `app:clouddrive:feed:consume --loopSeconds` with a halted consumer
+  (`CURSOR_FROM_OTHER_EPOCH`) waits instead of exiting with failure, looks again every `--haltedSleepSeconds`
+  (`DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS`, 60) and reads on after `app:clouddrive:feed:reset-cursor`; a single
+  run still ends with failure — README › Change feed and outbox (options list; "Epoch and halt"), README › Restore drill
+  (steps 2 and 3: cron vs worker, no restart, added by this pass), SKILL.md › Troubleshooting (row "the feed consumer
+  ends with failure (a cron) or its worker waits", cause and worker behaviour completed by this pass); doc comment of
+  `DriveFeedConsume`
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
 
-No new class, interface or trait. New public members (the report counts classes only):
-`DriveFileVersion::IMPORT_NAME_PATTERN` (src/Domain/CloudDrive/Entities/Versions/DriveFileVersion.php),
-`DriveServiceClient::summarizeValidationErrors()` and `DriveServiceClient::MAX_VALIDATION_ERRORS_IN_MESSAGE`
-(src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php) — named in `references/copy-origin.md`, README and
-SKILL.md › Troubleshooting. `DriveServiceClient::listSerializedElements()` is a protected helper, not named.
+No new class, interface or trait. New public member (the report counts classes only):
+`DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS` (src/Symfony/Commands/CloudDriveClient/DriveFeedConsume.php) — named
+in the CHANGELOG and SKILL.md › Troubleshooting. New option `--haltedSleepSeconds` — README and SKILL.md. The protected
+hooks `getDriveFeedConsumerService()`, `acquireConsumerLock()`, `releaseConsumerLock()`, `sleepWhileHalted()` are seams
+for tests and subclasses (used by the test's staged command), not named in the knowledge.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build 0.10.1; read `git diff v0.10.0..HEAD` (entity, client, both unit
-  tests, copy-origin reference, changelog), SKILL.md with its Troubleshooting table, README (imports, errors of the
-  service), and searched README, AGENTS.md, the skill, `docs/` and `web/README.md` for `Choice`,
-  `getImportSourceNames`, `getImportProviders` and "not a valid choice" (no stale statement found).
-- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist`: the trigger
-  "a drive call answers 401, 403, 404 or 409" now includes 400 (1022 characters, no `#`, double-quoted); a
-  Troubleshooting row for the import 400 with the fix (update the service) and pointers to the pattern, the message
-  summary and `references/copy-origin.md`.
-- References and READMEs updated: `references/copy-origin.md` (already by the change); README › imports (the origin is
-  checked by form, a service with an older client refuses host sources) and › errors of the service (a 400 names its
-  refused fields).
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found; the
-  removed `Choice` was named in no document. `getImportSourceNames()` / `getImportProviders()` remain in the source
-  (the host's list), their doc comments already say the stored name is checked by its form.
+- Checked by: a fresh session that did not build 0.10.2; read `git diff v0.10.1..HEAD` (command, test and fakes,
+  README, SKILL.md, CHANGELOG), checked `DriveFeedConsumerService` (a halted row returns before any call, so the
+  CRITICAL issue-log entry is written once, at the halt), and searched README, AGENTS.md, the skill with its references,
+  `docs/` and `web/README.md` for `epoch`, `halt`, `restart`, `crash`, `loopSeconds` and `feed:consume`.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist`: the
+  description already carries "the feed halts after a service restore" (1022 characters, no `#`, double-quoted, not
+  changed); the Troubleshooting row names the epoch format, every cause of an epoch change and that a worker reads on
+  without a restart.
+- References and READMEs updated: README › Restore drill — the intro lists failover, point-in-time recovery, another
+  cluster and an import beside a restore in place; step 1 says only the restore in place needs app:drive:feed:new-epoch;
+  step 2 says a cron fails every minute while a worker stays up; step 3 says a worker reads on within
+  `--haltedSleepSeconds`.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the doc comment of
+  `DriveFeedConsumerCursor::$epoch` gave the old two-part epoch `<system identifier>.<restore generation>`; now
+  `<system identifier>.<timeline>.<restore generation>` as in README and the service API. No document said the worker
+  crash-loops or must be restarted. The older changelog entry of the epoch (the command ends with failure) describes
+  its release and stays.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "Copying a media file into the agent's drive ends with 400 Request contains invalid data: importSourceName: The
-     value you selected is not a valid choice." → `ddd-module-clouddrive-specialist` (description "a drive call
-     answers 400", "copying media into a drive"); SKILL.md › Troubleshooting → update the drive service;
-     `references/copy-origin.md`.
-  2. "A drive call answers 400 and the message does not say which field is wrong" → same skill ("answers 400");
-     README › errors of the service (`summarizeValidationErrors()`, up to 5 fields, values never included).
-- `ddd-knowledge-check report --since v0.10.0` / `check`: 0 new symbols, consistency 435 symbols and 18 links,
+  1. "After the drive service failed over, our feed worker logs halted (CURSOR_FROM_OTHER_EPOCH) and just sits there —
+     do we restart it?" → `ddd-module-clouddrive-specialist` (description "the feed halts after a service restore");
+     SKILL.md › Troubleshooting → README › Restore drill: reset the cursor, the worker reads on by itself.
+  2. "How long does a halted feed worker wait before it notices the reset?" → same skill; `--haltedSleepSeconds`,
+     default 60 (`DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS`).
+- `ddd-knowledge-check report --since v0.10.1` / `check`: 0 new symbols, consistency 437 symbols and 18 links,
   0 findings, OK.
 
 ## Open points for the maintainer
 
-- The fix takes effect only when the drive service (`mgamadeus/ddd-clouddrive-server`) is released and deployed with
-  this client; the server's changelog or skill should say so for its operators.
-- The SKILL.md `metadata.version` still reads 0.10.0 (left for the release, per the version-fields step).
-- `ddd-knowledge-check report` filled its draft from the `## 0.10.0` section instead of `## Unreleased` (and titled it
-  0.10.0); this file was written by hand. Worth a look in Core's `tools/Knowledge/`.
+- The skill description names only "after a service restore"; failover and point-in-time recovery reach the same row
+  through the body. Widening the trigger needs room in the 1024-character description.
+- A worker whose `--loopSeconds` ends while halted exits with success (its loop ended); a process manager restarts it
+  as after any loop, and it halts again without a second CRITICAL entry. Intended, not documented beyond "stays up".

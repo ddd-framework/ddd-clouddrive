@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
 - **Changed: a halted feed worker stays up.** `app:clouddrive:feed:consume --loopSeconds` with a halted consumer
   (`CURSOR_FROM_OTHER_EPOCH`) no longer exits with failure (a process manager restarted it in a loop): it says so once,
