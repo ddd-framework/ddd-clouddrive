@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 - **Fix:** `DriveFileVersion::$importSourceName` and `$importProvider` are checked by their form
   (`DriveFileVersion::IMPORT_NAME_PATTERN`) instead of a `Choice` over the file sources and connection providers of the
