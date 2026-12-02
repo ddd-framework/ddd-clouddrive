@@ -330,7 +330,9 @@ When the drive service's database was restored in place (or rebuilt):
 
 Errors of the service carry its release (`X-App-Release`) in the exception (`serviceRelease`, also in the message) and
 in the issue-log context; an unknown route or method answers `DriveServiceProtocolException` (a release skew or a
-wrong base URL), never a node's "not found".
+wrong base URL), never a node's "not found". A 400 with `validationErrors` names the refused fields and the
+validator's sentences in the message (`DriveServiceClient::summarizeValidationErrors()`, at most
+`MAX_VALIDATION_ERRORS_IN_MESSAGE` fields, never the received values).
 
 **Outbox** (`DriveOutboxService`, command `app:clouddrive:outbox:send`, options `--limit`, `--loopSeconds`,
 `--sleepSeconds`; one sender at a time, its lock refreshed after every entry): what the host must tell the service after a change of its own is written as a
@@ -378,6 +380,11 @@ already holds (the copy from a connected drive). Types: `DriveImportOptions` (`h
 `workingCopyKey`, `scanWaitSeconds`, `importAgentConnectionId`, `importProvider`), `DriveImportResult`
 (`importedFiles`, `refusedLines`, `refusedFileReferences`, `needsOwnerConsent`), `DriveImportedFile`
 (`sourceFileReference`, `driveNode`, `path`, `isUnchanged`, `isMetadataRemoved`, `contentState`).
+
+The typed origin (`importSourceName`, `importProvider` of `DriveFileVersion`) is checked by the drive service by its
+form only (`DriveFileVersion::IMPORT_NAME_PATTERN`), not against a list: the service knows neither the host's file
+sources nor the providers. A service with a client older than 0.10.1 refused every import from a host file source with
+400 "Request contains invalid data"; update the service.
 
 ## External drives in the file manager (with AgentConnections)
 
