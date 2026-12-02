@@ -10,7 +10,8 @@ worker) are documented in the browser module's skill; this file is the drive sid
 The own drive of the call's agent space (an eval case's scratch drive in an eval). Every call runs USER as the
 operator of the context (`BrowserFileSinkContext::$accountId`, the context the host's provider builds for that account,
 e.g. the own-drive grant `agentDrive:account:<id>`); only an eval case's scratch drive runs SYSTEM
-`system:browser-sink`. The own drive is found or created by the mount resolver. Folders: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
+`system:browser-sink`. An operator that does not resolve to an account is refused (`ForbiddenException`,
+`CloudDriveBrowserFileSinkService::buildOperatorContext()`): the sink never writes as nobody. The own drive is found or created by the mount resolver. Folders: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
 named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FOLDER_SEGMENT_PATTERN`, at most
 `MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`.
 

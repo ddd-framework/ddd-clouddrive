@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* environment, call contexts (DriveCallContextProvider, USER vs SYSTEM, runAsSystem, principal keys), remote repositories (DriveRemoteRepo REMOTE), bytes through the host (content URL, stream or x-accel with the nginx location), imports and personalFolders, copy origin, connected drives as places, search over every space, change feed and outbox (app:clouddrive:feed:consume, app:clouddrive:outbox:send), the npm screen and canvas, the agent part, integration tests, the upgrade from 0.9. Use when adding the drive to a host, granting a team or partner access to a space, a drive call answers 401, 403 or 404, a download or Range request fails, setting up x-accel, copying media into a drive, deciding which folders hold personal data, showing a connected Google Drive, the outbox or feed lags, wiring the drive for the agent or browser, or replacing 0.9 rights extensions."
+description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* environment, call contexts (DriveCallContextProvider, USER vs SYSTEM, runAsSystem, principal keys), REMOTE repositories, bytes through the host (stream or x-accel), imports and personalFolders, copy origin, connected drives as places, search over every space, change feed and outbox (app:clouddrive:feed:consume, outbox:send, feed:reset-cursor), the npm screen and canvas, the agent part. Use when adding the drive to a host, upgrading a host from 0.9, granting a team or partner access to a space, a drive call answers 401, 403, 404 or 409, a download or Range request fails, setting up x-accel or a gateway in front of the service, copying media into a drive, deciding which folders hold personal data, showing a connected Google Drive, the outbox lags or the feed halts after a service restore, a file stays BLOCKED, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
   version: 0.10.0
@@ -51,7 +51,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    service URL; `DriveServiceClient::buildRunnerUrl()`), `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object of headers for a
    gateway in front of the service; values never logged), `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY`
    (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
-   `CloudDrive.settings.content.*` (the contract calls the latter `CloudDrive.content`).
+   `CloudDrive.settings.content.*` (the service API calls the latter `CloudDrive.content`).
 3. **Rights:** the default `DriveCallContextProviderService` (admin: READ, WRITE, MANAGE everywhere; other accounts
    their own drive `agentDrive:account:<id>`), or a same-path override proven by a subclass of
    `DriveCallContextProviderContractTestCase`.
@@ -93,6 +93,9 @@ drives, queries over all spaces, purge without trash, erase a space, the status.
 - **Rights are the service's.** 404 = the context cannot read it, 403 = it reads but lacks WRITE or MANAGE. A host
   grants through its provider (unrestricted rights, scope grants on scope keys) and the spaces' scope keys
   (`DriveSpacesService::replaceScopeKeys()`), never by checking rights in its own code around the client.
+- **A partner stays a partner.** A SHARED audience the provider gives an account is never lifted to INTERNAL (no
+  mount, `runAsSystem()`, rights switch, outbox entry or content token does it): the service applies a space's write
+  lock to every call of that account.
 - **Never build a SYSTEM context for a person's action.** SYSTEM ignores the space rights; send it only where 0.9
   switched the rights off or for a named job.
 - **No URL or token of the service ever reaches a browser.** Downloads use the host's content URL and ask for a fresh
@@ -167,6 +170,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
 | content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
 | the content URL answers 403 `TOKEN_INVALID` for every file | the secret differs between the pods that mint and serve it |
+| an `x-accel` download arrives as `image/png; charset=UTF-8` | the host's answer lost `Content-Type: application/octet-stream` (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`, e.g. in an override of `createDeliveryResponse()`); nginx keeps the charset of the kernel's `text/html` default |
 | a download works but seeking a video fails | `x-accel`: the nginx location does not pass `Range`; `stream`: buffering on the content route |
 | 401 at the service in `x-accel` mode | the nginx location does not set `Authorization` from `CLOUDDRIVE_SERVER_CREDENTIAL` |
 | two `Cache-Control` lines in the browser | the host's `X-Accel-Redirect` answer carries its own header |
@@ -175,7 +179,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | purged files stay linked in the host | `app:clouddrive:feed:consume` not running; `DriveNodeLifecycleListener` registered? A listener failing 5 times: issue log ("passed over") |
 | the feed consumer ends with failure, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service was restored (its command app:drive:feed:new-epoch): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start` |
 | `DriveServiceProtocolException` `ROUTE_NOT_FOUND` / `METHOD_NOT_ALLOWED` | host and service of different releases (compare `serviceRelease`, `X-App-Release`) or a wrong `CLOUDDRIVE_SERVER_BASE_URL`; not a missing node |
-| 409 `FOLDER_TRASHED` / `BLOB_PURGED` / `NODE_LOCKED_BY_TRANSFER` | `DriveServiceConflictException::REASON_*`: target folder in the trash; reserve the upload again; wait for the transfer's finalize |
+| 409 `FOLDER_TRASHED` / `BLOB_PURGED` / `NODE_LOCKED_BY_TRANSFER` / `UPLOAD_COMPLETED` | `DriveServiceConflictException::REASON_*`: target folder in the trash; reserve the upload again; wait for the transfer's finalize; the upload was already completed (read the blob, do not PUT again) |
 | the feed stays at one cursor and throws each run | an event fails (`failingEventCursor`, `failedAttempts` on the cursor row); after 5 attempts it is passed over |
 | staged uploads or restore URLs carry the service base path twice / the runner cannot reach them | `runnerBaseUrl` (`CLOUDDRIVE_RUNNER_BASE_URL`); URLs sent back resolve through `resolveServicePath()` |
 | a gateway in front of the service answers 401/403 | `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object) or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT`/`_KEY`) |

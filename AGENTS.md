@@ -30,7 +30,7 @@ updates `web/src/types.ts` and `web/src/api.ts` in the same commit. Checks: `pnp
   server owns `…\Entities\Server\`, `…\Repo\DB\Server\`, `…\Services\Server\`, `…\MessageHandlers\`; no class lies in
   both (`ModuleNamespacesTest`).
 - Answers carry principal keys; names are filled by `DriveActorNamesService`, URLs by `DriveHostUrlsService` (the
-  service answers no URL). A change of an answer's shape follows the contract and its OpenAPI twin.
+  service answers no URL). A change of an answer's shape follows the service API (docs/api.md and docs/openapi.yaml of the server package).
 
 ## Bytes
 

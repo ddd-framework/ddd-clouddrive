@@ -32,7 +32,8 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
 - The screen's state lives in the URL (`CLOUD_DRIVE_URL_KEYS`: `space`, `path`, `file`, `fileTab`, `tab`, `view`, `q`,
   filters, `sort`; `?node=<id>` opens a node by id).
 - Uploads, previews and downloads go through the backend only (`PUT …/uploads/{id}/content|parts/{n}`, content URLs
-  with a signed token): no URL of the object store reaches the browser and the bucket needs no CORS rule. Text and
+  with a signed token of the host): no URL or token of the drive service or its object store reaches the browser and
+  no bucket needs a CORS rule. Text and
   PDF previews fetch the content URL (same origin as the API, or the host's absolute `transfer.contentUrlPrefix`;
   no credentials needed). PDF needs the host's `loadPdfJs`; source files are coloured by `loadCodeHighlighter`
   (`() => import('highlight.js/lib/common').then(module => codeHighlighterFromHighlightJs(module.default))`, read as
@@ -40,6 +41,11 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   untrusted` of `@mgamadeus/ddd-admin-ui/markdown`: no raw HTML, no pictures loaded) and its source alone without it.
   Pictures zoom, MP4 / WebM / MP3 … play in the browser's player. All three loaders are optional.
 - A partner mount: `createCloudDriveApi({ baseApi, apiPrefix: <partner prefix>, audience: 'shared' })`.
+- Since 0.10 the backend is the client of the drive service: answers name people by principal keys
+  (`createdByPrincipalKey`, `authorPrincipalKey`, `onBehalfOfPrincipalKey`, … as `account:<id>` / `system:<job>`)
+  beside the names the host fills, and `DriveSpace` carries `spaceKey`, `ownerPrincipalKey` and `changeSeq`. Paths
+  of uploads, downloads and the screen's routes are unchanged; a host that read account ids from these answers reads
+  the principal keys instead.
 - The texts are the keys of `@mgamadeus/ddd-admin-ui`'s translation store (English keys, the host translates).
 - Tailwind scans the class names in `dist`: add the package to the host's sources
   (`@source "../node_modules/@mgamadeus/ddd-clouddrive/dist";`) next to `@mgamadeus/ddd-admin-ui`.

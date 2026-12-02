@@ -34,8 +34,13 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
     scope keys, read the feed, reach connected drives, query across spaces, purge without trash and erase a space;
     a USER call there answers 403 `SYSTEM_ONLY`.
   - Audience: `runWithAudience()` / `setCurrentAudience()` (`DriveCallContext::AUDIENCE_SHARED` for the partner
-    mount; the controller trait sets it from `getDriveAudience()`). Operator: `setOnBehalfOfPrincipalKey()`, or a
-    same-path override of `findOnBehalfOfPrincipalKey()`. A worker calls `reset()` between two jobs.
+    mount; the controller trait sets it from `getDriveAudience()`). A SHARED audience the provider gives an account
+    (a partner login) is never lifted: no mount, `setCurrentAudience()`, `runAsSystem()`, rights switch, outbox entry
+    or content token turns it into INTERNAL, so the service applies a space's write lock to every call of that
+    account (`DriveCallContextsService::resolveAudience()`). Operator: `setOnBehalfOfPrincipalKey()`, or a same-path
+    override of `findOnBehalfOfPrincipalKey()`; the provider's impersonation (a staff member acting for an account,
+    `onBehalfOfPrincipalKey`) reaches the call context, the outbox claims, the history and the content tokens.
+    Nobody signed in is `DriveCallContext::ANONYMOUS_PRINCIPAL_KEY`. A worker calls `reset()` between two jobs.
 - **Rights are the service's.** It answers 404 when the context cannot read a space or node and 403 when it reads but
   lacks WRITE or MANAGE. A space has a unique `spaceKey` and scope keys; a grant matches a scope key (a key ending in
   `:*` by prefix). The host decides that a space exists (`DriveSpacesService::findOrCreateSpaceByKey()`, SYSTEM) and
@@ -187,12 +192,14 @@ fetch); then `createDeliveryResponse()`:
 | `deliveryMode` | What the host does |
 |---|---|
 | `stream` (default) | calls the delivery with its credential, passes `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` (`FORWARDED_REQUEST_HEADERS`) and streams 200 / 206 / 304 / 416 with the service's headers in chunks (`streamChunkBytes`), never buffered whole |
-| `x-accel` | an empty answer with `X-Accel-Redirect: <accelInternalPrefix>/deliveries?token=…` and **no** `Cache-Control`, `Referrer-Policy` or cookie of its own (the service's headers are the ones that arrive); the host's nginx proxies its `internal` location to the service's `/drive-content/` and sets the credential |
+| `x-accel` | an empty answer with `X-Accel-Redirect: <accelInternalPrefix>/deliveries?token=…`, `Content-Type: application/octet-stream` (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`; the kernel's default `text/html; charset=UTF-8` would keep its charset through nginx's internal redirect) and **no** `Cache-Control`, `Referrer-Policy` or cookie of its own (the service's headers are the ones that arrive); the host's nginx proxies its `internal` location to the service's `/drive-content/` and sets the credential |
 
 The nginx block for `x-accel` (internal location, credential from the host's secret, redacted log format, error log at
 `crit`, buffering off) is in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet; copy it from there. nginx resolves the
 service's name at start: the service exists before the host's nginx starts. No 302 and no `returnUrl`: an invalid
 host token answers 403 `TOKEN_INVALID`, an expired one 403 `TOKEN_EXPIRED`; the service's 403 and 404 pass through.
+A content URL minted while a staff member acts for an account carries the acting account (token key `g`,
+`DriveContentToken::$actingAccountId`); its fetch acts as that principal on behalf of the token's account.
 A content URL of a connected drive's item resolves the external blob first
 (`ExternalDriveAdminService::resolveContentDelivery()`, the connection's reach checked again).
 
@@ -200,14 +207,18 @@ A content URL of a connected drive's item resolves the external blob first
 `PUT …/uploads/{driveBlobId}/parts/{partNumber}`); the host streams the body to the service with a fresh upload token
 (`DriveUploadBytesService::sendRequestBody()`, the one place upload bytes leave the host). A reservation answer to a
 browser never carries `uploadToken`, `uploadUrl` or `partUploadUrlPrefix` (`DriveUploadBytesService::stripHostOnlyFields()`).
-`Content-Length` is required. The part size comes from the service's settings.
+`Content-Length` is required. The part size comes from the service's settings. A PUT on an upload that is already
+completed (or given up) answers 409 `UPLOAD_COMPLETED` (`DriveServiceConflictException::REASON_UPLOAD_COMPLETED`; the
+host reads the state first): read the blob, do not send the bytes again.
 
 **Working copies.** The service answers byte paths; the client makes them absolute with
 `DriveServiceClient::buildRunnerUrl()` for staged uploads and restore grants, at `service.runnerBaseUrl`
 (`CLOUDDRIVE_RUNNER_BASE_URL`; default the service URL). The sandbox runner calls them through its transfer proxy,
 which sets the host's credential; the runner sends only its working-copy token in `X-Drive-Token`. A URL sent back
 through the client (absolute at either base, or a path) resolves to the service path again
-(`DriveServiceClient::resolveServicePath()`), so a base URL with a path is put before it once. No exception,
+(`DriveServiceClient::resolveServicePath()`), so a base URL with a path is put before it once.
+`DriveWorkingCopiesService::completeStagedBlob()` takes the parts of a staged multipart upload as Core's
+`ObjectStorageUploadedParts` (sent sorted by part number). No exception,
 issue-log entry or outbox error carries a URL or a query (`DriveServiceClient::removeUrlsFromMessage()`).
 
 ### Host requirements
@@ -240,7 +251,10 @@ forwards to the service route of the same shape under the caller's context and a
   `…/versions`, `…/versions/{versionId}/restore`, `…/events`; `POST /spaces/{id}/folders`; `POST /cards` (a POST that
   only reads).
 - Bulk: `POST /spaces/{id}/nodes/move|trash|restore`, `…/nodes/purge` and `…/trash/empty` (MANAGE),
-  `…/nodes/transfer/preview` and `…/nodes/transfer` (two steps in the service, `DriveSpaceTransfersService`).
+  `…/nodes/transfer/preview` and `…/nodes/transfer` (two steps in the service, `DriveSpaceTransfersService`; the
+  synchronous transfer runs every `DriveSpaceTransferListener::onNodesTransferred()` in one host transaction: a
+  listener that throws rolls the re-links back, the finalize is not sent, the transfer stays PREPARED and the error
+  reaches the caller).
 
 A partner controller mounts the same trait with `getDriveAudience()` SHARED and its own access hook: reads, writes
 where the space is not write-locked for SHARED (`DriveSpacesService::isWriteAllowedForAudience()`), no manage
@@ -286,7 +300,9 @@ feed as SYSTEM from its cursor row (`DriveFeedConsumerCursor`, table `DriveFeedC
 name) and acts on `PURGED` (the `DriveNodeLifecycleListener` port), `SPACE_ERASED` (the same port for every node of
 the space, and a connected drive's mirror rows of that space) and `TRANSFER_PREPARED` (`DriveSpaceTransferListener`
 re-links the host's rows, then the transfer's finalize goes into the outbox). A page's effects and the cursor after it
-commit in one host transaction (`DriveHostTransactionsService`); a crash repeats the page, so every handler is
+commit in one host transaction (`DriveHostTransactionsService`; `runInTransaction()` and `runInSavepoint()` pass
+`mixed ...$arguments` to the callback, so callers hand a method with its arguments, and an override keeps that
+parameter); a crash repeats the page, so every handler is
 idempotent. Every event (a run of `PURGED`: one unit) runs in its own savepoint (`runInSavepoint()`), and the purge
 port runs each listener in its own savepoint (on PostgreSQL a caught database error would abort the whole page
 otherwise). A failing event keeps the events before it: the cursor stays right before it with an error count
@@ -424,7 +440,8 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   request, no scanner, bytes on the local filesystem). Switched on by `DDD_CLOUDDRIVE_SERVER_TEST_DB=1`;
   `DDD_CLOUDDRIVE_SERVER_PATH` (the server package), `DDD_CLOUDDRIVE_SERVER_TEST_PG_PORT`,
   `DDD_CLOUDDRIVE_CLIENT_TEST_PORT` (18089). Inside a host's `vendor/` the suite uses the host's autoloader and hides
-  the host's `App\` overrides.
+  the host's `App\` overrides. The bootstrap removes every `CLOUDDRIVE_*` variable from the process environment, so
+  real values of a host's pod never override the suite's own settings.
 
 ```bash
 php -d memory_limit=2G vendor/bin/phpunit                                       # unit
@@ -465,6 +482,10 @@ DDD_CLOUDDRIVE_SERVER_TEST_DB=1 php -d memory_limit=2G vendor/bin/phpunit tests/
    `typePolicies.php` move to the service. `CLOUDDRIVE_CONTENT_TOKEN_SECRET` must be set (no `APP_SECRET` fallback).
 7. **Frontend:** `@mgamadeus/ddd-clouddrive` of the same version (answers carry principal keys, `DriveSpace` gains
    `spaceKey`, `ownerPrincipalKey`, `changeSeq`; upload and download paths unchanged).
+8. **Beside the agent packages:** ddd-agent-sandbox in its release for ddd-clouddrive 0.10 (its own upgrade steps:
+   runner image, the transfer proxy pointed at the drive service, `CLOUDDRIVE_RUNNER_BASE_URL` where the runner
+   reaches the service at another address); ddd-agent-browser's downloads write as the job's operator, whose rights
+   the service checks.
 
 ## Frontend
 

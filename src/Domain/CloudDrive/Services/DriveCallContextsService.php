@@ -71,7 +71,7 @@ class DriveCallContextsService extends Service
     }
 
     /**
-     * Runs `$callback` with every drive call in SYSTEM mode as `system:<job>` (e.g. `customer-files-purge`,
+     * Runs `$callback` with every drive call in SYSTEM mode as `system:<job>` (e.g. `files-purge`,
      * `browser-sink`). Use only where the host's code switched the rights off in 0.9.
      * `$arguments` go to the callback, so a caller passes a method (`$this->seedLibrary(...)`) instead of a closure.
      *
