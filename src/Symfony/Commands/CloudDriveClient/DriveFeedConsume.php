@@ -18,8 +18,10 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * Reads the drive service's change feed from the consumer's stored cursor and acts on PURGED, SPACE_ERASED and
  * TRANSFER_PREPARED ({@see DriveFeedConsumerService}); effects and cursor commit together per page. A cron every
  * minute, or `--loopSeconds` for a worker. One run per consumer at a time (a cache lock, refreshed after every page;
- * a run whose lock is lost stops). A halted consumer (cursor from another epoch) ends with failure until
- * `app:clouddrive:feed:reset-cursor`.
+ * a run whose lock is lost stops). A halted consumer (cursor from another epoch, issue log CRITICAL once) reads
+ * nothing until `app:clouddrive:feed:reset-cursor`: a single run ends with failure; a worker (`--loopSeconds`) stays up,
+ * says so once and looks again every `--haltedSleepSeconds` — a reset lets it go on without a restart, and a process
+ * manager never sees a crash loop.
  */
 #[AsCommand(
     name: 'app:clouddrive:feed:consume',
@@ -30,6 +32,9 @@ class DriveFeedConsume extends Command
     public const string LOCK_KEY_PREFIX = 'clouddrive_feed_consume_';
 
     public const int LOCK_SECONDS = 300;
+
+    /** @var int A worker (`--loopSeconds`) looks at a halted consumer again after this pause */
+    public const int DEFAULT_HALTED_SLEEP_SECONDS = 60;
 
     protected string $lockKey = '';
 
@@ -42,35 +47,52 @@ class DriveFeedConsume extends Command
         $this->addOption('maxPages', null, InputOption::VALUE_REQUIRED, 'Pages per run', '100');
         $this->addOption('loopSeconds', null, InputOption::VALUE_REQUIRED, 'Keep consuming this long (0: one run)', '0');
         $this->addOption('sleepSeconds', null, InputOption::VALUE_REQUIRED, 'Pause after a run that caught up', '2');
+        $this->addOption('haltedSleepSeconds', null, InputOption::VALUE_REQUIRED, 'A worker: pause before it looks again at a halted consumer', (string)static::DEFAULT_HALTED_SLEEP_SECONDS);
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $symfonyStyle = new SymfonyStyle($input, $output);
         $consumerName = (string)$input->getOption('consumer');
-        $cache = Cache::instance(Cache::CACHE_GROUP_REDIS);
-        $lockToken = $cache->acquireLock(static::LOCK_KEY_PREFIX . $consumerName, static::LOCK_SECONDS);
         $this->lockKey = static::LOCK_KEY_PREFIX . $consumerName;
+        $lockToken = $this->acquireConsumerLock();
         $this->lockToken = $lockToken;
         if ($lockToken === null) {
             $symfonyStyle->note(sprintf('Consumer "%s" runs elsewhere; nothing done.', $consumerName));
             return Command::SUCCESS;
         }
         try {
-            /** @var DriveFeedConsumerService $driveFeedConsumerService */
-            $driveFeedConsumerService = DDDService::instance()->getService(DriveFeedConsumerService::class);
+            $driveFeedConsumerService = $this->getDriveFeedConsumerService();
+            $isWorker = (int)$input->getOption('loopSeconds') > 0;
             $loopEndsAt = time() + max(0, (int)$input->getOption('loopSeconds'));
+            $isHaltReported = false;
             do {
                 $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->refreshLock(...));
                 if ($driveFeedConsumeResult->isHalted) {
-                    $symfonyStyle->error(sprintf(
-                        'Consumer "%s" is halted (%s) at cursor %s; see the issue log, then run app:clouddrive:feed:reset-cursor --consumer=%s --to-start.',
-                        $consumerName,
-                        (string)$driveFeedConsumeResult->haltReasonCode,
-                        $driveFeedConsumeResult->cursorBefore ?? 'start',
-                        $consumerName
-                    ));
-                    return Command::FAILURE;
+                    if (!$isHaltReported) {
+                        $symfonyStyle->error(sprintf(
+                            'Consumer "%s" is halted (%s) at cursor %s; see the issue log, then run app:clouddrive:feed:reset-cursor --consumer=%s --to-start.%s',
+                            $consumerName,
+                            (string)$driveFeedConsumeResult->haltReasonCode,
+                            $driveFeedConsumeResult->cursorBefore ?? 'start',
+                            $consumerName,
+                            $isWorker ? ' The worker waits and goes on after the reset.' : ''
+                        ));
+                        $isHaltReported = true;
+                    }
+                    if (!$isWorker) {
+                        return Command::FAILURE;
+                    }
+                    if (!$this->refreshLock()) {
+                        $symfonyStyle->warning(sprintf('The lock of consumer "%s" was lost; this run stops.', $consumerName));
+                        return Command::SUCCESS;
+                    }
+                    $this->sleepWhileHalted(min(max(1, (int)$input->getOption('haltedSleepSeconds')), max(1, $loopEndsAt - time())));
+                    continue;
+                }
+                if ($isHaltReported) {
+                    $symfonyStyle->success(sprintf('Consumer "%s" is no longer halted; it reads on.', $consumerName));
+                    $isHaltReported = false;
                 }
                 $symfonyStyle->text(sprintf(
                     '%d page(s), %d event(s) read, %d handled, %d dead-lettered, cursor %s → %s%s',
@@ -91,9 +113,36 @@ class DriveFeedConsume extends Command
                 }
             } while (time() < $loopEndsAt);
         } finally {
-            $cache->releaseLock(static::LOCK_KEY_PREFIX . $consumerName, $lockToken);
+            $this->releaseConsumerLock();
         }
         return Command::SUCCESS;
+    }
+
+    /** The consumer service (a test hands in its own) */
+    protected function getDriveFeedConsumerService(): DriveFeedConsumerService
+    {
+        /** @var DriveFeedConsumerService $driveFeedConsumerService */
+        $driveFeedConsumerService = DDDService::instance()->getService(DriveFeedConsumerService::class);
+        return $driveFeedConsumerService;
+    }
+
+    /** One run per consumer: the cache lock of {@see $lockKey}; null = another run holds it */
+    protected function acquireConsumerLock(): ?string
+    {
+        return Cache::instance(Cache::CACHE_GROUP_REDIS)->acquireLock($this->lockKey, static::LOCK_SECONDS);
+    }
+
+    protected function releaseConsumerLock(): void
+    {
+        if ($this->lockToken !== null) {
+            Cache::instance(Cache::CACHE_GROUP_REDIS)->releaseLock($this->lockKey, $this->lockToken);
+        }
+    }
+
+    /** The pause of a worker before it looks again at a halted consumer (a test shortens it) */
+    protected function sleepWhileHalted(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     /**

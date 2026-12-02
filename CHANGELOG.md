@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Changed: a halted feed worker stays up.** `app:clouddrive:feed:consume --loopSeconds` with a halted consumer
+  (`CURSOR_FROM_OTHER_EPOCH`) no longer exits with failure (a process manager restarted it in a loop): it says so once,
+  looks again every `--haltedSleepSeconds` (default 60, `DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS`) and reads on
+  after `app:clouddrive:feed:reset-cursor`. A single run (a cron) still ends with failure; the issue-log entry at
+  CRITICAL is unchanged.
+
 ## 0.10.1
 
 - **Fix:** `DriveFileVersion::$importSourceName` and `$importProvider` are checked by their form

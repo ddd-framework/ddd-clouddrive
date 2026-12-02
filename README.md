@@ -294,7 +294,7 @@ records the application's own event on a node (`HOST_EVENT_TYPE_PATTERN`); insid
 ## Change feed and outbox
 
 **Feed** (`DriveFeedConsumerService`, command `app:clouddrive:feed:consume`, options `--consumer`, `--pageSize` (at most
-5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`; one run per consumer, a cache lock refreshed after every page,
+5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer, a cache lock refreshed after every page,
 a lost lock stops the run): reads the service's change
 feed as SYSTEM from its cursor row (`DriveFeedConsumerCursor`, table `DriveFeedConsumerCursors`, one row per consumer
 name) and acts on `PURGED` (the `DriveNodeLifecycleListener` port), `SPACE_ERASED` (the same port for every node of
@@ -309,12 +309,14 @@ otherwise). A failing event keeps the events before it: the cursor stays right b
 (`failingEventCursor`, `failedAttempts`), the run throws, the next run reads from it; after `MAX_EVENT_ATTEMPTS` (5)
 it goes to the issue log and is passed over (`deadLetteredEvents`). The cursor only moves forward.
 
-**Epoch and halt.** Every page carries the feed's `epoch` (`"<system identifier>.<restore generation>"`); the cursor
+**Epoch and halt.** Every page carries the feed's `epoch` (`"<system identifier>.<timeline>.<restore generation>"`); the cursor
 row keeps it (`epoch`) and sends it with every page. A row without one (the first page after the update, or after a
 reset) takes the page's. A 409 `CURSOR_FROM_OTHER_EPOCH` (another epoch, or a cursor in the future of a set-back
 database; the body names the current `epoch`) or a page of another epoch halts the consumer: one issue-log entry at
-CRITICAL (stored and current epoch, the service's release), `haltReasonCode` on its row, nothing read, the command
-ends with failure; cursor and epoch are never reused or moved silently.
+CRITICAL (stored and current epoch, the service's release), `haltReasonCode` on its row, nothing read; cursor and epoch
+are never reused or moved silently. A single run (a cron) ends with failure. A worker (`--loopSeconds`) stays up: it
+says so once, looks again every `--haltedSleepSeconds` (60) and reads on as soon as `app:clouddrive:feed:reset-cursor`
+cleared the halt — a process manager sees no exit and no crash loop.
 
 ### Restore drill
 
