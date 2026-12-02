@@ -21,4 +21,8 @@ class DriveUploadBytesResponseDto extends RestResponseDto
     /** @var int The bytes stored */
     #[Parameter(in: Parameter::RESPONSE, required: true)]
     public int $sizeBytes = 0;
+
+    /** @var string|null The stored part's ETag (a part of a multipart upload); null for the whole content */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $etag = null;
 }

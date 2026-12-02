@@ -13,8 +13,8 @@ use ReflectionClass;
 use ReflectionNamedType;
 
 /**
- * A lazy relation of a drive entity to an entity outside the drive (the host's Account) is never serialized and never
- * part of the API schema: the id stays, the host's entity shape is no part of the drive's contract.
+ * A drive entity holds no lazy relation to an entity outside the drive (0.10: principal keys instead of the host's
+ * Account); should one come back, it must never be serialized nor part of the API schema.
  */
 class DriveHostEntityRelationsTest extends TestCase
 {
@@ -50,6 +50,7 @@ class DriveHostEntityRelationsTest extends TestCase
                 self::assertNotSame([], $reflectionProperty->getAttributes(Ignore::class), $propertyLabel . ' lacks Ignore');
             }
         }
-        self::assertGreaterThan(0, $checkedRelationCount, 'DriveSpace::$account is expected among the checked relations');
+        // 0.10: the drive entities carry principal keys (`ownerPrincipalKey`, `createdByPrincipalKey` …), no relation to a host entity
+        self::assertSame(0, $checkedRelationCount, 'A drive entity holds a lazy relation to a host entity');
     }
 }

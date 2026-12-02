@@ -8,7 +8,8 @@ use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
-use DDD\Domain\CloudDrive\Repo\DB\Activities\DBDriveActivityEvents;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Activities\RemoteDriveActivityEvents;
 use DDD\Domain\CloudDrive\Services\DriveActivityEventsService;
 
 /**
@@ -19,7 +20,7 @@ use DDD\Domain\CloudDrive\Services\DriveActivityEventsService;
  * @method static DriveActivityEventsService getService()
  */
 #[QueryOptions]
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveActivityEvents::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveActivityEvents::class, isDefault: true)]
 class DriveActivityEvents extends EntitySet
 {
     use QueryOptionsTrait;

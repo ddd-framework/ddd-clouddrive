@@ -6,227 +6,158 @@ namespace DDD\Domain\CloudDrive\Services;
 
 use DDD\Domain\Base\Services\EntitiesService;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Entities\Changes\DriveChangeEvent;
+use DDD\Domain\CloudDrive\Entities\Content\DriveRestoreGrant;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
-use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
-use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolution;
+use DDD\Domain\CloudDrive\Entities\Uploads\DriveStagedBlobUpload;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolutions;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResult;
-use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedChange;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedChanges;
-use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedUpload;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedUploads;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyChanges;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyEntries;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyEntry;
-use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyFile;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyFiles;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
-use DDD\Domain\CloudDrive\Repo\DB\WorkingCopies\DBDriveWorkingCopy;
-use DDD\Domain\CloudDrive\Repo\DB\WorkingCopies\DBDriveWorkingCopyEntries;
-use DDD\Domain\CloudDrive\Repo\DB\WorkingCopies\DBDriveWorkingCopyEntry;
-use DDD\Infrastructure\Base\DateTime\DateTime;
-use DDD\Infrastructure\Cache\Cache;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Repo\Remote\WorkingCopies\RemoteDriveWorkingCopy;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
-use DDD\Infrastructure\Exceptions\InternalErrorException;
-use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Exceptions\Exception;
+use DDD\Infrastructure\ObjectStorage\ObjectStorageUploadedPart;
+use DDD\Infrastructure\ObjectStorage\ObjectStorageUploadedParts;
 use DDD\Infrastructure\Services\DDDService;
-use Throwable;
 
 /**
- * A sandbox works on a space through a working copy, like git without git: the runner keeps the base version of
- * every path, saves changed content after each call (`stageChanges()`, staged blobs, nothing visible yet), and a
- * commit turns the saved changes into versions with a compare and swap on each node's write head. A pull
- * (`findChangesSince()`) hands over what others changed. A conflict never overwrites anything: the entry stays saved
- * with its reason until it is resolved (MINE, THEIRS, BOTH).
+ * The working copies of the drive service (contract I1-I19): a sandbox's view of a space with saved changes it commits
+ * path by path. Every call needs the write right on the space (the service answers 404 otherwise). The host's
+ * {@see DriveWorkingCopyListener} port runs here: before the entries are read (I7, I10) the host flushes its live
+ * sandbox, after a commit (I10) it reacts to the result.
  *
- * @method DriveWorkingCopy|null find(int|string|null $entityId, bool $useEntityRegistrCache = true)
- * @method DBDriveWorkingCopy getEntityRepoClassInstance()
+ * The staged bytes go to the byte routes I16/I17 and are completed by I18 with the working-copy token of the staged
+ * upload ({@see self::putStagedBlob()}, {@see self::putStagedBlobPart()}, {@see self::completeStagedBlob()}); a
+ * restore grant (I14) is read by I19 ({@see self::readRestoreBlob()}).
  */
 class DriveWorkingCopiesService extends EntitiesService
 {
+    use DriveServiceCallsTrait;
+
     public const DEFAULT_ENTITY_CLASS = DriveWorkingCopy::class;
 
     public const int MAX_BASE_MAP_FILES = 50000;
     public const int MAX_STAGED_CHANGES = 1000;
+    public const int MAX_CHANGES_PER_PAGE = 5000;
 
-    /** @var int Seconds a pull mark waits for the sandbox's next call */
-    public const int PULL_MARK_TTL_SECONDS = 86400;
+    /**
+     * I5: one working copy with `isPullRequested`, as the current context may see it (write right on its space); null
+     * otherwise. Read through its remote repository ({@see RemoteDriveWorkingCopy}): Core's `find()` expects a
+     * database repository.
+     */
+    public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?DriveWorkingCopy
+    {
+        if ($entityId === null || $entityId === '') {
+            return null;
+        }
+        $driveWorkingCopy = (new RemoteDriveWorkingCopy())->find($entityId, $useEntityRegistrCache);
+        return $driveWorkingCopy instanceof DriveWorkingCopy ? $driveWorkingCopy : null;
+    }
 
-    /** @var int[] Pull marks of this process by key (the cache may be missing or slow to show a fresh key) */
-    protected static array $pullMarksInProcess = [];
-
-    /** The working copy of a sandbox on a space, created on first use; needs the write right */
+    /** I1: the working copy of a sandbox on a space, created on first use; needs the write right */
     public function findOrCreateWorkingCopy(DriveSpace $driveSpace, string $workingCopyKey): DriveWorkingCopy
     {
-        $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
-        $driveWorkingCopy = $this->findWorkingCopy($driveSpace, $workingCopyKey);
-        if ($driveWorkingCopy !== null) {
-            return $driveWorkingCopy;
-        }
-        $driveWorkingCopy = DriveWorkingCopy::newInstance();
-        $driveWorkingCopy->driveSpaceId = (int)$driveSpace->id;
-        $driveWorkingCopy->workingCopyKey = $workingCopyKey;
-        $driveWorkingCopy->changeCursor = $this->getDriveChangesService()->findNewestChangeId((int)$driveSpace->id);
-        try {
-            /** @var DriveWorkingCopy $driveWorkingCopy */
-            $driveWorkingCopy = $driveWorkingCopy->insert();
-        } catch (Throwable $throwable) {
-            $existingWorkingCopy = $this->findWorkingCopy($driveSpace, $workingCopyKey);
-            if ($existingWorkingCopy === null) {
-                throw $throwable;
-            }
-            return $existingWorkingCopy;
-        }
-        return $driveWorkingCopy;
+        return $this->requireWorkingCopyOfResponse($this->writeToService('PUT', $this->buildKeyPath($driveSpace, $workingCopyKey)));
     }
 
-    /** The working copy of the space changed last (a sandbox that did not name its key) */
-    public function findNewestWorkingCopy(DriveSpace $driveSpace): ?DriveWorkingCopy
-    {
-        $repoClass = $this->getEntityRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder();
-        $alias = $repoClass::getBaseModelAlias();
-        // DQL orders by a selected value only, never by an expression: the last change is a hidden select
-        $queryBuilder->addSelect("COALESCE({$alias}.updated, {$alias}.created) AS HIDDEN lastChangeOrder")
-            ->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->setParameter('driveSpaceId', (int)$driveSpace->id)
-            ->orderBy('lastChangeOrder', 'DESC')
-            ->addOrderBy("{$alias}.id", 'DESC')
-            ->setMaxResults(1);
-        $driveWorkingCopy = $repoClass->find($queryBuilder, false);
-        return $driveWorkingCopy instanceof DriveWorkingCopy ? $driveWorkingCopy : null;
-    }
-
+    /** I2: the working copy of a key, null when there is none */
     public function findWorkingCopy(DriveSpace $driveSpace, string $workingCopyKey): ?DriveWorkingCopy
     {
-        $repoClass = $this->getEntityRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder();
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->andWhere("{$alias}.workingCopyKey = :workingCopyKey")
-            ->setParameter('driveSpaceId', (int)$driveSpace->id)
-            ->setParameter('workingCopyKey', $workingCopyKey);
-        $driveWorkingCopy = $repoClass->find($queryBuilder, false);
-        return $driveWorkingCopy instanceof DriveWorkingCopy ? $driveWorkingCopy : null;
+        return $this->findWorkingCopyOfRoute($this->buildKeyPath($driveSpace, $workingCopyKey));
+    }
+
+    /** I3: the working copy of the space changed last (a sandbox that did not name its key) */
+    public function findNewestWorkingCopy(DriveSpace $driveSpace): ?DriveWorkingCopy
+    {
+        return $this->findWorkingCopyOfRoute('/spaces/' . (int)$driveSpace->id . '/newestWorkingCopy');
     }
 
     /**
-     * The base map the runner gets at claim: every live file of the space at its newest written version, overlaid with
-     * the saved entries (so a lost runner gets its uncommitted state back), and the cursor to pull from afterwards.
+     * I6: the base map the runner gets at claim: every live file of the space at its newest written version, overlaid
+     * with the saved entries, each with the facts of its blob
      */
     public function buildBaseMap(DriveWorkingCopy $driveWorkingCopy): DriveWorkingCopyFiles
     {
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveWorkingCopy->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $driveWorkingCopyFiles = new DriveWorkingCopyFiles();
-        $rootNode = $this->getDriveNodesService()->findRootNode($driveSpace);
-        if ($rootNode !== null) {
-            $this->addFilesBelowFolder($driveWorkingCopyFiles, $rootNode, '');
-        }
-        foreach ($this->findEntries($driveWorkingCopy)->getElements() as $driveWorkingCopyEntry) {
-            $previousFile = $driveWorkingCopyEntry->previousPath !== null ? $driveWorkingCopyFiles->findByPath($driveWorkingCopyEntry->previousPath) : null;
-            if ($previousFile !== null && $driveWorkingCopyEntry->changeKind === DriveWorkingCopyEntry::CHANGE_MOVED) {
-                $driveWorkingCopyFiles->remove($previousFile);
-            }
-            $driveWorkingCopyFile = $driveWorkingCopyFiles->findByPath((string)$driveWorkingCopyEntry->path) ?? new DriveWorkingCopyFile();
-            $driveWorkingCopyFile->path = (string)$driveWorkingCopyEntry->path;
-            $driveWorkingCopyFile->previousPath = $driveWorkingCopyEntry->previousPath;
-            $driveWorkingCopyFile->driveNodeId ??= $driveWorkingCopyEntry->driveNodeId;
-            $driveWorkingCopyFile->versionId = $driveWorkingCopyEntry->baseVersionId ?? $driveWorkingCopyFile->versionId;
-            $driveWorkingCopyFile->changeKind = $driveWorkingCopyEntry->changeKind;
-            $driveWorkingCopyFile->stagedDriveBlobId = $driveWorkingCopyEntry->stagedDriveBlobId;
-            $driveWorkingCopyFile->conflictReason = $driveWorkingCopyEntry->conflictReason;
-            $driveWorkingCopyFile->conflictVersionId = $driveWorkingCopyEntry->conflictVersionId;
-            $driveWorkingCopyFiles->add($driveWorkingCopyFile);
-        }
-        return $driveWorkingCopyFiles;
+        $driveServiceResponse = $this->readFromService('GET', $this->buildCopyPath($driveWorkingCopy) . '/baseMap');
+        return $driveServiceResponse->hydrate('files', DriveWorkingCopyFiles::class) ?? new DriveWorkingCopyFiles();
     }
 
     /**
-     * Saves changes of the sandbox: one entry per path (replacing an earlier saved change of the path) and, for new
-     * content, a staged blob with its upload. Content the space knows (same SHA-256) is not uploaded again.
+     * I8: saves changes of the sandbox; each new content gets a staged blob whose upload (`stagedBlob`) names the
+     * byte routes and the working-copy token. Excluded paths are left out here already.
      *
      * @throws BadRequestException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     public function stageChanges(DriveWorkingCopy $driveWorkingCopy, DriveStagedChanges $driveStagedChanges): DriveStagedUploads
     {
         if ($driveStagedChanges->count() > self::MAX_STAGED_CHANGES) {
             throw new BadRequestException(sprintf('At most %d changes are saved per call.', self::MAX_STAGED_CHANGES));
         }
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveWorkingCopy->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $driveStagedUploads = new DriveStagedUploads();
+        $changes = [];
         foreach ($driveStagedChanges->getElements() as $driveStagedChange) {
-            $path = implode('/', DriveNodesService::splitPath($driveStagedChange->path));
-            if ($path === '' || !in_array($driveStagedChange->changeKind, DriveWorkingCopyEntry::CHANGES, true)) {
-                throw new BadRequestException(sprintf('"%s": a saved change needs a path and a kind of %s.', $driveStagedChange->path, implode(', ', DriveWorkingCopyEntry::CHANGES)));
-            }
-            if ($this->isExcludedPath($path)) {
+            if ($this->isExcludedPath($driveStagedChange->path)) {
                 continue;
             }
-            $driveWorkingCopyEntry = $this->findEntryByPath($driveWorkingCopy, $path) ?? DriveWorkingCopyEntry::newInstance();
-            $driveWorkingCopyEntry->driveWorkingCopyId = (int)$driveWorkingCopy->id;
-            $driveWorkingCopyEntry->driveSpaceId = (int)$driveSpace->id;
-            $driveWorkingCopyEntry->path = $path;
-            $driveWorkingCopyEntry->changeKind = $driveStagedChange->changeKind;
-            $driveWorkingCopyEntry->previousPath = $driveStagedChange->previousPath !== null ? implode('/', DriveNodesService::splitPath($driveStagedChange->previousPath)) : null;
-            $driveWorkingCopyEntry->conversationKey = $driveStagedChange->conversationKey ?? $driveWorkingCopyEntry->conversationKey;
-            $driveWorkingCopyEntry->conflictReason = null;
-            $driveWorkingCopyEntry->conflictVersionId = null;
-            if (!isset($driveWorkingCopyEntry->id)) {
-                $baseNode = $this->getDriveNodesService()->findNodeByPath($driveSpace, $driveWorkingCopyEntry->previousPath ?? $path);
-                $driveWorkingCopyEntry->driveNodeId = $baseNode !== null && $baseNode->isFile() ? (int)$baseNode->id : null;
-                $driveWorkingCopyEntry->baseVersionId = $driveStagedChange->baseVersionId ?? ($baseNode?->isFile() ? $baseNode->latestVersionId : null);
+            $changes[] = DriveServiceClient::removeNullValues([
+                'path' => $driveStagedChange->path,
+                'changeKind' => $driveStagedChange->changeKind,
+                'previousPath' => $driveStagedChange->previousPath,
+                'baseVersionId' => $driveStagedChange->baseVersionId,
+                'sha256' => $driveStagedChange->sha256,
+                'contentMd5' => $driveStagedChange->contentMd5,
+                'sizeBytes' => $driveStagedChange->sizeBytes,
+                'contentType' => $driveStagedChange->contentType,
+                'conversationKey' => $driveStagedChange->conversationKey,
+            ]);
+        }
+        if ($changes === []) {
+            return new DriveStagedUploads();
+        }
+        $driveServiceResponse = $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/stage', ['changes' => $changes]);
+        $driveStagedUploads = $driveServiceResponse->hydrate('stagedUploads', DriveStagedUploads::class) ?? new DriveStagedUploads();
+        // the service answers paths; the runner gets absolute URLs at its base (runnerBaseUrl)
+        foreach ($driveStagedUploads->getElements() as $driveStagedUpload) {
+            $driveStagedBlobUpload = $driveStagedUpload->stagedBlob ?? null;
+            if ($driveStagedBlobUpload instanceof DriveStagedBlobUpload) {
+                $driveStagedBlobUpload->contentUrl = $this->getDriveServiceClient()->buildRunnerUrl($driveStagedBlobUpload->contentUrl ?? null);
+                $driveStagedBlobUpload->partUrlPrefix = $this->getDriveServiceClient()->buildRunnerUrl($driveStagedBlobUpload->partUrlPrefix ?? null);
+                $driveStagedBlobUpload->completeUrl = $this->getDriveServiceClient()->buildRunnerUrl($driveStagedBlobUpload->completeUrl ?? null);
             }
-            $driveWorkingCopyEntry->stagedDriveBlobId = null;
-            if (in_array($driveStagedChange->changeKind, [DriveWorkingCopyEntry::CHANGE_ADDED, DriveWorkingCopyEntry::CHANGE_MODIFIED, DriveWorkingCopyEntry::CHANGE_MOVED], true)
-                && ($driveStagedChange->sha256 !== null || $driveStagedChange->changeKind !== DriveWorkingCopyEntry::CHANGE_MOVED)
-            ) {
-                $driveUploadRequest = new DriveUploadRequest();
-                $driveUploadRequest->sizeBytes = $driveStagedChange->sizeBytes;
-                $driveUploadRequest->contentType = $driveStagedChange->contentType;
-                $driveUploadRequest->contentMd5 = $driveStagedChange->contentMd5;
-                $driveUploadRequest->sha256 = $driveStagedChange->sha256 !== null ? strtolower($driveStagedChange->sha256) : null;
-                // the runner of the working copy sends the bytes from the server: presigned requests
-                $driveUploadReservation = $this->getDriveBlobsService()->reserveUpload($driveSpace, $driveUploadRequest, DriveBlob::STATE_UPLOADING, true);
-                $driveWorkingCopyEntry->stagedDriveBlobId = $driveUploadReservation->driveBlobId;
-                $driveStagedUpload = new DriveStagedUpload();
-                $driveStagedUpload->path = $path;
-                $driveStagedUpload->reservation = $driveUploadReservation;
-                $driveStagedUploads->add($driveStagedUpload);
-            }
-            $driveWorkingCopyEntry->update();
         }
         return $driveStagedUploads;
     }
 
     /**
-     * Drops saved changes the sandbox reverted (the file equals its base again).
+     * I9: drops saved changes the sandbox reverted (the file equals its base again)
      *
      * @param string[] $paths
      */
     public function discardChanges(DriveWorkingCopy $driveWorkingCopy, array $paths): void
     {
-        foreach ($paths as $path) {
-            $driveWorkingCopyEntry = $this->findEntryByPath($driveWorkingCopy, (string)$path);
-            if ($driveWorkingCopyEntry !== null) {
-                $this->deleteEntry($driveWorkingCopyEntry);
-            }
+        $paths = array_values(array_map('strval', $paths));
+        if ($paths === []) {
+            return;
         }
+        $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/discard', ['paths' => $paths]);
     }
 
     /**
-     * Commits saved changes: the given paths, or every entry (of one conversation when `$conversationKey` is given).
-     * Each path is its own compare and swap; a conflict leaves that entry saved with its reason, the rest is committed.
+     * I10: commits saved changes (the given paths, or every entry, of one conversation when `$conversationKey` is
+     * given); each path is its own compare and swap. The listeners flush the sandbox before and see the result after.
      *
      * @param string[]|null $paths
-     * @throws BadRequestException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     public function commitChanges(
         DriveWorkingCopy $driveWorkingCopy,
@@ -236,218 +167,111 @@ class DriveWorkingCopiesService extends EntitiesService
         ?string $conversationKey = null,
         string $origin = DriveNode::ORIGIN_AGENT
     ): DriveCommitResult {
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveWorkingCopy->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
         $this->getDriveWorkingCopyListenersService()->notifyBeforeWorkingCopyRead($driveWorkingCopy);
-        $driveCommitResult = new DriveCommitResult();
-        $driveCommitResult->committedFiles = new DriveWorkingCopyFiles();
-        $driveCommitResult->conflictedFiles = new DriveWorkingCopyFiles();
-        $wantedPaths = $paths !== null ? array_flip(array_map('strval', $paths)) : null;
-        foreach ($this->findEntries($driveWorkingCopy)->getElements() as $driveWorkingCopyEntry) {
-            if ($wantedPaths !== null && !isset($wantedPaths[(string)$driveWorkingCopyEntry->path])) {
-                continue;
-            }
-            if ($wantedPaths === null && $conversationKey !== null && $driveWorkingCopyEntry->conversationKey !== null && $driveWorkingCopyEntry->conversationKey !== $conversationKey) {
-                continue;
-            }
-            $driveCommitResolution = $driveCommitResolutions?->findByPath((string)$driveWorkingCopyEntry->path);
-            try {
-                $this->commitEntry($driveSpace, $driveWorkingCopy, $driveWorkingCopyEntry, $message, $driveCommitResolution, $origin, $driveCommitResult);
-            } catch (BadRequestException|NotFoundException $refusal) {
-                $driveCommitResult->refusedLines[] = $driveWorkingCopyEntry->path . ': ' . $refusal->getMessage();
+        $body = ['message' => $message, 'origin' => $origin];
+        if ($paths !== null) {
+            $body['paths'] = array_values(array_map('strval', $paths));
+        }
+        if ($conversationKey !== null) {
+            $body['conversationKey'] = $conversationKey;
+        }
+        if ($driveCommitResolutions !== null) {
+            $body['resolutions'] = [];
+            foreach ($driveCommitResolutions->getElements() as $driveCommitResolution) {
+                $body['resolutions'][] = DriveServiceClient::removeNullValues([
+                    'path' => $driveCommitResolution->path,
+                    'resolution' => $driveCommitResolution->resolution,
+                    'bothName' => $driveCommitResolution->bothName,
+                ]);
             }
         }
+        $driveServiceResponse = $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/commit', $body);
+        $driveCommitResult = $driveServiceResponse->hydrate('result', DriveCommitResult::class) ?? new DriveCommitResult();
+        $driveCommitResult->committedFiles ??= new DriveWorkingCopyFiles();
+        $driveCommitResult->conflictedFiles ??= new DriveWorkingCopyFiles();
         $this->getDriveWorkingCopyListenersService()->notifyAfterWorkingCopyCommitted($driveWorkingCopy, $driveCommitResult, $driveCommitResolutions);
         return $driveCommitResult;
     }
 
     /**
-     * The files others changed in the space since the working copy's cursor, in their current state (a removed flag
-     * for trashed or moved-away files). The runner applies them and acknowledges the cursor
-     * ({@see acknowledgeChanges()}).
+     * I11: the files others changed in the space since the working copy's cursor (a `spaceSeq`), in their current
+     * state with the facts of their blob; the runner applies them and acknowledges the cursor ({@see self::acknowledgeChanges()})
      */
-    public function findChangesSince(DriveWorkingCopy $driveWorkingCopy, ?int $afterChangeId = null, int $limit = DriveChangesService::MAX_CHANGES_PER_PAGE): DriveWorkingCopyChanges
+    public function findChangesSince(DriveWorkingCopy $driveWorkingCopy, ?int $afterChangeId = null, int $limit = self::MAX_CHANGES_PER_PAGE): DriveWorkingCopyChanges
     {
-        $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveWorkingCopy->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $fromCursor = $afterChangeId ?? (int)$driveWorkingCopy->changeCursor;
-        $driveChangeEvents = $this->getDriveChangesService()->findChangesSince((int)$driveWorkingCopy->driveSpaceId, $fromCursor, $limit + 1, null);
-        $driveWorkingCopyChanges = new DriveWorkingCopyChanges();
-        $driveWorkingCopyChanges->fromCursor = $fromCursor;
-        $driveWorkingCopyChanges->toCursor = $fromCursor;
-        $driveWorkingCopyChanges->changedFiles = new DriveWorkingCopyFiles();
-        $changedNodeIds = [];
-        $previousPathsByNodeId = [];
-        $eventCount = 0;
-        foreach ($driveChangeEvents->getElements() as $driveChangeEvent) {
-            if ($eventCount >= $limit) {
-                $driveWorkingCopyChanges->hasMore = true;
-                break;
-            }
-            $eventCount++;
-            $driveWorkingCopyChanges->toCursor = (int)$driveChangeEvent->id;
-            if ($driveChangeEvent->workingCopyKey === $driveWorkingCopy->workingCopyKey || $driveChangeEvent->driveNodeId === null) {
-                continue;
-            }
-            if ($driveChangeEvent->eventType === DriveChangeEvent::EVENT_READ_BY_AGENT) {
-                continue;
-            }
-            $changedNodeIds[(int)$driveChangeEvent->driveNodeId] = true;
-            if ($driveChangeEvent->previousPath !== null && !isset($previousPathsByNodeId[(int)$driveChangeEvent->driveNodeId])) {
-                $previousPathsByNodeId[(int)$driveChangeEvent->driveNodeId] = $driveChangeEvent->previousPath;
-            }
-        }
-        foreach (array_keys($changedNodeIds) as $changedNodeId) {
-            $driveNode = $this->getDriveNodesService()->find($changedNodeId, false);
-            if (!$driveNode instanceof DriveNode || $driveNode->isRoot()) {
-                continue;
-            }
-            $driveWorkingCopyFile = new DriveWorkingCopyFile();
-            $driveWorkingCopyFile->driveNodeId = (int)$driveNode->id;
-            $driveWorkingCopyFile->path = $this->getDriveNodesService()->buildPath($driveNode);
-            $driveWorkingCopyFile->previousPath = $previousPathsByNodeId[$changedNodeId] ?? null;
-            $driveWorkingCopyFile->isRemoved = $driveNode->isTrashed();
-            $driveWorkingCopyFile->isSystem = (bool)$driveNode->isSystem;
-            if ($driveNode->isFile()) {
-                $this->fillFileFacts($driveWorkingCopyFile, $driveNode);
-            } elseif (!$driveNode->isFolder()) {
-                continue;
-            }
-            $driveWorkingCopyChanges->changedFiles->add($driveWorkingCopyFile);
-        }
+        $driveServiceResponse = $this->readFromService('GET', $this->buildCopyPath($driveWorkingCopy) . '/changes', [
+            'after' => $afterChangeId ?? (int)$driveWorkingCopy->changeCursor,
+            'limit' => max(1, min(self::MAX_CHANGES_PER_PAGE, $limit)),
+        ]);
+        $driveWorkingCopyChanges = $driveServiceResponse->hydrate('changes', DriveWorkingCopyChanges::class) ?? new DriveWorkingCopyChanges();
+        $driveWorkingCopyChanges->changedFiles ??= new DriveWorkingCopyFiles();
         return $driveWorkingCopyChanges;
     }
 
-    /**
-     * Marks the working copy for a pull at the sandbox's next call: a writer outside the sandbox (a browser file sink,
-     * an import) stored files the sandbox should see in the same turn. The change feed alone does not do: a file still
-     * in the malware scan holds the cursor back. The mark lives in the cache (the redis group, shared by the hosts; APCu where no redis is configured) for
-     * a day; the sandbox's store reads it with {@see consumePullRequest()}.
-     */
+    /** I15: marks the working copy for a pull at the sandbox's next call (a writer outside the sandbox stored files) */
     public function requestPull(DriveWorkingCopy $driveWorkingCopy): void
     {
-        $pullMarkKey = $this->buildPullMarkKey($driveWorkingCopy);
-        static::$pullMarksInProcess[$pullMarkKey] = time();
-        try {
-            Cache::instance(Cache::CACHE_GROUP_REDIS)->set($pullMarkKey, time(), self::PULL_MARK_TTL_SECONDS);
-        } catch (Throwable $cacheException) {
-            DDDService::instance()->getLogger()->warning('[CloudDrive] pull mark not stored in the cache', ['exception' => $cacheException->getMessage()]);
-        }
+        $driveServiceResponse = $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/pullRequest');
+        $driveWorkingCopy->isPullRequested = (bool)$driveServiceResponse->get('isPullRequested');
     }
 
-    /** Whether a pull is requested for the working copy ({@see requestPull()}); leaves the mark in place */
+    /** Whether a pull is requested (I5's `isPullRequested`, read fresh); leaves the mark in place */
     public function isPullRequested(DriveWorkingCopy $driveWorkingCopy): bool
     {
-        $pullMarkKey = $this->buildPullMarkKey($driveWorkingCopy);
-        if (isset(static::$pullMarksInProcess[$pullMarkKey])) {
-            return true;
-        }
-        try {
-            $pullMark = Cache::instance(Cache::CACHE_GROUP_REDIS)->get($pullMarkKey);
-            return $pullMark !== null && $pullMark !== false;
-        } catch (Throwable) {
-            return false;
-        }
+        $currentWorkingCopy = $this->find((int)$driveWorkingCopy->id, false);
+        return $currentWorkingCopy instanceof DriveWorkingCopy && (bool)($currentWorkingCopy->isPullRequested ?? false);
     }
 
-    /** Whether a pull was requested; removes the mark (the caller pulls now) */
+    /** I15 `consume=true`: whether a pull was requested; removes the mark (the caller pulls now) */
     public function consumePullRequest(DriveWorkingCopy $driveWorkingCopy): bool
     {
-        $isPullRequested = $this->isPullRequested($driveWorkingCopy);
-        if (!$isPullRequested) {
-            return false;
-        }
-        $pullMarkKey = $this->buildPullMarkKey($driveWorkingCopy);
-        unset(static::$pullMarksInProcess[$pullMarkKey]);
-        try {
-            Cache::instance(Cache::CACHE_GROUP_REDIS)->delete($pullMarkKey);
-        } catch (Throwable) {
-            // the mark expires with its TTL
-        }
-        return true;
+        $driveServiceResponse = $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/pullRequest', null, ['consume' => 'true']);
+        $driveWorkingCopy->isPullRequested = false;
+        return (bool)$driveServiceResponse->get('wasConsumed');
     }
 
-    /** The cache key of the pull mark: space and working copy key (hashed, a key may hold any character) */
-    public function buildPullMarkKey(DriveWorkingCopy $driveWorkingCopy): string
-    {
-        return 'clouddrive_pull_' . (int)$driveWorkingCopy->driveSpaceId . '_' . sha1((string)$driveWorkingCopy->workingCopyKey);
-    }
-
-    /** The runner applied the changes up to the cursor */
+    /** I13: the runner applied the changes up to the cursor (a `spaceSeq`) */
     public function acknowledgeChanges(DriveWorkingCopy $driveWorkingCopy, int $toCursor): void
     {
         if ($toCursor <= (int)$driveWorkingCopy->changeCursor) {
             return;
         }
-        $driveWorkingCopy->changeCursor = $toCursor;
-        $driveWorkingCopy->updatePartialIgnoringRights('changeCursor');
+        $driveServiceResponse = $this->writeToService('POST', $this->buildCopyPath($driveWorkingCopy) . '/acknowledge', ['toCursor' => $toCursor]);
+        $acknowledgedWorkingCopy = $driveServiceResponse->hydrate('driveWorkingCopy', DriveWorkingCopy::class);
+        $driveWorkingCopy->changeCursor = $acknowledgedWorkingCopy instanceof DriveWorkingCopy ? (int)$acknowledgedWorkingCopy->changeCursor : $toCursor;
     }
 
-    /**
-     * The saved entries after the host flushed its live sandbox ({@see DriveWorkingCopyListener::beforeWorkingCopyRead()}):
-     * what a status shows.
-     */
+    /** I7 after the host flushed its live sandbox ({@see DriveWorkingCopyListener::beforeWorkingCopyRead()}): what a status shows */
     public function findCurrentEntries(DriveWorkingCopy $driveWorkingCopy): DriveWorkingCopyEntries
     {
         $this->getDriveWorkingCopyListenersService()->notifyBeforeWorkingCopyRead($driveWorkingCopy);
         return $this->findEntries($driveWorkingCopy);
     }
 
-    /** The saved entries of a working copy, by path (as saved; {@see findCurrentEntries()} flushes the sandbox first) */
+    /** I7: the saved entries of a working copy, by path (as saved; {@see self::findCurrentEntries()} flushes the sandbox first) */
     public function findEntries(DriveWorkingCopy $driveWorkingCopy): DriveWorkingCopyEntries
     {
-        $repoClass = new DBDriveWorkingCopyEntries();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveWorkingCopyId = :driveWorkingCopyId")
-            ->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->setParameter('driveWorkingCopyId', (int)$driveWorkingCopy->id)
-            ->setParameter('driveSpaceId', (int)$driveWorkingCopy->driveSpaceId)
-            ->orderBy("{$alias}.path", 'ASC');
-        $driveWorkingCopyEntries = $repoClass->find($queryBuilder, false);
-        return $driveWorkingCopyEntries instanceof DriveWorkingCopyEntries ? $driveWorkingCopyEntries : new DriveWorkingCopyEntries();
+        $driveServiceResponse = $this->readFromService('GET', $this->buildCopyPath($driveWorkingCopy) . '/entries');
+        return $driveServiceResponse->hydrate('entries', DriveWorkingCopyEntries::class) ?? new DriveWorkingCopyEntries();
     }
 
-    /**
-     * The nodes among `$driveNodeIds` that a working copy of the space holds saved, uncommitted changes of.
-     *
-     * @param int[] $driveNodeIds
-     * @return int[]
-     */
-    public function findNodeIdsWithStagedChanges(int $driveSpaceId, array $driveNodeIds): array
-    {
-        $driveNodeIds = array_values(array_unique(array_filter(array_map('intval', $driveNodeIds))));
-        if ($driveNodeIds === []) {
-            return [];
-        }
-        $repoClass = new DBDriveWorkingCopyEntries();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->select("DISTINCT {$alias}.driveNodeId")
-            ->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->andWhere("{$alias}.driveNodeId IN (:driveNodeIds)")
-            ->setParameter('driveSpaceId', $driveSpaceId)
-            ->setParameter('driveNodeIds', $driveNodeIds);
-        DBDriveWorkingCopyEntry::applyReadRightsQuery($queryBuilder);
-        return array_values(array_map('intval', $queryBuilder->getQuery()->getSingleColumnResult()));
-    }
-
+    /** I7 `path`: the saved entry of one path, null when there is none */
     public function findEntryByPath(DriveWorkingCopy $driveWorkingCopy, string $path): ?DriveWorkingCopyEntry
     {
-        $repoClass = new DBDriveWorkingCopyEntry();
-        $queryBuilder = $repoClass::createQueryBuilder();
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveWorkingCopyId = :driveWorkingCopyId")
-            ->andWhere("{$alias}.path = :path")
-            ->setParameter('driveWorkingCopyId', (int)$driveWorkingCopy->id)
-            ->setParameter('path', $path);
-        $driveWorkingCopyEntry = $repoClass->find($queryBuilder, false);
-        return $driveWorkingCopyEntry instanceof DriveWorkingCopyEntry && $driveWorkingCopyEntry->path === $path ? $driveWorkingCopyEntry : null;
+        $driveServiceResponse = $this->readFromService('GET', $this->buildCopyPath($driveWorkingCopy) . '/entries', ['path' => $path]);
+        $driveWorkingCopyEntries = $driveServiceResponse->hydrate('entries', DriveWorkingCopyEntries::class);
+        foreach ($driveWorkingCopyEntries?->getElements() ?? [] as $driveWorkingCopyEntry) {
+            if ($driveWorkingCopyEntry->path === $path) {
+                return $driveWorkingCopyEntry;
+            }
+        }
+        return null;
     }
 
-    /** True for a path the working copy never commits (`.venv`, `node_modules`, `.git`, …) */
+    /** True for a path the working copy never commits (`.venv`, `node_modules`, `.git`, …; L2 `workingCopyExcludedNames`) */
     public function isExcludedPath(string $path): bool
     {
-        $excludedNames = Config::get('CloudDrive.settings.workingCopyExcludedNames');
-        $excludedNames = is_array($excludedNames) ? array_flip($excludedNames) : [];
+        $excludedNames = array_flip($this->getDriveServiceSettingsService()->getWorkingCopyExcludedNames());
         foreach (explode('/', $path) as $pathSegment) {
             if (isset($excludedNames[$pathSegment])) {
                 return true;
@@ -457,261 +281,108 @@ class DriveWorkingCopiesService extends EntitiesService
     }
 
     /**
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws InternalErrorException
+     * I16: the whole content of a staged blob (a string, a stream resource or an iterable of chunks with
+     * `$contentLength`), sent with the staged upload's working-copy token
+     *
+     * @param string|resource|iterable<string> $content
+     * @throws Exception
      */
-    protected function commitEntry(
-        DriveSpace $driveSpace,
-        DriveWorkingCopy $driveWorkingCopy,
-        DriveWorkingCopyEntry $driveWorkingCopyEntry,
-        string $message,
-        ?DriveCommitResolution $driveCommitResolution,
-        string $origin,
-        DriveCommitResult $driveCommitResult
-    ): void {
-        $path = (string)$driveWorkingCopyEntry->path;
-        if ($driveCommitResolution?->resolution === DriveCommitResolution::RESOLUTION_THEIRS) {
-            $this->deleteEntry($driveWorkingCopyEntry);
-            return;
-        }
-        $baseNode = $driveWorkingCopyEntry->driveNodeId !== null ? $this->getDriveNodesService()->find((int)$driveWorkingCopyEntry->driveNodeId, false) : null;
-        $baseNode = $baseNode instanceof DriveNode && $baseNode->driveSpaceId === $driveSpace->id ? $baseNode : null;
-        $ignoresExpectedVersion = $driveCommitResolution?->resolution === DriveCommitResolution::RESOLUTION_MINE;
-
-        if ($driveWorkingCopyEntry->changeKind === DriveWorkingCopyEntry::CHANGE_DELETED) {
-            if ($baseNode === null || $baseNode->isTrashed()) {
-                $this->deleteEntry($driveWorkingCopyEntry);
-                return;
-            }
-            if (!$ignoresExpectedVersion && $baseNode->latestVersionId !== $driveWorkingCopyEntry->baseVersionId) {
-                $this->markConflict($driveWorkingCopyEntry, 'the file has a newer version in the drive; deleting it would drop that version', $baseNode->latestVersionId, $driveCommitResult);
-                return;
-            }
-            $this->getDriveNodesService()->trashNode($baseNode, $driveWorkingCopy->workingCopyKey);
-            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $baseNode, null, $baseNode->latestVersionId !== null ? (int)$baseNode->latestVersionId : null);
-            $this->deleteEntry($driveWorkingCopyEntry);
-            return;
-        }
-
-        $targetPath = $path;
-        if ($driveCommitResolution?->resolution === DriveCommitResolution::RESOLUTION_BOTH) {
-            $bothName = trim((string)$driveCommitResolution->bothName);
-            if ($bothName === '' || DriveNode::findInvalidNameReason($bothName) !== null) {
-                throw new BadRequestException('resolution "both" needs a valid file name for your version');
-            }
-            $targetPath = (dirname($path) !== '.' ? dirname($path) . '/' : '') . $bothName;
-            $baseNode = null;
-        }
-        $targetPathSegments = DriveNodesService::splitPath($targetPath);
-        $fileName = (string)array_pop($targetPathSegments);
-        $folderPath = implode('/', $targetPathSegments);
-
-        if ($baseNode !== null && $baseNode->isTrashed()) {
-            if (!$ignoresExpectedVersion) {
-                $this->markConflict($driveWorkingCopyEntry, 'the file was trashed in the drive', $baseNode->latestVersionId, $driveCommitResult);
-                return;
-            }
-            $this->getDriveNodesService()->restoreNode($baseNode, $driveWorkingCopy->workingCopyKey);
-        }
-
-        $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $folderPath, null, $driveWorkingCopy->workingCopyKey);
-        if ($baseNode !== null && ($baseNode->parentNodeId !== $folderNode->id || $baseNode->name !== $fileName)) {
-            $this->getDriveNodesService()->moveNode($baseNode, $folderNode, $fileName, $driveWorkingCopy->workingCopyKey);
-        }
-
-        if ($driveWorkingCopyEntry->stagedDriveBlobId === null) {
-            // a move without new content
-            if ($baseNode !== null) {
-                $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $baseNode);
-            }
-            $this->deleteEntry($driveWorkingCopyEntry);
-            return;
-        }
-        $stagedBlob = $this->requireUploadedBlob((int)$driveWorkingCopyEntry->stagedDriveBlobId);
-
-        $driveFileWrite = new DriveFileWrite();
-        $driveFileWrite->driveBlobId = (int)$stagedBlob->id;
-        $driveFileWrite->comment = $message;
-        $driveFileWrite->origin = $origin;
-        $driveFileWrite->isContentUntrusted = (bool)($baseNode?->isContentUntrusted ?? false);
-        $driveFileWrite->expectedLatestVersionId = $baseNode !== null ? $driveWorkingCopyEntry->baseVersionId : null;
-        $driveFileWrite->ignoresExpectedVersion = $ignoresExpectedVersion;
-        $driveFileWrite->authorAccountId = $this->findActingAccountId();
-        $driveFileWrite->onBehalfOfAccountId = $this->findOnBehalfOfAccountId();
-        $driveFileWrite->conversationKey = $driveWorkingCopyEntry->conversationKey;
-        $driveFileWrite->workingCopyKey = $driveWorkingCopy->workingCopyKey;
-        $driveFileWriteResult = $baseNode !== null
-            ? $this->getDriveVersionsService()->writeVersionOfNode($baseNode, $stagedBlob, $driveFileWrite)
-            : $this->getDriveVersionsService()->writeFile($driveSpace, $folderNode, $fileName, $driveFileWrite);
-        if ($driveFileWriteResult->isConflict) {
-            $this->markConflict($driveWorkingCopyEntry, (string)$driveFileWriteResult->conflictReason, $driveFileWriteResult->conflictVersionId, $driveCommitResult);
-            return;
-        }
-        if ($driveFileWriteResult->driveFileVersion !== null) {
-            $isScanned = !($driveFileWriteResult->driveNode?->isSystem ?? false);
-            $this->getDriveVersionsService()->ingestVersion($driveFileWriteResult->driveFileVersion, $isScanned, $driveWorkingCopy->workingCopyKey);
-        } elseif ($driveFileWriteResult->isUnchanged && $stagedBlob->state !== DriveBlob::STATE_RELEASED) {
-            $this->getDriveBlobsService()->markForPurge($stagedBlob);
-        }
-        $committedNode = $driveFileWriteResult->driveNode ?? $baseNode;
-        if ($committedNode !== null) {
-            $freshNode = $this->getDriveNodesService()->find((int)$committedNode->id, false);
-            // the version the commit replaced: only when it wrote one (the entry is deleted below)
-            $previousVersionId = $driveFileWriteResult->driveFileVersion !== null ? $driveFileWriteResult->previousVersionId : null;
-            $this->addCommittedFile($driveCommitResult, $driveWorkingCopyEntry, $freshNode instanceof DriveNode ? $freshNode : $committedNode, $targetPath, $previousVersionId);
-        }
-        $this->deleteEntry($driveWorkingCopyEntry);
+    public function putStagedBlob(DriveStagedBlobUpload $driveStagedBlobUpload, mixed $content, ?int $contentLength = null, ?string $contentMd5 = null): void
+    {
+        $contentUrl = $driveStagedBlobUpload->contentUrl ?? (DriveServiceClient::CONTENT_PREFIX . '/workingCopies/blobs/' . $driveStagedBlobUpload->driveBlobId . '/content');
+        $this->getDriveServiceClient()->sendBytes('PUT', $contentUrl, $content, (string)$driveStagedBlobUpload->workingCopyToken, $contentLength, $contentMd5 !== null ? ['Content-MD5' => $contentMd5] : []);
     }
 
     /**
-     * The staged blob of an entry with its bytes in the store (completes its upload on first use).
+     * I17: one part of a staged blob; answers the part's ETag
      *
-     * @throws BadRequestException
-     * @throws InternalErrorException
+     * @param string|resource|iterable<string> $content
+     * @throws Exception
      */
-    protected function requireUploadedBlob(int $driveBlobId): DriveBlob
+    public function putStagedBlobPart(DriveStagedBlobUpload $driveStagedBlobUpload, int $partNumber, mixed $content, ?int $contentLength = null, ?string $contentMd5 = null): ?string
     {
-        $driveBlob = $this->getDriveBlobsService()->find($driveBlobId, false);
+        $partUrlPrefix = $driveStagedBlobUpload->partUrlPrefix ?? (DriveServiceClient::CONTENT_PREFIX . '/workingCopies/blobs/' . $driveStagedBlobUpload->driveBlobId . '/parts');
+        $driveServiceResponse = $this->getDriveServiceClient()->sendBytes('PUT', $partUrlPrefix . '/' . $partNumber, $content, (string)$driveStagedBlobUpload->workingCopyToken, $contentLength, $contentMd5 !== null ? ['Content-MD5' => $contentMd5] : []);
+        $etag = $driveServiceResponse->get('etag');
+        return is_string($etag) && $etag !== '' ? $etag : null;
+    }
+
+    /**
+     * I18: completes a staged blob (state STAGED); repeatable. `$uploadedParts` (Core's
+     * {@see ObjectStorageUploadedPart}: number and ETag; the size is not sent) is optional: without it the service lists
+     * the parts. They go in part number order.
+     *
+     * @throws Exception
+     */
+    public function completeStagedBlob(DriveStagedBlobUpload $driveStagedBlobUpload, ?ObjectStorageUploadedParts $uploadedParts = null): DriveBlob
+    {
+        $completeUrl = $driveStagedBlobUpload->completeUrl ?? (DriveServiceClient::CONTENT_PREFIX . '/workingCopies/blobs/' . $driveStagedBlobUpload->driveBlobId . '/complete');
+        $body = (string)json_encode($uploadedParts !== null ? ['parts' => static::buildPartsBody($uploadedParts)] : new \stdClass(), JSON_UNESCAPED_SLASHES);
+        $driveServiceResponse = $this->getDriveServiceClient()->sendBytes('POST', $completeUrl, $body, (string)$driveStagedBlobUpload->workingCopyToken, null, ['Content-Type' => 'application/json']);
+        $driveBlob = $driveServiceResponse->hydrate('driveBlob', DriveBlob::class);
         if (!$driveBlob instanceof DriveBlob) {
-            throw new BadRequestException(sprintf('The saved content (blob %d) is gone: save the file again.', $driveBlobId));
-        }
-        if ($driveBlob->state === DriveBlob::STATE_UPLOADING) {
-            $driveBlob = $this->getDriveBlobsService()->completeUpload($driveBlob, DriveBlob::STATE_STAGED);
-        }
-        if (in_array($driveBlob->state, [DriveBlob::STATE_FAILED, DriveBlob::STATE_PURGING], true)) {
-            throw new BadRequestException(sprintf('The saved content (blob %d) failed: %s. Save the file again.', $driveBlobId, (string)$driveBlob->stateReason));
+            throw new BadRequestException(sprintf('The drive service did not answer the staged blob %d.', $driveStagedBlobUpload->driveBlobId));
         }
         return $driveBlob;
     }
 
-    protected function markConflict(DriveWorkingCopyEntry $driveWorkingCopyEntry, string $conflictReason, ?int $conflictVersionId, DriveCommitResult $driveCommitResult): void
+    /**
+     * The `parts` of I18: `{partNumber, etag}` per part, in part number order
+     *
+     * @return array<int, array<string, int|string>>
+     */
+    public static function buildPartsBody(ObjectStorageUploadedParts $uploadedParts): array
     {
-        $driveWorkingCopyEntry->conflictReason = mb_substr($conflictReason, 0, 1000);
-        $driveWorkingCopyEntry->conflictVersionId = $conflictVersionId;
-        $driveWorkingCopyEntry->updatePartialIgnoringRights('conflictReason', 'conflictVersionId');
-        $driveWorkingCopyFile = new DriveWorkingCopyFile();
-        $driveWorkingCopyFile->path = (string)$driveWorkingCopyEntry->path;
-        $driveWorkingCopyFile->driveNodeId = $driveWorkingCopyEntry->driveNodeId;
-        $driveWorkingCopyFile->versionId = $driveWorkingCopyEntry->baseVersionId;
-        $driveWorkingCopyFile->changeKind = $driveWorkingCopyEntry->changeKind;
-        $driveWorkingCopyFile->stagedDriveBlobId = $driveWorkingCopyEntry->stagedDriveBlobId;
-        $driveWorkingCopyFile->conflictReason = $driveWorkingCopyEntry->conflictReason;
-        $driveWorkingCopyFile->conflictVersionId = $conflictVersionId;
-        $driveCommitResult->conflictedFiles->add($driveWorkingCopyFile);
+        $partsByNumber = [];
+        foreach ($uploadedParts->getElements() as $uploadedPart) {
+            $partsByNumber[$uploadedPart->partNumber] = ['partNumber' => $uploadedPart->partNumber, 'etag' => $uploadedPart->etag];
+        }
+        ksort($partsByNumber);
+        return array_values($partsByNumber);
     }
 
     /**
-     * @param int|null $previousVersionId the version that was the file's newest before the commit, when the commit
-     *     wrote a new one or trashed the file
+     * I19: the bytes of a restore grant (I14), at most `$maxBytes` (null: the service's own cap)
+     *
+     * @throws Exception
      */
-    protected function addCommittedFile(DriveCommitResult $driveCommitResult, DriveWorkingCopyEntry $driveWorkingCopyEntry, DriveNode $driveNode, ?string $path = null, ?int $previousVersionId = null): void
+    public function readRestoreBlob(DriveRestoreGrant $driveRestoreGrant, ?int $maxBytes = null): string
     {
-        $driveWorkingCopyFile = new DriveWorkingCopyFile();
-        $driveWorkingCopyFile->path = $path ?? (string)$driveWorkingCopyEntry->path;
-        $driveWorkingCopyFile->previousPath = $driveWorkingCopyEntry->previousPath;
-        $driveWorkingCopyFile->previousVersionId = $previousVersionId;
-        $driveWorkingCopyFile->conversationKey = $driveWorkingCopyEntry->conversationKey ?? null;
-        $driveWorkingCopyFile->changeKind = $driveWorkingCopyEntry->driveNodeId === null ? DriveWorkingCopyEntry::CHANGE_ADDED : $driveWorkingCopyEntry->changeKind;
-        $driveWorkingCopyFile->driveNodeId = (int)$driveNode->id;
-        $this->fillFileFacts($driveWorkingCopyFile, $driveNode);
-        $driveCommitResult->committedFiles->add($driveWorkingCopyFile);
+        $driveServiceResponse = $this->getDriveServiceClient()->requestBytes('GET', $driveRestoreGrant->url, [], null, [DriveServiceClient::HEADER_TOKEN => $driveRestoreGrant->workingCopyToken], $maxBytes);
+        return (string)$driveServiceResponse->bytes;
     }
 
-    protected function fillFileFacts(DriveWorkingCopyFile $driveWorkingCopyFile, DriveNode $driveNode): void
+    protected function findWorkingCopyOfRoute(string $path): ?DriveWorkingCopy
     {
-        $driveWorkingCopyFile->versionId = $driveNode->latestVersionId;
-        $driveWorkingCopyFile->versionNumber = $driveNode->versionNumber;
-        $driveWorkingCopyFile->sha256 = $driveNode->sha256;
-        $driveWorkingCopyFile->sizeBytes = $driveNode->sizeBytes;
-        $driveWorkingCopyFile->contentType = $driveNode->contentType;
-        $driveWorkingCopyFile->isSystem = (bool)$driveNode->isSystem;
-        if ($driveNode->latestVersionId !== null) {
-            $driveFileVersion = $this->getDriveVersionsService()->find((int)$driveNode->latestVersionId, false);
-            $driveWorkingCopyFile->driveBlobId = $driveFileVersion?->driveBlobId;
+        try {
+            $driveServiceResponse = $this->readFromService('GET', $path);
+        } catch (DriveServiceNotFoundException) {
+            return null;
         }
+        $driveWorkingCopy = $driveServiceResponse->hydrate('driveWorkingCopy', DriveWorkingCopy::class);
+        return $driveWorkingCopy instanceof DriveWorkingCopy ? $driveWorkingCopy : null;
     }
 
-    protected function addFilesBelowFolder(DriveWorkingCopyFiles $driveWorkingCopyFiles, DriveNode $folderNode, string $folderPath): void
+    /**
+     * @throws BadRequestException
+     */
+    protected function requireWorkingCopyOfResponse(DriveServiceResponse $driveServiceResponse): DriveWorkingCopy
     {
-        $cursor = null;
-        do {
-            $childNodes = $this->getDriveNodesService()->findChildren($folderNode, $cursor, DriveNodesService::MAX_LIST_LIMIT);
-            $lastChildNode = null;
-            foreach ($childNodes->getElements() as $childNode) {
-                $lastChildNode = $childNode;
-                if ($driveWorkingCopyFiles->count() >= self::MAX_BASE_MAP_FILES) {
-                    return;
-                }
-                $childPath = ($folderPath !== '' ? $folderPath . '/' : '') . $childNode->name;
-                if ($childNode->isFolder()) {
-                    $this->addFilesBelowFolder($driveWorkingCopyFiles, $childNode, $childPath);
-                    continue;
-                }
-                if (!$childNode->isFile() || $childNode->latestVersionId === null) {
-                    continue;
-                }
-                $driveWorkingCopyFile = new DriveWorkingCopyFile();
-                $driveWorkingCopyFile->path = $childPath;
-                $driveWorkingCopyFile->driveNodeId = (int)$childNode->id;
-                $this->fillFileFacts($driveWorkingCopyFile, $childNode);
-                $driveWorkingCopyFiles->add($driveWorkingCopyFile);
-            }
-            $cursor = $lastChildNode !== null && $childNodes->count() >= DriveNodesService::MAX_LIST_LIMIT ? DriveNodesService::buildListCursor($lastChildNode) : null;
-        } while ($cursor !== null);
+        $driveWorkingCopy = $driveServiceResponse->hydrate('driveWorkingCopy', DriveWorkingCopy::class);
+        if (!$driveWorkingCopy instanceof DriveWorkingCopy) {
+            throw new BadRequestException('The drive service answered no working copy.');
+        }
+        return $driveWorkingCopy;
     }
 
-    protected function deleteEntry(DriveWorkingCopyEntry $driveWorkingCopyEntry): void
+    protected function buildKeyPath(DriveSpace $driveSpace, string $workingCopyKey): string
     {
-        DBDriveWorkingCopyEntry::createQueryBuilder()
-            ->delete(DBDriveWorkingCopyEntry::BASE_ORM_MODEL, 'entry')
-            ->where('entry.id = :entryId')
-            ->setParameter('entryId', (int)$driveWorkingCopyEntry->id)
-            ->getQuery()->execute();
+        return '/spaces/' . (int)$driveSpace->id . '/workingCopies/' . rawurlencode($workingCopyKey);
     }
 
-    /** The acting account ({@see DriveChangesService::findActingAccountIdOfCurrentCaller()}, the one hook a host overrides) */
-    protected function findActingAccountId(): ?int
+    protected function buildCopyPath(DriveWorkingCopy $driveWorkingCopy): string
     {
-        /** @var DriveChangesService $driveChangesService */
-        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-        return $driveChangesService->findActingAccountIdOfCurrentCaller();
-    }
-
-    /** The account the acting account acts for ({@see DriveChangesService::findOnBehalfOfAccountIdOfCurrentCaller()}) */
-    protected function findOnBehalfOfAccountId(): ?int
-    {
-        /** @var DriveChangesService $driveChangesService */
-        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-        return $driveChangesService->findOnBehalfOfAccountIdOfCurrentCaller();
-    }
-
-    protected function getDriveSpacesService(): DriveSpacesService
-    {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
-    }
-
-    protected function getDriveNodesService(): DriveNodesService
-    {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        return $driveNodesService;
-    }
-
-    protected function getDriveBlobsService(): DriveBlobsService
-    {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
-    }
-
-    protected function getDriveVersionsService(): DriveVersionsService
-    {
-        /** @var DriveVersionsService $driveVersionsService */
-        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-        return $driveVersionsService;
+        return '/workingCopies/' . (int)$driveWorkingCopy->id;
     }
 
     protected function getDriveWorkingCopyListenersService(): DriveWorkingCopyListenersService
@@ -721,10 +392,10 @@ class DriveWorkingCopiesService extends EntitiesService
         return $driveWorkingCopyListenersService;
     }
 
-    protected function getDriveChangesService(): DriveChangesService
+    protected function getDriveServiceSettingsService(): DriveServiceSettingsService
     {
-        /** @var DriveChangesService $driveChangesService */
-        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-        return $driveChangesService;
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        return $driveServiceSettingsService;
     }
 }

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\Files;
 
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
@@ -28,9 +28,8 @@ use DDD\Infrastructure\Services\Service;
 /**
  * The drive as a file source: `drive/<nodeId>` names a file node, read as its current released version. A file
  * exists for a caller with the read right on its space; a folder, a trashed file and a file without a released
- * version (still in its scan, or refused by it) do not. The bytes come from the object store through the backend
- * after the same checks as a download; no key of the store is ever listed or handed out, so objects of the store
- * that belong to no drive file are out of reach.
+ * version (still in its scan, or refused by it) do not. Facts: C7 per id (at most 200) and B2 per space; the bytes:
+ * D4 of the drive service ({@see DriveVersionsService::readVersionContent()}) after the same checks as a download; the client never reaches the store.
  */
 class CloudDriveFileSourceService extends Service implements FileSource
 {
@@ -58,7 +57,7 @@ class CloudDriveFileSourceService extends Service implements FileSource
             }
             $driveSpaceId = (int)$driveNode->driveSpaceId;
             if (!array_key_exists($driveSpaceId, $readableSpacesById)) {
-                $readableSpacesById[$driveSpaceId] = $this->getDriveSpacesService()->findSpaceWithRight($driveSpaceId, DBDriveSpace::RIGHT_READ);
+                $readableSpacesById[$driveSpaceId] = $this->getDriveSpacesService()->findSpaceWithRight($driveSpaceId, DriveScopeGrant::RIGHT_READ);
             }
             $driveSpace = $readableSpacesById[$driveSpaceId];
             if (!$driveSpace instanceof DriveSpace) {
@@ -74,32 +73,29 @@ class CloudDriveFileSourceService extends Service implements FileSource
     {
         $driveNode = $this->findReadableFileNode($id);
         $driveSpace = $driveNode !== null
-            ? $this->getDriveSpacesService()->findSpaceWithRight((int)$driveNode->driveSpaceId, DBDriveSpace::RIGHT_READ)
+            ? $this->getDriveSpacesService()->findSpaceWithRight((int)$driveNode->driveSpaceId, DriveScopeGrant::RIGHT_READ)
             : null;
         if ($driveNode === null || !$driveSpace instanceof DriveSpace) {
             throw new NotFoundException(sprintf('%s/%s was not found.', self::SOURCE_NAME, $id));
         }
-        // the checks of a download: read right, trash rule, a released blob (never one waiting for or refused by its scan)
-        $driveContentDelivery = $this->getDriveContentGrantsService()->resolveContentDelivery($driveNode, DriveContentGrant::PURPOSE_DOWNLOAD);
-        if ($driveContentDelivery->sizeBytes !== null && $driveContentDelivery->sizeBytes > $maxBytes) {
-            throw new BadRequestException(sprintf(
-                '%s has %d bytes; at most %d are read here.',
-                $driveNode->buildReference(),
-                $driveContentDelivery->sizeBytes,
-                $maxBytes
-            ));
+        // the checks of a download on the service (D4): read right, trash rule, a released version (never one waiting
+        // for or refused by its scan), at most `$maxBytes`
+        if ((int)$driveNode->currentVersionId === (int)($driveNode->latestVersionId ?? $driveNode->currentVersionId)
+            && $driveNode->sizeBytes !== null && (int)$driveNode->sizeBytes > $maxBytes
+        ) {
+            throw new BadRequestException(sprintf('%s has %d bytes; at most %d are read here.', $driveNode->buildReference(), (int)$driveNode->sizeBytes, $maxBytes));
         }
-        $contentBytes = $this->getDriveBlobsService()->getObjectStorage()->getObjectContent($driveContentDelivery->storageKey);
+        $currentVersion = $this->getDriveVersionsService()->findVersionsByIds([(int)$driveNode->currentVersionId])->first();
+        $contentBytes = $currentVersion instanceof DriveFileVersion ? $this->getDriveVersionsService()->readVersionContent($driveNode, $currentVersion, $maxBytes) : null;
         if ($contentBytes === null) {
-            throw new NotFoundException(sprintf('The stored content of %s is missing.', $driveNode->buildReference()));
+            throw new NotFoundException(sprintf('The released content of %s is not readable.', $driveNode->buildReference()));
         }
         if (strlen($contentBytes) > $maxBytes) {
             throw new BadRequestException(sprintf('%s is larger than %d bytes.', $driveNode->buildReference(), $maxBytes));
         }
         $fileFacts = $this->buildFileFacts($driveNode, $driveSpace);
         $fileFacts->sizeBytes = strlen($contentBytes);
-        $fileFacts->contentType = $driveContentDelivery->contentType ?? $fileFacts->contentType;
-        $fileFacts->sha256 = $driveContentDelivery->sha256 ?? $fileFacts->sha256;
+        $fileFacts->sha256 = hash('sha256', $contentBytes);
         $fileFacts->family = FileFamily::fromContentType($fileFacts->contentType, $fileFacts->name);
         return FileContent::fromFactsAndContent($fileFacts, $contentBytes);
     }
@@ -130,7 +126,7 @@ class CloudDriveFileSourceService extends Service implements FileSource
         if (preg_match('/^[1-9][0-9]{0,17}$/', $id) !== 1) {
             return null;
         }
-        $driveNode = $this->getDriveNodesService()->find((int)$id, false);
+        $driveNode = $this->getDriveNodesService()->findNodeDetails((int)$id)?->driveNode;
         if (!$driveNode instanceof DriveNode || !$driveNode->isFile() || $driveNode->isTrashed() || $driveNode->currentVersionId === null) {
             return null;
         }
@@ -150,8 +146,13 @@ class CloudDriveFileSourceService extends Service implements FileSource
         $fileFacts->audience = $this->findAudienceOfPath($driveSpace, $driveNodesService->buildPath($driveNode));
         $fileFacts->isContentUntrusted = (bool)$driveNode->isContentUntrusted || $driveSpace->isShared();
         $fileFacts->containerLabel = $driveSpace->buildDisplayTitle();
-        if ($driveNodesService->getAdminLinkTemplate() !== null) {
-            $fileFacts->setOpenLinkIfSafe($driveNodesService->buildAdminLink($driveNode));
+        if ($this->getDriveHostUrlsService()->getAdminLinkTemplate() !== null) {
+            $fileFacts->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLink(
+                (int)$driveNode->driveSpaceId,
+                (int)$driveNode->id,
+                $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
+                $driveNodesService->buildPath($driveNode)
+            ));
         }
         return $fileFacts;
     }
@@ -170,17 +171,17 @@ class CloudDriveFileSourceService extends Service implements FileSource
         return $driveSpacesService;
     }
 
-    protected function getDriveContentGrantsService(): DriveContentGrantsService
+    protected function getDriveVersionsService(): DriveVersionsService
     {
-        /** @var DriveContentGrantsService $driveContentGrantsService */
-        $driveContentGrantsService = DDDService::instance()->getService(DriveContentGrantsService::class);
-        return $driveContentGrantsService;
+        /** @var DriveVersionsService $driveVersionsService */
+        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
+        return $driveVersionsService;
     }
 
-    protected function getDriveBlobsService(): DriveBlobsService
+    protected function getDriveHostUrlsService(): DriveHostUrlsService
     {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
+        /** @var DriveHostUrlsService $driveHostUrlsService */
+        $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
+        return $driveHostUrlsService;
     }
 }

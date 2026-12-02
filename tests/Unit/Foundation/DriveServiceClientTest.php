@@ -1,0 +1,365 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\CloudDrive\Unit\Foundation;
+
+use DDD\Domain\Base\Repo\DB\DBEntity;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveCallContextSigner;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+
+/**
+ * The transport without a server: headers of every call, the operation key across retries, the mapping of refusals,
+ * the registration of a large context, `objectType` of the server's classes, the SYSTEM mode when the rights are off.
+ */
+class DriveServiceClientTest extends TestCase
+{
+    /** @var array<int, array{method: string, url: string, headers: array<string, string>, body: string}> */
+    protected array $requests = [];
+
+    protected string $publicKey;
+
+    protected function buildClient(MockResponse ...$responses): DriveServiceClient
+    {
+        $this->requests = [];
+        $queue = $responses;
+        $driveServiceClient = new DriveServiceClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 3, 'retryBaseDelayMilliseconds' => 1]);
+        $driveServiceClient->setHttpClient(new MockHttpClient(function (string $method, string $url, array $options) use (&$queue): MockResponse {
+            $headers = [];
+            foreach ($options['headers'] ?? [] as $headerLine) {
+                [$name, $value] = explode(': ', $headerLine, 2);
+                $headers[strtolower($name)] = $value;
+            }
+            $body = $options['body'] ?? '';
+            $this->requests[] = ['method' => $method, 'url' => $url, 'headers' => $headers, 'body' => is_string($body) ? $body : ''];
+            return array_shift($queue) ?? new MockResponse('{}', ['http_code' => 200]);
+        }));
+        $keyPair = sodium_crypto_sign_keypair();
+        $this->publicKey = sodium_crypto_sign_publickey($keyPair);
+        $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey($keyPair)));
+        return $driveServiceClient;
+    }
+
+    public function testACallCarriesTheCredentialAContextBoundToItAndTheOperationKey(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('{"driveSpace":{"objectType":"DDD\\\\Domain\\\\CloudDrive\\\\Entities\\\\Server\\\\Spaces\\\\DriveSpace","id":12,"spaceKey":"world:3:files"}}', ['http_code' => 200, 'response_headers' => ['X-Drive-Operation-Replayed' => 'true']]));
+        $driveCallContext = new DriveCallContext();
+        $driveCallContext->principalKey = 'account:7';
+        $driveServiceResponse = $driveServiceClient->requestJson('POST', '/spaces/12/folders', ['a' => 1, 'b' => null, 'c' => true], ['name' => 'X'], 'op-1', $driveCallContext);
+        $request = $this->requests[0];
+        $this->assertSame('http://drive.test/api/drive/spaces/12/folders?a=1&c=true', $request['url']);
+        $this->assertSame('Bearer secret-credential', $request['headers']['authorization']);
+        $this->assertSame('op-1', $request['headers']['x-drive-operation-key']);
+        $this->assertSame('{"name":"X"}', $request['body']);
+        $payload = DriveCallContextSigner::decodePayload($request['headers']['x-drive-context']);
+        $this->assertSame(hash('sha256', 'POST /api/drive/spaces/12/folders'), $payload['cb']);
+        $this->assertSame('account:7', $payload['principalKey']);
+        $this->assertTrue($driveServiceResponse->isReplayed());
+        $driveSpace = $driveServiceResponse->hydrate('driveSpace', DriveSpace::class);
+        $this->assertInstanceOf(DriveSpace::class, $driveSpace);
+        $this->assertSame('world:3:files', $driveSpace->spaceKey);
+        $this->assertStringContainsString('Entities\\\\Spaces\\\\DriveSpace', DriveServiceClient::mapObjectTypes('"DDD\\\\Domain\\\\CloudDrive\\\\Entities\\\\Server\\\\Spaces\\\\DriveSpace"'));
+    }
+
+    public function testATransientAnswerIsRetriedWithTheSameOperationKeyAndAFreshContext(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"busy","reasonCode":"OPERATION_IN_PROGRESS"}', ['http_code' => 409, 'response_headers' => ['Retry-After' => '0']]),
+            new MockResponse('', ['http_code' => 503]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        $driveServiceResponse = $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.txt'], DriveServiceClient::OPERATION_KEY_AUTO, DriveCallContext::forSystem('test'));
+        $this->assertTrue($driveServiceResponse->get('ok'));
+        $this->assertCount(3, $this->requests);
+        $operationKeys = array_unique(array_map(static fn(array $request): string => $request['headers']['x-drive-operation-key'], $this->requests));
+        $this->assertCount(1, $operationKeys);
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9._:-]{1,128}$/', $operationKeys[0]);
+        $jtis = array_map(static fn(array $request): string => DriveCallContextSigner::decodePayload($request['headers']['x-drive-context'])['jti'], $this->requests);
+        $this->assertCount(3, array_unique($jtis));
+    }
+
+    public function testAPostWithoutOperationKeyIsNotRetried(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => 503]), new MockResponse('{}', ['http_code' => 200]));
+        try {
+            $driveServiceClient->requestJson('POST', '/cards', [], ['references' => []], null, DriveCallContext::forSystem('test'));
+            $this->fail('A 503 without an operation key must not be retried.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame(503, $exception->serviceStatus);
+        }
+        $this->assertCount(1, $this->requests);
+    }
+
+    public function testRefusalsBecomeTheClientsExceptions(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"Only SYSTEM.","reasonCode":"SYSTEM_ONLY"}', ['http_code' => 403]),
+            new MockResponse('{"error":"\"b\" was not found.","missingSegment":"b","path":"/a/b","driveSpaceId":4,"deepestFolder":{"id":9,"name":"a"}}', ['http_code' => 404]),
+            new MockResponse('{"error":"Locked.","reasonCode":"NODE_LOCKED_BY_TRANSFER"}', ['http_code' => 409])
+        );
+        $driveCallContext = DriveCallContext::forSystem('test');
+        try {
+            $driveServiceClient->requestJson('GET', '/system/status', [], null, null, $driveCallContext);
+            $this->fail('403 expected');
+        } catch (DriveServiceForbiddenException $exception) {
+            $this->assertSame('SYSTEM_ONLY', $exception->reasonCode);
+            $this->assertSame('Only SYSTEM.', $exception->getMessage());
+        }
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/4/resolve', ['path' => '/a/b'], null, null, $driveCallContext);
+            $this->fail('404 expected');
+        } catch (DriveLocationNotFoundException $exception) {
+            $this->assertSame('b', $exception->missingSegment);
+            $this->assertSame(9, $exception->deepestFolder?->id);
+            $this->assertSame(4, $exception->driveSpaceId);
+        }
+        try {
+            $driveServiceClient->requestJson('POST', '/nodes/3/trash', [], null, 'op-x', $driveCallContext);
+            $this->fail('409 expected');
+        } catch (DriveServiceConflictException $exception) {
+            $this->assertSame('NODE_LOCKED_BY_TRANSFER', $exception->reasonCode);
+        }
+    }
+
+    public function testTheNewConflictsComeWithTheirReasonCodes(): void
+    {
+        $this->assertSame('FOLDER_TRASHED', DriveServiceConflictException::REASON_FOLDER_TRASHED);
+        $this->assertSame('BLOB_PURGED', DriveServiceConflictException::REASON_BLOB_PURGED);
+        $this->assertSame('NODE_LOCKED_BY_TRANSFER', DriveServiceConflictException::REASON_NODE_LOCKED_BY_TRANSFER);
+        $this->assertSame('CURSOR_FROM_OTHER_EPOCH', DriveServiceConflictException::REASON_CURSOR_FROM_OTHER_EPOCH);
+        foreach ([DriveServiceConflictException::REASON_FOLDER_TRASHED, DriveServiceConflictException::REASON_BLOB_PURGED, DriveServiceConflictException::REASON_NODE_LOCKED_BY_TRANSFER] as $reasonCode) {
+            $driveServiceClient = $this->buildClient(new MockResponse((string)json_encode(['error' => 'Refused.', 'reasonCode' => $reasonCode]), ['http_code' => 409]));
+            try {
+                $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.txt'], 'op-1', DriveCallContext::forSystem('test'));
+                $this->fail($reasonCode . ' was passed over.');
+            } catch (DriveServiceConflictException $exception) {
+                $this->assertSame($reasonCode, $exception->reasonCode);
+                $this->assertSame(409, $exception->serviceStatus);
+            }
+            $this->assertCount(1, $this->requests, $reasonCode . ' is no reason to retry');
+        }
+    }
+
+    public function testASinglePutOnACompletedBlobIsAnUploadCompletedConflict(): void
+    {
+        $this->assertSame('UPLOAD_COMPLETED', DriveServiceConflictException::REASON_UPLOAD_COMPLETED);
+        $driveServiceClient = $this->buildClient(new MockResponse((string)json_encode(['error' => 'The blob is no longer uploading.', 'reasonCode' => 'UPLOAD_COMPLETED']), ['http_code' => 409]));
+        try {
+            $driveServiceClient->sendBytes('PUT', '/drive-content/blobs/5', 'hello', 'upload-token');
+            $this->fail('UPLOAD_COMPLETED was passed over.');
+        } catch (DriveServiceConflictException $exception) {
+            $this->assertSame(DriveServiceConflictException::REASON_UPLOAD_COMPLETED, $exception->reasonCode);
+            $this->assertSame(409, $exception->serviceStatus);
+        }
+        $this->assertCount(1, $this->requests, 'UPLOAD_COMPLETED is no reason to retry');
+    }
+
+    public function testAnUnknownRouteOrMethodIsNoNodeNotFound(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"The route does not exist."}', ['http_code' => 404]),
+            new MockResponse('{"error":"The route does not take the method PATCH."}', ['http_code' => 405, 'response_headers' => ['Allow' => 'GET, POST']]),
+            new MockResponse('<html>Not Found</html>', ['http_code' => 404, 'response_headers' => ['Content-Type' => 'text/html']]),
+            new MockResponse('{"error":"Node 3 was not found."}', ['http_code' => 404])
+        );
+        $driveCallContext = DriveCallContext::forSystem('test');
+        foreach ([
+            ['GET', '/spaces/4/unknown', DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND, 404],
+            ['PATCH', '/nodes/3', DriveServiceProtocolException::REASON_METHOD_NOT_ALLOWED, 405],
+            ['GET', '/nodes/3', DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND, 404],
+        ] as [$method, $path, $reasonCode, $status]) {
+            try {
+                $driveServiceClient->requestJson($method, $path, [], null, null, $driveCallContext);
+                $this->fail($status . ' expected');
+            } catch (DriveServiceProtocolException $exception) {
+                $this->assertNotInstanceOf(DriveServiceNotFoundException::class, $exception);
+                $this->assertSame($reasonCode, $exception->reasonCode);
+                $this->assertSame($status, $exception->serviceStatus);
+            }
+        }
+        $this->expectException(DriveServiceNotFoundException::class);
+        $driveServiceClient->requestJson('GET', '/nodes/3', [], null, null, $driveCallContext);
+    }
+
+    public function testARefusalNamesTheReleaseOfTheService(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('{"error":"Locked.","reasonCode":"NODE_LOCKED_BY_TRANSFER"}', ['http_code' => 409, 'response_headers' => ['X-App-Release' => '2026.12.02-f5be392']]));
+        try {
+            $driveServiceClient->requestJson('POST', '/nodes/3/trash', [], null, 'op-x', DriveCallContext::forSystem('test'));
+            $this->fail('409 expected');
+        } catch (DriveServiceConflictException $exception) {
+            $this->assertSame('2026.12.02-f5be392', $exception->serviceRelease);
+            $this->assertStringContainsString('drive service release 2026.12.02-f5be392', $exception->getMessage());
+        }
+        $driveServiceClient = $this->buildClient(new MockResponse('{"error":"x"}', ['http_code' => 400, 'response_headers' => ['X-App-Release' => "evil\nvalue <script>?token=abc"]]));
+        try {
+            $driveServiceClient->requestJson('GET', '/nodes/3', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('400 expected');
+        } catch (DriveServiceBadRequestException $exception) {
+            $this->assertNull($exception->serviceRelease, 'a release that is no plain version is not taken');
+        }
+    }
+
+    public function testALargeContextIsRegisteredFirstAndTheCallSendsItsId(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"contextId":"ctx-1","expiresAt":null}', ['http_code' => 200]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        $driveCallContext = new DriveCallContext();
+        $driveCallContext->principalKey = 'account:1';
+        $driveScopeGrant = DriveScopeGrant::create(array_map(static fn(int $index): string => 'worldFiles:' . (1_000_000 + $index), range(1, 400)), ['READ']);
+        $driveCallContext->scopeGrants->add($driveScopeGrant);
+        $driveServiceClient->requestJson('GET', '/spaces/list', [], null, null, $driveCallContext);
+        $this->assertSame('http://drive.test/api/drive/contexts', $this->requests[0]['url']);
+        $registeredJws = json_decode($this->requests[0]['body'], true)['context'];
+        $this->assertSame(hash('sha256', 'GET /api/drive/spaces/list'), DriveCallContextSigner::decodePayload($registeredJws)['cb']);
+        $this->assertSame('ctx-1', $this->requests[1]['headers']['x-drive-context-id']);
+        $this->assertArrayNotHasKey('x-drive-context', $this->requests[1]['headers']);
+    }
+
+    public function testBytesGoWithTheTokenAndTheCredentialButNoContext(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('{"etag":"\"abc\""}', ['http_code' => 200]));
+        $driveServiceResponse = $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/parts/2', 'hello', 'upload-token');
+        $request = $this->requests[0];
+        $this->assertSame('http://drive.test/drive-content/uploads/parts/2', $request['url']);
+        $this->assertSame('upload-token', $request['headers']['x-drive-token']);
+        $this->assertSame('Bearer secret-credential', $request['headers']['authorization']);
+        $this->assertSame('5', $request['headers']['content-length']);
+        $this->assertArrayNotHasKey('x-drive-context', $request['headers']);
+        $this->assertSame('"abc"', $driveServiceResponse->get('etag'));
+    }
+
+    public function testNoExceptionCarriesAUrlOrItsQuery(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        $driveServiceClient->setHttpClient(new MockHttpClient(static function (): never {
+            throw new TransportException('Could not resolve host: drive.test for "http://drive.test/drive-content/blobs/5?token=SECRET-TOKEN"');
+        }));
+        try {
+            $driveServiceClient->sendBytes('PUT', '/drive-content/blobs/5?token=SECRET-TOKEN', 'x', 'upload-token');
+            $this->fail('An unreachable service was passed over.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame('SERVICE_UNREACHABLE', $exception->reasonCode);
+            $this->assertStringNotContainsString('SECRET-TOKEN', $exception->getMessage());
+            $this->assertStringNotContainsString('http://', $exception->getMessage());
+            $this->assertStringNotContainsString('?', $exception->getMessage());
+            $this->assertNull($exception->getPrevious(), 'the transport exception (URL in its message) is not chained');
+        }
+
+        $unavailableAnswer = '{"error":"Upstream https://gw.internal/x?token=SECRET-TOKEN timed out at /drive-content/y?token=SECRET-TOKEN"}';
+        $driveServiceClient = $this->buildClient(...array_fill(0, 3, new MockResponse($unavailableAnswer, ['http_code' => 503])));
+        try {
+            $driveServiceClient->requestJson('GET', '/healthz', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('A 503 was passed over.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertStringNotContainsString('SECRET-TOKEN', $exception->getMessage());
+            $this->assertStringNotContainsString('https://', $exception->getMessage());
+        }
+
+        $this->assertSame('failed for [url]: reset', DriveServiceClient::removeUrlsFromMessage('failed for "https://a.test/p?token=x": reset'));
+        $this->assertSame('PUT /drive-content/blobs/5 refused', DriveServiceClient::removeUrlsFromMessage('PUT /drive-content/blobs/5?token=abc&x=1 refused'));
+        $this->assertSame('no url here', DriveServiceClient::removeUrlsFromMessage('no url here'));
+    }
+
+    public function testAServiceUrlBelowABasePathGoesBackToTheServiceWithTheBaseOnce(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('{}', ['http_code' => 200]), new MockResponse('{}', ['http_code' => 200]), new MockResponse('{}', ['http_code' => 200]));
+        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc/', 'credential' => 'secret-credential', 'maxAttempts' => 1]);
+        $keyPair = sodium_crypto_sign_keypair();
+        $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey($keyPair)));
+        $runnerUrl = $driveServiceClient->buildRunnerUrl('/drive-content/workingCopies/blobs/5/content');
+        $this->assertSame('https://rc.test/drive-svc/drive-content/workingCopies/blobs/5/content', $runnerUrl, 'without runnerBaseUrl the runner calls the service base');
+        $driveServiceClient->sendBytes('PUT', $runnerUrl, 'x', 'wc-token');
+        $this->assertSame('https://rc.test/drive-svc/drive-content/workingCopies/blobs/5/content', $this->requests[0]['url'], 'the base path is put before the path exactly once');
+        $driveServiceClient->sendBytes('PUT', '/drive-content/workingCopies/blobs/5/parts/1', 'x', 'wc-token');
+        $this->assertSame('https://rc.test/drive-svc/drive-content/workingCopies/blobs/5/parts/1', $this->requests[1]['url']);
+        $driveServiceClient->requestJson('GET', 'https://rc.test/drive-svc/api/drive/spaces/3', [], null, null, DriveCallContext::forSystem('test'));
+        $this->assertSame('https://rc.test/drive-svc/api/drive/spaces/3', $this->requests[2]['url']);
+        $payload = DriveCallContextSigner::decodePayload($this->requests[2]['headers']['x-drive-context']);
+        $this->assertSame(hash('sha256', 'GET /api/drive/spaces/3'), $payload['cb'], 'the context binds the path relative to the service');
+    }
+
+    public function testRunnerUrlsUseTheRunnerBaseAndComeBackToTheServiceBase(): void
+    {
+        $driveServiceClient = $this->buildClient(new MockResponse('{}', ['http_code' => 200]));
+        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc', 'runnerBaseUrl' => 'http://drive-gateway.sandbox.internal/drive', 'credential' => 'secret-credential', 'maxAttempts' => 1]);
+        $this->assertSame('http://drive-gateway.sandbox.internal/drive', $driveServiceClient->getRunnerBaseUrl());
+        $runnerUrl = $driveServiceClient->buildRunnerUrl('/drive-content/workingCopies/blobs/5/complete');
+        $this->assertSame('http://drive-gateway.sandbox.internal/drive/drive-content/workingCopies/blobs/5/complete', $runnerUrl);
+        $this->assertSame('https://rc.test/drive-svc/drive-content/x', $driveServiceClient->buildServiceUrl('/drive-content/x'));
+        $driveServiceClient->sendBytes('POST', $runnerUrl, '{}', 'wc-token');
+        $this->assertSame('https://rc.test/drive-svc/drive-content/workingCopies/blobs/5/complete', $this->requests[0]['url'], 'the host itself calls the service base');
+        $this->assertSame('CLOUDDRIVE_RUNNER_BASE_URL', DriveServiceClient::ENVIRONMENT_VARIABLES['runnerBaseUrl']);
+    }
+
+    public function testTheHttpClientCarriesExtraHeadersAndTheClientCertificate(): void
+    {
+        $driveServiceClient = new DriveServiceClient();
+        $this->assertSame([], $driveServiceClient->buildHttpClientOptions(), 'nothing configured: no options');
+        $driveServiceClient->setSettings(['extraHeaders' => '{"X-Gateway-Key":"gw-value","X-Tenant":"rc"}', 'clientCertificatePath' => '/etc/drive/client.crt', 'clientKeyPath' => '/etc/drive/client.key']);
+        $this->assertSame([
+            'headers' => ['X-Gateway-Key' => 'gw-value', 'X-Tenant' => 'rc'],
+            'local_cert' => '/etc/drive/client.crt',
+            'local_pk' => '/etc/drive/client.key',
+        ], $driveServiceClient->buildHttpClientOptions());
+        $driveServiceClient->setSettings(['extraHeaders' => ['X-Gateway-Key' => 'gw-value']]);
+        $this->assertSame(['headers' => ['X-Gateway-Key' => 'gw-value']], $driveServiceClient->buildHttpClientOptions(), 'an array in the config file works too');
+        $driveServiceClient->setSettings(['extraHeaders' => '{"X-Gateway-Key": SECRET-VALUE']);
+        try {
+            $driveServiceClient->buildHttpClientOptions();
+            $this->fail('Broken extra headers were taken.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame('SERVICE_NOT_CONFIGURED', $exception->reasonCode);
+            $this->assertStringNotContainsString('SECRET-VALUE', $exception->getMessage(), 'header values are never logged');
+        }
+        $this->assertSame('CLOUDDRIVE_SERVER_EXTRA_HEADERS', DriveServiceClient::ENVIRONMENT_VARIABLES['extraHeaders']);
+        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_CERT', DriveServiceClient::ENVIRONMENT_VARIABLES['clientCertificatePath']);
+        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_KEY', DriveServiceClient::ENVIRONMENT_VARIABLES['clientKeyPath']);
+    }
+
+    public function testTheCurrentContextIsSystemWhenTheRightsAreOffAndInsideRunAsSystem(): void
+    {
+        $driveCallContextsService = new DriveCallContextsService();
+        $previousState = DBEntity::getApplyRightsRestrictions();
+        DBEntity::setApplyRightsRestrictions(false);
+        try {
+            $this->assertSame('system:host', $driveCallContextsService->buildCurrentCallContext()->principalKey);
+        } finally {
+            DBEntity::setApplyRightsRestrictions($previousState);
+        }
+        $insideJob = $driveCallContextsService->runAsSystem('customer-files-purge', fn(): DriveCallContext => $driveCallContextsService->buildCurrentCallContext());
+        $this->assertSame('SYSTEM', $insideJob->mode);
+        $this->assertSame('system:customer-files-purge', $insideJob->principalKey);
+        $sharedContext = new DriveCallContext();
+        $sharedContext->audience = DriveCallContext::AUDIENCE_SHARED;
+        $insideContext = $driveCallContextsService->runWithContext($sharedContext, fn(): DriveCallContext => $driveCallContextsService->buildCurrentCallContext());
+        $this->assertSame('SHARED', $insideContext->audience);
+        $this->assertNotSame($sharedContext, $insideContext);
+        $this->assertSame('INTERNAL', $driveCallContextsService->getCurrentAudience());
+        $audienceInside = $driveCallContextsService->runWithAudience('SHARED', fn(): string => $driveCallContextsService->getCurrentAudience());
+        $this->assertSame('SHARED', $audienceInside);
+        $systemInsideOperator = $driveCallContextsService->runWithContext($sharedContext, fn(): DriveCallContext => $driveCallContextsService->runAsSystem('external-drive', fn(): DriveCallContext => $driveCallContextsService->buildCurrentCallContext()));
+        $this->assertSame('system:external-drive', $systemInsideOperator->principalKey);
+        $this->assertSame('SHARED', $systemInsideOperator->audience);
+        $operatorInsideSystem = $driveCallContextsService->runAsSystem('job', fn(): DriveCallContext => $driveCallContextsService->runWithContext($sharedContext, fn(): DriveCallContext => $driveCallContextsService->buildCurrentCallContext()));
+        $this->assertSame('USER', $operatorInsideSystem->mode);
+    }
+}

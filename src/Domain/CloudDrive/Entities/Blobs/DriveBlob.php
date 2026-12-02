@@ -10,7 +10,8 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
-use DDD\Domain\CloudDrive\Repo\DB\Blobs\DBDriveBlob;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Blobs\RemoteDriveBlob;
 use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use Symfony\Component\Validator\Constraints\Choice;
@@ -23,7 +24,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * not yet a version), PENDING (a version waits for its scan), RELEASED (people may read it), BLOCKED (the scan
  * found malware), SCAN_FAILED (the scanner could not run; scanned again by the maintenance), FAILED, PURGING (the sweep removes it). Equal content of one space shares a released blob.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveBlob::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveBlob::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE, indexColumns: ['storageKey'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'sha256'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['state', 'expiresAt'])]

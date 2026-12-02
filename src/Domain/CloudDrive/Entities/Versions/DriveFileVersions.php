@@ -8,7 +8,8 @@ use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
-use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersions;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Versions\RemoteDriveFileVersions;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 
 /**
@@ -19,7 +20,7 @@ use DDD\Domain\CloudDrive\Services\DriveVersionsService;
  * @method static DriveVersionsService getService()
  */
 #[QueryOptions]
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveFileVersions::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveFileVersions::class, isDefault: true)]
 class DriveFileVersions extends EntitySet
 {
     use QueryOptionsTrait;

@@ -41,4 +41,24 @@ class DriveUploadCompleteRequestDto extends RequestDto
      */
     #[Parameter(in: Parameter::BODY, required: false)]
     public ?int $agentConversationId = null;
+
+    /** @var string|null A folder path of the upload's space, created when missing (instead of `folderNodeId`) */
+    #[Parameter(in: Parameter::BODY, required: false)]
+    public ?string $folderPath = null;
+
+    /**
+     * @var array<string, mixed>|null The write fields of the version (`DriveFileWriteFields`: `origin`,
+     * `isContentUntrusted`, `conversationKey`, `workingCopyKey`, `ignoresExpectedVersion`, `isBulk`, the import fields;
+     * `copiedFrom*` only for a system call)
+     */
+    #[Parameter(in: Parameter::BODY, required: false)]
+    public ?array $fileWrite = null;
+
+    /** @var string|null ISO 8601: the maintenance deletes the file then (a file of a system folder) */
+    #[Parameter(in: Parameter::BODY, required: false)]
+    public ?string $expiresAt = null;
+
+    /** @var int|null Above 0: the scan runs inside the call (at most 60 s) and the answer shows the released file */
+    #[Parameter(in: Parameter::BODY, required: false)]
+    public ?int $scanWaitSeconds = null;
 }

@@ -16,6 +16,9 @@ class DriveContentDelivery extends ValueObject
 
     public int $driveFileVersionId = 0;
 
+    /** @var int The blob whose bytes are delivered (the host's stream and its ETag/range handling key on it) */
+    public int $driveBlobId = 0;
+
     public string $purpose = DriveContentGrant::PURPOSE_DOWNLOAD;
 
     /** @var string The object to stream (the blob, the sanitised copy of an SVG, or the PDF rendition of an Office file) */

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI;
 
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFileContent;
@@ -19,16 +21,14 @@ use DDD\Domain\AI\Services\Drives\AgentDriveTransferTarget;
 use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
 use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveTransferSource;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveChangesService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
 use DDD\Domain\CloudDrive\Services\DriveImportsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
@@ -50,7 +50,12 @@ use Throwable;
 /**
  * The cloud drive behind the agent's drive mounts (`ddd-agents`' {@see AgentDriveStore}): the agent space's own drive
  * and the spaces {@see DriveSpaceMountResolverService} mounts. Paths of a mount are paths below its space's root;
- * references are `drive/<node id>`. Everything runs under the rights of the account the call acts for.
+ * references are `drive/<node id>`. Everything runs under the rights of the account the call acts for (USER call
+ * contexts); the own drive and a scratch drive are found by their space keys in SYSTEM (K1/K2, through the resolver).
+ *
+ * Routes (docs/api.md of the server): mounts K1/K2 + B4 + B2; listing C6/C7 + C1; files C6/C7; cards C16;
+ * Drive → Drive saves F7 with the stale-base check over D1 + D5; saves from other sources through the host's import
+ * (C9 + F1/F3/F5); content D4 (`recordsAgentRead`); the transfer source D5.
  */
 class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget
 {
@@ -71,11 +76,9 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $driveSpaceMountResolverService = $this->getDriveSpaceMountResolverService();
         // the agent acts as the audience the host names for the call (the staff by default) for the rest of the job
         // or request: its rights, the type policy and the variant rule of that audience apply to every drive tool
-        $this->getDriveSpacesService()->enableAudience($driveSpaceMountResolverService->findAgentAudienceOfCall($callProvenance));
+        $this->getDriveCallContextsService()->setCurrentAudience($driveSpaceMountResolverService->findAgentAudienceOfCall($callProvenance));
         // an eval case with a scratch drive: that space is the own drive and every further mount is read-only
-        $scratchDriveSpace = $callProvenance->workspaceKey !== null
-            ? $this->getDriveSpacesService()->findSpaceByScratchKey($callProvenance->workspaceKey)
-            : null;
+        $scratchDriveSpace = $this->findScratchDriveSpaceOfCall($callProvenance);
         $ownDriveSpace = $scratchDriveSpace ?? $driveSpaceMountResolverService->findOrCreateOwnDriveSpace($agentSpace);
         if ($ownDriveSpace !== null) {
             $ownDriveMount = $this->buildMount($ownDriveSpace, '', AgentDriveMount::MODE_READ_WRITE, null);
@@ -89,7 +92,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             $mountMode = $scratchDriveSpace !== null ? AgentDriveMount::MODE_READ_ONLY : $driveSpaceMount->mode;
             // a space the agent's audience may not write (write-locked for it) is mounted read-only
             if ($mountMode !== AgentDriveMount::MODE_READ_ONLY
-                && !$this->getDriveSpacesService()->isWriteAllowedForAudience($driveSpaceMount->driveSpace, $this->getDriveSpacesService()->getCurrentAudience())
+                && !$this->getDriveSpacesService()->isWriteAllowedForAudience($driveSpaceMount->driveSpace, $this->getDriveCallContextsService()->getCurrentAudience())
             ) {
                 $mountMode = AgentDriveMount::MODE_READ_ONLY;
             }
@@ -133,16 +136,21 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             return $agentDriveListing;
         }
         $agentDriveListing->totalCount = (int)$driveNode->childCount;
-        $childNodes = $this->getDriveNodesService()->findChildren($driveNode, $cursor, $limit, !$agentDriveMount->isOwnDrive);
-        $lastChildNode = null;
+        // C1: one page of the folder with the service's cursor (system folders shown in mounted spaces only)
+        $driveNodeListPage = $this->getAgentDriveServiceCallsService()->findChildrenPage(
+            (int)$driveNode->driveSpaceId,
+            (int)$driveNode->id,
+            $cursor,
+            $limit,
+            !$agentDriveMount->isOwnDrive
+        );
+        $childNodes = $driveNodeListPage->driveNodes;
+        $nextCursor = $driveNodeListPage->nextCursor;
         foreach ($childNodes->getElements() as $childNode) {
-            $lastChildNode = $childNode;
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $childNode, rtrim($agentDriveListing->path, '/'));
             $agentDriveListing->agentDriveFiles->add($agentDriveFile);
         }
-        if ($lastChildNode !== null && $childNodes->count() >= $limit) {
-            $agentDriveListing->nextCursor = DriveNodesService::buildListCursor($lastChildNode);
-        }
+        $agentDriveListing->nextCursor = $nextCursor;
         return $agentDriveListing;
     }
 
@@ -182,7 +190,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if (ExternalDriveAgentStoreService::isExternalMount($targetMount)) {
             throw new BadRequestException('An external drive is read-only here: change its native documents with the document tools of the connection.');
         }
-        $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DBDriveSpace::RIGHT_WRITE);
+        $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
         $targetFolderNode = $this->getDriveNodesService()->findOrCreateFolderPath($targetSpace, $targetFolderPath);
         $agentDriveSaveResult = new AgentDriveSaveResult();
         $agentDriveSaveResult->savedFiles = new AgentDriveFiles();
@@ -231,15 +239,15 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     $sourceMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $sourcePath), $sourcePath, $sourceNode);
                     $sourceSpace = $this->requireSpaceOfMount($sourceMount);
                 }
-                $sourceVersion = $this->getDriveVersionsService()->find((int)$sourceNode->latestVersionId, false);
-                $sourceBlob = $sourceVersion !== null ? $this->getDriveBlobsService()->find((int)$sourceVersion->driveBlobId, false) : null;
-                if (!$sourceBlob instanceof DriveBlob || $sourceBlob->state === DriveBlob::STATE_BLOCKED) {
-                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': its content is blocked or missing';
+                if ($sourceNode->currentVersionId === null) {
+                    // F7 copies a released version only: one waiting for its virus check (or refused by it) is not copied
+                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': its content is not released (its virus check is still running, or it was blocked): copy it again in a minute';
                     continue;
                 }
+                $sourceVersion = $this->getDriveVersionsService()->findVersionsByIds([(int)$sourceNode->currentVersionId])->first();
                 // the base of the write: the target's newest version as it is now; a copy made from an older version of
                 // the target is refused instead of written on top of what someone saved meanwhile
-                $existingTargetNode = $this->getDriveNodesService()->findChildByName($targetFolderNode, (string)$sourceNode->name);
+                $existingTargetNode = $this->findTargetChild($targetSpace, $targetFolderNode, (string)$sourceNode->name);
                 if ($existingTargetNode !== null && $existingTargetNode->isFile()) {
                     $staleBaseRefusal = $this->findStaleBaseRefusal($sourceNode, $existingTargetNode);
                     if ($staleBaseRefusal !== null) {
@@ -247,34 +255,46 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                         continue;
                     }
                 }
-                $copiedBlob = $this->getDriveBlobsService()->copyBlobIntoSpace($sourceBlob, $targetSpace);
-                $driveFileWrite = new DriveFileWrite();
-                $driveFileWrite->driveBlobId = (int)$copiedBlob->id;
-                $driveFileWrite->comment = 'copied from ' . $sourcePath->getWorkspacePath();
-                $driveFileWrite->origin = DriveNode::ORIGIN_COPY;
-                $driveFileWrite->isContentUntrusted = (bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared();
-                // compare and swap on the newest version read above: a version written between the read and this write
-                // is a conflict (a refused line), never silently replaced
-                $driveFileWrite->expectedLatestVersionId = $existingTargetNode?->latestVersionId;
-                /** @var DriveChangesService $driveChangesService */
-                $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-                $driveFileWrite->authorAccountId = $driveChangesService->findActingAccountIdOfCurrentCaller();
-                $driveFileWrite->onBehalfOfAccountId = $driveChangesService->findOnBehalfOfAccountIdOfCurrentCaller();
-                $driveFileWrite->copiedFromNodeId = (int)$sourceNode->id;
-                $driveFileWrite->copiedFromVersionId = (int)$sourceVersion->id;
-                $driveFileWrite->workingCopyKey = $targetMount->isOwnDrive ? $this->findOwnWorkingCopyOfCall($callProvenance, $targetSpace)?->workingCopyKey : null;
-                $driveFileWriteResult = $this->getDriveVersionsService()->writeFile($targetSpace, $targetFolderNode, (string)$sourceNode->name, $driveFileWrite);
-                if ($driveFileWriteResult->isConflict || $driveFileWriteResult->driveNode === null) {
-                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . ($driveFileWriteResult->conflictReason ?? 'not written');
+                // F7: the copy in one call (source read right, target write right, quota, scan on the service);
+                // compare and swap on the newest version read above: a version written between the read and this
+                // write is a conflict (a refused line), never silently replaced; `copiedFrom*` set by the service
+                $previousVersionId = $existingTargetNode?->latestVersionId !== null ? (int)$existingTargetNode->latestVersionId : null;
+                $driveNodeWriteAnswer = $this->getAgentDriveServiceCallsService()->copyFile(
+                    (int)$targetSpace->id,
+                    (int)$sourceNode->id,
+                    (int)$sourceNode->currentVersionId,
+                    '',
+                    (string)$sourceNode->name,
+                    'copied from ' . $sourcePath->getWorkspacePath(),
+                    $previousVersionId,
+                    static::buildCopyWriteFields(
+                        (bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared(),
+                        $targetMount->isOwnDrive ? $this->findOwnWorkingCopyOfCall($callProvenance, $targetSpace)?->workingCopyKey : null
+                    ),
+                    (int)$targetFolderNode->id
+                );
+                $savedNode = $driveNodeWriteAnswer->driveNode;
+                $isConflict = $driveNodeWriteAnswer->isConflict;
+                $conflictReason = $driveNodeWriteAnswer->conflictReason;
+                if ($isConflict || $savedNode === null) {
+                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . ($conflictReason ?? 'not written');
                     continue;
                 }
-                if ($driveFileWriteResult->driveFileVersion !== null) {
-                    $this->getDriveVersionsService()->ingestVersion($driveFileWriteResult->driveFileVersion, !(bool)$targetFolderNode->isSystem);
-                }
-                $savedNode = $this->getDriveNodesService()->find((int)$driveFileWriteResult->driveNode->id, false) ?? $driveFileWriteResult->driveNode;
                 $agentDriveFile = $this->buildAgentDriveFile($targetMount, $savedNode);
                 $agentDriveSaveResult->savedFiles->add($agentDriveFile);
-                $this->recordSavedFile($callProvenance, $targetMount, $savedNode, $driveFileWriteResult->driveFileVersion, $driveFileWriteResult->previousVersionId, $sourceNode, $sourceVersion instanceof DriveFileVersion ? $sourceVersion : null);
+                $writtenVersionId = $savedNode->latestVersionId !== null ? (int)$savedNode->latestVersionId : null;
+                $writtenVersion = $writtenVersionId !== null && $writtenVersionId !== $previousVersionId
+                    ? $this->getDriveVersionsService()->findVersionsByIds([$writtenVersionId])->first()
+                    : null;
+                $this->recordSavedFile(
+                    $callProvenance,
+                    $targetMount,
+                    $savedNode,
+                    $writtenVersion instanceof DriveFileVersion ? $writtenVersion : null,
+                    $previousVersionId,
+                    $sourceNode,
+                    $sourceVersion instanceof DriveFileVersion ? $sourceVersion : null
+                );
             } catch (NotFoundException|BadRequestException $refusal) {
                 $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $refusal->getMessage();
             }
@@ -291,6 +311,9 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
      */
     /** @var float Seconds between two looks at a blob that waits for its virus check */
     public const float RELEASE_POLL_SECONDS = 0.5;
+
+    /** @var float Seconds a transfer waits for the virus check of a file saved just now (as an upload does) */
+    public const float TRANSFER_SCAN_WAIT_SECONDS = 20.0;
 
     public function handlesTransferInto(AgentDriveMount $agentDriveMount): bool
     {
@@ -323,21 +346,26 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($sourceNode === null || !$sourceNode->isFile() || $sourceNode->latestVersionId === null) {
             throw new NotFoundException('no file of the drive (commit it first, or check the path)');
         }
-        $sourceVersion = $this->getDriveVersionsService()->find((int)$sourceNode->latestVersionId, false);
-        $sourceBlob = $sourceVersion !== null ? $this->getDriveBlobsService()->find((int)$sourceVersion->driveBlobId, false) : null;
         // a file saved just now waits for its virus check: the copy waits as long as an upload does, then says so
-        $scanWaitEndsAt = microtime(true) + DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS;
-        while ($sourceBlob instanceof DriveBlob && !$sourceBlob->isReadableByPeople() && $sourceBlob->state !== DriveBlob::STATE_BLOCKED && microtime(true) + static::RELEASE_POLL_SECONDS < $scanWaitEndsAt) {
+        // (D5: the blob facts of the newest version, polled)
+        $latestVersionId = (int)$sourceNode->latestVersionId;
+        $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
+        $scanWaitEndsAt = microtime(true) + static::TRANSFER_SCAN_WAIT_SECONDS;
+        $versionState = $agentDriveServiceCallsService->findVersionStates([$latestVersionId], (int)$sourceNode->driveSpaceId)[$latestVersionId] ?? null;
+        while ($versionState !== null
+            && !in_array((string)$versionState->blobState, [DriveBlob::STATE_RELEASED, DriveBlob::STATE_BLOCKED], true)
+            && microtime(true) + static::RELEASE_POLL_SECONDS < $scanWaitEndsAt
+        ) {
             usleep((int)(static::RELEASE_POLL_SECONDS * 1000000));
-            $sourceBlob = $this->getDriveBlobsService()->find((int)$sourceBlob->id, false);
+            $versionState = $agentDriveServiceCallsService->findVersionStates([$latestVersionId], (int)$sourceNode->driveSpaceId)[$latestVersionId] ?? null;
         }
-        if (!$sourceBlob instanceof DriveBlob || $sourceBlob->state === DriveBlob::STATE_BLOCKED) {
+        if ($versionState === null || (string)$versionState->blobState === DriveBlob::STATE_BLOCKED) {
             throw new BadRequestException('its content is blocked or missing');
         }
-        if (!$sourceBlob->isReadableByPeople()) {
+        if ((string)$versionState->blobState !== DriveBlob::STATE_RELEASED) {
             throw new BadRequestException('its virus check is still running: copy it again in a minute');
         }
-        return DriveTransferSource::of((string)$sourceNode->name, $sourceBlob);
+        return DriveTransferSource::ofVersionState((string)$sourceNode->name, (int)$sourceNode->id, $versionState);
     }
 
     protected function findFileReferenceOfAnotherSource(AgentDrivePath $sourcePath): ?FileReference
@@ -433,8 +461,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         }
         try {
             $driveVersionsService = $this->getDriveVersionsService();
-            $writtenVersion = $driveVersionsService->find((int)$importedNode->latestVersionId, false);
-            $previousVersion = $writtenVersion instanceof DriveFileVersion ? $driveVersionsService->findPreviousVersion($writtenVersion) : null;
+            // D1: the newest two versions of the node (newest first): the written one and the one before it
+            $newestVersions = array_values($driveVersionsService->findVersionsOfNode($importedNode, 2)->getElements());
+            $writtenVersion = $newestVersions[0] ?? null;
+            $previousVersion = $newestVersions[1] ?? null;
         } catch (Throwable $lookupFailure) {
             DDDService::instance()->getLogger()->warning('[CloudDrive] file change not recorded', [
                 'what' => 'an imported file',
@@ -528,48 +558,67 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if (!$driveNode->isFile()) {
             throw new NotFoundException(sprintf('%s is a folder; name a file in it (listFiles shows them).', $agentDrivePath->getWorkspacePath()));
         }
-        $driveContentDelivery = $this->getDriveContentGrantsService()->resolveContentDelivery($driveNode, DriveContentGrant::PURPOSE_DOWNLOAD);
         $workspacePath = $agentDriveMount->getPathPrefix() . $this->getDriveNodesService()->buildPath($driveNode);
-        if ($driveContentDelivery->sizeBytes !== null && $driveContentDelivery->sizeBytes > $maxBytes) {
+        if ($driveNode->currentVersionId === null) {
+            throw new NotFoundException(sprintf('%s has no released content yet (its virus check is still running, or it was blocked).', $workspacePath));
+        }
+        $isCurrentTheNewest = (int)$driveNode->currentVersionId === (int)($driveNode->latestVersionId ?? $driveNode->currentVersionId);
+        if ($isCurrentTheNewest && $driveNode->sizeBytes !== null && (int)$driveNode->sizeBytes > $maxBytes) {
             throw new BadRequestException(sprintf(
                 '%s has %d MB; the agent reads documents up to %d MB.',
                 $workspacePath,
-                (int)ceil($driveContentDelivery->sizeBytes / 1_048_576),
+                (int)ceil((int)$driveNode->sizeBytes / 1_048_576),
                 intdiv($maxBytes, 1_048_576)
             ));
         }
-        $contentBytes = $this->getDriveBlobsService()->getObjectStorage()->getObjectContent($driveContentDelivery->storageKey);
-        if ($contentBytes === null) {
-            throw new NotFoundException(sprintf('The stored content of %s is missing.', $workspacePath));
-        }
+        // D4: the released bytes under the caller's read right, recorded as read by the agent
+        $contentBytes = $this->getAgentDriveServiceCallsService()->readNodeBytes((int)$driveNode->id, (int)$driveNode->currentVersionId, $maxBytes, true);
         if (strlen($contentBytes) > $maxBytes) {
             throw new BadRequestException(sprintf('%s is larger than the agent reads (%d MB).', $workspacePath, intdiv($maxBytes, 1_048_576)));
         }
-        $agentDriveFileContent = AgentDriveFileContent::fromBytes($contentBytes, $driveContentDelivery->fileName, $driveContentDelivery->contentType);
+        $agentDriveFileContent = AgentDriveFileContent::fromBytes($contentBytes, (string)$driveNode->name, $driveNode->contentType);
         $agentDriveFileContent->reference = $driveNode->buildReference();
         $agentDriveFileContent->workspacePath = $workspacePath;
         return $agentDriveFileContent;
     }
 
+    /**
+     * The cards of drive references (`drive/<id>`) in one call (C16 through
+     * {@see DriveContentGrantsService::findFileCards()}): readable, live nodes only, at most 100.
+     */
     public function findFileCards(array $references, ?int $widgetSelfHydrationKey): AgentDriveFiles
     {
         $agentDriveFiles = new AgentDriveFiles();
-        foreach ($references as $reference) {
-            if (preg_match('#^drive/(\d+)$#', (string)$reference, $referenceMatches) !== 1) {
-                continue;
-            }
-            $driveNode = $this->getDriveNodesService()->find((int)$referenceMatches[1], false);
-            if (!$driveNode instanceof DriveNode || $driveNode->isTrashed()) {
-                continue;
-            }
-            $agentDriveMount = new AgentDriveMount();
-            $agentDriveMount->storeName = self::STORE_NAME;
-            $agentDriveMount->spaceKey = (string)$driveNode->driveSpaceId;
-            $agentDriveMount->isOwnDrive = true;
-            $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveNode);
+        $driveReferences = array_values(array_unique(preg_grep('#^drive/\d+$#', array_map('strval', $references)) ?: []));
+        if ($driveReferences === []) {
+            return $agentDriveFiles;
+        }
+        foreach ($this->getDriveContentGrantsService()->findFileCards(array_slice($driveReferences, 0, 100))->getElements() as $driveFileCard) {
+            $agentDriveFile = $this->buildAgentDriveFileOfCard($driveFileCard);
             $agentDriveFiles->add($agentDriveFile);
         }
         return $agentDriveFiles;
+    }
+
+    /** One file of a card (C16): its facts, the path in its space, the link into the host's drive screen */
+    public function buildAgentDriveFileOfCard(DriveFileCard $driveFileCard): AgentDriveFile
+    {
+        $agentDriveFile = new AgentDriveFile();
+        $agentDriveFile->storeName = self::STORE_NAME;
+        $agentDriveFile->reference = $driveFileCard->reference;
+        $agentDriveFile->path = ltrim($driveFileCard->path, '/');
+        $agentDriveFile->name = $driveFileCard->name;
+        $agentDriveFile->isFolder = $driveFileCard->isFolder;
+        $agentDriveFile->sizeBytes = $driveFileCard->isFolder ? null : $driveFileCard->sizeBytes;
+        $agentDriveFile->contentType = $driveFileCard->contentType;
+        $agentDriveFile->modifiedAt = $driveFileCard->modifiedAt;
+        $agentDriveFile->versionNumber = $driveFileCard->versionNumber;
+        $agentDriveFile->childCount = $driveFileCard->isFolder ? $driveFileCard->childCount : null;
+        $agentDriveFile->state = $driveFileCard->state;
+        if ($driveFileCard->adminLink !== null && method_exists($agentDriveFile, 'setOpenLinkIfSafe')) {
+            $agentDriveFile->setOpenLinkIfSafe($driveFileCard->adminLink);
+        }
+        return $agentDriveFile;
     }
 
     /** The node a resolved path or reference names in the space, live only */
@@ -579,7 +628,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             if (preg_match('#^drive/(\d+)$#', $agentDrivePath->reference, $referenceMatches) !== 1) {
                 return null;
             }
-            $driveNode = $this->getDriveNodesService()->find((int)$referenceMatches[1], false);
+            $driveNode = $this->getDriveNodesService()->findNodeDetails((int)$referenceMatches[1])?->driveNode;
             return $driveNode instanceof DriveNode && !$driveNode->isTrashed() ? $driveNode : null;
         }
         return $this->getDriveNodesService()->findNodeByPath($driveSpace, $agentDrivePath->pathInMount);
@@ -621,11 +670,15 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if (!property_exists($agentDriveFile, 'openLink') || !method_exists($agentDriveFile, 'setOpenLinkIfSafe')) {
             return;
         }
-        $driveNodesService = $this->getDriveNodesService();
-        if ($driveNodesService->getAdminLinkTemplate() === null) {
+        if ($this->getDriveHostUrlsService()->getAdminLinkTemplate() === null) {
             return;
         }
-        $agentDriveFile->setOpenLinkIfSafe($driveNodesService->buildAdminLink($driveNode));
+        $agentDriveFile->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLink(
+            (int)$driveNode->driveSpaceId,
+            (int)$driveNode->id,
+            $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
+            $this->getDriveNodesService()->buildPath($driveNode)
+        ));
     }
 
     /**
@@ -695,8 +748,43 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     /** Whether the call runs on an eval case's scratch drive (shared spaces then are mounted read-only) */
     public function isScratchDriveCall(AgentToolCallProvenance $callProvenance): bool
     {
-        return $callProvenance->workspaceKey !== null
-            && $this->getDriveSpacesService()->findSpaceByScratchKey($callProvenance->workspaceKey) !== null;
+        return $this->findScratchDriveSpaceOfCall($callProvenance) !== null;
+    }
+
+    /**
+     * The scratch drive of an eval case's workspace (K2 `evalScratch:<workspaceKey>` as SYSTEM, decision 11); null
+     * outside an eval case
+     */
+    public function findScratchDriveSpaceOfCall(AgentToolCallProvenance $callProvenance): ?DriveSpace
+    {
+        $workspaceKey = (string)($callProvenance->workspaceKey ?? '');
+        if ($workspaceKey === '') {
+            return null;
+        }
+        return $this->getAgentDriveServiceCallsService()->findSpaceByKey(DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey));
+    }
+
+    /** The live child of a folder by name (C6 on the folder's path), null when the name is free */
+    public function findTargetChild(DriveSpace $targetSpace, DriveNode $targetFolderNode, string $name): ?DriveNode
+    {
+        $folderPath = $targetFolderNode->isRoot() ? '' : trim($this->getDriveNodesService()->buildPath($targetFolderNode), '/');
+        $childNode = $this->getDriveNodesService()->findNodeByPath($targetSpace, ($folderPath !== '' ? $folderPath . '/' : '') . $name);
+        return $childNode instanceof DriveNode && !$childNode->isTrashed() ? $childNode : null;
+    }
+
+    /**
+     * The write fields of a copy (F7 `fileWrite`): origin COPY, third-party content kept as such, the working copy of
+     * the own drive that wrote it (its sandbox does not pull its own write back)
+     *
+     * @return array<string, mixed>
+     */
+    public static function buildCopyWriteFields(bool $isContentUntrusted, ?string $workingCopyKey): array
+    {
+        return DriveServiceClient::removeNullValues([
+            'origin' => DriveNode::ORIGIN_COPY,
+            'isContentUntrusted' => $isContentUntrusted,
+            'workingCopyKey' => $workingCopyKey,
+        ]);
     }
 
     /** The mounts of the call, read only for a reference (a path carries its mount) */
@@ -735,7 +823,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
      */
     protected function requireSpaceOfMount(AgentDriveMount $agentDriveMount): DriveSpace
     {
-        return $this->getDriveSpacesService()->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_READ);
+        return $this->getDriveSpacesService()->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_READ);
     }
 
     protected function getExternalDriveAgentStoreService(): ExternalDriveAgentStoreService
@@ -780,11 +868,18 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         return $driveContentGrantsService;
     }
 
-    protected function getDriveBlobsService(): DriveBlobsService
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
     {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
+    }
+
+    protected function getDriveCallContextsService(): DriveCallContextsService
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
     }
 
     protected function getDriveImportsService(): DriveImportsService
@@ -799,5 +894,12 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         /** @var DriveWorkingCopiesService $driveWorkingCopiesService */
         $driveWorkingCopiesService = DDDService::instance()->getService(DriveWorkingCopiesService::class);
         return $driveWorkingCopiesService;
+    }
+
+    protected function getDriveHostUrlsService(): DriveHostUrlsService
+    {
+        /** @var DriveHostUrlsService $driveHostUrlsService */
+        $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
+        return $driveHostUrlsService;
     }
 }

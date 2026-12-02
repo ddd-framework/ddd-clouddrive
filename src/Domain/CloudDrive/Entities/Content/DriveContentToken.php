@@ -26,8 +26,14 @@ class DriveContentToken extends ValueObject
     /** @var string The drive audience the grant was made for */
     public string $audience = '';
 
-    /** @var int|null The account an agent acted for when it asked (recorded with the access) */
+    /** @var int|null The account an agent or a staff member acted for when it asked (recorded with the access) */
     public ?int $onBehalfOfAccountId = null;
+
+    /**
+     * @var int|null The acting account when it is not `accountId`: a staff member impersonating `accountId` (the rights
+     * are `accountId`'s, the history names the staff member "on behalf of" the account); null = `accountId` acted
+     */
+    public ?int $actingAccountId = null;
 
     /** @var int Unix time after which the token is refused */
     public int $expiresAt = 0;

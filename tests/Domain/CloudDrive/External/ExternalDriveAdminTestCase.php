@@ -30,36 +30,36 @@ use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveStepContentSourceService;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveBlobsService;
+use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
-use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
+use DDD\Domain\CloudDrive\Services\Outbox\DriveHostTransactionsService;
+use DDD\Domain\CloudDrive\Services\Outbox\DriveOutboxService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveOutboxService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\PassThroughHostTransactionsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\TestAccountNamesService;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\ObjectStorage\FilesystemObjectStorage;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestAgentConnectionActionsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestAgentConnectionDriveReleasesService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestAgentConnectionsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestDriveAdminService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestDriveContentStreamsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestDriveNodesService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestDriveOfficeRenditionsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ExternalTestDriveSpacesService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveBlobsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveContentService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveItemsService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveSpacesService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConnectionActionsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConnectionDriveReleasesService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConnectionsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestDriveAdminService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveContentService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveItemsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveSpacesService;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 
 /**
  * The stage of the external drive tests: the FAKE drive adapter of ddd-agents with one world, the real connection
  * gate, steps and roots rule on in-memory connections, releases and audit, the drive's mirror, blobs and spaces in
- * memory on a filesystem object store. No database.
+ * memory behind the seam of the drive service's SYSTEM routes ({@see InMemoryDriveService}). No database.
  *
  * The world: connection 41 "Team drive" (owner account 1) holds three folder roots — `root-a` "Reports" (space 101),
  * `root-b` "Team B" (space 102), `root-c` "Team C" (space 104). It is released to agent space 13 for `root-a` (files
@@ -96,17 +96,20 @@ abstract class ExternalDriveAdminTestCase extends TestCase
 
     protected InMemoryExternalDriveContentService $externalDriveContentService;
 
-    protected ExternalTestDriveSpacesService $driveSpacesService;
+    /** The drive service's SYSTEM routes of EXTERNAL spaces (spaces, blobs, bytes) */
+    protected InMemoryDriveService $driveService;
 
-    protected InMemoryExternalDriveBlobsService $driveBlobsService;
+    protected TestAccountNamesService $accountNamesService;
 
-    protected ExternalTestDriveNodesService $driveNodesService;
+    protected PassThroughHostTransactionsService $hostTransactionsService;
 
-    protected ExternalTestDriveOfficeRenditionsService $driveOfficeRenditionsService;
+    protected InMemoryDriveOutboxService $driveOutboxService;
+
+    /** The service's settings (L2) without asking it: Office renditions on */
+    protected DriveServiceSettingsService $driveServiceSettingsService;
 
     protected ExternalTestDriveAdminService $externalDriveAdminService;
 
-    protected ExternalTestDriveContentStreamsService $driveContentStreamsService;
 
     /** @var array<int, array<string, mixed>> the items of the FAKE world, by id (a test changes one and seeds again) */
     protected array $worldItemsById = [];
@@ -141,15 +144,20 @@ abstract class ExternalDriveAdminTestCase extends TestCase
         $this->agentConnectionDriveReleasesService = new ExternalTestAgentConnectionDriveReleasesService();
         $this->externalDriveSpacesService = new InMemoryExternalDriveSpacesService();
         $this->externalDriveContentService = new InMemoryExternalDriveContentService();
-        $this->driveSpacesService = new ExternalTestDriveSpacesService();
-        $this->driveNodesService = new ExternalTestDriveNodesService();
-        $this->driveNodesService->accountDisplayNames = [self::OWNER_ACCOUNT_ID => 'Anna Owner'];
-        $this->driveBlobsService = new InMemoryExternalDriveBlobsService($this->objectStorage);
-        $this->driveOfficeRenditionsService = new ExternalTestDriveOfficeRenditionsService();
+        $this->externalDriveSpacesService->inMemoryExternalDriveContentService = $this->externalDriveContentService;
+        $this->driveService = new InMemoryDriveService();
+        $this->accountNamesService = new TestAccountNamesService();
+        $this->accountNamesService->accountDisplayNames = [self::OWNER_ACCOUNT_ID => 'Anna Owner'];
+        $this->hostTransactionsService = new PassThroughHostTransactionsService();
+        $this->driveOutboxService = new InMemoryDriveOutboxService();
+        $driveServiceSettings = new DriveServiceSettings();
+        $driveServiceSettings->officeRenditionsEnabled = true;
+        $driveServiceSettings->officeRenditionMaxSourceBytes = 50 * 1024 * 1024;
+        $this->driveServiceSettingsService = new DriveServiceSettingsService();
+        $this->driveServiceSettingsService->setSettings($driveServiceSettings);
         $this->externalDriveAdminService = new ExternalTestDriveAdminService();
         // folder listings are stamped with the real time: the service's clock starts there and a test moves it on
         $this->externalDriveAdminService->testTimestamp = time();
-        $this->driveContentStreamsService = new ExternalTestDriveContentStreamsService();
         $agentConnectionAdaptersService = new AgentConnectionAdaptersService();
         $agentConnectionAdaptersService->registerAdapter(AgentConnection::PROVIDER_FAKE, new FakeAgentConnectionAdapter());
         $externalDriveStepContentSourceService = new ExternalDriveStepContentSourceService();
@@ -172,11 +180,11 @@ abstract class ExternalDriveAdminTestCase extends TestCase
             ExternalDriveAdminService::class => $this->externalDriveAdminService,
             ExternalDriveStepContentSourceService::class => $externalDriveStepContentSourceService,
             DriveExternalItemsService::class => new InMemoryExternalDriveItemsService($this->externalDriveContentService),
-            DriveSpacesService::class => $this->driveSpacesService,
-            DriveNodesService::class => $this->driveNodesService,
-            DriveBlobsService::class => $this->driveBlobsService,
-            DriveOfficeRenditionsService::class => $this->driveOfficeRenditionsService,
-            DriveContentStreamsService::class => $this->driveContentStreamsService,
+            ExternalDriveBlobsService::class => $this->driveService,
+            DriveNodesService::class => $this->accountNamesService,
+            DriveHostTransactionsService::class => $this->hostTransactionsService,
+            DriveOutboxService::class => $this->driveOutboxService,
+            DriveServiceSettingsService::class => $this->driveServiceSettingsService,
         ]) + $this->containerInstancesBefore);
 
         $this->seedWorld();
@@ -322,7 +330,7 @@ abstract class ExternalDriveAdminTestCase extends TestCase
     protected function addExternalSpace(int $driveSpaceId, string $title, int $agentConnectionId, string $rootItemId): DriveSpace
     {
         $this->externalDriveSpacesService->addBinding($driveSpaceId, $agentConnectionId, $rootItemId);
-        return $this->driveSpacesService->addSpace($driveSpaceId, $title);
+        return $this->driveService->addSpace($driveSpaceId, $title, DriveSpace::EXTERNAL_SPACE_KIND, ExternalDriveBlobsService::buildSpaceKey($agentConnectionId, $rootItemId));
     }
 
     protected function space(int $driveSpaceId): DriveSpace

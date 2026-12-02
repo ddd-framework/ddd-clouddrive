@@ -2,11 +2,10 @@
     "coverageExceptions": [
         {"pattern": "*RequestDto", "reason": "request DTOs are documented by their route (CloudDriveControllerTrait, CloudDriveExternalControllerTrait, the MCP tools); their fields are the route parameters"},
         {"pattern": "*ResponseDto", "reason": "response DTOs are documented by their route (CloudDriveControllerTrait, CloudDriveExternalControllerTrait); their fields are the answer the route documents"},
-        {"pattern": "*Props", "reason": "the props types of documented components (CloudDriveOverview, ExternalDrivePlaceLock, ExternalDriveSpaceBanner, ExternalDriveProviderIcon, ExternalDriveCopyDialog, ExternalDriveOpenDialog); the component's documentation names its props"}
+        {"pattern": "*Props", "reason": "the props types of documented components (CloudDriveOverview, ExternalDrivePlaceLock, ExternalDriveSpaceBanner, ExternalDriveProviderIcon, ExternalDriveCopyDialog, ExternalDriveOpenDialog); the component's documentation names its props"},
+        {"pattern": "RemoteDrive*", "reason": "the remote repositories below Repo\\Remote\\, one per drive entity and set; each only names its entity class, read route and answer property (README › Types of the client, DriveRemoteEntity, DriveRemoteEntitySet)"}
     ],
     "consistencyExceptions": [
-        {"pattern": "AlertExceedsMax", "reason": "a clamd configuration directive (clamd.conf), not a class"},
-        {"pattern": "AlertEncrypted", "reason": "a clamd configuration directive (clamd.conf), not a class"},
         {"pattern": "FileManager", "reason": "a component of the peer package @mgamadeus/ddd-admin-ui (its files entry)"},
         {"pattern": "AdminUiProvider", "reason": "the provider component of the peer package @mgamadeus/ddd-admin-ui"}
     ]

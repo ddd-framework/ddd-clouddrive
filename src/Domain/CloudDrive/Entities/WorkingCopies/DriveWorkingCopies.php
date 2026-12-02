@@ -8,7 +8,8 @@ use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
-use DDD\Domain\CloudDrive\Repo\DB\WorkingCopies\DBDriveWorkingCopies;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\WorkingCopies\RemoteDriveWorkingCopies;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 
 /**
@@ -19,7 +20,7 @@ use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
  * @method static DriveWorkingCopiesService getService()
  */
 #[QueryOptions]
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveWorkingCopies::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveWorkingCopies::class, isDefault: true)]
 class DriveWorkingCopies extends EntitySet
 {
     use QueryOptionsTrait;

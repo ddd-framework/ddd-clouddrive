@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Entities\External;
 
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItem;
 use DDD\Domain\CloudDrive\Repo\DB\External\DBDriveExternalItem;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
 use DDD\Domain\Base\Entities\ChangeHistory\ChangeHistoryTrait;
 use DDD\Domain\Base\Entities\Entity;
@@ -14,7 +15,6 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
-use DDD\Domain\Base\Repo\DB\Database\DatabaseForeignKey;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use Symfony\Component\Validator\Constraints\Length;
@@ -40,8 +40,8 @@ class DriveExternalItem extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $driveSpaceId = null;
 
-    #[LazyLoad(repoType: LazyLoadRepo::DB, addAsParent: true)]
-    #[DatabaseForeignKey(onDeleteAction: DatabaseForeignKey::ACTION_CASCADE)]
+    /** @var DriveSpace|null The space in the drive service (no foreign key: revoke deletes the mirror rows itself) */
+    #[LazyLoad(repoType: DriveRemoteRepo::TYPE, addAsParent: true)]
     public ?DriveSpace $driveSpace;
 
     #[Length(max: 128)]

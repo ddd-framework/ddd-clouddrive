@@ -7,112 +7,60 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigins;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Modules\CloudDrive\CloudDriveModule;
 
 /**
- * The origin of a copy in our spaces, read from the typed import fields of its versions: the oldest version with an
- * import source is the copy. Only the internal audience sees it (partners never see connected drives); the
- * connection's details only while the caller still reaches it ({@see ExternalDriveAdminService::completeCopyOrigin()}).
- * Versions without the typed fields (older copies) have no origin: the free-text comment is never parsed.
+ * The origin of a copy in the drive service's spaces. The service answers the snapshot (source, provider, version, when,
+ * who: C7 `copyOrigin`, from the typed import fields of the oldest import version); the client adds what is the
+ * host's: who copied by name ({@see DriveActorNamesService}) and, for a copy of a connected drive, the connection's
+ * details while the caller still reaches it ({@see ExternalDriveAdminService::completeCopyOrigin()}). Only the
+ * internal audience sees an origin (partners never see connected drives).
  */
 class DriveCopyOriginsService extends Service
 {
     /**
-     * The origin of a file for the caller, or null (no typed import, a folder, or not the internal audience).
+     * The origin of a file for the caller, or null (no typed import, a folder, or not the internal audience)
      */
     public function findCopyOriginOfNode(DriveNode $driveNode, ?int $accountId): ?DriveFileCopyOrigin
     {
         if (!$driveNode->isFile() || !$this->isOriginShown()) {
             return null;
         }
-        $driveFileVersion = $this->findOldestImportVersionsOfNodes([(int)$driveNode->id])->first();
-        if ($driveFileVersion === null) {
+        $driveFileCopyOrigin = $this->getDriveNodesService()->findNodeDetails((int)$driveNode->id)?->copyOrigin;
+        if ($driveFileCopyOrigin === null) {
             return null;
         }
-        $driveFileCopyOrigin = $this->buildSnapshotOrigin($driveFileVersion);
-        if ($accountId !== null && $driveFileVersion->importSourceName === DriveFileVersion::IMPORT_SOURCE_NAME_EXTERNAL
-            && class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)
-        ) {
-            /** @var ExternalDriveAdminService $externalDriveAdminService */
-            $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
-            $externalDriveAdminService->completeCopyOrigin($driveFileCopyOrigin, $driveFileVersion, $accountId);
-        }
+        $this->completeCopyOrigin($driveFileCopyOrigin, $accountId);
         return $driveFileCopyOrigin;
     }
 
     /**
-     * The snapshot origins of several files for a list (source and provider only, no connection read), by node id.
-     *
-     * @param int[] $driveNodeIds
+     * Adds the connection's details to a snapshot origin of a connected drive's copy (the import version read by D5
+     * for its connection id), when the caller still reaches the connection
      */
-    public function findSnapshotOriginsOfNodes(array $driveNodeIds): DriveFileCopyOrigins
+    public function completeCopyOrigin(DriveFileCopyOrigin $driveFileCopyOrigin, ?int $accountId): void
     {
-        $driveFileCopyOrigins = new DriveFileCopyOrigins();
-        if ($driveNodeIds === [] || !$this->isOriginShown()) {
-            return $driveFileCopyOrigins;
+        if ($accountId === null || $driveFileCopyOrigin->sourceName !== DriveFileVersion::IMPORT_SOURCE_NAME_EXTERNAL
+            || $driveFileCopyOrigin->driveFileVersionId <= 0 || !class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)
+        ) {
+            return;
         }
-        foreach ($this->findOldestImportVersionsOfNodes($driveNodeIds)->getElements() as $driveFileVersion) {
-            $driveFileCopyOrigin = $this->buildSnapshotOrigin($driveFileVersion);
-            $driveFileCopyOrigins->add($driveFileCopyOrigin);
+        /** @var DriveVersionsService $driveVersionsService */
+        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
+        $driveFileVersion = $driveVersionsService->find($driveFileCopyOrigin->driveFileVersionId);
+        if (!$driveFileVersion instanceof DriveFileVersion) {
+            return;
         }
-        return $driveFileCopyOrigins;
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        $externalDriveAdminService->completeCopyOrigin($driveFileCopyOrigin, $driveFileVersion, $accountId);
     }
 
-    /**
-     * The oldest version with a typed import origin of each file, by node id, under the caller's rights (one query).
-     *
-     * @param int[] $driveNodeIds
-     */
-    public function findOldestImportVersionsOfNodes(array $driveNodeIds): DriveFileVersions
-    {
-        $driveNodeIds = array_values(array_unique(array_filter(array_map('intval', $driveNodeIds))));
-        if ($driveNodeIds === []) {
-            return new DriveFileVersions();
-        }
-        $oldestImportVersionsByNodeId = [];
-        foreach ($this->findImportVersionsOfNodes($driveNodeIds)->getElements() as $driveFileVersion) {
-            if ($driveFileVersion->importSourceName === null) {
-                continue;
-            }
-            $driveNodeId = (int)$driveFileVersion->driveNodeId;
-            $oldestVersion = $oldestImportVersionsByNodeId[$driveNodeId] ?? null;
-            if ($oldestVersion === null || (int)$driveFileVersion->versionNumber < (int)$oldestVersion->versionNumber) {
-                $oldestImportVersionsByNodeId[$driveNodeId] = $driveFileVersion;
-            }
-        }
-        $oldestImportVersions = new DriveFileVersions();
-        foreach ($oldestImportVersionsByNodeId as $oldestImportVersion) {
-            $oldestImportVersions->add($oldestImportVersion);
-        }
-        return $oldestImportVersions;
-    }
-
-    /**
-     * The versions of the files with a typed import origin (older versions without one are left out by the query).
-     *
-     * @param int[] $driveNodeIds
-     */
-    protected function findImportVersionsOfNodes(array $driveNodeIds): DriveFileVersions
-    {
-        $repoClass = DriveFileVersions::getRepoClassInstance();
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $queryBuilder->andWhere("{$alias}.driveNodeId IN (:driveNodeIds)")
-            ->andWhere("{$alias}.importSourceName IS NOT NULL")
-            ->setParameter('driveNodeIds', $driveNodeIds)
-            ->orderBy("{$alias}.driveNodeId", 'ASC')
-            ->addOrderBy("{$alias}.versionNumber", 'ASC');
-        $driveFileVersions = $repoClass->find($queryBuilder, false);
-        return $driveFileVersions instanceof DriveFileVersions ? $driveFileVersions : new DriveFileVersions();
-    }
-
-    /** The part of the origin every viewer of the internal audience sees: source, provider, when and by whom */
+    /** The part of the origin every viewer of the internal audience sees, built from an import version */
     public function buildSnapshotOrigin(DriveFileVersion $driveFileVersion): DriveFileCopyOrigin
     {
         $driveFileCopyOrigin = new DriveFileCopyOrigin();
@@ -122,15 +70,21 @@ class DriveCopyOriginsService extends Service
         $driveFileCopyOrigin->driveFileVersionId = (int)$driveFileVersion->id;
         $driveFileCopyOrigin->versionNumber = $driveFileVersion->versionNumber;
         $driveFileCopyOrigin->copiedAt = $driveFileVersion->getCreatedTime();
-        $driveFileCopyOrigin->copiedByAccountId = $driveFileVersion->authorAccountId;
+        $driveFileCopyOrigin->copiedByPrincipalKey = $driveFileVersion->authorPrincipalKey ?? null;
+        $this->getDriveNodesService()->getDriveActorNamesService()->fillNames([$driveFileCopyOrigin]);
         return $driveFileCopyOrigin;
     }
 
     /** Only the internal audience sees where a copy came from (a partner never sees connected drives) */
     protected function isOriginShown(): bool
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService->getCurrentAudience() === DriveSpace::AUDIENCE_INTERNAL;
+        return $this->getDriveNodesService()->findCallAudience() === DriveSpace::AUDIENCE_INTERNAL;
+    }
+
+    public function getDriveNodesService(): DriveNodesService
+    {
+        /** @var DriveNodesService $driveNodesService */
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        return $driveNodesService;
     }
 }

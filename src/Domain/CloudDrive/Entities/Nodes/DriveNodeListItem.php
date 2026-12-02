@@ -86,13 +86,13 @@ class DriveNodeListItem extends ValueObject
      */
     public bool $hasSanitizedImage = false;
 
-    public ?int $createdByAccountId = null;
+    public ?string $createdByPrincipalKey = null;
 
     /** @var string|null The creator's display name (the application's names; null when it gives none) */
     public ?string $createdByName = null;
 
-    /** @var int|null The account the creator acted for (a staff member signed in as another account); null otherwise */
-    public ?int $createdOnBehalfOfAccountId = null;
+    /** @var string|null The account the creator acted for (a staff member signed in as another account); null otherwise (principal key `account:<id>`, `system:<job>`) */
+    public ?string $createdOnBehalfOfPrincipalKey = null;
 
     /** @var string|null That account's display name */
     public ?string $createdOnBehalfOfName = null;
@@ -103,7 +103,7 @@ class DriveNodeListItem extends ValueObject
 
     public ?DateTime $trashedAt = null;
 
-    public ?int $trashedByAccountId = null;
+    public ?string $trashedByPrincipalKey = null;
 
     public ?string $trashedByName = null;
 

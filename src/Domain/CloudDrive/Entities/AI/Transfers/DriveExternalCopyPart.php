@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Entities\AI\Transfers;
 
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 
 /**
  * One file of a batch copy into an external drive: a provider item of the same connection with the revision read at
@@ -43,12 +44,12 @@ class DriveExternalCopyPart extends ValueObject
     /** @return string[] The part as the step reads it (`copyPartsJson`) */
     public function toStepPart(): array
     {
-        return array_filter([
+        return DriveServiceClient::removeNullValues([
             'name' => $this->name,
             'folderPath' => $this->folderPath,
             'sourceItemId' => $this->sourceItemId,
             'sourceRevisionId' => $this->sourceRevisionId,
             'contentReference' => $this->contentReference,
-        ], static fn (?string $value): bool => $value !== null);
+        ]);
     }
 }

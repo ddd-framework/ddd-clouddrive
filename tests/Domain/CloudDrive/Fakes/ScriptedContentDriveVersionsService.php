@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes;
 
-use DDD\Domain\Base\Entities\Entity;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use ReflectionClass;
@@ -43,18 +43,31 @@ class ScriptedContentDriveVersionsService extends DriveVersionsService
         return $driveFileVersion;
     }
 
-    public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?Entity
+    public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?DriveFileVersion
     {
         return $this->versionsById[(int)$entityId] ?? null;
     }
 
-    public function readVersionContent(DriveNode $driveNode, DriveFileVersion $driveFileVersion, int $maxBytes): ?string
+    /** @param int[] $driveFileVersionIds */
+    public function findVersionsByIds(array $driveFileVersionIds, ?int $driveSpaceId = null): DriveFileVersions
     {
-        $this->contentReads[] = (int)$driveFileVersion->id;
-        if (!isset($this->releasedContentsByVersionId[(int)$driveFileVersion->id])) {
+        $driveFileVersions = new DriveFileVersions();
+        foreach ($driveFileVersionIds as $driveFileVersionId) {
+            if (isset($this->versionsById[(int)$driveFileVersionId])) {
+                $driveFileVersions->add($this->versionsById[(int)$driveFileVersionId]);
+            }
+        }
+        return $driveFileVersions;
+    }
+
+    public function readVersionContent(DriveNode|int $driveNode, DriveFileVersion|int|null $driveFileVersion, int $maxBytes, bool $recordsAgentRead = false): ?string
+    {
+        $driveFileVersionId = $driveFileVersion instanceof DriveFileVersion ? (int)$driveFileVersion->id : (int)$driveFileVersion;
+        $this->contentReads[] = $driveFileVersionId;
+        if (!isset($this->releasedContentsByVersionId[$driveFileVersionId])) {
             throw new NotFoundException('The content of this version is not released.');
         }
-        $content = $this->releasedContentsByVersionId[(int)$driveFileVersion->id];
+        $content = $this->releasedContentsByVersionId[$driveFileVersionId];
         return strlen($content) > $maxBytes ? null : $content;
     }
 }

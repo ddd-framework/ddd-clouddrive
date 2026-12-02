@@ -7,13 +7,37 @@ namespace DDD\Modules\CloudDrive;
 use DDD\Infrastructure\Modules\DDDModule;
 
 /**
- * The cloud drive module: spaces whose rights the host's space repository decides, folders and versioned files whose
- * bytes live in object storage (store `clouddrive`), working copies for agent sandboxes and, beside
- * `mgamadeus/ddd-agents`, the drive mount and tools of the agent (and, beside the agent's browser as well, the
- * browser's file sink).
+ * The cloud drive client: the host's side of the drive service `mgamadeus/ddd-clouddrive-server`. The
+ * drive's entities are read and written over the service's HTTP API ({@see \DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient},
+ * remote repositories of type `REMOTE`), with a call context the host signs per call from its
+ * {@see \DDD\Domain\CloudDrive\Services\DriveCallContextProvider}. The host keeps its routes (forwarding traits, file
+ * bytes stream through the host), names and labels, the mirror tables of connected drives, the change-feed consumer and
+ * the outbox; beside `mgamadeus/ddd-agents` the drive mount and tools of the agent (and, beside the agent's browser as
+ * well, the browser's file sink).
  */
 class CloudDriveModule extends DDDModule
 {
+    /**
+     * @var string[] The client's namespaces. The server package owns `…\Entities\Server\`,
+     *     `…\Repo\DB\Server\`, `…\Services\Server\`, `…\MessageHandlers\`, `DDD\Presentation\Api\Server\CloudDrive\`
+     *     and `DDD\Symfony\Commands\CloudDrive\`; no class lies in both packages.
+     */
+    public const array OWNED_NAMESPACES = [
+        'DDD\\Modules\\CloudDrive\\',
+        'DDD\\Domain\\CloudDrive\\Entities\\',
+        'DDD\\Domain\\CloudDrive\\Exceptions\\',
+        'DDD\\Domain\\CloudDrive\\Repo\\Remote\\',
+        'DDD\\Domain\\CloudDrive\\Repo\\DB\\External\\',
+        'DDD\\Domain\\CloudDrive\\Repo\\DB\\Feed\\',
+        'DDD\\Domain\\CloudDrive\\Repo\\DB\\Outbox\\',
+        'DDD\\Domain\\CloudDrive\\Services\\',
+        'DDD\\Domain\\CloudDrive\\Testing\\',
+        'DDD\\Presentation\\Api\\Admin\\CloudDrive\\',
+        'DDD\\Presentation\\Api\\Public\\CloudDrive\\',
+        'DDD\\Presentation\\Mcp\\Client\\CloudDrive\\',
+        'DDD\\Symfony\\Commands\\CloudDriveClient\\',
+    ];
+
     /** @var string A class of ddd-agents: the agent part of the module registers only beside it */
     public const string AGENTS_PACKAGE_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveStore';
 
@@ -37,6 +61,11 @@ class CloudDriveModule extends DDDModule
 
     /** @var string The record of file changes of ddd-agents: the drive tools' record registers only beside it */
     public const string AGENT_FILE_CHANGES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AIConversationFileChangesService';
+
+    public static function getOwnedNamespaces(): array
+    {
+        return self::OWNED_NAMESPACES;
+    }
 
     public static function getSourcePath(): string
     {
@@ -78,7 +107,6 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Repo\\DB\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\AI\\' => self::AGENTS_PACKAGE_CLASS,
             'DDD\\Domain\\CloudDrive\\Entities\\AI\\' => self::AGENTS_PACKAGE_CLASS,
-            'DDD\\Domain\\CloudDrive\\Repo\\DB\\AI\\' => self::AGENTS_PACKAGE_CLASS,
             'DDD\\Presentation\\Mcp\\Client\\CloudDrive\\' => self::AGENTS_PACKAGE_CLASS,
             // app:agent:check-installation of ddd-agents >= 0.5.0: the rendition check and the drive's table conditions
             'DDD\\Domain\\CloudDrive\\Services\\Installation\\' => self::FEATURE_TABLE_CONDITION_PROVIDER_CLASS,

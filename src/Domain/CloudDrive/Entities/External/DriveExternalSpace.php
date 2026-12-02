@@ -11,10 +11,10 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
-use DDD\Domain\Base\Repo\DB\Database\DatabaseForeignKey;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Repo\DB\External\DBDriveExternalSpace;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalSpacesService;
 use Symfony\Component\Validator\Constraints\Length;
 
@@ -38,8 +38,8 @@ class DriveExternalSpace extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $driveSpaceId = null;
 
-    #[LazyLoad(repoType: LazyLoadRepo::DB, addAsParent: true)]
-    #[DatabaseForeignKey(onDeleteAction: DatabaseForeignKey::ACTION_CASCADE)]
+    /** @var DriveSpace|null The space in the drive service (no foreign key: it lives in another database, revoke deletes this row itself) */
+    #[LazyLoad(repoType: DriveRemoteRepo::TYPE, addAsParent: true)]
     public ?DriveSpace $driveSpace;
 
     /** @var int|null The drive connection (AgentConnection id) whose root the space shows */

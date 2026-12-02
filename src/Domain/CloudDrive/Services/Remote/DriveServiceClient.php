@@ -1,0 +1,647 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Domain\CloudDrive\Services\Remote;
+
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Infrastructure\Exceptions\Exception;
+use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Services\Service;
+use stdClass;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
+use Throwable;
+
+/**
+ * The host's HTTP client of the drive service (API: docs/api.md of mgamadeus/ddd-clouddrive-server): every call carries the service credential
+ * (`Authorization: Bearer`) and a call context signed for exactly this call (`X-Drive-Context`, or `X-Drive-Context-Id`
+ * after a registration when the header line reaches 6 KiB); mutating calls carry an operation key that stays the same
+ * across the retries of one logical call. Errors come back as the client's exceptions of the same status
+ * (`DriveService*Exception` with `reasonCode`; a 404 of a location walk as {@see DriveLocationNotFoundException}).
+ *
+ * Bytes: {@see self::requestBytes()} reads a bounded body (D4, K12), {@see self::openByteStream()} opens a streamed
+ * answer for the host's download path, {@see self::sendBytes()} streams an upload to a byte route with the token of
+ * the reservation (`X-Drive-Token`). These three are the only places the host moves bytes to or from the service.
+ *
+ * Configuration: `CloudDrive.settings` › `service` (URL, credential, host id, signing key, timeouts, retries, the
+ * runner's base URL, extra headers and a client certificate for a gateway in front of the service), each value
+ * overridable by the environment variable named in {@see self::ENVIRONMENT_VARIABLES}.
+ *
+ * URLs: the service answers paths relative to itself; {@see self::buildRunnerUrl()} puts `runnerBaseUrl` (default: the
+ * service URL) before the paths handed to the sandbox runner; a URL sent back (absolute of either base, or a path) is
+ * resolved to the service path again ({@see self::resolveServicePath()}), so a base URL with a path is added once.
+ * No exception, issue-log entry or outbox error carries a URL or a query ({@see self::removeUrlsFromMessage()}): token
+ * URLs hold their token in the query.
+ */
+class DriveServiceClient extends Service
+{
+    public const string HEADER_CONTEXT = 'X-Drive-Context';
+    public const string HEADER_CONTEXT_ID = 'X-Drive-Context-Id';
+    public const string HEADER_OPERATION_KEY = 'X-Drive-Operation-Key';
+    public const string HEADER_REPLAYED = 'X-Drive-Operation-Replayed';
+    public const string HEADER_TOKEN = 'X-Drive-Token';
+    public const string HEADER_RELEASE = 'X-App-Release';
+
+    public const string API_PREFIX = '/api/drive';
+    public const string CONTENT_PREFIX = '/drive-content';
+
+    /** @var int A context whose header line reaches this many bytes is registered first (A1) */
+    public const int CONTEXT_REGISTRATION_THRESHOLD_BYTES = 6144;
+
+    /** @var string Pass as operation key: the client makes one, stable across the retries of this call */
+    public const string OPERATION_KEY_AUTO = '*';
+
+    /** @var string[] Setting of `CloudDrive.settings.service` → environment variable that overrides it */
+    public const array ENVIRONMENT_VARIABLES = [
+        'url' => 'CLOUDDRIVE_SERVER_BASE_URL',
+        'credential' => 'CLOUDDRIVE_SERVER_CREDENTIAL',
+        'hostId' => 'CLOUDDRIVE_HOST_ID',
+        'contextKeyId' => 'CLOUDDRIVE_CONTEXT_KEY_ID',
+        'contextSigningKey' => 'CLOUDDRIVE_CONTEXT_SIGNING_KEY',
+        'runnerBaseUrl' => 'CLOUDDRIVE_RUNNER_BASE_URL',
+        'extraHeaders' => 'CLOUDDRIVE_SERVER_EXTRA_HEADERS',
+        'clientCertificatePath' => 'CLOUDDRIVE_SERVER_CLIENT_CERT',
+        'clientKeyPath' => 'CLOUDDRIVE_SERVER_CLIENT_KEY',
+    ];
+
+    /** @var string The service's own namespace of derived entities; its `objectType` values name the client's classes here */
+    public const string SERVER_ENTITY_NAMESPACE = 'DDD\\Domain\\CloudDrive\\Entities\\Server\\';
+    public const string CLIENT_ENTITY_NAMESPACE = 'DDD\\Domain\\CloudDrive\\Entities\\';
+
+    protected ?HttpClientInterface $httpClient = null;
+
+    protected ?DriveCallContextSigner $driveCallContextSigner = null;
+
+    /** @var array<string, mixed>|null */
+    protected ?array $settings = null;
+
+    /**
+     * One JSON call. `$path` is below `/api/drive` (or a full `/api/drive/…`, `/drive-content/…` path); `$query`
+     * values that are arrays go as repeated `name[]`; `$body` is JSON-encoded; `$operationKey` a key of the caller or
+     * {@see self::OPERATION_KEY_AUTO}; `$driveCallContext` null = the current context
+     * ({@see DriveCallContextsService::buildCurrentCallContext()}).
+     *
+     * @param array<string, mixed> $query
+     * @param array<string, string> $headers
+     * @throws Exception the client's exception of the service's status
+     */
+    public function requestJson(
+        string $method,
+        string $path,
+        array $query = [],
+        mixed $body = null,
+        ?string $operationKey = null,
+        ?DriveCallContext $driveCallContext = null,
+        array $headers = []
+    ): DriveServiceResponse {
+        $content = $body === null ? null : (string)json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $response = $this->send($method, $path, $query, $content, ['Content-Type' => 'application/json', 'Accept' => 'application/json'] + $headers, $operationKey, $driveCallContext);
+        return $this->buildJsonResponse($response);
+    }
+
+    /**
+     * A byte route or a bounded read (D4 `…/bytes`, K12 `…/content`): the whole body in memory, at most
+     * `$maxBytes` (null: the service's own cap)
+     *
+     * @param array<string, mixed> $query
+     * @param array<string, string> $headers
+     * @throws Exception
+     */
+    public function requestBytes(string $method, string $path, array $query = [], ?DriveCallContext $driveCallContext = null, array $headers = [], ?int $maxBytes = null): DriveServiceResponse
+    {
+        $response = $this->send($method, $path, $query, null, ['Accept' => '*/*'] + $headers, null, $driveCallContext);
+        $bytes = '';
+        foreach ($this->getHttpClient()->stream($response) as $chunk) {
+            $bytes .= $chunk->getContent();
+            if ($maxBytes !== null && strlen($bytes) > $maxBytes) {
+                $response->cancel();
+                throw DriveServiceBadRequestException::fromServiceAnswer(400, sprintf('The content is larger than %d bytes.', $maxBytes), 'CONTENT_TOO_LARGE');
+            }
+        }
+        return new DriveServiceResponse($response->getStatusCode(), $response->getHeaders(false), null, $bytes);
+    }
+
+    /**
+     * Opens a streamed answer of a byte route (the host's download path: E4 with the delivery token, K12), passing
+     * `Range`, `If-None-Match`, `If-Modified-Since` through. 200, 206, 304 and 416 come back as they are, every other
+     * status as the client's exception. The caller iterates {@see HttpClientInterface::stream()} over the answer.
+     *
+     * @param array<string, mixed> $query
+     * @param array<string, string> $headers
+     * @throws Exception
+     */
+    public function openByteStream(string $method, string $path, array $query = [], array $headers = [], ?DriveCallContext $driveCallContext = null, bool $withContext = false): ResponseInterface
+    {
+        return $this->send($method, $path, $query, null, $headers, null, $withContext ? $driveCallContext : null, $withContext, [200, 206, 304, 416]);
+    }
+
+    /**
+     * Streams an upload to a byte route of the service (F3/F4 with the upload token of the reservation, I16/I17 with
+     * a working-copy token): the service credential plus `X-Drive-Token`, no call context. `$content` is a string, a
+     * stream resource or an iterable of chunks; `$contentLength` is required for a resource or an iterable.
+     *
+     * @param string|resource|iterable<string> $content
+     * @param array<string, string> $headers
+     * @throws Exception
+     */
+    public function sendBytes(string $method, string $path, mixed $content, string $token, ?int $contentLength = null, array $headers = []): DriveServiceResponse
+    {
+        $headers[self::HEADER_TOKEN] = $token;
+        $headers['Content-Type'] ??= 'application/octet-stream';
+        if (is_string($content)) {
+            $headers['Content-Length'] = (string)strlen($content);
+        } elseif ($contentLength !== null) {
+            $headers['Content-Length'] = (string)$contentLength;
+        }
+        $response = $this->send($method, $path, [], $content, ['Accept' => 'application/json'] + $headers, null, null, false);
+        return $this->buildJsonResponse($response);
+    }
+
+    /** A fresh operation key, `<hostId>-<purpose>-<random>` (1–128 chars of `[A-Za-z0-9._:-]`) */
+    public function newOperationKey(string $purpose = 'call'): string
+    {
+        $purpose = substr((string)preg_replace('/[^A-Za-z0-9._:-]+/', '-', $purpose), 0, 48);
+        return $purpose . '-' . bin2hex(random_bytes(12));
+    }
+
+    /**
+     * @param array<string, mixed> $query
+     * @param array<string, string> $headers
+     * @param int[]|null $passStatuses statuses returned to the caller instead of being raised (null: 2xx only)
+     * @throws Exception
+     */
+    protected function send(
+        string $method,
+        string $path,
+        array $query,
+        mixed $content,
+        array $headers,
+        ?string $operationKey,
+        ?DriveCallContext $driveCallContext,
+        bool $withContext = true,
+        ?array $passStatuses = null
+    ): ResponseInterface {
+        $method = strtoupper($method);
+        $servicePath = $this->resolveServicePath($path);
+        if ($operationKey === self::OPERATION_KEY_AUTO) {
+            $operationKey = $this->newOperationKey(strtolower($method) . ':' . trim(str_replace('/', '.', substr($servicePath, strlen(self::API_PREFIX))), '.'));
+        }
+        if ($withContext) {
+            $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
+        }
+        $isRetryable = $operationKey !== null || in_array($method, ['GET', 'HEAD'], true) || (is_string($content) && $method === 'PUT');
+        $maxAttempts = $isRetryable ? max(1, (int)$this->getSetting('maxAttempts', 3)) : 1;
+        $lastThrowable = null;
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $requestHeaders = $headers;
+            $requestHeaders['Authorization'] = 'Bearer ' . $this->getCredential();
+            if ($operationKey !== null) {
+                $requestHeaders[self::HEADER_OPERATION_KEY] = $operationKey;
+            }
+            if ($withContext && $driveCallContext !== null) {
+                // a fresh JWS per attempt: a retry after seconds must not send an expired context
+                $requestHeaders += $this->buildContextHeaders($driveCallContext, $method, $servicePath);
+            }
+            try {
+                $response = $this->getHttpClient()->request($method, $this->buildUrl($servicePath, $query), [
+                    'headers' => $requestHeaders,
+                    'body' => $content ?? '',
+                    'timeout' => (float)$this->getSetting('timeoutSeconds', 30),
+                    'max_duration' => (float)$this->getSetting('maxDurationSeconds', 0),
+                    'max_redirects' => 0,
+                ]);
+                $statusCode = $response->getStatusCode();
+            } catch (TransportExceptionInterface $transportException) {
+                $lastThrowable = $transportException;
+                if ($attempt < $maxAttempts) {
+                    $this->waitBeforeRetry($attempt, null);
+                    continue;
+                }
+                // the transport's message names the URL (a token in its query): only the cleaned text, nothing chained
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, sprintf('The drive service is not reachable (%s %s): %s', $method, strtok($servicePath, '?'), static::removeUrlsFromMessage($transportException->getMessage())), 'SERVICE_UNREACHABLE');
+            }
+            if ($statusCode < 300 || ($passStatuses !== null && in_array($statusCode, $passStatuses, true))) {
+                return $response;
+            }
+            $errorBody = $this->decodeErrorBody($response);
+            $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
+            $isTransient = in_array($statusCode, [502, 503, 504], true) || ($statusCode === 409 && $reasonCode === 'OPERATION_IN_PROGRESS');
+            if ($isTransient && $attempt < $maxAttempts) {
+                $this->waitBeforeRetry($attempt, $response->getHeaders(false)['retry-after'][0] ?? null);
+                continue;
+            }
+            throw $this->buildException($statusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
+        }
+        throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service did not answer: ' . static::removeUrlsFromMessage($lastThrowable?->getMessage() ?? 'no attempt'), 'SERVICE_UNREACHABLE');
+    }
+
+    /** @return array<string, string> `X-Drive-Context`, or `X-Drive-Context-Id` after registering a large context (A1) */
+    protected function buildContextHeaders(DriveCallContext $driveCallContext, string $method, string $servicePath): array
+    {
+        $jws = $this->getDriveCallContextSigner()->sign($driveCallContext, $method, $servicePath);
+        if (strlen(self::HEADER_CONTEXT . ': ' . $jws) < self::CONTEXT_REGISTRATION_THRESHOLD_BYTES) {
+            return [self::HEADER_CONTEXT => $jws];
+        }
+        $response = $this->getHttpClient()->request('POST', $this->buildUrl(self::API_PREFIX . '/contexts', []), [
+            'headers' => ['Authorization' => 'Bearer ' . $this->getCredential(), 'Content-Type' => 'application/json', 'Accept' => 'application/json'],
+            'body' => (string)json_encode(['context' => $jws]),
+            'timeout' => (float)$this->getSetting('timeoutSeconds', 30),
+        ]);
+        $statusCode = $response->getStatusCode();
+        if ($statusCode >= 300) {
+            $errorBody = $this->decodeErrorBody($response);
+            throw $this->buildException($statusCode, $errorBody, isset($errorBody->reasonCode) ? (string)$errorBody->reasonCode : null, static::findServiceRelease($response));
+        }
+        $data = json_decode($response->getContent(false));
+        return [self::HEADER_CONTEXT_ID => (string)($data->contextId ?? '')];
+    }
+
+    protected function buildJsonResponse(ResponseInterface $response): DriveServiceResponse
+    {
+        $rawBody = $response->getContent(false);
+        $data = $rawBody === '' ? null : json_decode(static::mapObjectTypes($rawBody));
+        return new DriveServiceResponse($response->getStatusCode(), $response->getHeaders(false), $data instanceof stdClass ? $data : null);
+    }
+
+    /**
+     * The service answers with its derived classes in `objectType` (`…\Entities\Server\Nodes\DriveNode`); the client
+     * knows the class it derives from (`…\Entities\Nodes\DriveNode`)
+     */
+    public static function mapObjectTypes(string $rawJson): string
+    {
+        // the namespaces as they appear inside a JSON string (backslashes escaped)
+        $serverNamespaceInJson = substr((string)json_encode(self::SERVER_ENTITY_NAMESPACE), 1, -1);
+        $clientNamespaceInJson = substr((string)json_encode(self::CLIENT_ENTITY_NAMESPACE), 1, -1);
+        return str_replace($serverNamespaceInJson, $clientNamespaceInJson, $rawJson);
+    }
+
+    protected function decodeErrorBody(ResponseInterface $response): stdClass
+    {
+        try {
+            $data = json_decode(static::mapObjectTypes($response->getContent(false)));
+        } catch (Throwable) {
+            $data = null;
+        }
+        return $data instanceof stdClass ? $data : new stdClass();
+    }
+
+    /**
+     * The client's exception of a refusal. A 404 is a node's "not found" only when the service answered it as a JSON
+     * object other than its route sentence; an unknown route, a 404 without the service's JSON (a gateway) and
+     * a 405 are {@see DriveServiceProtocolException}. The service's release (`X-App-Release`) goes into the exception
+     * and its message.
+     */
+    protected function buildException(int $statusCode, stdClass $errorBody, ?string $reasonCode, ?string $serviceRelease = null): Exception
+    {
+        $hasServiceError = isset($errorBody->error) && is_string($errorBody->error) && $errorBody->error !== '';
+        $message = $hasServiceError ? static::removeUrlsFromMessage($errorBody->error) : ('The drive service answered ' . $statusCode . '.');
+        if ($serviceRelease !== null) {
+            $message .= ' [drive service release ' . $serviceRelease . ']';
+        }
+        if ($statusCode === 404 && isset($errorBody->missingSegment)) {
+            $deepestFolder = $errorBody->deepestFolder ?? null;
+            $exception = DriveLocationNotFoundException::forMissingSegment(
+                isset($errorBody->driveSpaceId) ? (int)$errorBody->driveSpaceId : null,
+                isset($errorBody->path) ? (string)$errorBody->path : null,
+                (string)$errorBody->missingSegment,
+                $deepestFolder instanceof stdClass ? DriveServiceResponse::hydrateObject($deepestFolder, DriveNodeListItem::class) : null
+            );
+            $exception->serviceRelease = $serviceRelease;
+            return $exception;
+        }
+        // the service's own refusal is a JSON object; an empty or foreign body (a gateway's page) is no node's 404
+        $isUnknownRoute = $statusCode === 404 && ($reasonCode === DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND || get_object_vars($errorBody) === []
+            || ($reasonCode === null && $hasServiceError && $errorBody->error === DriveServiceProtocolException::ROUTE_NOT_FOUND_MESSAGE));
+        $exception = match (true) {
+            $isUnknownRoute => DriveServiceProtocolException::fromServiceAnswer($statusCode, $message, DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND),
+            $statusCode === 405 => DriveServiceProtocolException::fromServiceAnswer($statusCode, $message, DriveServiceProtocolException::REASON_METHOD_NOT_ALLOWED),
+            $statusCode === 400 || $statusCode === 413 || $statusCode === 416 => DriveServiceBadRequestException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            $statusCode === 403 => DriveServiceForbiddenException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            $statusCode === 404 => DriveServiceNotFoundException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            $statusCode === 409 => DriveServiceConflictException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            default => DriveServiceUnavailableException::fromServiceAnswer($statusCode, $message, $reasonCode),
+        };
+        $exception->serviceRelease = $serviceRelease;
+        if (isset($errorBody->epoch) && is_string($errorBody->epoch) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $errorBody->epoch) === 1) {
+            $exception->epoch = $errorBody->epoch;
+        }
+        return $exception;
+    }
+
+    /** The service's release a client exception carries (null for any other throwable) */
+    public static function findServiceReleaseOfThrowable(Throwable $throwable): ?string
+    {
+        $serviceRelease = property_exists($throwable, 'serviceRelease') ? $throwable->serviceRelease : null;
+        return is_string($serviceRelease) ? $serviceRelease : null;
+    }
+
+    /** The service's release of an answer (`X-App-Release`) when it is a plain version string (≤ 64 of `[A-Za-z0-9._+-]`), else null */
+    public static function findServiceRelease(ResponseInterface $response): ?string
+    {
+        $serviceRelease = $response->getHeaders(false)[strtolower(self::HEADER_RELEASE)][0] ?? null;
+        return is_string($serviceRelease) && preg_match('/^[A-Za-z0-9._+-]{1,64}$/', $serviceRelease) === 1 ? $serviceRelease : null;
+    }
+
+    protected function waitBeforeRetry(int $attempt, ?string $retryAfter): void
+    {
+        $delayMilliseconds = $retryAfter !== null && is_numeric($retryAfter)
+            ? (int)((float)$retryAfter * 1000)
+            : (int)$this->getSetting('retryBaseDelayMilliseconds', 200) * (2 ** ($attempt - 1));
+        usleep(max(0, min(10_000, $delayMilliseconds)) * 1000);
+    }
+
+    /**
+     * `/api/drive/<path>` for a relative path; full service paths (`/api/drive/…`, `/drive-content/…`, `/healthz`,
+     * `/readyz`) stay; an absolute URL gives its path and query
+     */
+    public static function buildServicePath(string $path): string
+    {
+        if (preg_match('#^https?://#i', $path) === 1) {
+            $urlPath = (string)parse_url($path, PHP_URL_PATH);
+            $urlQuery = parse_url($path, PHP_URL_QUERY);
+            $path = $urlPath . (is_string($urlQuery) && $urlQuery !== '' ? '?' . $urlQuery : '');
+        }
+        if (str_starts_with($path, self::API_PREFIX . '/') || $path === self::API_PREFIX || str_starts_with($path, self::CONTENT_PREFIX . '/')
+            || in_array($path, ['/healthz', '/readyz'], true)) {
+            return $path;
+        }
+        return self::API_PREFIX . '/' . ltrim($path, '/');
+    }
+
+    /**
+     * The service path of what a caller passes: a path relative to the service, or an absolute URL the client handed
+     * out before (below the service URL or the runner's base URL; the base, its path included, is taken off). The base
+     * path of the service URL is put before it again exactly once, in {@see self::buildUrl()}.
+     */
+    public function resolveServicePath(string $path): string
+    {
+        if (preg_match('#^https?://#i', $path) !== 1) {
+            return static::buildServicePath($path);
+        }
+        foreach ([$this->getRunnerBaseUrl(), rtrim((string)$this->getSetting('url', ''), '/')] as $baseUrl) {
+            if ($baseUrl !== '' && stripos($path, $baseUrl . '/') === 0) {
+                return static::buildServicePath(substr($path, strlen($baseUrl)));
+            }
+        }
+        // another origin: its path, without the base path of the service URL when it starts with it
+        $urlPath = (string)parse_url($path, PHP_URL_PATH);
+        $urlQuery = parse_url($path, PHP_URL_QUERY);
+        $basePath = rtrim((string)parse_url((string)$this->getSetting('url', ''), PHP_URL_PATH), '/');
+        if ($basePath !== '' && str_starts_with($urlPath, $basePath . '/')) {
+            $urlPath = substr($urlPath, strlen($basePath));
+        }
+        return static::buildServicePath($urlPath . (is_string($urlQuery) && $urlQuery !== '' ? '?' . $urlQuery : ''));
+    }
+
+    /**
+     * The absolute URL of a path the service answered, for the sandbox runner (staged uploads of I8/I14, a restore
+     * grant): `runnerBaseUrl` (env `CLOUDDRIVE_RUNNER_BASE_URL`; default the service URL) before the path. The runner
+     * calls it with the credential and the working-copy token; sent back through this client it resolves to the
+     * service path again. An absolute URL or null stays as it is.
+     */
+    public function buildRunnerUrl(?string $path): ?string
+    {
+        if ($path === null || $path === '' || preg_match('#^https?://#i', $path) === 1) {
+            return $path;
+        }
+        return $this->getRunnerBaseUrl() . '/' . ltrim($path, '/');
+    }
+
+    /** The base URL the sandbox runner reaches the service at (`runnerBaseUrl`, default the service URL), no trailing slash */
+    public function getRunnerBaseUrl(): string
+    {
+        $runnerBaseUrl = rtrim((string)$this->getSetting('runnerBaseUrl', ''), '/');
+        return $runnerBaseUrl !== '' ? $runnerBaseUrl : rtrim((string)$this->getSetting('url', ''), '/');
+    }
+
+    /** The absolute URL of a service path at the service URL (the host's own view; for the runner see {@see self::buildRunnerUrl()}) */
+    public function buildServiceUrl(?string $path): ?string
+    {
+        if ($path === null || $path === '' || preg_match('#^https?://#i', $path) === 1) {
+            return $path;
+        }
+        return rtrim((string)$this->getSetting('url', ''), '/') . '/' . ltrim($path, '/');
+    }
+
+    /**
+     * Distinct positive integer ids, in their first order (ids of nodes, versions, spaces given by a caller)
+     *
+     * @param array<int|string|null> $ids
+     * @return int[]
+     */
+    public static function normalizePositiveIds(array $ids): array
+    {
+        $positiveIds = [];
+        foreach ($ids as $id) {
+            $id = (int)$id;
+            if ($id > 0) {
+                $positiveIds[$id] = $id;
+            }
+        }
+        return array_values($positiveIds);
+    }
+
+    /**
+     * The fields of a request body without the null ones and without empty arrays
+     *
+     * @param array<string|int, mixed> $fields
+     * @return array<string|int, mixed>
+     */
+    public static function removeNullAndEmptyValues(array $fields): array
+    {
+        $presentFields = [];
+        foreach (static::removeNullValues($fields) as $fieldName => $fieldValue) {
+            if ($fieldValue !== []) {
+                $presentFields[$fieldName] = $fieldValue;
+            }
+        }
+        return $presentFields;
+    }
+
+    /**
+     * The objects of a serialized set (`{"elements": [...]}`, a JSON object or a list); other elements are left out
+     *
+     * @return stdClass[]
+     */
+    public static function findObjectElements(mixed $serializedSet): array
+    {
+        if ($serializedSet instanceof stdClass && isset($serializedSet->elements)) {
+            $serializedSet = $serializedSet->elements;
+        }
+        if ($serializedSet instanceof stdClass) {
+            $serializedSet = get_object_vars($serializedSet);
+        }
+        $objectElements = [];
+        foreach (is_array($serializedSet) ? $serializedSet : [] as $element) {
+            if ($element instanceof stdClass) {
+                $objectElements[] = $element;
+            }
+        }
+        return $objectElements;
+    }
+
+    /**
+     * The fields of a request body or query without the null ones (the service takes an absent field as "not given")
+     *
+     * @param array<string|int, mixed> $fields
+     * @return array<string|int, mixed>
+     */
+    public static function removeNullValues(array $fields): array
+    {
+        $presentFields = [];
+        foreach ($fields as $fieldName => $fieldValue) {
+            if ($fieldValue !== null) {
+                $presentFields[$fieldName] = $fieldValue;
+            }
+        }
+        return $presentFields;
+    }
+
+    /**
+     * A message without URLs and without the query of a path: an absolute URL becomes `[url]`, `?…` after a path goes.
+     * Transport errors name the URL they called, and token URLs carry the token in the query.
+     */
+    public static function removeUrlsFromMessage(string $message): string
+    {
+        $message = (string)preg_replace('#["\']?\b[a-z][a-z0-9+.\-]*://[^\s"\'<>]*["\']?#i', '[url]', $message);
+        return (string)preg_replace('#(/[^\s"\'<>?]*)\?[^\s"\'<>]*#', '$1', $message);
+    }
+
+    /** @param array<string, mixed> $query */
+    protected function buildUrl(string $servicePath, array $query): string
+    {
+        $baseUrl = rtrim((string)$this->getSetting('url', ''), '/');
+        if ($baseUrl === '') {
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (CloudDrive.settings.service.url / CLOUDDRIVE_SERVER_BASE_URL).', 'SERVICE_NOT_CONFIGURED');
+        }
+        foreach ($query as $name => $value) {
+            if ($value === null) {
+                unset($query[$name]);
+            } elseif (is_bool($value)) {
+                $query[$name] = $value ? 'true' : 'false';
+            }
+        }
+        $queryString = $query === [] ? '' : '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        return $baseUrl . $servicePath . $queryString;
+    }
+
+    protected function getCredential(): string
+    {
+        $credential = (string)$this->getSetting('credential', '');
+        if ($credential === '') {
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service credential is not configured (CLOUDDRIVE_SERVER_CREDENTIAL).', 'SERVICE_NOT_CONFIGURED');
+        }
+        return $credential;
+    }
+
+    public function getSetting(string $name, mixed $defaultValue = null): mixed
+    {
+        if ($this->settings === null) {
+            $moduleSettings = Config::get('CloudDrive.settings');
+            $this->settings = is_array($moduleSettings) && is_array($moduleSettings['service'] ?? null) ? $moduleSettings['service'] : [];
+        }
+        if (isset(self::ENVIRONMENT_VARIABLES[$name])) {
+            $environmentValue = Config::getEnv(self::ENVIRONMENT_VARIABLES[$name]);
+            if ($environmentValue !== null && $environmentValue !== false && $environmentValue !== '') {
+                return $environmentValue;
+            }
+        }
+        return $this->settings[$name] ?? $defaultValue;
+    }
+
+    /** @param array<string, mixed> $settings replaces `CloudDrive.settings.service` (tests, a second service) */
+    public function setSettings(array $settings): void
+    {
+        $this->settings = $settings;
+        $this->driveCallContextSigner = null;
+    }
+
+    public function getHttpClient(): HttpClientInterface
+    {
+        return $this->httpClient ??= HttpClient::create($this->buildHttpClientOptions());
+    }
+
+    /**
+     * The default options of the HTTP client: `extraHeaders` (a JSON object in `CLOUDDRIVE_SERVER_EXTRA_HEADERS`, or an
+     * array in the config file) on every call, a client certificate (`clientCertificatePath`/`clientKeyPath` →
+     * `local_cert`/`local_pk`) for a gateway that asks for one. Header values are never logged or put in a message.
+     *
+     * @return array<string, mixed>
+     * @throws DriveServiceUnavailableException `extraHeaders` that are no JSON object of strings
+     */
+    public function buildHttpClientOptions(): array
+    {
+        $httpClientOptions = [];
+        $extraHeaders = $this->getSetting('extraHeaders');
+        if (is_string($extraHeaders) && trim($extraHeaders) !== '') {
+            $extraHeaders = json_decode($extraHeaders, true);
+            if (!is_array($extraHeaders)) {
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CLOUDDRIVE_SERVER_EXTRA_HEADERS) are no JSON object.', 'SERVICE_NOT_CONFIGURED');
+            }
+        }
+        if (is_array($extraHeaders) && $extraHeaders !== []) {
+            foreach ($extraHeaders as $headerName => $headerValue) {
+                if (!is_string($headerName) || !is_scalar($headerValue)) {
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CLOUDDRIVE_SERVER_EXTRA_HEADERS) must map header names to strings.', 'SERVICE_NOT_CONFIGURED');
+                }
+                $httpClientOptions['headers'][$headerName] = (string)$headerValue;
+            }
+        }
+        $clientCertificatePath = (string)$this->getSetting('clientCertificatePath', '');
+        if ($clientCertificatePath !== '') {
+            $httpClientOptions['local_cert'] = $clientCertificatePath;
+        }
+        $clientKeyPath = (string)$this->getSetting('clientKeyPath', '');
+        if ($clientKeyPath !== '') {
+            $httpClientOptions['local_pk'] = $clientKeyPath;
+        }
+        return $httpClientOptions;
+    }
+
+    public function setHttpClient(?HttpClientInterface $httpClient): void
+    {
+        $this->httpClient = $httpClient;
+    }
+
+    public function getDriveCallContextSigner(): DriveCallContextSigner
+    {
+        if ($this->driveCallContextSigner === null) {
+            $signingKey = (string)$this->getSetting('contextSigningKey', '');
+            if ($signingKey === '') {
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context signing key is not configured (CLOUDDRIVE_CONTEXT_SIGNING_KEY).', 'SERVICE_NOT_CONFIGURED');
+            }
+            $this->driveCallContextSigner = DriveCallContextSigner::fromEncodedKey(
+                (string)$this->getSetting('hostId', ''),
+                (string)$this->getSetting('contextKeyId', ''),
+                $signingKey,
+                (int)$this->getSetting('contextLifetimeSeconds', DriveCallContextSigner::DEFAULT_LIFETIME_SECONDS)
+            );
+        }
+        return $this->driveCallContextSigner;
+    }
+
+    public function setDriveCallContextSigner(?DriveCallContextSigner $driveCallContextSigner): void
+    {
+        $this->driveCallContextSigner = $driveCallContextSigner;
+    }
+
+    public function getDriveCallContextsService(): DriveCallContextsService
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
+    }
+}

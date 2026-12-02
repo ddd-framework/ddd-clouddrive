@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Domain\CloudDrive\Services;
+
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\Common\Entities\Accounts\Account;
+use DDD\Infrastructure\Services\Service;
+
+/**
+ * The package's default call context provider, the behaviour of 0.9 without a rights extension:
+ *
+ * | Caller | Context |
+ * |---|---|
+ * | an account with an admin role | `unrestrictedRights` READ, WRITE, MANAGE |
+ * | any other account | the own-drive grant `agentDrive:account:<id>` with READ, WRITE |
+ * | nobody | no grants |
+ *
+ * A host overrides this service at the same path (`App\Domain\CloudDrive\Services\DriveCallContextProviderService`).
+ */
+class DriveCallContextProviderService extends Service implements DriveCallContextProvider
+{
+    public const string OWN_DRIVE_SCOPE_KEY_PREFIX = 'agentDrive:account:';
+
+    public function buildCallContext(?Account $authAccount): DriveCallContext
+    {
+        $driveCallContext = new DriveCallContext();
+        $driveCallContext->mode = DriveCallContext::MODE_USER;
+        $accountId = $authAccount !== null && isset($authAccount->id) ? (int)$authAccount->id : 0;
+        if ($accountId <= 0) {
+            return $driveCallContext;
+        }
+        $driveCallContext->principalKey = DriveCallContext::principalKeyOfAccount($accountId);
+        if ($this->isAdminAccount($authAccount)) {
+            $driveCallContext->unrestrictedRights = DriveScopeGrant::RIGHTS_IN_ORDER;
+            return $driveCallContext;
+        }
+        $ownDriveGrant = DriveScopeGrant::create([$this->buildOwnDriveScopeKey($accountId)], [DriveScopeGrant::RIGHT_WRITE]);
+        $driveCallContext->scopeGrants->add($ownDriveGrant);
+        return $driveCallContext;
+    }
+
+    public function buildOwnDriveScopeKey(int $ownerAccountId): string
+    {
+        return self::OWN_DRIVE_SCOPE_KEY_PREFIX . $ownerAccountId;
+    }
+
+    protected function isAdminAccount(Account $authAccount): bool
+    {
+        return (bool)($authAccount->roles?->isAdmin() ?? false);
+    }
+}

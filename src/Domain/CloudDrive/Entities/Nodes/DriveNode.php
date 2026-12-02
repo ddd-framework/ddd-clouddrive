@@ -12,7 +12,8 @@ use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Repo\DB\Nodes\DBDriveNode;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Nodes\RemoteDriveNode;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use Symfony\Component\Validator\Constraints\Choice;
@@ -25,7 +26,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * and `/trashed/<id>` of a trashed one (a name never holds a slash). `nameFolded` (lower case, no accents) serves search only. A file's
  * `latestVersionId` is the write head (pending versions included), `currentVersionId` the released read head.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveNode::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveNode::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE, indexColumns: ['driveSpaceId', 'parentNodeId', 'nameSlot'], nullsNotDistinct: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'nameFolded'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'trashedAt'])]
@@ -161,16 +162,25 @@ class DriveNode extends Entity
 
     public ?DateTime $trashedAt = null;
 
+    /** @var string|null Who trashed the node (principal key) */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $trashedByAccountId = null;
+    #[Length(max: 191)]
+    public ?string $trashedByPrincipalKey = null;
 
     /** @var int|null The node whose trashing took this one along (a folder); restored with it */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $trashedWithNodeId = null;
 
+    /** @var string|null Who created the node (principal key) */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $createdByAccountId = null;
+    #[Length(max: 191)]
+    public ?string $createdByPrincipalKey = null;
+
+    /** @var int|null The PREPARED transfer that holds this node until its finalize (moves, trash, metadata and new versions answer 409 `NODE_LOCKED_BY_TRANSFER`) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    public ?int $lockedByDriveTransferId = null;
 
     /** @return string[] */
     public function getTagList(): array
@@ -204,6 +214,11 @@ class DriveNode extends Entity
     public function isTrashed(): bool
     {
         return isset($this->trashedAt);
+    }
+
+    public function isLockedByTransfer(): bool
+    {
+        return ($this->lockedByDriveTransferId ?? null) !== null;
     }
 
     public function isRoot(): bool

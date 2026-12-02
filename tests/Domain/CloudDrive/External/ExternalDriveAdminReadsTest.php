@@ -127,7 +127,7 @@ class ExternalDriveAdminReadsTest extends ExternalDriveAdminTestCase
         } catch (ForbiddenException) {
         }
         // a space of our own drive is no external space
-        $this->driveSpacesService->addSpace(1, 'Own drive', DriveSpace::DEFAULT_SPACE_KIND);
+        $this->driveService->addSpace(1, 'Own drive', DriveSpace::DEFAULT_SPACE_KIND);
         $this->expectException(NotFoundException::class);
         $this->externalDriveAdminService->requireSpaceListItem(1, self::OWNER_ACCOUNT_ID);
     }

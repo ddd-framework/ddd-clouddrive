@@ -9,7 +9,6 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeBulkResult;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
-use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Infrastructure\Base\DateTime\Date;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use PHPUnit\Framework\TestCase;
@@ -49,19 +48,6 @@ class DriveFileManagerFactsTest extends TestCase
             self::assertSame($expectedStatus, $driveBlob->findScanStatus(), $blobState);
         }
     }
-
-    public function testOnlyReleasedContentIsRestored(): void
-    {
-        $driveBlob = new DriveBlob();
-        $driveBlob->state = DriveBlob::STATE_RELEASED;
-        self::assertNull(DriveVersionsService::findRestoreRefusalReason($driveBlob));
-        foreach ([DriveBlob::STATE_BLOCKED, DriveBlob::STATE_PENDING, DriveBlob::STATE_SCAN_FAILED, DriveBlob::STATE_PURGING] as $refusedState) {
-            $driveBlob->state = $refusedState;
-            self::assertNotNull(DriveVersionsService::findRestoreRefusalReason($driveBlob), $refusedState);
-        }
-        self::assertNotNull(DriveVersionsService::findRestoreRefusalReason(null));
-    }
-
     public function testAPlainFolderListingKeepsTheNameCursor(): void
     {
         $driveNodeListQuery = new DriveNodeListQuery();

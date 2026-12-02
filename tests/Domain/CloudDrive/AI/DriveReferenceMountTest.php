@@ -12,8 +12,6 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ScratchAwareCloudDriveAgentDriveStoreService;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\ScratchKeyDriveSpacesService;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -59,23 +57,6 @@ class DriveReferenceMountTest extends TestCase
         $agentDrivePath->reference = 'drive/900';
         $this->expectException(NotFoundException::class);
         self::buildStore()->requireMountOfNode($agentDriveMounts, $agentDrivePath, self::buildNode(900, 99));
-    }
-
-    public function testACallOnAScratchDriveIsRecognised(): void
-    {
-        $scratchKeyDriveSpacesService = new ScratchKeyDriveSpacesService();
-        /** @var DriveSpace $scratchDriveSpace */
-        $scratchDriveSpace = (new ReflectionClass(DriveSpace::class))->newInstanceWithoutConstructor();
-        $scratchDriveSpace->id = 5;
-        $scratchKeyDriveSpacesService->scratchDriveSpacesByKey['eval-case-1'] = $scratchDriveSpace;
-        $scratchAwareStore = new ScratchAwareCloudDriveAgentDriveStoreService($scratchKeyDriveSpacesService);
-        $callProvenance = (new ReflectionClass(AgentToolCallProvenance::class))->newInstanceWithoutConstructor();
-        $callProvenance->workspaceKey = 'eval-case-1';
-        self::assertTrue($scratchAwareStore->isScratchDriveCall($callProvenance));
-        $callProvenance->workspaceKey = 'space-42';
-        self::assertFalse($scratchAwareStore->isScratchDriveCall($callProvenance));
-        $callProvenance->workspaceKey = null;
-        self::assertFalse($scratchAwareStore->isScratchDriveCall($callProvenance));
     }
 
     protected static function buildStore(): CloudDriveAgentDriveStoreService

@@ -18,4 +18,10 @@ class DriveLocationResolution extends ValueObject
 
     /** @var string The node's path in its space (no leading slash; `` = the root) */
     public string $path = '';
+
+    /** @var DriveNodeListItem|null The node as a file manager draws it (names filled by the client) */
+    public ?DriveNodeListItem $item = null;
+
+    /** @var DriveNodeListItems|null The folders above the node as list items, the root first */
+    public ?DriveNodeListItems $ancestorItems = null;
 }

@@ -11,11 +11,11 @@ use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadReservation;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Services\Files\CloudDriveFileSourceService;
 use DDD\Domain\Common\Entities\Files\Sources\FileContent;
 use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
@@ -28,6 +28,7 @@ use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
@@ -39,9 +40,10 @@ use DDD\Infrastructure\Untrusted\RasterImageDecoder;
  * Copies files of any file source into a folder of a drive space: the one way a file that is no drive file becomes
  * one (a picture of the media library for a presentation, an attachment for further work). Each file is read
  * through {@see FileSourcesService} under the caller's rights, checked by the application's flow rule
- * ({@see FileFlowPolicyService}: may a file of this audience lie in this space), and written like an upload: stored
- * by the backend, a new file or a new version at its name, then the drive's ingest (hash, type from the bytes, type
- * policy, malware scan). The node carries the origin `IMPORT`, the source's trust mark and an `IMPORTED` event
+ * ({@see FileFlowPolicyService}: may a file of this audience lie in this space), and written like an upload into the
+ * drive service (F1, the bytes to F3/F4, F5 with the import fields of {@see \DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteFields}):
+ * a new file or a new version at its name; the service runs the ingest (hash, type from the bytes, type policy,
+ * malware scan) inside the write for at most the scan wait. The node carries the origin `IMPORT`, the source's trust mark and an `IMPORTED` event
  * naming where it came from. A copy, never a link: afterwards the file lives under the rights of its space.
  */
 class DriveImportsService extends Service
@@ -73,8 +75,6 @@ class DriveImportsService extends Service
     /** @var float How long one import waits for the scan decisions of what it wrote, in seconds */
     public const float DEFAULT_SCAN_WAIT_SECONDS = 20.0;
 
-    public const int SCAN_POLL_MICROSECONDS = 250000;
-
     /** @var string[] Blob states that still wait for their ingest */
     public const array UNDECIDED_BLOB_STATES = [DriveBlob::STATE_UPLOADING, DriveBlob::STATE_STAGED, DriveBlob::STATE_PENDING];
 
@@ -96,7 +96,7 @@ class DriveImportsService extends Service
         if ($fileReferences->count() > static::MAX_FILES_PER_IMPORT) {
             throw new BadRequestException(sprintf('An import takes at most %d files.', static::MAX_FILES_PER_IMPORT));
         }
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
+        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DriveScopeGrant::RIGHT_WRITE);
         $normalizedFolderPath = implode('/', DriveNodesService::splitPath($folderPath));
         $fileFlowTarget = $this->buildImportFlowTarget($driveSpace, $normalizedFolderPath, $driveImportOptions);
         $driveImportResult = new DriveImportResult();
@@ -147,7 +147,7 @@ class DriveImportsService extends Service
     public function findImportRefusals(FileReferences $fileReferences, DriveSpace $driveSpace, string $folderPath, ?DriveImportOptions $driveImportOptions = null): DriveImportResult
     {
         $driveImportOptions ??= new DriveImportOptions();
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
+        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DriveScopeGrant::RIGHT_WRITE);
         $fileFlowTarget = $this->buildImportFlowTarget($driveSpace, implode('/', DriveNodesService::splitPath($folderPath)), $driveImportOptions);
         $driveImportResult = new DriveImportResult();
         foreach ($fileReferences->getElements() as $fileReference) {
@@ -178,7 +178,7 @@ class DriveImportsService extends Service
         $driveImportOptions ??= new DriveImportOptions();
         $fileFacts = $fileContent->fileFacts;
         $fileReference = $fileFacts->fileReference;
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
+        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DriveScopeGrant::RIGHT_WRITE);
         $normalizedFolderPath = implode('/', DriveNodesService::splitPath($folderPath));
         $fileFlowTarget = $this->buildImportFlowTarget($driveSpace, $normalizedFolderPath, $driveImportOptions);
         $driveImportResult = new DriveImportResult();
@@ -298,10 +298,10 @@ class DriveImportsService extends Service
             // the strip may write another format (a HEIC picture becomes a JPEG): type and extension follow the bytes
             [$fileName, $contentType] = $this->adaptNameAndTypeToBytes($fileName, $contentType, $bytes);
         }
-        $driveBlob = $this->storeBytes($driveSpace, $fileName, $bytes, $contentType);
+        $driveUploadReservation = $this->storeBytes($driveSpace, $fileName, $bytes, $contentType);
         $existingNode = $this->getDriveNodesService()->findChildByName($folderNode, $fileName);
         $driveFileWrite = new DriveFileWrite();
-        $driveFileWrite->driveBlobId = (int)$driveBlob->id;
+        $driveFileWrite->driveBlobId = $driveUploadReservation->driveBlobId;
         $driveFileWrite->comment = 'imported from ' . $this->buildSourceLabel($fileFacts);
         $driveFileWrite->origin = DriveNode::ORIGIN_IMPORT;
         // the typed origin of the copy (the comment keeps the readable label): source, reference, connection snapshot
@@ -311,22 +311,22 @@ class DriveImportsService extends Service
         $driveFileWrite->importProvider = $driveImportOptions?->importProvider;
         $driveFileWrite->isContentUntrusted = $fileFacts->isContentUntrusted;
         // the base is the newest version read here: a version written between this read and the write is a conflict
-        $driveFileWrite->expectedLatestVersionId = $existingNode?->latestVersionId;
-        $driveFileWrite->authorAccountId = $this->getDriveChangesService()->findActingAccountIdOfCurrentCaller();
-        $driveFileWrite->onBehalfOfAccountId = $this->getDriveChangesService()->findOnBehalfOfAccountIdOfCurrentCaller();
-        // no working copy key: the change is another writer's for every working copy, so each of them pulls the file
-        $driveFileWriteResult = $this->getDriveVersionsService()->writeFile($driveSpace, $folderNode, $fileName, $driveFileWrite);
+        $driveFileWrite->expectedLatestVersionId = $existingNode?->latestVersionId ?? null;
+        // author and for whom come from the call context (F5); no working copy key: every working copy pulls the file
+        $driveFileWriteResult = $this->getDriveVersionsService()->writeFile(
+            $driveSpace,
+            $folderNode,
+            $fileName,
+            $driveFileWrite,
+            static::findScanWaitSeconds($scanWaitEndsAt),
+            $this->buildExpiry($fileFlowDecision)
+        );
         if ($driveFileWriteResult->isConflict || $driveFileWriteResult->driveNode === null) {
             return null;
         }
-        $contentState = DriveBlob::STATE_RELEASED;
-        if ($driveFileWriteResult->driveFileVersion !== null) {
-            $this->getDriveVersionsService()->ingestVersion($driveFileWriteResult->driveFileVersion, !(bool)$folderNode->isSystem);
-            $contentState = $this->waitForContentState($driveFileWriteResult, $scanWaitEndsAt);
-        }
-        $driveNode = $this->getDriveNodesService()->find((int)$driveFileWriteResult->driveNode->id, false) ?? $driveFileWriteResult->driveNode;
+        $contentState = $this->findContentState($driveFileWriteResult);
+        $driveNode = $driveFileWriteResult->driveNode;
         if (!$driveFileWriteResult->isUnchanged) {
-            $this->applyExpiry($driveNode, $fileFlowDecision);
             $this->getDriveChangesService()->recordHostEvent($driveNode, static::EVENT_IMPORTED, 'from ' . $this->buildSourceLabel($fileFacts));
         }
         $driveImportedFile = new DriveImportedFile();
@@ -340,12 +340,12 @@ class DriveImportsService extends Service
     }
 
     /**
-     * Stores the bytes as a blob of the space, as a person's upload does (known bytes need no second object).
+     * Sends the bytes as an upload into the space (F1, then F3 or F4 in parts); known bytes need no second upload
      *
-     * @throws BadRequestException When the space does not take the file (size, quota)
-     * @throws InternalErrorException
+     * @throws BadRequestException When the space does not take the file (size, quota, type rules)
+     * @throws Exception
      */
-    protected function storeBytes(DriveSpace $driveSpace, string $fileName, string $bytes, ?string $contentType): DriveBlob
+    protected function storeBytes(DriveSpace $driveSpace, string $fileName, string $bytes, ?string $contentType): DriveUploadReservation
     {
         $driveBlobsService = $this->getDriveBlobsService();
         $driveUploadRequest = new DriveUploadRequest();
@@ -354,20 +354,8 @@ class DriveImportsService extends Service
         $driveUploadRequest->sha256 = hash('sha256', $bytes);
         $driveUploadRequest->fileName = $fileName;
         $driveUploadReservation = $driveBlobsService->reserveUpload($driveSpace, $driveUploadRequest);
-        $driveBlob = $driveBlobsService->find($driveUploadReservation->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new InternalErrorException(sprintf('The reserved blob of %s is missing.', $fileName));
-        }
-        if ($driveBlob->state === DriveBlob::STATE_UPLOADING) {
-            if ($driveBlob->multipartUploadId !== null) {
-                $driveBlobsService->getObjectStorage()->abortMultipartUpload((string)$driveBlob->storageKey, $driveBlob->multipartUploadId);
-                $driveBlob->multipartUploadId = null;
-                $driveBlob->updatePartialIgnoringRights('multipartUploadId');
-            }
-            $driveBlobsService->getObjectStorage()->putObjectIfAbsent((string)$driveBlob->storageKey, $bytes, $contentType);
-            $driveBlob = $driveBlobsService->completeUpload($driveBlob);
-        }
-        return $driveBlob;
+        $driveBlobsService->sendContent($driveUploadReservation, $bytes);
+        return $driveUploadReservation;
     }
 
     /**
@@ -417,37 +405,49 @@ class DriveImportsService extends Service
         return ($containerLabel !== '' ? $containerLabel . ' ' : '') . '(' . $fileFacts->fileReference->toString() . ')';
     }
 
-    /** Sets the day the copy has to go when the flow rule names one */
-    protected function applyExpiry(DriveNode $driveNode, FileFlowDecision $fileFlowDecision): void
+    /** The day the copy has to go when the flow rule names one (sent with the write, F5 `expiresAt`) */
+    protected function buildExpiry(FileFlowDecision $fileFlowDecision): ?DateTime
     {
         if ($fileFlowDecision->expiresAfterDays === null) {
-            return;
+            return null;
         }
-        $driveNode->expiresAt = DateTime::fromTimestamp(time() + 86400 * max(1, $fileFlowDecision->expiresAfterDays));
-        $this->storeExpiryOfNode($driveNode);
-    }
-
-    protected function storeExpiryOfNode(DriveNode $driveNode): void
-    {
-        $driveNode->updatePartialIgnoringRights('expiresAt');
+        return DateTime::fromTimestamp(time() + 86400 * max(1, $fileFlowDecision->expiresAfterDays));
     }
 
     /**
-     * The state of the written content once its ingest decided, or when the time is up (the ingest may run in a
-     * worker: `CloudDrive.settings.asyncIngest`).
+     * The state of the written content after the write (D5): the write waited for the scan inside the call
+     * (`scanWaitSeconds`), so an undecided state means the time was up
+     *
+     * @throws Exception
      */
-    protected function waitForContentState(DriveFileWriteResult $driveFileWriteResult, float $scanWaitEndsAt): string
+    protected function findContentState(DriveFileWriteResult $driveFileWriteResult): string
     {
-        $driveFileVersionId = (int)($driveFileWriteResult->driveFileVersion?->id ?? 0);
-        while (true) {
-            $driveFileVersion = $this->getDriveVersionsService()->find($driveFileVersionId, false);
-            $driveBlob = $driveFileVersion instanceof DriveFileVersion ? $this->getDriveBlobsService()->find((int)$driveFileVersion->driveBlobId, false) : null;
-            $blobState = $driveBlob instanceof DriveBlob ? (string)$driveBlob->state : DriveBlob::STATE_RELEASED;
-            if (!in_array($blobState, static::UNDECIDED_BLOB_STATES, true) || microtime(true) >= $scanWaitEndsAt) {
-                return $blobState;
-            }
-            usleep(static::SCAN_POLL_MICROSECONDS);
+        $driveFileVersionId = (int)($driveFileWriteResult->driveFileVersion?->id ?? $driveFileWriteResult->driveNode?->latestVersionId ?? 0);
+        if ($driveFileVersionId <= 0) {
+            return DriveBlob::STATE_RELEASED;
         }
+        $driveFileVersionState = $this->getDriveVersionsService()->findVersionStates([$driveFileVersionId])->findByVersionId($driveFileVersionId);
+        return (string)($driveFileVersionState?->blobState ?? DriveBlob::STATE_PENDING);
+    }
+
+    /** The seconds left for the scan of one write (F5 `scanWaitSeconds`, at most 60); 0 waits for nothing */
+    public static function findScanWaitSeconds(float $scanWaitEndsAt): int
+    {
+        return max(0, min(60, (int)ceil($scanWaitEndsAt - microtime(true))));
+    }
+
+    /**
+     * The working copies of a space to pull after an import (runs as SYSTEM): the one the caller names, the newest
+     *
+     * @return array<int, DriveWorkingCopy|null>
+     */
+    protected function findWorkingCopiesToPull(DriveSpace $driveSpace, ?string $workingCopyKey): array
+    {
+        $driveWorkingCopiesService = $this->getDriveWorkingCopiesService();
+        return [
+            $workingCopyKey !== null && $workingCopyKey !== '' ? $driveWorkingCopiesService->findWorkingCopy($driveSpace, $workingCopyKey) : null,
+            $driveWorkingCopiesService->findNewestWorkingCopy($driveSpace),
+        ];
     }
 
     /**
@@ -457,15 +457,7 @@ class DriveImportsService extends Service
     protected function requestPullOfWorkingCopies(DriveSpace $driveSpace, ?string $workingCopyKey): void
     {
         $driveWorkingCopiesService = $this->getDriveWorkingCopiesService();
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveWorkingCopies = [
-                $workingCopyKey !== null && $workingCopyKey !== '' ? $driveWorkingCopiesService->findWorkingCopy($driveSpace, $workingCopyKey) : null,
-                $driveWorkingCopiesService->findNewestWorkingCopy($driveSpace),
-            ];
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        $driveWorkingCopies = $driveWorkingCopiesService->runAsSystem('drive-imports', $this->findWorkingCopiesToPull(...), $driveSpace, $workingCopyKey);
         $markedWorkingCopyIds = [];
         foreach ($driveWorkingCopies as $driveWorkingCopy) {
             if ($driveWorkingCopy instanceof DriveWorkingCopy && !isset($markedWorkingCopyIds[(int)$driveWorkingCopy->id])) {

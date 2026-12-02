@@ -27,6 +27,9 @@ class DriveLocationNotFoundException extends NotFoundException
     /** @var string|null The first segment (a name, a mount or `drive/<id>`) that names nothing */
     public ?string $missingSegment = null;
 
+    /** @var string|null The service's release of the answer (`X-App-Release`), when it is a plain version string */
+    public ?string $serviceRelease = null;
+
     /**
      * @param int|null $driveSpaceId the space the walk ran in
      * @param string|null $path the normalised path

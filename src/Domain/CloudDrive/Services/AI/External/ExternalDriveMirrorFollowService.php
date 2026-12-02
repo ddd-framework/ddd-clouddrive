@@ -10,7 +10,6 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionDriveStepsService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionOperation;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
@@ -67,15 +66,9 @@ class ExternalDriveMirrorFollowService extends Service implements AgentConnectio
 
     protected function findSpace(int $driveSpaceId): ?DriveSpace
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveSpace = $driveSpacesService->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        return $driveSpace instanceof DriveSpace ? $driveSpace : null;
+        /** @var ExternalDriveBlobsService $externalDriveBlobsService */
+        $externalDriveBlobsService = DDDService::instance()->getService(ExternalDriveBlobsService::class);
+        return $externalDriveBlobsService->findSpace($driveSpaceId);
     }
 
     protected function getContentService(): ExternalDriveContentService

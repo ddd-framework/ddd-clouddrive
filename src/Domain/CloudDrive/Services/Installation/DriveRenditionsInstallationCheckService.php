@@ -4,24 +4,24 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\Installation;
 
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\AI\Entities\Installation\AgentInstallationFinding;
 use DDD\Domain\AI\Entities\Installation\AgentInstallationFindings;
 use DDD\Domain\AI\Services\Installation\AgentInstallationCheckInterface;
-use DDD\Domain\CloudDrive\MessageHandlers\DriveOfficeRenditionHandler;
-use DDD\Domain\CloudDrive\MessageHandlers\DriveOfficeRenditionMessage;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use stdClass;
+use Throwable;
 
 /**
- * Installation check `driveRenditions` of `app:agent:check-installation` (ddd-agents >= 0.5.0): the Office renditions
- * are switched on (`CloudDrive.settings.officeRenditions.enabled`), but `DriveOfficeRenditionMessage` is routed to no
- * transport a worker consumes ({@see DriveOfficeRenditionsService::findRenditionRoutingProblem()}).
- *
- * BLOCKING where this environment starts conversions: the rendition route of a web request then answers FAILED
- * (`NOT_ROUTED_TO_WORKER`) for every file without a stored PDF. WARNING where it starts none (the host's switch for
- * derived objects answers false): the route serves only stored PDFs there anyway.
+ * Installation check `driveRenditions` of `app:agent:check-installation` (ddd-agents >= 0.5.0), read from the drive
+ * service's status (L1 `GET /system/status`, SYSTEM `system:installation-check`): the Office renditions are switched on
+ * on the service, but its rendition message reaches no worker there (`renditionRoutingProblem`) — every file without
+ * a stored PDF then answers FAILED. BLOCKING. A service the host cannot reach (not configured, refused, down) is a
+ * BLOCKING finding of its own: no drive tool works without it.
  *
  * Registered only beside ddd-agents 0.5.0 or later (`CloudDriveModule::getNamespacesRequiringClasses()`).
  */
@@ -29,8 +29,14 @@ class DriveRenditionsInstallationCheckService extends Service implements AgentIn
 {
     public const string CHECK_NAME = 'driveRenditions';
 
-    /** @var string The subject of the finding: the settings key of the renditions */
-    public const string FINDING_SUBJECT = 'CloudDrive.settings.officeRenditions';
+    /** @var string The subject of a rendition finding: the service's settings key of the renditions */
+    public const string FINDING_SUBJECT = 'CloudDrive.Server.settings.officeRenditions';
+
+    /** @var string The subject of an unreachable service: the client's settings of the service */
+    public const string SERVICE_FINDING_SUBJECT = 'CloudDrive.settings.service';
+
+    /** @var string The system job of the status call */
+    public const string SYSTEM_JOB = 'installation-check';
 
     public function getInstallationCheckName(): string
     {
@@ -40,48 +46,45 @@ class DriveRenditionsInstallationCheckService extends Service implements AgentIn
     public function findInstallationFindings(): AgentInstallationFindings
     {
         $agentInstallationFindings = AgentInstallationFindings::newInstance();
-        $driveOfficeRenditionsService = $this->getDriveOfficeRenditionsService();
-        $renditionRoutingProblem = $driveOfficeRenditionsService->findRenditionRoutingProblem();
-        if ($renditionRoutingProblem === null) {
+        try {
+            $serviceStatus = $this->findServiceStatus();
+        } catch (Throwable $statusFailure) {
+            $agentInstallationFindings->addFinding(
+                static::CHECK_NAME,
+                AgentInstallationFinding::SEVERITY_BLOCKING,
+                static::SERVICE_FINDING_SUBJECT,
+                'The drive service does not answer its status (L1): ' . mb_substr($statusFailure->getMessage(), 0, 300),
+                'Set CLOUDDRIVE_SERVER_BASE_URL, CLOUDDRIVE_SERVER_CREDENTIAL, CLOUDDRIVE_HOST_ID and the context signing key, and check that the service runs.'
+            );
             return $agentInstallationFindings;
         }
-        $isConversionStartedHere = $this->isConversionStartedHere($driveOfficeRenditionsService);
+        $renditionRoutingProblem = isset($serviceStatus->renditionRoutingProblem) && is_string($serviceStatus->renditionRoutingProblem) && $serviceStatus->renditionRoutingProblem !== ''
+            ? $serviceStatus->renditionRoutingProblem
+            : null;
+        if ($renditionRoutingProblem === null || !($serviceStatus->renditionsEnabled ?? false)) {
+            return $agentInstallationFindings;
+        }
         $agentInstallationFindings->addFinding(
             static::CHECK_NAME,
-            $isConversionStartedHere ? AgentInstallationFinding::SEVERITY_BLOCKING : AgentInstallationFinding::SEVERITY_WARNING,
+            AgentInstallationFinding::SEVERITY_BLOCKING,
             static::FINDING_SUBJECT,
-            $isConversionStartedHere
-                ? $renditionRoutingProblem
-                : $renditionRoutingProblem . ' This environment starts no conversion (DriveBlobsService::isDerivedObjectWriteAllowed() answers false), so only stored PDFs are served here.',
-            sprintf(
-                'Route %s to the transport "%s" and add its consumer to the worker list, or set CloudDrive.settings.officeRenditions.enabled to false.',
-                DriveOfficeRenditionMessage::class,
-                DriveOfficeRenditionHandler::TRANSPORT
-            )
+            'The drive service reports: ' . $renditionRoutingProblem,
+            'On the drive service: route the rendition message to its rendition transport and run its worker, or switch the Office renditions off (Devops).'
         );
         return $agentInstallationFindings;
     }
 
-    /**
-     * Whether this environment starts conversions: what the rendition route asks
-     * ({@see DriveBlobsService::isDerivedObjectWriteAllowed()}), so a host's override decides here too.
-     */
-    protected function isConversionStartedHere(DriveOfficeRenditionsService $driveOfficeRenditionsService): bool
+    /** L1 as SYSTEM: the service's status as it sent it */
+    protected function findServiceStatus(): stdClass
     {
-        return $this->getDriveBlobsService()->isDerivedObjectWriteAllowed();
-    }
-
-    protected function getDriveBlobsService(): DriveBlobsService
-    {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
-    }
-
-    protected function getDriveOfficeRenditionsService(): DriveOfficeRenditionsService
-    {
-        /** @var DriveOfficeRenditionsService $driveOfficeRenditionsService */
-        $driveOfficeRenditionsService = DDDService::instance()->getService(DriveOfficeRenditionsService::class);
-        return $driveOfficeRenditionsService;
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        $driveServiceResponse = $driveCallContextsService->runWithContext(
+            DriveCallContext::forSystem(static::SYSTEM_JOB),
+            $driveServiceClient->requestJson(...), 'GET', '/system/status'
+        );
+        return $driveServiceResponse->data ?? new stdClass();
     }
 }

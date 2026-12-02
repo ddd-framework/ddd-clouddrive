@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Mcp\Client\CloudDrive;
 
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentRequest;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentReservation;
@@ -25,19 +26,17 @@ use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversat
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveLocationConversationWidget;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolution;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolutions;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Services\AI\FileChanges\CloudDriveAgentFileChangesService;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveChangesService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
@@ -87,7 +86,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolParallelSafe('reads of the drive tables')]
+    #[MCPToolParallelSafe('reads of the drive service')]
     #[MCPToolSummary('The own drive\'s uncommitted changes and conflicts, and every mount with its write mode.')]
     public function driveStatus(
         DriveStatusRequestDto $requestDto,
@@ -156,7 +155,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolParallelSafe('reads of the drive tables')]
+    #[MCPToolParallelSafe('reads of the drive service')]
     #[MCPToolSummary('The facts and the versions of one drive file, without a download.')]
     public function getDriveFile(
         DriveFileGetRequestDto $requestDto,
@@ -298,7 +297,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             if (preg_match('#^drive/(\d+)$#', trim((string)$reference), $referenceMatches) !== 1) {
                 throw new BadRequestException(sprintf('"%s" is no reference drive/<id>.', $reference));
             }
-            $driveNode = $driveNodesService->find((int)$referenceMatches[1], false);
+            $driveNode = $driveNodesService->findNodeDetails((int)$referenceMatches[1])?->driveNode;
             $agentDriveMount = $driveNode instanceof DriveNode ? $this->findMountOfSpace($agentDriveMounts, (int)$driveNode->driveSpaceId) : null;
             if (!$driveNode instanceof DriveNode || $agentDriveMount === null) {
                 throw new NotFoundException(sprintf('%s is not in a mounted drive.', $reference));
@@ -343,7 +342,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveLocationWidget->driveNodeId = $driveNode->isRoot() ? null : (int)$driveNode->id;
         $driveLocationWidget->path = $driveNodesService->buildPath($driveNode);
         // the link opens the folder; a search keeps the host's own route with `query`
-        $driveLocationWidget->adminLink = $driveNodesService->buildAdminLink($driveNode, $driveLocationWidget->path);
+        $driveLocationWidget->adminLink = static::buildAdminLinkOfNode($driveNode, $driveLocationWidget->path);
         $driveLocationWidget->query = $requestDto->query !== null && trim($requestDto->query) !== '' ? mb_substr(trim($requestDto->query), 0, 200) : null;
         $driveLocationWidget->title = $requestDto->title !== null && trim($requestDto->title) !== '' ? mb_substr(trim($requestDto->title), 0, 160) : null;
         $driveLocationWidget->widgetSelfHydrationKey = $callProvenance->agentSpace?->getWidgetSelfHydrationKey();
@@ -383,7 +382,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$driveNode->driveSpaceId, DBDriveSpace::RIGHT_READ);
+        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$driveNode->driveSpaceId, DriveScopeGrant::RIGHT_READ);
         $driveFolderWidget = new DriveFolderConversationWidget();
         $driveFolderWidget->driveSpaceId = (int)$driveNode->driveSpaceId;
         $driveFolderWidget->driveNodeId = (int)$driveNode->id;
@@ -391,7 +390,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveFolderWidget->path = $driveNodesService->buildPath($driveNode);
         // the name the pickers show for the space (the host's label of what it belongs to), not its stored title
         $driveFolderWidget->spaceTitle = mb_substr($driveSpacesService->buildSpaceDisplayName($driveSpace), 0, 160);
-        $driveFolderWidget->adminLink = $driveNodesService->buildAdminLink($driveNode, $driveFolderWidget->path);
+        $driveFolderWidget->adminLink = static::buildAdminLinkOfNode($driveNode, $driveFolderWidget->path);
         $driveFolderWidget->title = $requestDto->title !== null && trim($requestDto->title) !== '' ? mb_substr(trim($requestDto->title), 0, 160) : null;
         $driveFolderWidget->widgetSelfHydrationKey = $callProvenance->agentSpace?->getWidgetSelfHydrationKey();
         $conversationWidgetDelivery = $aIConversationMessagesService->appendWidget($callProvenance, $driveFolderWidget);
@@ -408,20 +407,19 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolParallelSafe('reads of the drive tables')]
+    #[MCPToolParallelSafe('reads of the drive service')]
     #[MCPToolSummary('The facts of one mounted drive space: write lock, quota, use, counts, top-level folders.')]
     public function getDriveSpace(
         DriveSpaceGetRequestDto $requestDto,
         AgentDriveStoresService $agentDriveStoresService,
         DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService,
         DriveNodesService $driveNodesService,
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
         $agentDriveMount = $this->requireMountOfSpaceArgument($agentDriveStoresService, $callProvenance, $requestDto->space);
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_READ);
-        $driveSpaceUsage = $driveBlobsService->findSpaceUsages([(int)$driveSpace->id])->first();
-        $driveSpaceQuota = $driveSpacesService->buildSpaceQuota($driveSpace, $driveSpaceUsage);
+        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_READ);
+        // B2: the space with its counters; the split of the use (older versions, trash, pending) is the service's usage
+        $driveSpaceQuota = $driveSpacesService->buildSpaceQuota($driveSpace);
         $megabyte = 1024 * 1024;
         $spaceLines = [
             sprintf('- %s · %s · %s', $agentDriveMount->getPathPrefix() ?: 'own drive', $driveSpacesService->buildSpaceDisplayName($driveSpace), $driveSpace->isShared() ? 'shared with ' . ($agentDriveMount->audienceDescription ?? 'people outside the staff') : 'staff only'),
@@ -453,12 +451,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolParallelSafe('reads of the drive tables')]
+    #[MCPToolParallelSafe('reads of the drive service')]
     #[MCPToolSummary('The history of one drive file or folder: who changed, moved, trashed or opened it, newest first.')]
     public function listDriveFileEvents(
         DriveFileEventsListRequestDto $requestDto,
         AgentDriveStoresService $agentDriveStoresService,
-        DriveChangesService $driveChangesService,
+        AgentDriveServiceCallsService $agentDriveServiceCallsService,
         CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
@@ -466,15 +464,22 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $eventGroup = $requestDto->eventGroup !== null && trim($requestDto->eventGroup) !== '' ? strtolower(trim($requestDto->eventGroup)) : null;
         $limit = max(1, min(self::MAX_EVENTS_LIMIT, $requestDto->limit ?? self::DEFAULT_EVENTS_LIMIT));
         $eventLines = [];
-        foreach ($driveChangesService->buildNodeHistory($driveMountedNode->driveNode, $limit, null, $eventGroup)->getElements() as $driveChangeEventListItem) {
+        // C14: the node's history, newest first; names the service leaves empty are the principal keys
+        foreach ($agentDriveServiceCallsService->findNodeHistory((int)$driveMountedNode->driveNode->id, $limit, $eventGroup) as $historyItem) {
+            $occurredAt = isset($historyItem->occurredAt) && is_string($historyItem->occurredAt) ? strtotime($historyItem->occurredAt) : false;
+            $actorName = static::findTextField($historyItem, 'actorName') ?? static::findTextField($historyItem, 'actorPrincipalKey');
+            $onBehalfOfName = static::findTextField($historyItem, 'onBehalfOfName') ?? static::findTextField($historyItem, 'onBehalfOfPrincipalKey');
+            $path = static::findTextField($historyItem, 'path');
+            $previousPath = static::findTextField($historyItem, 'previousPath');
+            $detail = static::findTextField($historyItem, 'detail');
             $eventLines[] = sprintf(
                 '- %s · %s%s%s%s%s',
-                $driveChangeEventListItem->occurredAt?->format('Y-m-d H:i') ?? '',
-                strtolower($driveChangeEventListItem->eventType),
-                $driveChangeEventListItem->actorName !== null ? ' · by ' . $driveChangeEventListItem->actorName : ($driveChangeEventListItem->actorAccountId === null ? ' · by the system' : ''),
-                $driveChangeEventListItem->onBehalfOfName !== null ? ' for ' . $driveChangeEventListItem->onBehalfOfName : '',
-                $driveChangeEventListItem->previousPath !== null && $driveChangeEventListItem->previousPath !== $driveChangeEventListItem->path ? ' · from ' . $driveChangeEventListItem->previousPath : '',
-                $driveChangeEventListItem->detail !== null && $driveChangeEventListItem->detail !== '' ? ' · ' . $driveChangeEventListItem->detail : ''
+                $occurredAt !== false ? date('Y-m-d H:i', $occurredAt) : '',
+                strtolower((string)($historyItem->eventType ?? '')),
+                $actorName !== null ? ' · by ' . $actorName : ' · by the system',
+                $onBehalfOfName !== null ? ' for ' . $onBehalfOfName : '',
+                $previousPath !== null && $previousPath !== $path ? ' · from ' . $previousPath : '',
+                $detail !== null ? ' · ' . $detail : ''
             );
         }
         return DriveMcpResponseDto::withLines($eventLines === [] ? ['no events'] : $eventLines);
@@ -513,8 +518,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             throw new BadRequestException('`parentPath` must be a folder.');
         }
         $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'createDriveFolder', 'create a folder in a shared drive space', $requestDto->parentPath . '/' . $folderName);
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_WRITE);
-        if ($driveNodesService->findChildByName($parentNode, $folderName) !== null) {
+        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
+        if ($cloudDriveAgentDriveStoreService->findTargetChild($driveSpace, $parentNode, $folderName) !== null) {
             throw new BadRequestException(sprintf('"%s" exists already in that folder: nothing was created.', $folderName));
         }
         $folderNode = $driveNodesService->createFolder($driveSpace, $parentNode, $folderName);
@@ -539,23 +544,18 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     #[MCPToolSummary('Runs the malware scan of a drive file version whose scan failed again.')]
     public function rescanDriveFileVersion(
         DriveFileVersionRescanRequestDto $requestDto,
-        DriveVersionsService $driveVersionsService,
-        DriveBlobsService $driveBlobsService,
-        DriveSpacesService $driveSpacesService
+        AgentDriveServiceCallsService $agentDriveServiceCallsService
     ): DriveMcpResponseDto {
-        $driveFileVersion = $driveVersionsService->find($requestDto->versionId, false);
-        if (!$driveFileVersion instanceof DriveFileVersion) {
+        // D5: the version's blob state under the caller's read right; D3 checks the write right
+        $versionState = $agentDriveServiceCallsService->findVersionStates([$requestDto->versionId])[$requestDto->versionId] ?? null;
+        if ($versionState === null) {
             throw new NotFoundException(sprintf('Version %d not found.', $requestDto->versionId));
         }
-        $driveSpacesService->requireSpaceWithRight((int)$driveFileVersion->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $driveBlob = $driveBlobsService->find((int)$driveFileVersion->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new NotFoundException(sprintf('The content of version %d is gone.', $requestDto->versionId));
+        $currentBlobState = (string)($versionState->blobState ?? '');
+        if (!in_array($currentBlobState, [DriveBlob::STATE_SCAN_FAILED, DriveBlob::STATE_FAILED], true)) {
+            return DriveMcpResponseDto::withLines([], sprintf('No change: the scan of version %d is %s, only a failed scan runs again.', $requestDto->versionId, strtolower($currentBlobState !== '' ? $currentBlobState : 'gone')));
         }
-        if (!in_array($driveBlob->state, [DriveBlob::STATE_SCAN_FAILED, DriveBlob::STATE_FAILED], true)) {
-            return DriveMcpResponseDto::withLines([], sprintf('No change: the scan of version %d is %s, only a failed scan runs again.', $requestDto->versionId, strtolower((string)$driveBlob->state)));
-        }
-        $blobState = $driveVersionsService->rescanBlob($driveBlob);
+        $blobState = $agentDriveServiceCallsService->rescanVersion($requestDto->versionId);
         return DriveMcpResponseDto::withLines([], sprintf('Scanned version %d again: %s.', $requestDto->versionId, strtolower($blobState)));
     }
 
@@ -582,7 +582,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             throw new BadRequestException('Name at least one of `isAudienceWriteLocked`, `quotaMegabytes`, `maxFileSizeMegabytes`.');
         }
         $agentDriveMount = $this->requireMountOfSpaceArgument($agentDriveStoresService, $callProvenance, $requestDto->space);
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_MANAGE);
+        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_MANAGE);
         $ownerConsentReservation = $ownerConsentsService->requireOwnerConsentForStep($callProvenance, OwnerConsentRequest::forAction(
             'setDriveSpaceSettings',
             'change the settings of a drive space',
@@ -677,7 +677,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DBDriveSpace::RIGHT_READ);
+        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_READ);
         $driveNode = $cloudDriveAgentDriveStoreService->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
             throw new NotFoundException(sprintf('"%s" does not exist in the drive (commit a new file first, or check the path with listFiles).', $argument));
@@ -755,7 +755,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpace = $driveSpacesService->findSpaceWithRight((int)$ownDriveMount->spaceKey, DBDriveSpace::RIGHT_WRITE);
+        $driveSpace = $driveSpacesService->findSpaceWithRight((int)$ownDriveMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
         if (!$driveSpace instanceof DriveSpace) {
             return null;
         }
@@ -787,6 +787,13 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         return $driveCommitResolutions;
     }
 
+    /** A non-empty text field of an answer object of the service, else null */
+    protected static function findTextField(object $answerObject, string $fieldName): ?string
+    {
+        $value = $answerObject->$fieldName ?? null;
+        return is_string($value) && trim($value) !== '' ? $value : null;
+    }
+
     /**
      * The mounts of this store, narrowed to one space (`own` or a mount name).
      */
@@ -816,4 +823,16 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         return null;
     }
 
+    /** The host's deep link of a node into its drive screen (a file opens in its folder); null without a template */
+    protected static function buildAdminLinkOfNode(DriveNode $driveNode, string $path): ?string
+    {
+        /** @var DriveHostUrlsService $driveHostUrlsService */
+        $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
+        return $driveHostUrlsService->buildAdminLink(
+            (int)$driveNode->driveSpaceId,
+            (int)$driveNode->id,
+            $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
+            $path
+        );
+    }
 }

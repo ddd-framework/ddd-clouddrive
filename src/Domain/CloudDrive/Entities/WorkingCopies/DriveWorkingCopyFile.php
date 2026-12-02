@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Entities\WorkingCopies;
 
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Infrastructure\Base\DateTime\DateTime;
 
 /**
  * One file of a working copy as the runner keeps it: its path, node, base version and content hash; with a saved
@@ -46,6 +47,15 @@ class DriveWorkingCopyFile extends ValueObject
     public ?string $changeKind = null;
 
     public ?int $stagedDriveBlobId = null;
+
+    /** @var string|null The state of the blob behind the file: the staged blob's, else the one of `driveBlobId` ({@see \DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob} STATE_*) */
+    public ?string $blobState = null;
+
+    /** @var string|null Why the blob is in its state (`SCAN_INFECTED`, `TYPE_POLICY` …) */
+    public ?string $blobStateReasonCode = null;
+
+    /** @var DateTime|null When that blob was created (a scan stuck for long is reported) */
+    public ?DateTime $blobCreatedAt = null;
 
     public ?string $conflictReason = null;
 

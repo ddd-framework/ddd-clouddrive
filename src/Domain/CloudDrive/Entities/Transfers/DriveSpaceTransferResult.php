@@ -14,7 +14,22 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeBulkSkips;
  */
 class DriveSpaceTransferResult extends ValueObject
 {
+    public const string STATE_QUEUED = 'QUEUED';
+    public const string STATE_PREPARED = 'PREPARED';
+    public const string STATE_FINALIZED = 'FINALIZED';
+    public const string STATE_FAILED = 'FAILED';
+
+    /** @var bool The transfer runs as a job of the service (= state QUEUED); TRANSFER_PREPARED follows in the feed */
     public bool $isQueued = false;
+
+    /** @var int|null The transfer's record in the service (H3, H4) */
+    public ?int $driveTransferId = null;
+
+    /** @var string|null QUEUED, PREPARED (step 1 done: target written, source locked), FINALIZED, FAILED */
+    public ?string $state = null;
+
+    /** @var string|null Why a transfer FAILED */
+    public ?string $failureReason = null;
 
     /** @var int Given nodes moved (not their subtrees) */
     public int $processedCount = 0;

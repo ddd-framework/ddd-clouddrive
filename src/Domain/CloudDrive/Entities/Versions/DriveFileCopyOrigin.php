@@ -33,8 +33,11 @@ class DriveFileCopyOrigin extends ValueObject
     /** @var DateTime|null When the copy was made */
     public ?DateTime $copiedAt = null;
 
-    /** @var int|null Who made the copy */
-    public ?int $copiedByAccountId = null;
+    /** @var string|null Who made the copy (principal key `account:<id>`, `system:<job>`) */
+    public ?string $copiedByPrincipalKey = null;
+
+    /** @var string|null Who made the copy, as the reader's audience sees them (filled by the client) */
+    public ?string $copiedByName = null;
 
     /** @var bool True when the caller still reaches the connection: the fields below are filled */
     public bool $isConnectionReachable = false;

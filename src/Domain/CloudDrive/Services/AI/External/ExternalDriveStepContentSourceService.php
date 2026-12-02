@@ -10,9 +10,9 @@ use DDD\Domain\AI\Listeners\Connections\AgentConnectionStepContentSource;
 use DDD\Domain\AI\Services\Connections\AgentConnectionOperation;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use GuzzleHttp\Psr7\Utils;
@@ -22,7 +22,7 @@ use GuzzleHttp\Psr7\Utils;
  * ({@see AgentConnectionStepContentSource}, registered by its tag). It opens only a blob that is RELEASED (the intake
  * passed: type policy, malware scan) and that belongs to an EXTERNAL space bound to the connection of the operation:
  * a blob of one of our own spaces, of another connection's space, or one that waits for or failed its scan is
- * refused. The bytes are streamed from the store into a temporary stream (in memory up to
+ * refused. The bytes are streamed from the drive service (K12) into a temporary stream (in memory up to
  * {@see SPOOL_MEMORY_BYTES}, a temporary file beyond), never read as one string.
  */
 class ExternalDriveStepContentSourceService extends Service implements AgentConnectionStepContentSource
@@ -68,47 +68,33 @@ class ExternalDriveStepContentSourceService extends Service implements AgentConn
         if ($stream === false) {
             throw new InternalErrorException('No temporary stream for the content to upload.');
         }
-        $chunks = $this->getDriveBlobsService()->getStreamingObjectStorage()->readObjectChunks((string)$driveBlob->storageKey, null, static::CHUNK_BYTES);
-        if ($chunks === null) {
+        $sizeBytes = 0;
+        try {
+            foreach ($this->getExternalDriveBlobsService()->streamBlobContent((int)$driveBlob->id) as $chunk) {
+                $sizeBytes += strlen($chunk);
+                fwrite($stream, $chunk);
+            }
+        } catch (DriveServiceNotFoundException|NotFoundException) {
             fclose($stream);
             throw new AgentConnectionRefusedException('The stored content to upload is missing.');
-        }
-        $sizeBytes = 0;
-        foreach ($chunks as $chunk) {
-            $sizeBytes += strlen($chunk);
-            fwrite($stream, $chunk);
         }
         rewind($stream);
         return new AgentConnectionStepContent(Utils::streamFor($stream), $sizeBytes, (string)($driveBlob->contentType ?? 'application/octet-stream'));
     }
 
     /*
-     * Blobs and spaces of kind externalDrive are system rows the drive's rights never grant: read with the rights
-     * switched off; what is opened is decided by the checks above and by the gate that runs the step.
+     * Blobs and spaces of kind externalDrive are SYSTEM-only in the drive service (K10, K5): what is opened is decided
+     * by the checks above and by the gate that runs the step.
      */
 
     protected function findBlob(int $driveBlobId): ?DriveBlob
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveBlob = $this->getDriveBlobsService()->find($driveBlobId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        return $driveBlob instanceof DriveBlob ? $driveBlob : null;
+        return $this->getExternalDriveBlobsService()->findBlob($driveBlobId);
     }
 
     protected function findSpace(int $driveSpaceId): ?DriveSpace
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            /** @var DriveSpacesService $driveSpacesService */
-            $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-            $driveSpace = $driveSpacesService->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        return $driveSpace instanceof DriveSpace ? $driveSpace : null;
+        return $this->getExternalDriveBlobsService()->findSpace($driveSpaceId);
     }
 
     protected function getSpacesService(): ExternalDriveSpacesService
@@ -118,10 +104,10 @@ class ExternalDriveStepContentSourceService extends Service implements AgentConn
         return $externalDriveSpacesService;
     }
 
-    protected function getDriveBlobsService(): DriveBlobsService
+    protected function getExternalDriveBlobsService(): ExternalDriveBlobsService
     {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
+        /** @var ExternalDriveBlobsService $externalDriveBlobsService */
+        $externalDriveBlobsService = DDDService::instance()->getService(ExternalDriveBlobsService::class);
+        return $externalDriveBlobsService;
     }
 }

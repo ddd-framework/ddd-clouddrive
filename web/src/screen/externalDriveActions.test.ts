@@ -198,7 +198,7 @@ describe('what the rights allow in a connected drive', () => {
 
   it('sends no rename or move when the space is read-only or the provider refuses the item', async () => {
     const readOnly = setup({ rights: { canWrite: false, canTrash: false } });
-    await assert.rejects(readOnly.actions.patchFile(812, { name: 'Plan 2.pdf' }), /does not include changes/);
+    await assert.rejects(readOnly.actions.patchFile(812, { name: 'Plan v2.pdf' }), /does not include changes/);
     await assert.rejects(readOnly.actions.moveFiles([812], null), /does not include changes/);
     await assert.rejects(readOnly.actions.createFolder({ areaKey: SPACE_ID, parentFolderId: 640, name: 'Drafts' }), /does not include changes/);
     await assert.rejects(readOnly.actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {}), /does not include changes/);
@@ -206,7 +206,7 @@ describe('what the rights allow in a connected drive', () => {
     assert.equal(readOnly.recorded.moved.length + readOnly.recorded.createdFolders.length + readOnly.recorded.reserved.length, 0);
 
     const locked = setup({ facts: [[812, fact({ canEdit: false })]] });
-    await assert.rejects(locked.actions.patchFile(812, { name: 'Plan 2.pdf' }), /does not allow changing “Plan.pdf”/);
+    await assert.rejects(locked.actions.patchFile(812, { name: 'Plan v2.pdf' }), /does not allow changing “Plan.pdf”/);
     assert.equal(locked.recorded.confirmations.length, 0, 'nothing is asked for a change that cannot run');
     assert.deepEqual(locked.recorded.moved, []);
   });
@@ -222,17 +222,17 @@ describe('what the rights allow in a connected drive', () => {
 describe('rename and move in a connected drive', () => {
   it('asks once that the change is made at the provider, then renames', async () => {
     const { actions, recorded, changeCount } = setup();
-    await actions.patchFile(812, { name: 'Plan 2026.pdf' });
+    await actions.patchFile(812, { name: 'Plan final.pdf' });
     assert.equal(recorded.confirmations.length, 1);
-    assert.equal(recorded.confirmations[0]?.title, 'Rename “Plan.pdf” to “Plan 2026.pdf”?');
+    assert.equal(recorded.confirmations[0]?.title, 'Rename “Plan.pdf” to “Plan final.pdf”?');
     assert.equal(recorded.confirmations[0]?.description, 'The change is made directly in Google Drive.');
-    assert.deepEqual(recorded.moved, [{ driveExternalItemId: 812, name: 'Plan 2026.pdf' }]);
+    assert.deepEqual(recorded.moved, [{ driveExternalItemId: 812, name: 'Plan final.pdf' }]);
     assert.equal(changeCount(), 1);
   });
 
   it('changes nothing when the person declines', async () => {
     const { actions, recorded, changeCount } = setup({ confirmAnswers: [false] });
-    await assert.rejects(actions.patchFile(812, { name: 'Plan 2026.pdf' }), /Nothing was changed/);
+    await assert.rejects(actions.patchFile(812, { name: 'Plan final.pdf' }), /Nothing was changed/);
     assert.deepEqual(recorded.moved, []);
     assert.equal(changeCount(), 0);
   });
@@ -297,7 +297,7 @@ describe('the delete confirmation of the manager in a connected drive', () => {
   it('leaves every other confirmation as it is', () => {
     const discard: ConfirmOptions = { title: 'Discard changes?', confirmLabel: 'Discard', confirmVariant: 'destructive' };
     assert.equal(externalDriveDeleteConfirmOf(discard, 'Google Drive'), discard);
-    const rename: ConfirmOptions = { title: 'Rename “Plan.pdf” to “Plan 2.pdf”?', confirmLabel: 'Rename' };
+    const rename: ConfirmOptions = { title: 'Rename “Plan.pdf” to “Plan v2.pdf”?', confirmLabel: 'Rename' };
     assert.equal(externalDriveDeleteConfirmOf(rename, 'Google Drive'), rename);
     const typed: ConfirmOptions = { title: 'Empty the trash?', confirmLabel: 'Delete', confirmVariant: 'destructive', requirePhrase: 'EMPTY' };
     assert.equal(externalDriveDeleteConfirmOf(typed, 'Google Drive'), typed);

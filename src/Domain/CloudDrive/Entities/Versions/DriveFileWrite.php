@@ -26,9 +26,12 @@ class DriveFileWrite extends ValueObject
 
     public bool $ignoresExpectedVersion = false;
 
-    public ?int $authorAccountId = null;
+    public ?string $authorPrincipalKey = null;
 
-    public ?int $onBehalfOfAccountId = null;
+    public ?string $onBehalfOfPrincipalKey = null;
+
+    /** @var bool The ingest of the written version is a bulk ingest (the browser sink's downloads) */
+    public bool $isBulk = false;
 
     public ?string $conversationKey = null;
 

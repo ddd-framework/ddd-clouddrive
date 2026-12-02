@@ -5,737 +5,486 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services;
 
 use DDD\Domain\Base\Services\EntitiesService;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveFilePath;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Entities\Changes\DriveChangeEvent;
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Entities\TypePolicies\DriveTypePolicy;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionCommentParameters;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItem;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItems;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionStates;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteFields;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteResult;
-use DDD\Domain\CloudDrive\MessageHandlers\DriveIngestVersionMessage;
-use DDD\Domain\CloudDrive\Repo\DB\Nodes\DBDriveNode;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
-use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersion;
-use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersions;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Repo\Remote\Versions\RemoteDriveFileVersion;
+use DDD\Domain\CloudDrive\Repo\Remote\Versions\RemoteDriveFileVersions;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
+use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\BadRequestException;
-use DDD\Infrastructure\Exceptions\ForbiddenException;
-use DDD\Infrastructure\Exceptions\InternalErrorException;
-use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Services\DDDService;
-use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
-use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
-use Throwable;
 
 /**
- * Writing files: a new file or a new version of one, guarded by a compare and swap on the node's write head
- * (`latestVersionId`), never a silent overwrite. Releasing a version after its blob's ingest moves the read head
- * (`currentVersionId`). Equal content to the newest version writes no version.
+ * The versions of a file in the drive service, seen from the host: versions by id with their blob's state (D5), the
+ * history of a file with names (D1), the released bytes of a version (D4), restore (D2), rescan (D3) and the write of
+ * an uploaded blob into a file (F5: a new file or a new version on top of `expectedLatestVersionId`; a newer version
+ * meanwhile answers `isConflict`). Ingest, scan, dedup and release run in the service: a write with
+ * `scanWaitSeconds` waits for them inside the call.
  *
- * @method DriveFileVersion|null find(int|string|null $entityId, bool $useEntityRegistrCache = true)
- * @method DBDriveFileVersion getEntityRepoClassInstance()
- * @method DBDriveFileVersions getEntitySetRepoClassInstance()
+ * @method RemoteDriveFileVersion getEntityRepoClassInstance()
+ * @method RemoteDriveFileVersions getEntitySetRepoClassInstance()
  */
 class DriveVersionsService extends EntitiesService
 {
+    use DriveServiceCallsTrait;
+
     public const DEFAULT_ENTITY_CLASS = DriveFileVersion::class;
 
-    /** @var string The comment of a restored version (`%d` = the restored version's number) */
+    /** @var string The note of a restored version (written by the service; kept for callers that read it) */
     public const string RESTORED_VERSION_COMMENT = 'Restored from v%d';
 
-    /** @var string The stored form of a restore note, read back into a note code */
-    public const string RESTORED_VERSION_COMMENT_PATTERN = '/^Restored from v(\d+)$/';
+    /** @var int At most this many ids per D5 call */
+    public const int MAX_QUERIED_VERSIONS = 500;
 
-    /** @var string The stored form of a move between spaces (`%d` = the source space id; never shown, read back into a note code) */
-    public const string TRANSFERRED_VERSION_COMMENT = 'moved from space %d';
-
-    /** @var string The stored form of a move between spaces, read back */
-    public const string TRANSFERRED_VERSION_COMMENT_PATTERN = '/^moved from space (\d+)$/';
-
-    /** @var string The stored form of an agent copy (`%s` = the workspace path), read back */
-    public const string COPIED_VERSION_COMMENT_PATTERN = '/^copied from (.+)$/s';
+    /** @var int The wait for the scan of a write the caller wants at once (seed, server file) */
+    public const int IMMEDIATE_SCAN_WAIT_SECONDS = 20;
 
     /**
-     * Writes a file at `$name` in a folder: a new node when none is live there (and none is expected), else a new
-     * version on top of `expectedLatestVersionId`. A moved write head or a taken name is a conflict, not an error.
-     *
-     * @throws BadRequestException
-     * @throws InternalErrorException
+     * D5: one version as the current context may see it; null otherwise. Read through its remote repository
+     * ({@see RemoteDriveFileVersion}): Core's `find()` expects a database repository.
      */
-    public function writeFile(DriveSpace $driveSpace, DriveNode $folderNode, string $name, DriveFileWrite $driveFileWrite): DriveFileWriteResult
+    public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?DriveFileVersion
     {
-        $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveSpace->id, DBDriveSpace::RIGHT_WRITE);
-        $invalidNameReason = DriveNode::findInvalidNameReason($name);
-        if ($invalidNameReason !== null) {
-            throw new BadRequestException(sprintf('"%s": %s.', $name, $invalidNameReason));
+        if ($entityId === null || $entityId === '') {
+            return null;
         }
-        $fileNameRefusalReason = $this->getDriveTypePoliciesService()
-            ->buildTypePolicyForSpace($driveSpace, $this->getDriveSpacesService()->getCurrentAudience())
-            ->findFileNameRefusalReason($name);
-        if ($fileNameRefusalReason !== null) {
-            throw new BadRequestException(sprintf('"%s" is not taken: %s.', $name, $fileNameRefusalReason));
-        }
-        $driveBlob = $this->getDriveBlobsService()->find($driveFileWrite->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob || $driveBlob->driveSpaceId !== $driveSpace->id) {
-            throw new BadRequestException(sprintf('Blob %d is no blob of this space.', $driveFileWrite->driveBlobId));
-        }
-        $existingNode = $this->getDriveNodesService()->findChildByName($folderNode, $name);
-        if ($existingNode !== null && !$existingNode->isFile()) {
-            return $this->buildConflict($existingNode, null, sprintf('"%s" is a folder', $name));
-        }
-        if ($existingNode === null) {
-            if (!$driveFileWrite->ignoresExpectedVersion && $driveFileWrite->expectedLatestVersionId !== null) {
-                return $this->buildConflict(null, null, sprintf('"%s" was trashed or moved meanwhile', $name));
-            }
-            return $this->writeNewFile($driveSpace, $folderNode, $name, $driveBlob, $driveFileWrite);
-        }
-        return $this->writeVersionOfNode($existingNode, $driveBlob, $driveFileWrite);
+        $driveFileVersion = (new RemoteDriveFileVersion())->find($entityId, $useEntityRegistrCache);
+        return $driveFileVersion instanceof DriveFileVersion ? $driveFileVersion : null;
     }
 
     /**
-     * A new version of an existing file node (compare and swap on its write head).
-     *
-     * @throws InternalErrorException
-     */
-    public function writeVersionOfNode(DriveNode $driveNode, DriveBlob $driveBlob, DriveFileWrite $driveFileWrite): DriveFileWriteResult
-    {
-        $baseVersionId = $driveFileWrite->ignoresExpectedVersion ? $driveNode->latestVersionId : $driveFileWrite->expectedLatestVersionId;
-        // the newest version before this write (the write head may move in memory with the swap below)
-        $previousVersionId = $driveNode->latestVersionId;
-        if (!$driveFileWrite->ignoresExpectedVersion && $baseVersionId !== $driveNode->latestVersionId) {
-            return $this->buildConflict($driveNode, $driveNode->latestVersionId, 'the file has a newer version');
-        }
-        if ($driveBlob->sha256 !== null && $driveBlob->sha256 === $driveNode->sha256 && (int)$driveBlob->id !== 0) {
-            $driveFileWriteResult = new DriveFileWriteResult();
-            $driveFileWriteResult->driveNode = $driveNode;
-            $driveFileWriteResult->isUnchanged = true;
-            return $driveFileWriteResult;
-        }
-        $driveFileVersion = $this->buildVersion($driveNode, $driveBlob, $driveFileWrite, (int)$driveNode->versionNumber + 1);
-        try {
-            $driveFileVersion = $this->storeVersion($driveFileVersion);
-        } catch (UniqueConstraintViolationException) {
-            return $this->buildConflict($driveNode, null, 'another version was written at the same moment');
-        }
-        if (!$this->swapWriteHead($driveNode, $baseVersionId, $driveFileVersion, $driveBlob)) {
-            $this->deleteVersionRow($driveFileVersion);
-            $freshNode = $this->getDriveNodesService()->find((int)$driveNode->id, false);
-            return $this->buildConflict($driveNode, $freshNode instanceof DriveNode ? $freshNode->latestVersionId : null, 'the file has a newer version');
-        }
-        $this->getDriveChangesService()->recordChange($driveNode, DriveChangeEvent::EVENT_VERSIONED, (int)$driveFileVersion->id, $this->getDriveNodesService()->buildPath($driveNode), workingCopyKey: $driveFileWrite->workingCopyKey, onBehalfOfAccountId: $driveFileWrite->onBehalfOfAccountId);
-        $driveFileWriteResult = new DriveFileWriteResult();
-        $driveFileWriteResult->driveNode = $driveNode;
-        $driveFileWriteResult->driveFileVersion = $driveFileVersion;
-        $driveFileWriteResult->previousVersionId = $previousVersionId !== null ? (int)$previousVersionId : null;
-        return $driveFileWriteResult;
-    }
-
-    /**
-     * The version's blob was released by the ingest: the node's read head moves to it when it is the newest released
-     * one. A blocked blob leaves the read head where it was.
-     */
-    public function releaseVersion(DriveFileVersion $driveFileVersion, DriveBlob $releasedBlob, ?string $workingCopyKey = null): void
-    {
-        if ($releasedBlob->state !== DriveBlob::STATE_RELEASED) {
-            return;
-        }
-        if ((int)$driveFileVersion->driveBlobId !== (int)$releasedBlob->id) {
-            $driveFileVersion->driveBlobId = (int)$releasedBlob->id;
-            $driveFileVersion->updatePartialIgnoringRights('driveBlobId');
-        }
-        $driveFileVersion->sha256 = $releasedBlob->sha256;
-        // the type the ingest read from the bytes replaces what the writer claimed when the version was written
-        $driveFileVersion->contentType = $releasedBlob->contentType;
-        $driveFileVersion->updatePartialIgnoringRights('sha256', 'contentType');
-        DBDriveNode::createQueryBuilder()
-            ->update(DBDriveNode::BASE_ORM_MODEL, 'node')
-            ->set('node.currentVersionId', ':versionId')
-            ->set('node.contentType', ':contentType')
-            ->setParameter('contentType', $releasedBlob->contentType)
-            ->set('node.sha256', 'CASE WHEN node.latestVersionId = :versionId THEN :sha256 ELSE node.sha256 END')
-            ->where('node.id = :nodeId')
-            ->andWhere('(node.currentVersionId IS NULL OR node.currentVersionId < :versionId)')
-            ->setParameter('versionId', (int)$driveFileVersion->id)
-            ->setParameter('sha256', (string)$releasedBlob->sha256)
-            ->setParameter('nodeId', (int)$driveFileVersion->driveNodeId)
-            ->getQuery()->execute();
-        $driveNode = $this->getDriveNodesService()->find((int)$driveFileVersion->driveNodeId, false);
-        if ($driveNode instanceof DriveNode) {
-            // the release is the version's: its author and the account it was written for, also in a worker that knows
-            // nothing of the person (the ingest runs as a system job)
-            $this->getDriveChangesService()->recordChange($driveNode, DriveChangeEvent::EVENT_RELEASED, (int)$driveFileVersion->id, $this->getDriveNodesService()->buildPath($driveNode), workingCopyKey: $workingCopyKey, onBehalfOfAccountId: $driveFileVersion->onBehalfOfAccountId, actorAccountId: $driveFileVersion->authorAccountId);
-        }
-    }
-
-    /**
-     * Gives the versions on a blob the blob's content type where their own type is unknown (missing or
-     * `application/octet-stream`), and the files that show them ({@see DriveNodesService::applyContentTypeOfBlob()}):
-     * after the type of an older blob was read from its bytes.
-     */
-    public function applyContentTypeOfBlob(DriveBlob $driveBlob): void
-    {
-        if ($driveBlob->id === null || DriveBlobsService::isContentTypeUnknown($driveBlob->contentType)) {
-            return;
-        }
-        $repoClass = $this->getEntitySetRepoClassInstance();
-        $alias = $repoClass::getBaseModelAlias();
-        $repoClass::createQueryBuilder()
-            ->update(DBDriveFileVersion::BASE_ORM_MODEL, $alias)
-            ->set("{$alias}.contentType", ':contentType')->setParameter('contentType', (string)$driveBlob->contentType)
-            ->andWhere("{$alias}.driveBlobId = :driveBlobId")->setParameter('driveBlobId', (int)$driveBlob->id)
-            ->andWhere("({$alias}.contentType IS NULL OR {$alias}.contentType = '' OR {$alias}.contentType = :opaqueContentType)")
-            ->setParameter('opaqueContentType', UntrustedContentHeaders::OPAQUE_CONTENT_TYPE)
-            ->getQuery()->execute();
-        $this->getDriveNodesService()->applyContentTypeOfBlob($driveBlob);
-    }
-
-    /**
-     * The ingest of a new version: in a worker when `CloudDrive.settings.asyncIngest` is on (or `$async` says so) —
-     * {@see DriveIngestVersionMessage} on the transport `drive_ingest` — else right here. Every write path (upload,
-     * working copy commit, copy) goes through it; a lost worker run is redone by the maintenance. `$isBulk` marks an
-     * ingest nobody waits for (maintenance, many files of a download job): it goes to `drive_ingest_bulk` when `bulkIngestTransport` is on.
-     * A dispatch stamps the blob's `ingestDispatchedAt` first (the maintenance sends no second message while it waits);
-     * a failed dispatch clears it again.
-     *
-     * @throws InternalErrorException
-     */
-    public function ingestVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null, ?bool $async = null, bool $isBulk = false): void
-    {
-        if ($async ?? (bool)Config::get('CloudDrive.settings.asyncIngest')) {
-            $driveBlobId = (int)$driveFileVersion->driveBlobId;
-            $this->getDriveBlobsService()->markIngestDispatched($driveBlobId);
-            try {
-                (new DriveIngestVersionMessage((int)$driveFileVersion->id, $isScanned, $workingCopyKey, $isBulk))->dispatch();
-            } catch (Throwable $throwable) {
-                $this->getDriveBlobsService()->markIngestDispatched($driveBlobId, false);
-                throw $throwable;
-            }
-            return;
-        }
-        $this->ingestAndReleaseVersion($driveFileVersion, $isScanned, $workingCopyKey);
-    }
-
-    /**
-     * Runs the ingest of a new version's blob and releases the version (synchronously; a host may move it to a
-     * worker). A file in a system folder is not scanned.
-     *
-     * @throws InternalErrorException
-     */
-    public function ingestAndReleaseVersion(DriveFileVersion $driveFileVersion, bool $isScanned = true, ?string $workingCopyKey = null): DriveBlob
-    {
-        $driveBlob = $this->getDriveBlobsService()->find((int)$driveFileVersion->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new InternalErrorException(sprintf('Version %d has no blob.', (int)$driveFileVersion->id));
-        }
-        $driveNode = $this->getDriveNodesService()->find((int)$driveFileVersion->driveNodeId, false);
-        $driveSpace = $driveNode instanceof DriveNode ? $this->getDriveSpacesService()->find((int)$driveNode->driveSpaceId, false) : null;
-        // the staff's policy of the kind: an audience's own narrower rules were checked when the file was written
-        $driveTypePolicy = $driveSpace instanceof DriveSpace
-            ? $this->getDriveTypePoliciesService()->buildTypePolicyForSpace($driveSpace, DriveSpace::AUDIENCE_INTERNAL)
-            : null;
-        $effectiveBlob = $this->getDriveBlobsService()->ingestBlob($driveBlob, $isScanned, $driveTypePolicy, $driveNode instanceof DriveNode ? (string)$driveNode->name : null);
-        $this->releaseVersion($driveFileVersion, $effectiveBlob, $workingCopyKey);
-        if ($effectiveBlob->state === DriveBlob::STATE_BLOCKED) {
-            $driveNode = $this->getDriveNodesService()->find((int)$driveFileVersion->driveNodeId, false);
-            if ($driveNode instanceof DriveNode) {
-                $this->getDriveChangesService()->recordChange($driveNode, DriveChangeEvent::EVENT_BLOCKED, (int)$driveFileVersion->id, $this->getDriveNodesService()->buildPath($driveNode), workingCopyKey: $workingCopyKey, onBehalfOfAccountId: $driveFileVersion->onBehalfOfAccountId, actorAccountId: $driveFileVersion->authorAccountId);
-            }
-        }
-        return $effectiveBlob;
-    }
-
-    /**
-     * A person's upload arrived: completes it, writes the file (a new version on top of `$expectedLatestVersionId`, or
-     * on top of whatever is there with `$replaceExisting`) and runs the ingest. A conflict leaves the blob for the sweep.
-     *
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    public function writeUploadedFile(DriveBlob $driveBlob, DriveNode $folderNode, string $name, ?string $comment, ?int $expectedLatestVersionId, bool $replaceExisting, ?bool $asyncIngest = null): DriveFileWriteResult
-    {
-        $driveSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$folderNode->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        if (!$folderNode->isFolder() || $driveBlob->driveSpaceId !== $folderNode->driveSpaceId) {
-            throw new BadRequestException('The upload belongs to another space, or the target is no folder.');
-        }
-        $driveBlob = $this->getDriveBlobsService()->completeUpload($driveBlob);
-        if ($this->getDriveTypePoliciesService()->buildTypePolicyForSpace($driveSpace, $this->getDriveSpacesService()->getCurrentAudience())->isRestricted()) {
-            $name = DriveTypePolicy::sanitizeFileName($name);
-        }
-        $driveFileWrite = new DriveFileWrite();
-        $driveFileWrite->driveBlobId = (int)$driveBlob->id;
-        $driveFileWrite->comment = $comment;
-        $driveFileWrite->origin = DriveNode::ORIGIN_UPLOAD;
-        $driveFileWrite->isContentUntrusted = $driveSpace->isShared();
-        $driveFileWrite->expectedLatestVersionId = $expectedLatestVersionId;
-        $driveFileWrite->ignoresExpectedVersion = $replaceExisting;
-        $driveFileWrite->authorAccountId = $this->getDriveChangesService()->findActingAccountIdOfCurrentCaller();
-        $driveFileWrite->onBehalfOfAccountId = $this->getDriveChangesService()->findOnBehalfOfAccountIdOfCurrentCaller();
-        $driveFileWriteResult = $this->writeFile($driveSpace, $folderNode, $name, $driveFileWrite);
-        if ($driveFileWriteResult->driveFileVersion !== null) {
-            $this->ingestVersion($driveFileWriteResult->driveFileVersion, !(bool)$folderNode->isSystem, null, $asyncIngest);
-            $freshNode = $this->getDriveNodesService()->find((int)$driveFileWriteResult->driveNode->id, false);
-            $driveFileWriteResult->driveNode = $freshNode instanceof DriveNode ? $freshNode : $driveFileWriteResult->driveNode;
-        }
-        return $driveFileWriteResult;
-    }
-
-    /**
-     * Scans a blob whose scan failed again and releases (or blocks) every version on it. Answers the blob's state.
-     *
-     * @throws InternalErrorException
-     */
-    public function rescanBlob(DriveBlob $driveBlob): string
-    {
-        $effectiveBlob = $this->getDriveBlobsService()->ingestBlob($driveBlob);
-        foreach ($this->findVersionsOfBlob($driveBlob, $effectiveBlob)->getElements() as $driveFileVersion) {
-            $this->releaseVersion($driveFileVersion, $effectiveBlob);
-        }
-        return (string)$effectiveBlob->state;
-    }
-
-    /** The versions on a blob (and on `$otherDriveBlob`, e.g. the blob a dedup pointed them at), without rights. */
-    public function findVersionsOfBlob(DriveBlob $driveBlob, ?DriveBlob $otherDriveBlob = null): DriveFileVersions
-    {
-        $repoClass = $this->getEntitySetRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveBlobId IN (:driveBlobIds)")
-            ->setParameter('driveBlobIds', array_values(array_unique([(int)$driveBlob->id, (int)($otherDriveBlob?->id ?? $driveBlob->id)])))
-            ->orderBy("{$alias}.id", 'ASC');
-        $driveFileVersions = $repoClass->find($queryBuilder, false);
-        return $driveFileVersions instanceof DriveFileVersions ? $driveFileVersions : new DriveFileVersions();
-    }
-
-    /**
-     * Writes a file from content the server holds (a seed, an import): the bytes go to the store from PHP, then the
-     * file is written at the path (folders created) and ingested. Small content only (it is in memory).
-     *
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    public function writeFileContent(DriveSpace $driveSpace, string $path, string $content, ?string $contentType = null, ?string $comment = null, string $origin = DriveNode::ORIGIN_UPLOAD): DriveFileWriteResult
-    {
-        $pathSegments = DriveNodesService::splitPath($path);
-        $fileName = (string)array_pop($pathSegments);
-        $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, implode('/', $pathSegments));
-        $driveUploadRequest = new DriveUploadRequest();
-        $driveUploadRequest->sizeBytes = strlen($content);
-        $driveUploadRequest->contentType = $contentType;
-        $driveUploadReservation = $this->getDriveBlobsService()->reserveUpload($driveSpace, $driveUploadRequest);
-        $driveBlob = $this->getDriveBlobsService()->find($driveUploadReservation->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new InternalErrorException('The reserved blob is missing.');
-        }
-        if ($driveBlob->state === DriveBlob::STATE_UPLOADING) {
-            if ($driveBlob->multipartUploadId !== null) {
-                $this->getDriveBlobsService()->getObjectStorage()->abortMultipartUpload((string)$driveBlob->storageKey, $driveBlob->multipartUploadId);
-                $driveBlob->multipartUploadId = null;
-                $driveBlob->updatePartialIgnoringRights('multipartUploadId');
-            }
-            $this->getDriveBlobsService()->getObjectStorage()->putObjectIfAbsent((string)$driveBlob->storageKey, $content, $contentType);
-        }
-        $existingNode = $this->getDriveNodesService()->findChildByName($folderNode, $fileName);
-        // the content is wanted at once (a seed): its ingest runs here
-        return $this->writeUploadedFile($driveBlob, $folderNode, $fileName, $comment, $existingNode?->latestVersionId, $existingNode !== null, false);
-    }
-
-    /** The versions of a file, newest first */
-    public function findVersionsOfNode(DriveNode $driveNode, int $limit = 50): DriveFileVersions
-    {
-        $repoClass = $this->getEntitySetRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveNodeId = :driveNodeId")
-            ->andWhere("{$alias}.driveSpaceId = :driveSpaceId")
-            ->setParameter('driveNodeId', (int)$driveNode->id)
-            ->setParameter('driveSpaceId', (int)$driveNode->driveSpaceId)
-            ->orderBy("{$alias}.versionNumber", 'DESC')
-            ->setMaxResults(max(1, min(500, $limit)));
-        $driveFileVersions = $repoClass->find($queryBuilder, false);
-        return $driveFileVersions instanceof DriveFileVersions ? $driveFileVersions : new DriveFileVersions();
-    }
-
-    /**
-     * Versions by id (a list's batch lookup), under the caller's rights; missing ids are left out.
+     * Versions by id (D5), under the caller's rights; missing ids and versions of unreadable spaces are left out
      *
      * @param int[] $driveFileVersionIds
+     * @throws Exception
      */
-    public function findVersionsByIds(array $driveFileVersionIds): DriveFileVersions
+    public function findVersionsByIds(array $driveFileVersionIds, ?int $driveSpaceId = null): DriveFileVersions
     {
+        $driveFileVersions = new DriveFileVersions();
+        foreach ($this->findVersionStates($driveFileVersionIds, $driveSpaceId)->getElements() as $driveFileVersionState) {
+            $driveFileVersion = $driveFileVersionState->driveFileVersion ?? null;
+            if ($driveFileVersion instanceof DriveFileVersion) {
+                $driveFileVersions->add($driveFileVersion);
+            }
+        }
+        return $driveFileVersions;
+    }
+
+    /**
+     * Versions by id with the state of their blob (D5: `blobState`, `blobStateReasonCode`, `blobCreatedAt`), in
+     * batches of 500; `$driveSpaceId` keeps only versions of that space
+     *
+     * @param int[] $driveFileVersionIds
+     * @throws Exception
+     */
+    public function findVersionStates(array $driveFileVersionIds, ?int $driveSpaceId = null): DriveFileVersionStates
+    {
+        $driveFileVersionStates = new DriveFileVersionStates();
         $driveFileVersionIds = array_values(array_unique(array_filter(array_map('intval', $driveFileVersionIds))));
-        if ($driveFileVersionIds === []) {
-            return new DriveFileVersions();
-        }
-        $repoClass = $this->getEntitySetRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.id IN (:driveFileVersionIds)")->setParameter('driveFileVersionIds', $driveFileVersionIds);
-        $driveFileVersions = $repoClass->find($queryBuilder, false);
-        return $driveFileVersions instanceof DriveFileVersions ? $driveFileVersions : new DriveFileVersions();
-    }
-
-    /**
-     * The bytes of one version of a file, for a caller that compares versions: read through the checks of a download
-     * ({@see DriveContentGrantsService::resolveContentDelivery()}: the read right on the space, the trash rule, a
-     * released blob — never one waiting for or refused by its scan), by the backend, never through a URL. Null when
-     * the version is larger than `$maxBytes` (nothing is read then) or its stored content is missing.
-     *
-     * @param DriveNode $driveNode the file
-     * @param DriveFileVersion $driveFileVersion a version of that file
-     * @param int $maxBytes the most bytes read
-     * @return string|null
-     * @throws NotFoundException the version is not readable for the caller (no content released)
-     * @throws ForbiddenException
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    public function readVersionContent(DriveNode $driveNode, DriveFileVersion $driveFileVersion, int $maxBytes): ?string
-    {
-        /** @var DriveContentGrantsService $driveContentGrantsService */
-        $driveContentGrantsService = DDDService::instance()->getService(DriveContentGrantsService::class);
-        $driveContentDelivery = $driveContentGrantsService->resolveContentDelivery($driveNode, DriveContentGrant::PURPOSE_DOWNLOAD, $driveFileVersion);
-        if ($driveContentDelivery->sizeBytes === null || $driveContentDelivery->sizeBytes > $maxBytes) {
-            return null;
-        }
-        $contentBytes = $this->getDriveBlobsService()->getObjectStorage()->getObjectContent($driveContentDelivery->storageKey);
-        if ($contentBytes === null || strlen($contentBytes) > $maxBytes) {
-            return null;
-        }
-        return $contentBytes;
-    }
-
-    /**
-     * The version a version replaced: the one of the same file with the next lower number; null for a file's first
-     * version. Under the caller's rights.
-     *
-     * @param DriveFileVersion $driveFileVersion
-     * @return DriveFileVersion|null
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    public function findPreviousVersion(DriveFileVersion $driveFileVersion): ?DriveFileVersion
-    {
-        $repoClass = $this->getEntityRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.driveNodeId = :driveNodeId")
-            ->andWhere("{$alias}.versionNumber < :versionNumber")
-            ->setParameter('driveNodeId', (int)$driveFileVersion->driveNodeId)
-            ->setParameter('versionNumber', (int)$driveFileVersion->versionNumber)
-            ->addOrderBy("{$alias}.versionNumber", 'DESC')
-            ->setMaxResults(1);
-        $previousVersion = $repoClass->find($queryBuilder, false);
-        return $previousVersion instanceof DriveFileVersion ? $previousVersion : null;
-    }
-
-    /**
-     * Makes an older version the newest again: a new version on top of the file's write head with the old version's
-     * released content (no bytes are copied; the blob is shared, so the quota does not grow). Only released content
-     * is restored — a version the scan blocked, or one still waiting for its scan, is refused.
-     *
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    public function restoreVersion(DriveNode $driveNode, DriveFileVersion $driveFileVersion): DriveFileWriteResult
-    {
-        $this->getDriveSpacesService()->requireSpaceWithRight((int)$driveNode->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        if (!$driveNode->isFile() || $driveNode->isTrashed()) {
-            throw new BadRequestException('Only a live file has versions to restore.');
-        }
-        if ((int)$driveFileVersion->driveNodeId !== (int)$driveNode->id) {
-            throw new BadRequestException(sprintf('Version %d is no version of this file.', (int)$driveFileVersion->id));
-        }
-        $driveBlob = $this->getDriveBlobsService()->find((int)$driveFileVersion->driveBlobId, false);
-        $restoreRefusalReason = static::findRestoreRefusalReason($driveBlob);
-        if ($restoreRefusalReason !== null) {
-            throw new BadRequestException(sprintf('Version %d cannot be restored: %s.', (int)$driveFileVersion->versionNumber, $restoreRefusalReason));
-        }
-        $driveFileWrite = new DriveFileWrite();
-        $driveFileWrite->driveBlobId = (int)$driveBlob->id;
-        $driveFileWrite->comment = sprintf(static::RESTORED_VERSION_COMMENT, (int)$driveFileVersion->versionNumber);
-        $driveFileWrite->origin = DriveNode::ORIGIN_UPLOAD;
-        $driveFileWrite->isContentUntrusted = (bool)$driveFileVersion->isContentUntrusted;
-        $driveFileWrite->copiedFromVersionId = (int)$driveFileVersion->id;
-        $driveFileWrite->ignoresExpectedVersion = true;
-        $driveFileWrite->authorAccountId = $this->getDriveChangesService()->findActingAccountIdOfCurrentCaller();
-        $driveFileWrite->onBehalfOfAccountId = $this->getDriveChangesService()->findOnBehalfOfAccountIdOfCurrentCaller();
-        $driveFileWriteResult = $this->writeVersionOfNode($driveNode, $driveBlob, $driveFileWrite);
-        if ($driveFileWriteResult->driveFileVersion !== null) {
-            // the content is released already: the read head moves at once
-            $this->releaseVersion($driveFileWriteResult->driveFileVersion, $driveBlob);
-            $freshNode = $this->getDriveNodesService()->find((int)$driveNode->id, false);
-            $driveFileWriteResult->driveNode = $freshNode instanceof DriveNode ? $freshNode : $driveFileWriteResult->driveNode;
-        }
-        return $driveFileWriteResult;
-    }
-
-    /** Why a version's content cannot be restored; null when it can (released by the scan) */
-    public static function findRestoreRefusalReason(?DriveBlob $driveBlob): ?string
-    {
-        if (!$driveBlob instanceof DriveBlob) {
-            return 'its content is gone';
-        }
-        return match ($driveBlob->state) {
-            DriveBlob::STATE_RELEASED => null,
-            DriveBlob::STATE_BLOCKED => 'the malware scan blocked its content',
-            DriveBlob::STATE_PURGING => 'its content is being deleted',
-            default => 'its content is not released (it waits for its scan, or the scan could not run)',
-        };
-    }
-
-    /**
-     * Turns a note the drive itself wrote (restore, move between spaces, agent copy) into a code with parameters, so
-     * a client renders it in its own language and no internal id reaches it. The stored text stays as written; it is
-     * recognised only together with the version's own marker (restored-from version, origin COPY), so free text that
-     * happens to read the same stays free text. A SHARED caller gets no source space and no source path.
-     */
-    public function applySystemNoteToVersionListItem(DriveFileVersionListItem $driveFileVersionListItem, DriveFileVersion $driveFileVersion): void
-    {
-        $comment = (string)($driveFileVersion->comment ?? '');
-        if ($comment === '') {
-            return;
-        }
-        $isInternalAudience = $this->getDriveSpacesService()->getCurrentAudience() === DriveSpace::AUDIENCE_INTERNAL;
-        $commentParameters = new DriveFileVersionCommentParameters();
-        $matches = [];
-        if ($driveFileVersion->copiedFromVersionId !== null && preg_match(static::RESTORED_VERSION_COMMENT_PATTERN, $comment, $matches) === 1) {
-            $driveFileVersionListItem->commentCode = DriveFileVersionListItem::COMMENT_CODE_RESTORED_FROM_VERSION;
-            $commentParameters->versionNumber = (int)$matches[1];
-        } elseif ($driveFileVersion->origin === DriveNode::ORIGIN_COPY && preg_match(static::TRANSFERRED_VERSION_COMMENT_PATTERN, $comment, $matches) === 1) {
-            $driveFileVersionListItem->commentCode = DriveFileVersionListItem::COMMENT_CODE_TRANSFERRED_FROM_SPACE;
-            if ($isInternalAudience) {
-                $sourceDriveSpace = $this->getDriveSpacesService()->findSpaceWithRight((int)$matches[1], DBDriveSpace::RIGHT_READ);
-                $commentParameters->sourceSpaceDisplayName = $sourceDriveSpace !== null ? $this->getDriveSpacesService()->buildSpaceDisplayName($sourceDriveSpace) : null;
+        foreach (array_chunk($driveFileVersionIds, self::MAX_QUERIED_VERSIONS) as $driveFileVersionIdsChunk) {
+            $body = ['driveFileVersionIds' => $driveFileVersionIdsChunk];
+            if ($driveSpaceId !== null) {
+                $body['driveSpaceId'] = $driveSpaceId;
             }
-        } elseif ($driveFileVersion->origin === DriveNode::ORIGIN_COPY && preg_match(static::COPIED_VERSION_COMMENT_PATTERN, $comment, $matches) === 1) {
-            $driveFileVersionListItem->commentCode = DriveFileVersionListItem::COMMENT_CODE_COPIED_FROM_PATH;
-            $commentParameters->sourcePath = $isInternalAudience ? $matches[1] : null;
-        } else {
-            return;
-        }
-        $driveFileVersionListItem->comment = null;
-        $driveFileVersionListItem->commentParameters = $commentParameters;
-    }
-
-    /**
-     * The version history of a file for a file manager: scan status of each blob, author names, which version the
-     * file shows and which is its newest, and whether each can be restored.
-     */
-    public function buildVersionListItems(DriveNode $driveNode, DriveFileVersions $driveFileVersions): DriveFileVersionListItems
-    {
-        $driveBlobIds = [];
-        $authorAccountIds = [];
-        foreach ($driveFileVersions->getElements() as $driveFileVersion) {
-            $driveBlobIds[] = (int)$driveFileVersion->driveBlobId;
-            foreach ([$driveFileVersion->authorAccountId, $driveFileVersion->onBehalfOfAccountId] as $accountId) {
-                if ($accountId !== null) {
-                    $authorAccountIds[] = (int)$accountId;
-                }
+            $chunkStates = $this->readFromService('POST', '/versions/query', [], $body)->hydrate('items', DriveFileVersionStates::class);
+            foreach ($chunkStates?->getElements() ?? [] as $driveFileVersionState) {
+                $driveFileVersionStates->add($driveFileVersionState);
             }
         }
-        $driveBlobsById = [];
-        foreach ($this->getDriveBlobsService()->findBlobsByIds($driveBlobIds)->getElements() as $driveBlob) {
-            $driveBlobsById[(int)$driveBlob->id] = $driveBlob;
+        return $driveFileVersionStates;
+    }
+
+    /**
+     * The released current version of a file (D5); null when the file has none or its content is not released
+     *
+     * @throws Exception
+     */
+    public function findReleasedCurrentVersion(DriveNode $driveNode): ?DriveFileVersion
+    {
+        $currentVersionId = $driveNode->currentVersionId ?? null;
+        if ($currentVersionId === null) {
+            return null;
         }
-        /** @var DriveActorNamesService $driveActorNamesService */
-        $driveActorNamesService = DDDService::instance()->getService(DriveActorNamesService::class);
-        $audience = $this->getDriveSpacesService()->getCurrentAudience();
-        $accountDisplayNames = $driveActorNamesService->findActorDisplayNames($authorAccountIds, $audience);
-        $driveFileVersionListItems = new DriveFileVersionListItems();
-        foreach ($driveFileVersions->getElements() as $driveFileVersion) {
-            $driveBlob = $driveBlobsById[(int)$driveFileVersion->driveBlobId] ?? null;
-            $driveFileVersionListItem = new DriveFileVersionListItem();
-            $driveFileVersionListItem->id = (int)$driveFileVersion->id;
-            $driveFileVersionListItem->driveNodeId = (int)$driveFileVersion->driveNodeId;
-            $driveFileVersionListItem->versionNumber = (int)$driveFileVersion->versionNumber;
-            $driveFileVersionListItem->sizeBytes = $driveFileVersion->sizeBytes;
-            $driveFileVersionListItem->contentType = $driveBlob?->contentType ?? $driveFileVersion->contentType;
-            $driveFileVersionListItem->comment = $driveFileVersion->comment;
-            $this->applySystemNoteToVersionListItem($driveFileVersionListItem, $driveFileVersion);
-            $driveFileVersionListItem->origin = $driveFileVersion->origin;
-            $driveFileVersionListItem->authorAccountId = $driveFileVersion->authorAccountId;
-            $driveFileVersionListItem->onBehalfOfAccountId = $driveFileVersion->onBehalfOfAccountId;
-            // the same names as the history: the author as the audience sees them, the account written for beside it
-            $driveFileVersionListItem->authorName = $driveFileVersion->authorAccountId !== null
-                ? $driveActorNamesService->buildActorDisplayName((int)$driveFileVersion->authorAccountId, $driveFileVersion->onBehalfOfAccountId, $audience, $accountDisplayNames)
-                : null;
-            $driveFileVersionListItem->onBehalfOfName = $driveFileVersion->onBehalfOfAccountId !== null ? ($accountDisplayNames[(int)$driveFileVersion->onBehalfOfAccountId] ?? null) : null;
-            $driveFileVersionListItem->createdAt = $driveFileVersion->getCreatedTime();
-            $driveFileVersionListItem->scanStatus = $driveBlob?->findScanStatus();
-            $driveFileVersionListItem->scanDetail = $driveBlob?->stateReason;
-            $driveFileVersionListItem->isCurrent = (int)$driveFileVersion->id === (int)$driveNode->currentVersionId;
-            $driveFileVersionListItem->isLatest = (int)$driveFileVersion->id === (int)$driveNode->latestVersionId;
-            $driveFileVersionListItem->isRestorable = !$driveFileVersionListItem->isLatest && static::findRestoreRefusalReason($driveBlob) === null;
-            $driveFileVersionListItems->add($driveFileVersionListItem);
+        $driveFileVersionState = $this->findVersionStates([(int)$currentVersionId])->findByVersionId((int)$currentVersionId);
+        if ($driveFileVersionState === null || $driveFileVersionState->blobState !== DriveBlob::STATE_RELEASED) {
+            return null;
         }
+        return $driveFileVersionState->driveFileVersion;
+    }
+
+    /**
+     * The history of a file as list items (D1, newest first, at most 500): scan status, which version the file
+     * shows and which is its newest, whether each can be restored, the note codes; the names are filled here
+     *
+     * @throws Exception
+     */
+    public function findVersionListItems(DriveNode|int $driveNode): DriveFileVersionListItems
+    {
+        $driveNodeId = $driveNode instanceof DriveNode ? (int)$driveNode->id : $driveNode;
+        $driveFileVersionListItems = $this->readFromService('GET', '/nodes/' . $driveNodeId . '/versions')->hydrate('items', DriveFileVersionListItems::class)
+            ?? new DriveFileVersionListItems();
+        $this->getDriveActorNamesService()->fillNames([$driveFileVersionListItems]);
         return $driveFileVersionListItems;
     }
 
     /**
-     * @throws InternalErrorException
+     * The versions of a file, newest first (D1 for the order, D5 for the versions)
+     *
+     * @throws Exception
      */
-    protected function writeNewFile(DriveSpace $driveSpace, DriveNode $folderNode, string $name, DriveBlob $driveBlob, DriveFileWrite $driveFileWrite): DriveFileWriteResult
+    public function findVersionsOfNode(DriveNode|int $driveNode, int $limit = 50): DriveFileVersions
     {
-        $driveNode = DriveNode::newInstance();
-        $driveNode->driveSpaceId = (int)$driveSpace->id;
-        $driveNode->parentNodeId = (int)$folderNode->id;
-        $driveNode->nodeType = DriveNode::NODE_TYPE_FILE;
-        $driveNode->name = $name;
-        $driveNode->nameSlot = $name;
-        $driveNode->nameFolded = DriveNode::foldName($name);
-        $driveNode->isSystem = (bool)$folderNode->isSystem;
-        $driveNode->origin = $driveFileWrite->origin;
-        $driveNode->isContentUntrusted = $driveFileWrite->isContentUntrusted;
-        $driveNode->createdByAccountId = $driveFileWrite->authorAccountId;
-        $driveNode->copiedFromNodeId = $driveFileWrite->copiedFromNodeId;
-        $driveNode->copiedFromVersionId = $driveFileWrite->copiedFromVersionId;
-        $driveNode->contentType = $driveBlob->contentType;
-        $driveNode->sizeBytes = (int)$driveBlob->sizeBytes;
-        $driveNode->versionNumber = 0;
-        try {
-            /** @var DriveNode $driveNode */
-            $driveNode = $driveNode->update();
-        } catch (UniqueConstraintViolationException) {
-            $takenNode = $this->getDriveNodesService()->findChildByName($folderNode, $name);
-            return $this->buildConflict($takenNode, $takenNode?->latestVersionId, sprintf('"%s" was written meanwhile', $name));
+        $driveNodeId = $driveNode instanceof DriveNode ? (int)$driveNode->id : $driveNode;
+        $driveFileVersionListItems = $this->readFromService('GET', '/nodes/' . $driveNodeId . '/versions')->hydrate('items', DriveFileVersionListItems::class);
+        $orderedIds = [];
+        foreach ($driveFileVersionListItems?->getElements() ?? [] as $driveFileVersionListItem) {
+            $orderedIds[] = (int)$driveFileVersionListItem->id;
         }
-        $driveFileVersion = $this->storeVersion($this->buildVersion($driveNode, $driveBlob, $driveFileWrite, 1));
-        $this->swapWriteHead($driveNode, null, $driveFileVersion, $driveBlob);
-        $this->getDriveNodesService()->adjustChildCount((int)$folderNode->id, 1);
-        $this->getDriveSpacesService()->adjustCounters((int)$driveSpace->id, 1, 0);
-        $path = $this->getDriveNodesService()->buildPath($driveNode);
-        $eventType = $driveFileWrite->copiedFromNodeId !== null ? DriveChangeEvent::EVENT_COPIED_IN : DriveChangeEvent::EVENT_CREATED;
-        $this->getDriveChangesService()->recordChange($driveNode, $eventType, (int)$driveFileVersion->id, $path, workingCopyKey: $driveFileWrite->workingCopyKey, onBehalfOfAccountId: $driveFileWrite->onBehalfOfAccountId);
+        $orderedIds = array_slice($orderedIds, 0, max(1, min(self::MAX_QUERIED_VERSIONS, $limit)));
+        return static::orderVersionsByIds($this->findVersionsByIds($orderedIds), $orderedIds);
+    }
+
+    /**
+     * The version history of a file for a file manager (D1), limited to `$driveFileVersions` when given
+     *
+     * @throws Exception
+     */
+    public function buildVersionListItems(DriveNode $driveNode, ?DriveFileVersions $driveFileVersions = null): DriveFileVersionListItems
+    {
+        $driveFileVersionListItems = $this->findVersionListItems($driveNode);
+        if ($driveFileVersions === null) {
+            return $driveFileVersionListItems;
+        }
+        $wantedIds = [];
+        foreach ($driveFileVersions->getElements() as $driveFileVersion) {
+            $wantedIds[(int)$driveFileVersion->id] = true;
+        }
+        $filteredListItems = new DriveFileVersionListItems();
+        foreach ($driveFileVersionListItems->getElements() as $driveFileVersionListItem) {
+            if (isset($wantedIds[(int)$driveFileVersionListItem->id])) {
+                $filteredListItems->add($driveFileVersionListItem);
+            }
+        }
+        return $filteredListItems;
+    }
+
+    /**
+     * The version before this one (by version number); null for the first
+     *
+     * @throws Exception
+     */
+    public function findPreviousVersion(DriveFileVersion $driveFileVersion): ?DriveFileVersion
+    {
+        $previousVersion = null;
+        foreach ($this->findVersionsOfNode((int)$driveFileVersion->driveNodeId, self::MAX_QUERIED_VERSIONS)->getElements() as $candidateVersion) {
+            if ((int)$candidateVersion->versionNumber < (int)$driveFileVersion->versionNumber
+                && ($previousVersion === null || (int)$candidateVersion->versionNumber > (int)$previousVersion->versionNumber)
+            ) {
+                $previousVersion = $candidateVersion;
+            }
+        }
+        return $previousVersion;
+    }
+
+    /**
+     * The released bytes of a version (D4), at most `$maxBytes`; null when it is larger, not released or gone.
+     * `$recordsAgentRead` records READ_BY_AGENT in the history (an agent read the file).
+     *
+     * @throws Exception
+     */
+    public function readVersionContent(DriveNode|int $driveNode, DriveFileVersion|int|null $driveFileVersion, int $maxBytes, bool $recordsAgentRead = false): ?string
+    {
+        $driveNodeId = $driveNode instanceof DriveNode ? (int)$driveNode->id : $driveNode;
+        $query = ['maxBytes' => max(1, $maxBytes)];
+        if ($driveFileVersion !== null) {
+            $query['versionId'] = $driveFileVersion instanceof DriveFileVersion ? (int)$driveFileVersion->id : $driveFileVersion;
+        }
+        if ($recordsAgentRead) {
+            $query['recordsAgentRead'] = 'true';
+        }
+        try {
+            // the service caps the answer itself (404 above maxBytes); one byte more is the client's own guard
+            return $this->getDriveServiceClient()->requestBytes('GET', '/nodes/' . $driveNodeId . '/bytes', $query, null, [], max(1, $maxBytes) + 1)->bytes;
+        } catch (DriveServiceNotFoundException) {
+            return null;
+        } catch (DriveServiceBadRequestException $driveServiceBadRequestException) {
+            if ($driveServiceBadRequestException->reasonCode === 'CONTENT_TOO_LARGE') {
+                return null;
+            }
+            throw $driveServiceBadRequestException;
+        }
+    }
+
+    /**
+     * Writes an uploaded blob into a file of the folder (F5): a new file, or a new version on top of
+     * `expectedLatestVersionId` (a newer version meanwhile is `isConflict`; `ignoresExpectedVersion` replaces it).
+     * The service completes the upload and runs the ingest; `$scanWaitSeconds` waits for the scan inside the call.
+     * Author and for whom come from the call context, never from `$driveFileWrite`.
+     *
+     * @throws Exception
+     */
+    public function writeFile(DriveSpace $driveSpace, DriveNode $folderNode, string $name, DriveFileWrite $driveFileWrite, ?int $scanWaitSeconds = null, ?DateTime $expiresAt = null): DriveFileWriteResult
+    {
+        return $this->completeUploadIntoFile(
+            $driveFileWrite->driveBlobId,
+            (int)$folderNode->id,
+            null,
+            $name,
+            $driveFileWrite->comment,
+            $driveFileWrite->expectedLatestVersionId,
+            $driveFileWrite->ignoresExpectedVersion,
+            DriveFileWriteFields::fromFileWrite($driveFileWrite),
+            $scanWaitSeconds,
+            $expiresAt
+        );
+    }
+
+    /**
+     * A new version of an existing file (F5 into the file's folder under its name)
+     *
+     * @throws Exception
+     */
+    public function writeVersionOfNode(DriveNode $driveNode, DriveBlob|int $driveBlob, DriveFileWrite $driveFileWrite, ?int $scanWaitSeconds = null): DriveFileWriteResult
+    {
+        $driveFileWrite->driveBlobId = DriveBlobsService::idOfBlob($driveBlob);
+        $driveFileWrite->expectedLatestVersionId ??= $driveNode->latestVersionId ?? null;
+        return $this->completeUploadIntoFile(
+            $driveFileWrite->driveBlobId,
+            (int)$driveNode->parentNodeId,
+            null,
+            (string)$driveNode->name,
+            $driveFileWrite->comment,
+            $driveFileWrite->expectedLatestVersionId,
+            $driveFileWrite->ignoresExpectedVersion,
+            DriveFileWriteFields::fromFileWrite($driveFileWrite),
+            $scanWaitSeconds
+        );
+    }
+
+    /**
+     * 0.9's write of a person's upload (F5): `$asyncIngest` false waits for the scan inside the call
+     *
+     * @throws Exception
+     */
+    public function writeUploadedFile(
+        DriveBlob|int $driveBlob,
+        DriveNode $folderNode,
+        string $name,
+        ?string $comment,
+        ?int $expectedLatestVersionId,
+        bool $replaceExisting,
+        ?bool $asyncIngest = null
+    ): DriveFileWriteResult {
+        return $this->completeUploadIntoFile(
+            DriveBlobsService::idOfBlob($driveBlob),
+            (int)$folderNode->id,
+            null,
+            $name,
+            $comment,
+            $expectedLatestVersionId,
+            $replaceExisting,
+            null,
+            $asyncIngest === false ? self::IMMEDIATE_SCAN_WAIT_SECONDS : null
+        );
+    }
+
+    /**
+     * Writes bytes the host holds into a file at a path of the space (folders created when missing, an existing file
+     * gets a new version): F1, the bytes to F3 (F4 in parts), F5 with the scan inside the call
+     *
+     * @throws Exception
+     */
+    public function writeFileContent(
+        DriveSpace $driveSpace,
+        string $path,
+        string $content,
+        ?string $contentType = null,
+        ?string $comment = null,
+        string $origin = DriveNode::ORIGIN_UPLOAD,
+        ?DriveFileWriteFields $driveFileWriteFields = null,
+        ?int $scanWaitSeconds = self::IMMEDIATE_SCAN_WAIT_SECONDS
+    ): DriveFileWriteResult {
+        $driveFilePath = static::splitFilePath($path);
+        $driveUploadRequest = new DriveUploadRequest();
+        $driveUploadRequest->sizeBytes = strlen($content);
+        $driveUploadRequest->contentType = $contentType;
+        $driveUploadRequest->sha256 = hash('sha256', $content);
+        $driveUploadRequest->fileName = $driveFilePath->fileName;
+        $driveBlobsService = $this->getDriveBlobsService();
+        $driveUploadReservation = $driveBlobsService->reserveUpload($driveSpace, $driveUploadRequest);
+        $driveBlobsService->sendContent($driveUploadReservation, $content);
+        $driveFileWriteFields ??= new DriveFileWriteFields();
+        $driveFileWriteFields->origin ??= $origin;
+        return $this->completeUploadIntoFile(
+            $driveUploadReservation->driveBlobId,
+            null,
+            $driveFilePath->folderPath,
+            $driveFilePath->fileName,
+            $comment,
+            null,
+            true,
+            $driveFileWriteFields,
+            $scanWaitSeconds
+        );
+    }
+
+    /**
+     * F5: completes an upload into a file of a folder (by id, by path created when missing, or the root)
+     *
+     * @throws Exception
+     */
+    public function completeUploadIntoFile(
+        int $driveBlobId,
+        ?int $folderNodeId,
+        ?string $folderPath,
+        string $name,
+        ?string $comment = null,
+        ?int $expectedLatestVersionId = null,
+        bool $replaceExisting = false,
+        ?DriveFileWriteFields $driveFileWriteFields = null,
+        ?int $scanWaitSeconds = null,
+        ?DateTime $expiresAt = null
+    ): DriveFileWriteResult {
+        $body = DriveServiceClient::removeNullAndEmptyValues([
+            'folderNodeId' => $folderNodeId,
+            'folderPath' => $folderPath,
+            'name' => $name,
+            'comment' => $comment,
+            'expectedLatestVersionId' => $expectedLatestVersionId,
+            'replaceExisting' => $replaceExisting,
+            'fileWrite' => $driveFileWriteFields?->toRequestArray(),
+            'scanWaitSeconds' => $scanWaitSeconds,
+            'expiresAt' => $expiresAt?->format(DATE_ATOM),
+        ]);
+        $driveServiceResponse = $this->writeToService('POST', '/uploads/' . $driveBlobId . '/complete', $body);
+        return $this->buildWriteResult($driveServiceResponse, $expectedLatestVersionId);
+    }
+
+    /**
+     * Makes an older version the newest again (D2); a blocked or pending version is refused (400)
+     *
+     * @throws Exception
+     */
+    public function restoreVersion(DriveNode|int $driveNode, DriveFileVersion|int $driveFileVersion): DriveFileWriteResult
+    {
+        $driveNodeId = $driveNode instanceof DriveNode ? (int)$driveNode->id : $driveNode;
+        $driveFileVersionId = $driveFileVersion instanceof DriveFileVersion ? (int)$driveFileVersion->id : $driveFileVersion;
+        $previousVersionId = $driveNode instanceof DriveNode ? ($driveNode->latestVersionId ?? null) : null;
+        $driveServiceResponse = $this->writeToService('POST', '/nodes/' . $driveNodeId . '/versions/' . $driveFileVersionId . '/restore');
+        return $this->buildWriteResult($driveServiceResponse, $previousVersionId);
+    }
+
+    /**
+     * Scans a version's blob again (D3, write right on its space); answers the blob's state
+     *
+     * @throws Exception
+     */
+    public function rescanVersion(DriveFileVersion|int $driveFileVersion): string
+    {
+        $driveFileVersionId = $driveFileVersion instanceof DriveFileVersion ? (int)$driveFileVersion->id : $driveFileVersion;
+        return (string)$this->writeToService('POST', '/versions/' . $driveFileVersionId . '/rescan')->get('state');
+    }
+
+    /**
+     * 0.9's rescan by blob: the service rescans by version, so this takes a version on the blob — `$driveFileVersion`
+     * when the caller has it, else the blob is answered unchanged when no version is known
+     *
+     * @throws Exception
+     */
+    public function rescanBlob(DriveBlob $driveBlob, DriveFileVersion|int|null $driveFileVersion = null): string
+    {
+        if ($driveFileVersion === null) {
+            throw new BadRequestException(sprintf('Blob %d is rescanned through one of its versions (D3).', (int)$driveBlob->id));
+        }
+        return $this->rescanVersion($driveFileVersion);
+    }
+
+    /**
+     * The result of a write from the node answer of F5, F7 or D2: the node, the written version (the node's write
+     * head among the answered versions), a conflict, and whether nothing changed (the write head stayed the base)
+     */
+    public function buildWriteResult(DriveServiceResponse $driveServiceResponse, ?int $expectedLatestVersionId = null): DriveFileWriteResult
+    {
         $driveFileWriteResult = new DriveFileWriteResult();
-        $driveFileWriteResult->driveNode = $driveNode;
-        $driveFileWriteResult->driveFileVersion = $driveFileVersion;
-        $driveFileWriteResult->isNewFile = true;
+        $driveNode = $driveServiceResponse->hydrate('driveNode', DriveNode::class);
+        $driveFileWriteResult->driveNode = $driveNode instanceof DriveNode ? $driveNode : null;
+        $driveFileWriteResult->isConflict = (bool)$driveServiceResponse->get('isConflict');
+        $conflictReason = $driveServiceResponse->get('conflictReason');
+        $driveFileWriteResult->conflictReason = is_string($conflictReason) ? $conflictReason : null;
+        $driveFileWriteResult->previousVersionId = $expectedLatestVersionId;
+        $latestVersionId = $driveFileWriteResult->driveNode?->latestVersionId ?? null;
+        if ($driveFileWriteResult->isConflict) {
+            $driveFileWriteResult->conflictVersionId = $latestVersionId;
+            return $driveFileWriteResult;
+        }
+        $driveFileVersions = $driveServiceResponse->hydrate('driveFileVersions', DriveFileVersions::class);
+        foreach ($driveFileVersions?->getElements() ?? [] as $driveFileVersion) {
+            if ($latestVersionId !== null && (int)$driveFileVersion->id === (int)$latestVersionId) {
+                $driveFileWriteResult->driveFileVersion = $driveFileVersion;
+            }
+        }
+        $driveFileWriteResult->isUnchanged = $latestVersionId !== null && $expectedLatestVersionId !== null && (int)$latestVersionId === $expectedLatestVersionId;
+        $driveFileWriteResult->isNewFile = !$driveFileWriteResult->isUnchanged
+            && $expectedLatestVersionId === null
+            && (int)($driveFileWriteResult->driveFileVersion?->versionNumber ?? 0) === 1;
         return $driveFileWriteResult;
     }
 
-    protected function buildVersion(DriveNode $driveNode, DriveBlob $driveBlob, DriveFileWrite $driveFileWrite, int $versionNumber): DriveFileVersion
+    /**
+     * A file path split into its folder path and its name
+     *
+     * @throws BadRequestException
+     */
+    public static function splitFilePath(string $path): DriveFilePath
     {
-        $driveFileVersion = DriveFileVersion::newInstance();
-        $driveFileVersion->driveSpaceId = (int)$driveNode->driveSpaceId;
-        $driveFileVersion->driveNodeId = (int)$driveNode->id;
-        $driveFileVersion->versionNumber = $versionNumber;
-        $driveFileVersion->driveBlobId = (int)$driveBlob->id;
-        $driveFileVersion->sizeBytes = (int)$driveBlob->sizeBytes;
-        $driveFileVersion->contentType = $driveBlob->contentType;
-        $driveFileVersion->sha256 = $driveBlob->sha256;
-        $driveFileVersion->comment = $driveFileWrite->comment !== null ? mb_substr($driveFileWrite->comment, 0, 2000) : null;
-        $driveFileVersion->origin = $driveFileWrite->origin;
-        $driveFileVersion->isContentUntrusted = $driveFileWrite->isContentUntrusted;
-        $driveFileVersion->authorAccountId = $driveFileWrite->authorAccountId;
-        $driveFileVersion->onBehalfOfAccountId = $driveFileWrite->onBehalfOfAccountId;
-        $driveFileVersion->conversationKey = $driveFileWrite->conversationKey;
-        $driveFileVersion->copiedFromVersionId = $driveFileWrite->copiedFromVersionId;
-        $driveFileVersion->importSourceName = $driveFileWrite->importSourceName;
-        $driveFileVersion->importSourceReference = $driveFileWrite->importSourceReference;
-        $driveFileVersion->importAgentConnectionId = $driveFileWrite->importAgentConnectionId;
-        $driveFileVersion->importProvider = $driveFileWrite->importProvider;
-        return $driveFileVersion;
-    }
-
-    protected function storeVersion(DriveFileVersion $driveFileVersion): DriveFileVersion
-    {
-        /** @var DriveFileVersion $storedVersion */
-        $storedVersion = $driveFileVersion->insert();
-        return $storedVersion;
-    }
-
-    /** Moves the write head from the base to the new version in one statement; false when the head moved meanwhile */
-    protected function swapWriteHead(DriveNode $driveNode, ?int $baseVersionId, DriveFileVersion $driveFileVersion, DriveBlob $driveBlob): bool
-    {
-        $queryBuilder = DBDriveNode::createQueryBuilder()
-            ->update(DBDriveNode::BASE_ORM_MODEL, 'node')
-            ->set('node.latestVersionId', ':versionId')
-            ->set('node.versionNumber', ':versionNumber')
-            ->set('node.sizeBytes', ':sizeBytes')
-            ->set('node.contentType', ':contentType')
-            ->set('node.sha256', ':sha256')
-            ->where('node.id = :nodeId')
-            ->setParameter('versionId', (int)$driveFileVersion->id)
-            ->setParameter('versionNumber', (int)$driveFileVersion->versionNumber)
-            ->setParameter('sizeBytes', (int)$driveBlob->sizeBytes)
-            ->setParameter('contentType', $driveBlob->contentType)
-            ->setParameter('sha256', $driveBlob->sha256)
-            ->setParameter('nodeId', (int)$driveNode->id);
-        if ($baseVersionId === null) {
-            $queryBuilder->andWhere('node.latestVersionId IS NULL');
-        } else {
-            $queryBuilder->andWhere('node.latestVersionId = :baseVersionId')->setParameter('baseVersionId', $baseVersionId);
+        $pathSegments = [];
+        foreach (explode('/', str_replace('\\', '/', $path)) as $pathSegment) {
+            if ($pathSegment === '' || $pathSegment === '.') {
+                continue;
+            }
+            if ($pathSegment === '..') {
+                throw new BadRequestException(sprintf('"%s" leaves its folder (..).', $path));
+            }
+            $pathSegments[] = $pathSegment;
         }
-        if ((int)$queryBuilder->getQuery()->execute() !== 1) {
-            return false;
+        $fileName = array_pop($pathSegments);
+        if ($fileName === null || trim($fileName) === '') {
+            throw new BadRequestException(sprintf('"%s" names no file.', $path));
         }
-        if ($driveBlob->state === DriveBlob::STATE_RELEASED) {
-            DBDriveNode::createQueryBuilder()
-                ->update(DBDriveNode::BASE_ORM_MODEL, 'node')
-                ->set('node.currentVersionId', ':versionId')
-                ->where('node.id = :nodeId')
-                ->setParameter('versionId', (int)$driveFileVersion->id)
-                ->setParameter('nodeId', (int)$driveNode->id)
-                ->getQuery()->execute();
-            $driveNode->currentVersionId = (int)$driveFileVersion->id;
+        return DriveFilePath::create(implode('/', $pathSegments), $fileName);
+    }
+
+    /**
+     * @param int[] $orderedIds
+     */
+    public static function orderVersionsByIds(DriveFileVersions $driveFileVersions, array $orderedIds): DriveFileVersions
+    {
+        $versionsById = [];
+        foreach ($driveFileVersions->getElements() as $driveFileVersion) {
+            $versionsById[(int)$driveFileVersion->id] = $driveFileVersion;
         }
-        $driveNode->latestVersionId = (int)$driveFileVersion->id;
-        $driveNode->versionNumber = (int)$driveFileVersion->versionNumber;
-        $driveNode->sizeBytes = (int)$driveBlob->sizeBytes;
-        $driveNode->contentType = $driveBlob->contentType;
-        $driveNode->sha256 = $driveBlob->sha256;
-        return true;
-    }
-
-    protected function deleteVersionRow(DriveFileVersion $driveFileVersion): void
-    {
-        try {
-            DBDriveFileVersion::createQueryBuilder()
-                ->delete(DBDriveFileVersion::BASE_ORM_MODEL, 'version')
-                ->where('version.id = :versionId')
-                ->setParameter('versionId', (int)$driveFileVersion->id)
-                ->getQuery()->execute();
-        } catch (Throwable) {
-            // an orphaned version row is harmless: no node points at it, the maintenance purges it
+        $orderedVersions = new DriveFileVersions();
+        foreach ($orderedIds as $orderedId) {
+            if (isset($versionsById[$orderedId])) {
+                $orderedVersions->add($versionsById[$orderedId]);
+            }
         }
-    }
-
-    protected function buildConflict(?DriveNode $driveNode, ?int $conflictVersionId, string $conflictReason): DriveFileWriteResult
-    {
-        $driveFileWriteResult = new DriveFileWriteResult();
-        $driveFileWriteResult->driveNode = $driveNode;
-        $driveFileWriteResult->isConflict = true;
-        $driveFileWriteResult->conflictVersionId = $conflictVersionId;
-        $driveFileWriteResult->conflictReason = $conflictReason;
-        return $driveFileWriteResult;
-    }
-
-    protected function getDriveTypePoliciesService(): DriveTypePoliciesService
-    {
-        /** @var DriveTypePoliciesService $driveTypePoliciesService */
-        $driveTypePoliciesService = DDDService::instance()->getService(DriveTypePoliciesService::class);
-        return $driveTypePoliciesService;
-    }
-
-    protected function getDriveSpacesService(): DriveSpacesService
-    {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
-    }
-
-    protected function getDriveNodesService(): DriveNodesService
-    {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        return $driveNodesService;
+        return $orderedVersions;
     }
 
     protected function getDriveBlobsService(): DriveBlobsService
@@ -743,12 +492,5 @@ class DriveVersionsService extends EntitiesService
         /** @var DriveBlobsService $driveBlobsService */
         $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
         return $driveBlobsService;
-    }
-
-    protected function getDriveChangesService(): DriveChangesService
-    {
-        /** @var DriveChangesService $driveChangesService */
-        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-        return $driveChangesService;
     }
 }

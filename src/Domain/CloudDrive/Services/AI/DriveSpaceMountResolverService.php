@@ -9,127 +9,147 @@ use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveSpaceMount;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveSpaceMounts;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
-use DDD\Infrastructure\Cache\Cache;
+use DDD\Domain\CloudDrive\Services\DriveCallContextProvider;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
-use Throwable;
 
 /**
  * Which spaces the sandbox of an agent space works on: its own drive (the workspace itself) and the further spaces
- * mounted below `drivespaces/`. A host overrides this service at the same path: it knows which space belongs to an
- * agent space (its anchor column) and which spaces every operator allowed on the agent space may read.
+ * mounted below `drivespaces/`. A host overrides this service at the same path: it knows which spaces every operator
+ * allowed on the agent space may read, and may give an own drive other scope keys.
  *
- * The default: one own drive per agent space (`spaceKind` agentSpace, owned by the agent space's account), created on
- * first use and linked in `AgentSpaceDriveSpaces`; every library space (`spaceKind` library) the caller may read is
- * mounted read-only. Who may read and write the own drive is the host's space rights; without a rule of the host the
- * agent space's owner holds every right on it ({@see AgentOwnDriveSpaceRightsExtensionService}).
+ * The default (E10):
+ * - one own drive per agent space, found and created on the drive service by its key `agentSpace:<agentSpaceId>`
+ *   (K2, then K1; SYSTEM `system:agent-drive`; the service's unique key decides between concurrent creations), kind
+ *   `agentSpace`, owned by the agent space's account (`ownerPrincipalKey` `account:<id>`), with the scope key of the
+ *   call context provider for that account ({@see DriveCallContextProvider::buildOwnDriveScopeKey()}, default
+ *   `agentDrive:account:<id>`): the account holds READ and WRITE on it through the provider's own-drive grant;
+ * - every library space (`spaceKind` library) the caller may read (B4) is mounted read-only.
  */
 class DriveSpaceMountResolverService extends Service
 {
     public const string LIBRARY_SPACE_KIND = 'library';
 
-    /** @var string The kind of an agent space's own drive (its defaults in `CloudDrive.spaceKinds`) */
+    /** @var string The kind of an agent space's own drive (its defaults in the service's space kinds) */
     public const string OWN_DRIVE_SPACE_KIND = 'agentSpace';
 
-    /** @var int Seconds the creation of an own drive holds its lock */
-    public const int OWN_DRIVE_CREATION_LOCK_SECONDS = 30;
+    /** @var string The prefix of an own drive's space key: `agentSpace:<agentSpaceId>` */
+    public const string OWN_DRIVE_SPACE_KEY_PREFIX = 'agentSpace:';
 
-    /** @var int How often a caller that waits for another's creation looks again (every 200 ms) */
-    public const int OWN_DRIVE_CREATION_WAIT_ATTEMPTS = 25;
+    /** @var int Seconds a found own drive is kept in the process (a tool call resolves its mounts several times) */
+    public const int OWN_DRIVE_MEMO_SECONDS = 30;
+
+    /** @var array<int, DriveSpace> Own drives found in this process, by agent space id */
+    protected array $ownDriveSpacesByAgentSpaceId = [];
+
+    /** @var array<int, float> When the own drive of an agent space was found, by agent space id */
+    protected array $ownDriveFoundAtByAgentSpaceId = [];
+
+    /** @var string The prefix of an eval case's scratch drive key: `evalScratch:<workspaceKey>` (decision 11) */
+    public const string SCRATCH_SPACE_KEY_PREFIX = 'evalScratch:';
+
+    /** The space key of the scratch drive of an eval case's workspace */
+    public static function buildScratchSpaceKey(string $workspaceKey): string
+    {
+        return self::SCRATCH_SPACE_KEY_PREFIX . $workspaceKey;
+    }
+
+    /** The space key of an agent space's own drive */
+    public static function buildOwnDriveSpaceKey(int $agentSpaceId): string
+    {
+        return self::OWN_DRIVE_SPACE_KEY_PREFIX . $agentSpaceId;
+    }
+
+    /** The agent space id of an own drive's space key; null for any other key */
+    public static function parseAgentSpaceIdOfSpaceKey(?string $spaceKey): ?int
+    {
+        if ($spaceKey === null || preg_match('/^' . preg_quote(self::OWN_DRIVE_SPACE_KEY_PREFIX, '/') . '([1-9][0-9]{0,17})$/', $spaceKey, $spaceKeyMatches) !== 1) {
+            return null;
+        }
+        return (int)$spaceKeyMatches[1];
+    }
 
     /**
-     * The agent space's own drive space, found or created with its link; null when the agent space is not stored, the
-     * link table is missing (schema not applied yet) or a host gives agent spaces no drive (override returning null).
+     * The agent space's own drive space, found or created; null when the agent space is not stored or a host gives
+     * agent spaces no drive (override returning null).
      */
     public function findOrCreateOwnDriveSpace(AgentSpace $agentSpace): ?DriveSpace
     {
-        $agentSpaceId = isset($agentSpace->id) && (int)$agentSpace->id > 0 ? (int)$agentSpace->id : null;
+        $agentSpaceId = static::findStoredAgentSpaceId($agentSpace);
         if ($agentSpaceId === null) {
             return null;
         }
         $ownDriveSpace = $this->findOwnDriveSpace($agentSpace);
-        if ($ownDriveSpace !== null || !$this->getAgentSpaceDriveSpacesService()->isTableAvailable()) {
+        if ($ownDriveSpace !== null) {
             return $ownDriveSpace;
         }
-        $lockKey = 'clouddrive_own_drive_' . $agentSpaceId;
-        $cache = null;
-        $lockToken = null;
-        try {
-            $cache = Cache::instance(Cache::CACHE_GROUP_REDIS);
-            $lockToken = $cache->acquireLock($lockKey, self::OWN_DRIVE_CREATION_LOCK_SECONDS);
-        } catch (Throwable $cacheException) {
-            // no cache: the unique link decides between concurrent creations
-            $cache = null;
-            DDDService::instance()->getLogger()->info('[CloudDrive] own drive created without a lock', ['exception' => $cacheException->getMessage()]);
-        }
-        if ($cache !== null && $lockToken === null) {
-            // another call creates it: wait for its link
-            for ($attempt = 0; $attempt < self::OWN_DRIVE_CREATION_WAIT_ATTEMPTS; $attempt++) {
-                usleep(200000);
-                $ownDriveSpace = $this->findOwnDriveSpace($agentSpace);
-                if ($ownDriveSpace !== null) {
-                    return $ownDriveSpace;
-                }
-            }
-            return null;
-        }
-        try {
-            return $this->findOwnDriveSpace($agentSpace) ?? $this->createOwnDriveSpace($agentSpace, $agentSpaceId);
-        } finally {
-            if ($cache !== null && $lockToken !== null) {
-                try {
-                    $cache->releaseLock($lockKey, $lockToken);
-                } catch (Throwable) {
-                    // the lock expires with its TTL
-                }
-            }
-        }
+        $ownDriveSpace = $this->createOwnDriveSpace($agentSpace, $agentSpaceId);
+        $this->ownDriveSpacesByAgentSpaceId[$agentSpaceId] = $ownDriveSpace;
+        $this->ownDriveFoundAtByAgentSpaceId[$agentSpaceId] = microtime(true);
+        return $ownDriveSpace;
     }
 
-    /** The agent space's own drive space when it exists; never creates one (rights are the caller's concern) */
+    /** The agent space's own drive space when it exists (K2 as SYSTEM); never creates one (rights are the caller's concern) */
     public function findOwnDriveSpace(AgentSpace $agentSpace): ?DriveSpace
     {
-        $agentSpaceId = isset($agentSpace->id) && (int)$agentSpace->id > 0 ? (int)$agentSpace->id : null;
+        $agentSpaceId = static::findStoredAgentSpaceId($agentSpace);
         if ($agentSpaceId === null) {
             return null;
         }
-        $driveSpaceId = $this->getAgentSpaceDriveSpacesService()->findDriveSpaceIdOfAgentSpaceId($agentSpaceId);
-        if ($driveSpaceId === null) {
+        $memoizedSpace = $this->ownDriveSpacesByAgentSpaceId[$agentSpaceId] ?? null;
+        if ($memoizedSpace !== null && microtime(true) - ($this->ownDriveFoundAtByAgentSpaceId[$agentSpaceId] ?? 0.0) < static::OWN_DRIVE_MEMO_SECONDS) {
+            return $memoizedSpace;
+        }
+        $ownDriveSpace = $this->getAgentDriveServiceCallsService()->findSpaceByKey(static::buildOwnDriveSpaceKey($agentSpaceId));
+        if ($ownDriveSpace === null) {
+            unset($this->ownDriveSpacesByAgentSpaceId[$agentSpaceId], $this->ownDriveFoundAtByAgentSpaceId[$agentSpaceId]);
             return null;
         }
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveSpace = $this->getDriveSpacesService()->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        return $driveSpace instanceof DriveSpace ? $driveSpace : null;
+        $this->ownDriveSpacesByAgentSpaceId[$agentSpaceId] = $ownDriveSpace;
+        $this->ownDriveFoundAtByAgentSpaceId[$agentSpaceId] = microtime(true);
+        return $ownDriveSpace;
     }
 
-    /** A new own drive (staff audience, owned by the agent space's account) and its link */
+    /** A new worker job: no own drive of an earlier job is kept */
+    public function reset(): void
+    {
+        $this->ownDriveSpacesByAgentSpaceId = [];
+        $this->ownDriveFoundAtByAgentSpaceId = [];
+    }
+
+    /** A new own drive (staff audience, owned by the agent space's account, its own-drive scope key) by K1 */
     protected function createOwnDriveSpace(AgentSpace $agentSpace, int $agentSpaceId): DriveSpace
     {
         $driveSpace = DriveSpace::newInstance();
         $driveSpace->spaceKind = static::OWN_DRIVE_SPACE_KIND;
         $driveSpace->audience = DriveSpace::AUDIENCE_INTERNAL;
         $driveSpace->title = $this->buildOwnDriveSpaceTitle($agentSpace, $agentSpaceId);
-        $driveSpace->accountId = $agentSpace->accountId;
-        $driveSpace = $this->getDriveSpacesService()->createSpace($driveSpace);
-        try {
-            $this->getAgentSpaceDriveSpacesService()->linkOwnDriveSpace($agentSpaceId, (int)$driveSpace->id);
-        } catch (Throwable $linkException) {
-            // a concurrent call linked its space first: use that one; the empty space just created stays unlinked
-            $linkedDriveSpace = $this->findOwnDriveSpace($agentSpace);
-            if ($linkedDriveSpace === null) {
-                throw $linkException;
-            }
-            DDDService::instance()->getLogger()->warning('[CloudDrive] own drive created twice; the second stays unlinked', ['agentSpaceId' => $agentSpaceId, 'unlinkedDriveSpaceId' => $driveSpace->id]);
-            return $linkedDriveSpace;
+        $ownerAccountId = isset($agentSpace->accountId) && (int)$agentSpace->accountId > 0 ? (int)$agentSpace->accountId : null;
+        $driveSpace->ownerPrincipalKey = $ownerAccountId !== null ? DriveCallContext::principalKeyOfAccount($ownerAccountId) : null;
+        return $this->getAgentDriveServiceCallsService()->findOrCreateSpaceByKey(
+            static::buildOwnDriveSpaceKey($agentSpaceId),
+            $driveSpace,
+            $this->buildOwnDriveScopeKeys($agentSpace, $ownerAccountId)
+        );
+    }
+
+    /**
+     * The scope keys of a new own drive: the provider's own-drive key of the agent space's account (none without an
+     * account: then only callers with unrestricted rights reach it). A host whose own drives belong to a World or a
+     * campaign overrides this (e.g. `agentDrive:area:<id>`).
+     *
+     * @return string[]
+     */
+    protected function buildOwnDriveScopeKeys(AgentSpace $agentSpace, ?int $ownerAccountId): array
+    {
+        if ($ownerAccountId === null) {
+            return [];
         }
-        return $driveSpace;
+        return [$this->getDriveCallContextsService()->getDriveCallContextProvider()->buildOwnDriveScopeKey($ownerAccountId)];
     }
 
     /** The title of a new own drive; a host names it after its own record */
@@ -148,7 +168,7 @@ class DriveSpaceMountResolverService extends Service
     }
 
     /**
-     * The audience the agent acts as for a call ({@see DriveSpacesService::getCurrentAudience()}): INTERNAL (the
+     * The audience the agent acts as for a call ({@see DriveCallContextsService::getCurrentAudience()}): INTERNAL (the
      * staff) by default. A host whose agent works for a partner on shared spaces answers SHARED: the partner's write
      * lock, type policy and content variants then apply to the drive tools.
      */
@@ -171,29 +191,35 @@ class DriveSpaceMountResolverService extends Service
         return $driveSpaceMounts;
     }
 
-    /** The library spaces the caller may read */
+    /** The library spaces the caller may read (B4 by kind), at most 20, oldest first */
     protected function findLibrarySpaces(): DriveSpaces
     {
-        $repoClass = $this->getDriveSpacesService()->getEntitySetRepoClassInstance();
-        $queryBuilder = $repoClass::createQueryBuilder(true);
-        $alias = $repoClass::getBaseModelAlias();
-        $queryBuilder->andWhere("{$alias}.spaceKind = :spaceKind")->setParameter('spaceKind', self::LIBRARY_SPACE_KIND)
-            ->orderBy("{$alias}.id", 'ASC')->setMaxResults(20);
-        $driveSpaces = $repoClass->find($queryBuilder, false);
-        return $driveSpaces instanceof DriveSpaces ? $driveSpaces : new DriveSpaces();
+        $librarySpaces = new DriveSpaces();
+        $readableSpaces = $this->getAgentDriveServiceCallsService()->findReadableSpacesOfKind(self::LIBRARY_SPACE_KIND)->getElements();
+        usort($readableSpaces, static fn(DriveSpace $firstSpace, DriveSpace $secondSpace): int => (int)$firstSpace->id <=> (int)$secondSpace->id);
+        foreach (array_slice($readableSpaces, 0, 20) as $librarySpace) {
+            $librarySpaces->add($librarySpace);
+        }
+        return $librarySpaces;
     }
 
-    protected function getDriveSpacesService(): DriveSpacesService
+    /** The id of a stored agent space; null for one not stored yet */
+    public static function findStoredAgentSpaceId(AgentSpace $agentSpace): ?int
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
+        return isset($agentSpace->id) && (int)$agentSpace->id > 0 ? (int)$agentSpace->id : null;
     }
 
-    protected function getAgentSpaceDriveSpacesService(): AgentSpaceDriveSpacesService
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
     {
-        /** @var AgentSpaceDriveSpacesService $agentSpaceDriveSpacesService */
-        $agentSpaceDriveSpacesService = DDDService::instance()->getService(AgentSpaceDriveSpacesService::class);
-        return $agentSpaceDriveSpacesService;
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
+    }
+
+    protected function getDriveCallContextsService(): DriveCallContextsService
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
     }
 }

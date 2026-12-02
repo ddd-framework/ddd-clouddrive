@@ -4,35 +4,33 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Api\Admin\CloudDrive;
 
-use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceRequestParts;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveLocationReference;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
-use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
-use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceListItem;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceListItems;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveChangesService;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteResult;
+use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
 use DDD\Domain\CloudDrive\Services\AI\DriveAgentConversationNotesService;
-use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
-use DDD\Domain\CloudDrive\Services\DriveMaintenanceService;
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Services\Content\DriveUploadBytesService;
+use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
-use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
-use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
-use DDD\Domain\CloudDrive\Services\DriveCopyOriginsService;
-use DDD\Domain\CloudDrive\Services\DriveVersionsService;
-use DDD\Infrastructure\Base\DateTime\Date;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChangeEventsGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
@@ -74,21 +72,36 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartsRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReservationResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReserveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveVersionRestoreRequestDto;
+use DDD\Presentation\Base\Dtos\RequestDto;
+use DDD\Presentation\Base\Dtos\RestResponseDto;
+use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 use DDD\Presentation\Base\OpenApi\Attributes\Summary;
 use DDD\Presentation\Base\Router\Routes\Get;
 use DDD\Presentation\Base\Router\Routes\Post;
 use DDD\Presentation\Base\Router\Routes\Put;
+use ReflectionObject;
+use ReflectionProperty;
+use stdClass;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * The drive screen's backend: spaces, folders, files, uploads (reserve, parts, complete), content URLs, PDF renditions
- * of Office files, file cards, move, tags, trash and restore, name search, filtered lists, the folder tree, the trash list, versions and their
- * restore, resolving a pasted location (path bar, deep link), a node's history, bulk move / trash / restore, purge and emptying the trash. A host mounts it with one controller that sets the path prefix, the tag
- * and the access (`#[Route('/common/cloudDrive')] class AdminCloudDriveController extends AdminController { use
- * CloudDriveControllerTrait; }`). Every read and write runs under the host's space rights; the access hook
- * {@see throwForbiddenUnlessCloudDriveAccessAllowed()} runs first in every action. A second controller with its own
- * path, access hook and {@see getDriveAudience()} returning SHARED mounts the same actions for the shared audience
- * (partners): reads, writes where the space is not write-locked for them, no manage actions.
+ * of Office files, file cards, move, tags, trash and restore, name search, filtered lists, the folder tree, the trash
+ * list, versions and their restore, resolving a pasted location (path bar, deep link), a node's history, bulk move /
+ * trash / restore, purge and emptying the trash, the move to another space. A host mounts it with one controller that
+ * sets the path prefix, the tag and the access (`#[Route('/common/cloudDrive')] class AdminCloudDriveController extends
+ * AdminController { use CloudDriveControllerTrait; }`). The access hook {@see throwForbiddenUnlessCloudDriveAccessAllowed()}
+ * runs first in every action. A second controller with its own path, access hook and {@see getDriveAudience()} returning
+ * SHARED mounts the same actions for the shared audience (partners): reads, writes where the space is not write-locked
+ * for them, no manage actions.
+ *
+ * Since 0.10 the drive is a service: every route keeps its path and DTOs and forwards to the
+ * service route of the same shape under the caller's call context (the service checks the rights), then adds what only
+ * the host knows: names beside principal keys ({@see DriveActorNamesService}), its own URLs (content, thumbnails, deep
+ * links, {@see DriveHostUrlsService}), the labels and order of spaces, a mount name resolved to a space, the agent note
+ * after an upload, the links of the application on a move to another space. Upload bytes pass the host: the browser PUTs
+ * to routes 8 and 9 as before and the host streams the body on ({@see DriveUploadBytesService}); no reservation answer
+ * carries the service's byte routes or its upload token.
  */
 trait CloudDriveControllerTrait
 {
@@ -108,7 +121,8 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Runs first in every action: the access hook, then the controller's audience for the rest of the request.
+     * Runs first in every action: the access hook, then the controller's audience for every drive call of the request
+     * (the `audience` of the call context).
      *
      * @throws ForbiddenException
      * @throws BadRequestException
@@ -116,44 +130,44 @@ trait CloudDriveControllerTrait
     protected function prepareCloudDriveAction(): void
     {
         $this->throwForbiddenUnlessCloudDriveAccessAllowed();
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpacesService->enableAudience($this->getDriveAudience());
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        $driveCallContextsService->setCurrentAudience($this->getDriveAudience());
     }
 
     /**
-     * The drive spaces the caller may read.
+     * The drive spaces the caller may read, in the host's labels and order.
+     *
+     * @throws Exception
      */
     #[Get('/spaces/list')]
     #[Summary('DriveSpaces List')]
     public function listDriveSpaces(DriveSpacesService $driveSpacesService): DriveSpacesGetResponseDto
     {
         $this->prepareCloudDriveAction();
-        $responseDto = new DriveSpacesGetResponseDto();
-        $driveSpaces = $driveSpacesService->findAll(null, 500, false);
-        $responseDto->driveSpaces = $driveSpaces instanceof DriveSpaces ? $driveSpaces : new DriveSpaces();
-        $responseDto->items = $driveSpacesService->buildSpaceListItems($responseDto->driveSpaces);
+        /** @var DriveSpacesGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/list', null, DriveSpacesGetResponseDto::class);
+        $this->applyDriveSpaceLabels($responseDto->items, $responseDto->driveSpaces->getElements(), $driveSpacesService);
         return $responseDto;
     }
 
     /**
      * One drive space with its counters.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}')]
     #[Summary('DriveSpace Details')]
     public function getDriveSpace(DriveSpaceGetRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveSpaceGetResponseDto
     {
         $this->prepareCloudDriveAction();
-        $responseDto = new DriveSpaceGetResponseDto();
-        $responseDto->driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $responseDto->item = $driveSpacesService->buildSpaceListItem(
-            $responseDto->driveSpace,
-            $driveSpacesService->hasRightOnSpace($responseDto->driveSpace, DBDriveSpace::RIGHT_WRITE),
-            $driveSpacesService->hasRightOnSpace($responseDto->driveSpace, DBDriveSpace::RIGHT_MANAGE)
-        );
+        /** @var DriveSpaceGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId, $requestDto, DriveSpaceGetResponseDto::class);
+        if ($responseDto->item !== null) {
+            $driveSpaceListItems = new DriveSpaceListItems();
+            $driveSpaceListItems->add($responseDto->item);
+            $this->applyDriveSpaceLabels($driveSpaceListItems, [$responseDto->driveSpace], $driveSpacesService);
+        }
         return $responseDto;
     }
 
@@ -161,69 +175,43 @@ trait CloudDriveControllerTrait
      * One page of a folder (the root when no folder is given); with filters, another order or `recursive` one page
      * of the matching nodes of the folder or the whole space.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}/children')]
     #[Summary('DriveNodes List')]
-    public function listDriveChildren(
-        DriveChildrenGetRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesGetResponseDto {
+    public function listDriveChildren(DriveChildrenGetRequestDto $requestDto): DriveNodesGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $limit = max(1, min(DriveNodesService::MAX_LIST_LIMIT, $requestDto->limit ?? 100));
-        $driveNodeListQuery = $this->buildDriveNodeListQuery($requestDto, $limit);
-        $driveNodeListQuery->folderNodeId = $requestDto->folderNodeId;
-        $driveNodeListQuery->isRecursive = (bool)$requestDto->recursive;
-        $driveNodeListQuery->nameQuery = $requestDto->query !== null && trim($requestDto->query) !== '' ? trim($requestDto->query) : null;
-        $driveNodeListQuery->includeSystem = (bool)$requestDto->includeSystem || $driveSpacesService->hasRightOnSpace($driveSpace, DBDriveSpace::RIGHT_MANAGE);
-        return $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $requestDto->cursor, $driveNodesService);
+        /** @var DriveNodesGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/children', $requestDto, DriveNodesGetResponseDto::class);
+        $this->applyHostStepsToListItems($responseDto->items);
+        return $responseDto;
     }
 
     /**
      * One file or folder with its path and versions.
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Get('/nodes/{driveNodeId}')]
     #[Summary('DriveNode Details')]
-    public function getDriveNode(
-        DriveNodeGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function getDriveNode(DriveNodeGetRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        return $this->buildDriveNodeResponse($driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('GET', '/nodes/' . $requestDto->driveNodeId, $requestDto);
     }
 
     /**
      * A new folder.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/folders')]
     #[Summary('DriveFolder Creation')]
-    public function createDriveFolder(
-        DriveFolderCreateRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function createDriveFolder(DriveFolderCreateRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $parentNode = $requestDto->parentNodeId !== null
-            ? $driveNodesService->findNodeOfSpace($driveSpace, $requestDto->parentNodeId)
-            : $driveNodesService->findRootNode($driveSpace);
-        if ($parentNode === null || !$parentNode->isFolder()) {
-            throw new NotFoundException('Parent folder not found.');
-        }
-        $folderNode = $driveNodesService->createFolder($driveSpace, $parentNode, trim($requestDto->name));
-        return $this->buildDriveNodeResponse($folderNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/spaces/' . $requestDto->driveSpaceId . '/folders', $requestDto, true);
     }
 
     /**
@@ -231,361 +219,214 @@ trait CloudDriveControllerTrait
      * `transfer.singlePartMaxBytes` (`PUT …/uploads/{driveBlobId}/content`), above in parts of `partSizeBytes`
      * (`PUT …/uploads/{driveBlobId}/parts/{partNumber}`); then complete the upload.
      *
-     * @throws BadRequestException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/uploads')]
     #[Summary('DriveUpload Reservation')]
-    public function reserveDriveUpload(
-        DriveUploadReserveRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService
-    ): DriveUploadReservationResponseDto {
+    public function reserveDriveUpload(DriveUploadReserveRequestDto $requestDto): DriveUploadReservationResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $driveUploadRequest = new DriveUploadRequest();
-        $driveUploadRequest->sizeBytes = $requestDto->sizeBytes;
-        $driveUploadRequest->contentType = $requestDto->contentType;
-        $driveUploadRequest->contentMd5 = $requestDto->contentMd5;
-        $driveUploadRequest->sha256 = $requestDto->sha256 !== null ? strtolower($requestDto->sha256) : null;
-        $driveUploadRequest->idempotencyKey = $requestDto->idempotencyKey;
-        $driveUploadRequest->fileName = $requestDto->fileName !== null && trim($requestDto->fileName) !== '' ? trim($requestDto->fileName) : null;
-        $responseDto = new DriveUploadReservationResponseDto();
-        $responseDto->reservation = $driveBlobsService->reserveUpload($driveSpace, $driveUploadRequest);
+        /** @var DriveUploadReservationResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/uploads', $requestDto, DriveUploadReservationResponseDto::class, true);
+        DriveUploadBytesService::stripHostOnlyFields($responseDto->reservation);
         return $responseDto;
     }
 
     /**
      * The state of a running upload, to resume it: the parts the store holds already (`uploadedPartNumbers`).
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Post('/uploads/{driveBlobId}/parts')]
     #[Summary('DriveUpload Parts')]
-    public function createDriveUploadParts(
-        DriveUploadPartsRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService
-    ): DriveUploadReservationResponseDto {
+    public function createDriveUploadParts(DriveUploadPartsRequestDto $requestDto): DriveUploadReservationResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveBlob = $this->requireUploadingBlob($requestDto->driveBlobId, $driveSpacesService, $driveBlobsService);
-        $responseDto = new DriveUploadReservationResponseDto();
-        $responseDto->reservation = $driveBlobsService->buildReservation($driveBlob);
+        /** @var DriveUploadReservationResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/uploads/' . $requestDto->driveBlobId . '/parts', $requestDto, DriveUploadReservationResponseDto::class);
+        DriveUploadBytesService::stripHostOnlyFields($responseDto->reservation);
         return $responseDto;
     }
 
     /**
-     * The whole content of a single-part upload, streamed from the request body into the store (never held in
-     * memory). Send `Content-Type: application/octet-stream` and `Content-Length`; a second PUT replaces the first.
+     * The whole content of a single-part upload, streamed from the request body through the backend into the drive
+     * (never held in memory). Send `Content-Type: application/octet-stream` and `Content-Length`; a second PUT
+     * replaces the first.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Put('/uploads/{driveBlobId}/content')]
     #[Summary('DriveUpload Content')]
-    public function putDriveUploadContent(
-        DriveUploadContentPutRequestDto $requestDto,
-        Request $request,
-        DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService
-    ): DriveUploadBytesResponseDto {
+    public function putDriveUploadContent(DriveUploadContentPutRequestDto $requestDto, Request $request): DriveUploadBytesResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveBlob = $this->requireUploadingBlob($requestDto->driveBlobId, $driveSpacesService, $driveBlobsService);
-        $contentLength = $this->requireContentLength($request);
-        $driveBlobsService->writeUploadContent($driveBlob, $request->getContent(true), $contentLength);
-        $responseDto = new DriveUploadBytesResponseDto();
-        $responseDto->driveBlobId = (int)$driveBlob->id;
-        $responseDto->sizeBytes = $contentLength;
-        return $responseDto;
+        $driveUploadBytesService = $this->getDriveUploadBytesService();
+        DriveUploadBytesService::requireContentLength($request);
+        $driveUploadTarget = $driveUploadBytesService->findUploadTarget($requestDto->driveBlobId);
+        return $this->buildDriveUploadBytesResponse($driveUploadBytesService->sendRequestBody($request, $driveUploadTarget->bytePath, $driveUploadTarget->uploadToken));
     }
 
     /**
-     * One part of a multipart upload, streamed from the request body into the store's part (one part per request,
-     * never held in memory). Send `Content-Type: application/octet-stream`, `Content-Length` and optionally
-     * `Content-MD5`; after a stall send the same part again, then complete the upload.
+     * One part of a multipart upload, streamed from the request body through the backend into the drive's part (one
+     * part per request, never held in memory). Send `Content-Type: application/octet-stream`, `Content-Length` and
+     * optionally `Content-MD5`; after a stall send the same part again, then complete the upload.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Put('/uploads/{driveBlobId}/parts/{partNumber}', requirements: ['partNumber' => '\d+'])]
     #[Summary('DriveUpload Part')]
-    public function putDriveUploadPart(
-        DriveUploadPartPutRequestDto $requestDto,
-        Request $request,
-        DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService
-    ): DriveUploadBytesResponseDto {
+    public function putDriveUploadPart(DriveUploadPartPutRequestDto $requestDto, Request $request): DriveUploadBytesResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveBlob = $this->requireUploadingBlob($requestDto->driveBlobId, $driveSpacesService, $driveBlobsService);
-        $contentLength = $this->requireContentLength($request);
-        $uploadedPart = $driveBlobsService->writeUploadPart(
-            $driveBlob,
-            $requestDto->partNumber,
-            $request->getContent(true),
-            $contentLength,
-            $request->headers->get('Content-MD5')
-        );
-        $responseDto = new DriveUploadBytesResponseDto();
-        $responseDto->driveBlobId = (int)$driveBlob->id;
-        $responseDto->partNumber = $uploadedPart->partNumber;
-        $responseDto->sizeBytes = (int)($uploadedPart->size ?? $contentLength);
-        return $responseDto;
+        $driveUploadBytesService = $this->getDriveUploadBytesService();
+        DriveUploadBytesService::requireContentLength($request);
+        $driveUploadTarget = $driveUploadBytesService->findUploadTarget($requestDto->driveBlobId, $requestDto->partNumber);
+        return $this->buildDriveUploadBytesResponse($driveUploadBytesService->sendRequestBody($request, $driveUploadTarget->bytePath, $driveUploadTarget->uploadToken));
     }
 
     /**
-     * Completes an upload into a file of a folder: a new file, or a new version on top of `expectedLatestVersionId`.
-     * The answer shows the file pending until its scan released it; a newer version meanwhile is a conflict.
+     * Completes an upload into a file of a folder (`folderNodeId`, or `folderPath` created when missing): a new file,
+     * or a new version on top of `expectedLatestVersionId`. The answer shows the file pending until its scan released
+     * it (or released, with `scanWaitSeconds`); a newer version meanwhile is a conflict.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Post('/uploads/{driveBlobId}/complete')]
     #[Summary('DriveUpload Completion')]
-    public function completeDriveUpload(
-        DriveUploadCompleteRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveBlobsService $driveBlobsService,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function completeDriveUpload(DriveUploadCompleteRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveBlob = $driveBlobsService->find($requestDto->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new NotFoundException('Upload not found.');
-        }
-        $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$driveBlob->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $folderNode = $requestDto->folderNodeId !== null
-            ? $driveNodesService->findNodeOfSpace($driveSpace, $requestDto->folderNodeId)
-            : $driveNodesService->findRootNode($driveSpace);
-        if ($folderNode === null || !$folderNode->isFolder()) {
-            throw new NotFoundException('Target folder not found.');
-        }
-        $driveFileWriteResult = $driveVersionsService->writeUploadedFile(
-            $driveBlob,
-            $folderNode,
-            trim($requestDto->name),
-            $requestDto->comment,
-            $requestDto->expectedLatestVersionId,
-            (bool)$requestDto->replaceExisting
-        );
-        if ($driveFileWriteResult->isConflict || $driveFileWriteResult->driveNode === null) {
-            $responseDto = $driveFileWriteResult->driveNode !== null
-                ? $this->buildDriveNodeResponse($driveFileWriteResult->driveNode, $driveNodesService, $driveVersionsService)
-                : new DriveNodeGetResponseDto();
-            $responseDto->isConflict = true;
-            $responseDto->conflictReason = $driveFileWriteResult->conflictReason;
-            if ($driveFileWriteResult->driveNode === null) {
-                throw new BadRequestException('Not written: ' . $driveFileWriteResult->conflictReason);
-            }
-            return $responseDto;
-        }
+        $responseDto = $this->forwardDriveNodeRequest('POST', '/uploads/' . $requestDto->driveBlobId . '/complete', $requestDto, true, ['agentConversationId']);
         // the file is open beside an agent conversation: its next turn learns that a person wrote a version
-        if ($requestDto->agentConversationId !== null && DriveAgentConversationNotesService::isAvailable()) {
+        if ($requestDto->agentConversationId !== null && !$responseDto->isConflict && DriveAgentConversationNotesService::isAvailable()) {
             /** @var DriveAgentConversationNotesService $driveAgentConversationNotesService */
             $driveAgentConversationNotesService = DDDService::instance()->getService(DriveAgentConversationNotesService::class);
-            $driveAgentConversationNotesService->noteVersionWrittenByPerson($requestDto->agentConversationId, $driveFileWriteResult);
+            $driveAgentConversationNotesService->noteVersionWrittenByPerson($requestDto->agentConversationId, $this->buildDriveFileWriteResultOfResponse($responseDto));
         }
-        return $this->buildDriveNodeResponse($driveFileWriteResult->driveNode, $driveNodesService, $driveVersionsService);
-    }
-
-    /**
-     * A short-lived URL of the backend (signed token, no `Authorization` header needed: `<img>`, `<video>`, a link)
-     * for a file's released content: DOWNLOAD (the original as an attachment, recorded as DOWNLOADED),
-     * INLINE (a preview of JPEG, PNG, GIF, WebP — an SVG only through the host's sanitiser — else an attachment;
-     * recorded as VIEWED), THUMBNAIL (a list's picture, never recorded) or RENDITION (the stored PDF rendition of an
-     * Office file, recorded as VIEWED; not found while there is none — {@see getDriveNodeRendition()} is the route
-     * that makes one). The same reader, file, version and kind within `accessEventDedupSeconds` is recorded once.
-     *
-     * @throws NotFoundException
-     * @throws ForbiddenException
-     * @throws BadRequestException
-     */
-    #[Get('/nodes/{driveNodeId}/content')]
-    #[Summary('DriveNode Content')]
-    public function getDriveNodeContent(
-        DriveContentGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService,
-        DriveContentGrantsService $driveContentGrantsService
-    ): DriveContentGrantResponseDto {
-        $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $driveFileVersion = $requestDto->versionId !== null ? $driveVersionsService->find($requestDto->versionId, false) : null;
-        if ($requestDto->versionId !== null && (!$driveFileVersion instanceof DriveFileVersion || $driveFileVersion->driveNodeId !== $driveNode->id)) {
-            throw new NotFoundException('Version not found.');
-        }
-        $purpose = strtoupper((string)($requestDto->purpose ?? DriveContentGrant::PURPOSE_DOWNLOAD));
-        $responseDto = new DriveContentGrantResponseDto();
-        $responseDto->grant = $driveContentGrantsService->createContentGrant($driveNode, $purpose, $driveFileVersion);
-        // the access (VIEWED / DOWNLOADED) is recorded when the URL is fetched (DriveContentStreamsService)
         return $responseDto;
     }
 
     /**
-     * The PDF rendition of an Office file (docx, xlsx, pptx, odt, ods, odp; `CloudDrive.settings.officeRenditions`),
-     * under the checks of every content read: READY with a short-lived inline URL of the PDF, PENDING while a worker
-     * converts it (the first call starts the conversion; ask again every few seconds) or FAILED with a reason in
-     * plain words. A list item and a file card say with `hasPdfRendition` whether the route is worth calling; for
-     * any other file it answers 400.
+     * A short-lived URL of the backend (the host's signed token, no `Authorization` header needed: `<img>`, `<video>`,
+     * a link) for a file's released content: DOWNLOAD (the original as an attachment, recorded as DOWNLOADED),
+     * INLINE (a preview of JPEG, PNG, GIF, WebP — an SVG only as its sanitised copy — else an attachment; recorded as
+     * VIEWED), THUMBNAIL (a list's picture, never recorded) or RENDITION (the stored PDF rendition of an Office file,
+     * recorded as VIEWED; not found while there is none — {@see getDriveNodeRendition()} makes one). Every fetch of the
+     * URL checks the rights again.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
-     * @throws BadRequestException
-     * @throws InternalErrorException
+     * @throws Exception
+     */
+    #[Get('/nodes/{driveNodeId}/content')]
+    #[Summary('DriveNode Content')]
+    public function getDriveNodeContent(DriveContentGetRequestDto $requestDto): DriveContentGrantResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveContentGrantResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/nodes/' . $requestDto->driveNodeId . '/content', $requestDto, DriveContentGrantResponseDto::class);
+        $this->getDriveHostUrlsService()->applyToGrant($responseDto->grant);
+        return $responseDto;
+    }
+
+    /**
+     * The PDF rendition of an Office file (docx, xlsx, pptx, odt, ods, odp), under the checks of every content read:
+     * READY with a short-lived inline URL of the PDF, PENDING while a worker converts it (the first call starts the
+     * conversion; ask again every few seconds) or FAILED with a reason in plain words. For any other file it answers 400.
+     *
+     * @throws Exception
      */
     #[Get('/nodes/{driveNodeId}/rendition')]
     #[Summary('DriveNode Rendition')]
-    public function getDriveNodeRendition(
-        DriveRenditionGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService,
-        DriveOfficeRenditionsService $driveOfficeRenditionsService
-    ): DriveRenditionResponseDto {
+    public function getDriveNodeRendition(DriveRenditionGetRequestDto $requestDto): DriveRenditionResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $driveFileVersion = $requestDto->versionId !== null ? $driveVersionsService->find($requestDto->versionId, false) : null;
-        if ($requestDto->versionId !== null && (!$driveFileVersion instanceof DriveFileVersion || $driveFileVersion->driveNodeId !== $driveNode->id)) {
-            throw new NotFoundException('Version not found.');
-        }
-        $driveOfficeRendition = $driveOfficeRenditionsService->requestRendition($driveNode, $driveFileVersion);
-        $responseDto = new DriveRenditionResponseDto();
-        $responseDto->state = $driveOfficeRendition->state;
-        $responseDto->reason = $driveOfficeRendition->reason;
-        $responseDto->grant = $driveOfficeRendition->grant;
+        /** @var DriveRenditionResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/nodes/' . $requestDto->driveNodeId . '/rendition', $requestDto, DriveRenditionResponseDto::class);
+        $this->getDriveHostUrlsService()->applyToGrant($responseDto->grant);
         return $responseDto;
     }
 
     /**
      * File cards for references (`drive/<id>`): facts and short-lived open, download and thumbnail URLs; the ones the
      * viewer may not read are left out. The `DriveFiles` widget's renderer reads its cards here.
+     *
+     * @throws Exception
      */
     #[Post('/cards')]
     #[Summary('DriveFile Cards')]
-    public function findDriveFileCards(DriveFileCardsRequestDto $requestDto, DriveContentGrantsService $driveContentGrantsService): DriveFileCardsResponseDto
+    public function findDriveFileCards(DriveFileCardsRequestDto $requestDto): DriveFileCardsResponseDto
     {
         $this->prepareCloudDriveAction();
-        $responseDto = new DriveFileCardsResponseDto();
-        $responseDto->cards = $driveContentGrantsService->findFileCards(array_map('strval', $requestDto->references));
+        /** @var DriveFileCardsResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/cards', $requestDto, DriveFileCardsResponseDto::class);
+        $this->getDriveHostUrlsService()->applyToFileCards($responseDto->cards);
         return $responseDto;
     }
 
     /**
      * Moves and/or renames a file or folder inside its space.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Post('/nodes/{driveNodeId}/move')]
     #[Summary('DriveNode Move')]
-    public function moveDriveNode(
-        DriveNodeMoveRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function moveDriveNode(DriveNodeMoveRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $targetFolderNode = $requestDto->targetFolderNodeId !== null ? $this->requireDriveNode($requestDto->targetFolderNodeId, $driveNodesService) : null;
-        $driveNode = $driveNodesService->moveNode($driveNode, $targetFolderNode, $requestDto->name !== null ? trim($requestDto->name) : null);
-        return $this->buildDriveNodeResponse($driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/nodes/' . $requestDto->driveNodeId . '/move', $requestDto, true);
     }
 
     /**
      * Replaces tags and/or the description.
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Post('/nodes/{driveNodeId}/metadata')]
     #[Summary('DriveNode Metadata Update')]
-    public function updateDriveNodeMetadata(
-        DriveNodeMetadataRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function updateDriveNodeMetadata(DriveNodeMetadataRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $driveNode = $driveNodesService->updateMetadata($driveNode, $requestDto->tags !== null ? array_map('strval', $requestDto->tags) : null, $requestDto->description);
-        return $this->buildDriveNodeResponse($driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/nodes/' . $requestDto->driveNodeId . '/metadata', $requestDto, true);
     }
 
     /**
      * Moves a file or folder to the trash (restorable during the space's trash retention).
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Post('/nodes/{driveNodeId}/trash')]
     #[Summary('DriveNode Trash')]
-    public function trashDriveNode(
-        DriveNodeGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function trashDriveNode(DriveNodeGetRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $driveNodesService->trashNode($this->requireDriveNode($requestDto->driveNodeId, $driveNodesService));
-        return $this->buildDriveNodeResponse($driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/nodes/' . $requestDto->driveNodeId . '/trash', $requestDto, true);
     }
 
     /**
      * Restores a trashed file or folder.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Post('/nodes/{driveNodeId}/restore')]
     #[Summary('DriveNode Restore')]
-    public function restoreDriveNode(
-        DriveNodeGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function restoreDriveNode(DriveNodeGetRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $driveNodesService->restoreNode($this->requireDriveNode($requestDto->driveNodeId, $driveNodesService));
-        return $this->buildDriveNodeResponse($driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/nodes/' . $requestDto->driveNodeId . '/restore', $requestDto, true);
     }
 
     /**
      * Files and folders of a space whose name contains the query; with filters or an order, one page of them.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}/search')]
     #[Summary('DriveNodes Search')]
-    public function searchDriveNodes(
-        DriveSearchGetRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesGetResponseDto {
+    public function searchDriveNodes(DriveSearchGetRequestDto $requestDto): DriveNodesGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $driveSearchRequest = $requestDto->buildSearchRequest();
-        $driveNodeListQuery = $this->buildDriveNodeListQuery($requestDto, max(1, min(200, $requestDto->limit ?? 50)));
-        $driveNodeListQuery->modifiedFrom = $driveSearchRequest->changedSince;
-        $driveNodeListQuery->modifiedTo = $driveSearchRequest->changedUntil;
-        if ($driveSearchRequest->kinds !== []) {
-            $driveNodeListQuery->kinds = $driveSearchRequest->kinds;
-            $driveNodeListQuery->family = null;
-        }
-        /** @var DriveSearchService $driveSearchService */
-        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
-        $supportedSearchFilters = array_values(array_unique([...DriveNodeListQuery::SEARCH_FILTERS, ...DriveSearchRequest::OWN_SPACE_FILTERS]));
-        if ($driveNodeListQuery->isPlainFolderListing()) {
-            $responseDto = new DriveNodesGetResponseDto();
-            $responseDto->driveNodes = $driveNodesService->searchNodesByName([(int)$driveSpace->id], $requestDto->query, $requestDto->limit ?? 50);
-            $responseDto->items = $driveNodesService->buildListItems($responseDto->driveNodes, $driveSpace);
-            $responseDto->supportedSearchFilters = $supportedSearchFilters;
-            $responseDto->unsupportedFilters = $driveSearchService->findUnsupportedFilters($driveSearchRequest);
-            return $responseDto;
-        }
-        $driveNodeListQuery->isRecursive = true;
-        $driveNodeListQuery->nameQuery = $requestDto->query !== '' ? $requestDto->query : null;
-        $responseDto = $this->buildDriveNodesListResponse($driveSpace, $driveNodeListQuery, $driveSearchRequest->continuation, $driveNodesService);
-        $responseDto->nextContinuation = $responseDto->nextCursor;
-        $responseDto->supportedSearchFilters = $supportedSearchFilters;
-        $responseDto->unsupportedFilters = $driveSearchService->findUnsupportedFilters($driveSearchRequest);
+        /** @var DriveNodesGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class);
+        $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
 
@@ -595,21 +436,16 @@ trait CloudDriveControllerTrait
      * of it: each is searched through its own route. Our spaces have no content search: `inContent=true` comes back
      * in `unsupportedFilters`.
      *
-     * @throws BadRequestException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/search')]
     #[Summary('DriveNodes Search Across Spaces')]
-    public function searchDriveNodesAcrossSpaces(DriveCrossSpaceSearchGetRequestDto $requestDto, DriveSearchService $driveSearchService): DriveCrossSpaceSearchGetResponseDto
+    public function searchDriveNodesAcrossSpaces(DriveCrossSpaceSearchGetRequestDto $requestDto): DriveCrossSpaceSearchGetResponseDto
     {
         $this->prepareCloudDriveAction();
-        $driveSearchResult = $driveSearchService->searchReadableSpaces($requestDto->buildSearchRequest(), $requestDto->getSpaceIds());
-        $responseDto = new DriveCrossSpaceSearchGetResponseDto();
-        $responseDto->items = $driveSearchResult->items;
-        $responseDto->nextContinuation = $driveSearchResult->nextContinuation;
-        $responseDto->supportedSearchFilters = $driveSearchResult->supportedSearchFilters;
-        $responseDto->unsupportedFilters = $driveSearchResult->unsupportedFilters;
-        $responseDto->isCut = $driveSearchResult->isCut;
+        /** @var DriveCrossSpaceSearchGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class);
+        $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
 
@@ -617,51 +453,32 @@ trait CloudDriveControllerTrait
      * One page of a space's trash: what was trashed on its own (a folder holds what it took along), most recently
      * trashed first, with who trashed it and when the maintenance deletes it for good.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}/trash')]
     #[Summary('DriveNodes Trash List')]
-    public function listDriveTrash(
-        DriveTrashGetRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesGetResponseDto {
+    public function listDriveTrash(DriveTrashGetRequestDto $requestDto): DriveNodesGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $limit = max(1, min(DriveNodesService::MAX_LIST_LIMIT, $requestDto->limit ?? 100));
-        $offset = DriveNodesService::parseOffsetCursor($requestDto->cursor) ?? 0;
-        $responseDto = new DriveNodesGetResponseDto();
-        $responseDto->driveNodes = $driveNodesService->findTrashedNodes($driveSpace, $offset, $limit);
-        $responseDto->items = $driveNodesService->buildListItems($responseDto->driveNodes, $driveSpace);
-        $responseDto->nextCursor = $responseDto->driveNodes->count() >= $limit ? DriveNodesService::buildOffsetCursor($offset + $limit) : null;
+        /** @var DriveNodesGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/trash', $requestDto, DriveNodesGetResponseDto::class);
+        $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
 
     /**
      * Every live folder of a space, flat (the root included): a folder tree in one call.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}/folders')]
     #[Summary('DriveFolders List')]
-    public function listDriveFolders(
-        DriveFoldersGetRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveFoldersGetResponseDto {
+    public function listDriveFolders(DriveFoldersGetRequestDto $requestDto): DriveFoldersGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $includeSystem = (bool)$requestDto->includeSystem || $driveSpacesService->hasRightOnSpace($driveSpace, DBDriveSpace::RIGHT_MANAGE);
-        $folderNodes = $driveNodesService->findFoldersOfSpace($driveSpace, DriveNodesService::MAX_FOLDER_TREE_SIZE, $includeSystem);
-        $responseDto = new DriveFoldersGetResponseDto();
-        $responseDto->isTruncated = $folderNodes->count() > DriveNodesService::MAX_FOLDER_TREE_SIZE;
-        $keptFolderNodes = new DriveNodes();
-        foreach (array_slice($folderNodes->getElements(), 0, DriveNodesService::MAX_FOLDER_TREE_SIZE) as $folderNode) {
-            $keptFolderNodes->add($folderNode);
-        }
-        $responseDto->items = $driveNodesService->buildListItems($keptFolderNodes, $driveSpace);
+        /** @var DriveFoldersGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/folders', $requestDto, DriveFoldersGetResponseDto::class);
+        $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
 
@@ -671,29 +488,37 @@ trait CloudDriveControllerTrait
      * space the caller can read. Not found: 404 with `missingSegment`, `path` and the deepest existing folder
      * (`deepestFolder`).
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
-     * @throws BadRequestException
+     * @throws Exception
      */
     #[Get('/spaces/{driveSpaceId}/resolve')]
     #[Summary('DriveLocation Resolve')]
-    public function resolveDriveLocation(
-        DriveLocationResolveRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveLocationResolveResponseDto {
+    public function resolveDriveLocation(DriveLocationResolveRequestDto $requestDto): DriveLocationResolveResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $requestedDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId);
-        $driveLocationResolution = $driveNodesService->resolveLocation($requestedDriveSpace, $requestDto->path);
-        $driveSpace = $driveLocationResolution->driveSpace ?? $requestedDriveSpace;
-        $driveNode = $driveLocationResolution->driveNode;
-        $responseDto = new DriveLocationResolveResponseDto();
-        $responseDto->driveSpaceId = (int)$driveSpace->id;
-        $responseDto->path = $driveLocationResolution->path;
-        if ($driveNode !== null) {
-            $responseDto->item = $driveNodesService->buildListItemOfNode($driveNode, $driveSpace);
-            $responseDto->ancestors = $driveNodesService->buildListItems($driveNodesService->findAncestors($driveNode), $driveSpace);
-            $responseDto->adminLink = $driveNodesService->buildAdminLink($driveNode, $driveLocationResolution->path);
+        $driveSpaceId = $requestDto->driveSpaceId;
+        $location = $requestDto->path;
+        // contract decision 5: a mount names a space of the host's mount resolver; the service walks the path inside it
+        $driveLocationReference = DriveLocationReference::fromLocation($requestDto->path);
+        if (!$driveLocationReference->isNodeReference() && $driveLocationReference->mountName !== null) {
+            /** @var DriveSpacesService $driveSpacesService */
+            $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
+            $mountedDriveSpace = $driveSpacesService->findReadableSpaceByMountName($driveLocationReference->mountName);
+            if ($mountedDriveSpace !== null) {
+                $driveSpaceId = (int)$mountedDriveSpace->id;
+                $location = $driveLocationReference->path;
+            } elseif ($driveLocationReference->pathWhenMountIsUnknown !== null) {
+                $location = $driveLocationReference->pathWhenMountIsUnknown;
+            } else {
+                throw DriveLocationNotFoundException::forMissingSegment(null, $driveLocationReference->path, $driveLocationReference->mountName, null);
+            }
+        }
+        /** @var DriveLocationResolveResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $driveSpaceId . '/resolve', null, DriveLocationResolveResponseDto::class, false, [], ['path' => $location]);
+        $this->applyHostStepsToListItems($responseDto->ancestors);
+        if ($responseDto->item !== null) {
+            $this->getDriveActorNamesService()->fillNames([$responseDto->item]);
+            $this->getDriveHostUrlsService()->applyToListItem($responseDto->item);
+            $responseDto->adminLink ??= $this->getDriveHostUrlsService()->buildAdminLinkOfListItem($responseDto->item, $responseDto->path);
         }
         return $responseDto;
     }
@@ -702,19 +527,17 @@ trait CloudDriveControllerTrait
      * The version history of a file, newest first: scan status, author, comment, which one the file shows, which can
      * be restored.
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Get('/nodes/{driveNodeId}/versions')]
     #[Summary('DriveFileVersions List')]
-    public function listDriveFileVersions(
-        DriveNodeGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveFileVersionsGetResponseDto {
+    public function listDriveFileVersions(DriveNodeGetRequestDto $requestDto): DriveFileVersionsGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $responseDto = new DriveFileVersionsGetResponseDto();
-        $responseDto->items = $driveVersionsService->buildVersionListItems($driveNode, $driveVersionsService->findVersionsOfNode($driveNode, 500));
+        /** @var DriveFileVersionsGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/nodes/' . $requestDto->driveNodeId . '/versions', $requestDto, DriveFileVersionsGetResponseDto::class);
+        // names as the audience sees them; SHARED: staff under the host's name, the principal keys removed
+        $this->getDriveActorNamesService()->fillNames([$responseDto->items]);
         return $responseDto;
     }
 
@@ -722,28 +545,14 @@ trait CloudDriveControllerTrait
      * Makes an older version the newest again (its released content; no bytes are copied). A version the scan
      * blocked or that waits for its scan cannot be restored.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Post('/nodes/{driveNodeId}/versions/{driveFileVersionId}/restore')]
     #[Summary('DriveFileVersion Restore')]
-    public function restoreDriveFileVersion(
-        DriveVersionRestoreRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveVersionsService $driveVersionsService
-    ): DriveNodeGetResponseDto {
+    public function restoreDriveFileVersion(DriveVersionRestoreRequestDto $requestDto): DriveNodeGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $driveFileVersion = $driveVersionsService->find($requestDto->driveFileVersionId, false);
-        if (!$driveFileVersion instanceof DriveFileVersion || (int)$driveFileVersion->driveNodeId !== (int)$driveNode->id) {
-            throw new NotFoundException('Version not found.');
-        }
-        $driveFileWriteResult = $driveVersionsService->restoreVersion($driveNode, $driveFileVersion);
-        if ($driveFileWriteResult->isConflict) {
-            throw new BadRequestException('Not restored: ' . $driveFileWriteResult->conflictReason);
-        }
-        return $this->buildDriveNodeResponse($driveFileWriteResult->driveNode ?? $driveNode, $driveNodesService, $driveVersionsService);
+        return $this->forwardDriveNodeRequest('POST', '/nodes/' . $requestDto->driveNodeId . '/versions/' . $requestDto->driveFileVersionId . '/restore', $requestDto, true);
     }
 
     /**
@@ -751,29 +560,16 @@ trait CloudDriveControllerTrait
      * moved, renamed, trashed, restored …), accesses (viewed, downloaded, read by the agent) and the application's own
      * events; `eventTypes` (comma-separated) or `eventGroup` (`changes`, `accesses`) narrow it.
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     #[Get('/nodes/{driveNodeId}/events')]
     #[Summary('DriveNode History')]
-    public function listDriveNodeEvents(
-        DriveNodeEventsGetRequestDto $requestDto,
-        DriveNodesService $driveNodesService,
-        DriveChangesService $driveChangesService
-    ): DriveChangeEventsGetResponseDto {
+    public function listDriveNodeEvents(DriveNodeEventsGetRequestDto $requestDto): DriveChangeEventsGetResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveNode = $this->requireDriveNode($requestDto->driveNodeId, $driveNodesService);
-        $responseDto = new DriveChangeEventsGetResponseDto();
-        $eventTypes = null;
-        if ($requestDto->eventTypes !== null && trim($requestDto->eventTypes) !== '') {
-            $eventTypes = array_values(array_filter(array_map('trim', explode(',', strtoupper($requestDto->eventTypes))), 'strlen'));
-        }
-        $eventGroup = $requestDto->eventGroup !== null && trim($requestDto->eventGroup) !== '' ? strtolower(trim($requestDto->eventGroup)) : null;
-        $responseDto->items = $driveChangesService->buildNodeHistory(
-            $driveNode,
-            $requestDto->limit ?? DriveChangesService::DEFAULT_NODE_HISTORY_LIMIT,
-            $eventTypes,
-            $eventGroup
-        );
+        /** @var DriveChangeEventsGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('GET', '/nodes/' . $requestDto->driveNodeId . '/events', $requestDto, DriveChangeEventsGetResponseDto::class);
+        $this->getDriveActorNamesService()->fillNames([$responseDto->items]);
         return $responseDto;
     }
 
@@ -781,91 +577,62 @@ trait CloudDriveControllerTrait
      * Moves files and folders of a space into one of its folders (at most 200, one transaction); what cannot move
      * is skipped with its reason.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/move')]
     #[Summary('DriveNodes Bulk Move')]
-    public function moveDriveNodes(
-        DriveNodesBulkRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesBulkResponseDto {
+    public function moveDriveNodes(DriveNodesBulkRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $targetFolderNode = $requestDto->targetFolderNodeId !== null
-            ? $driveNodesService->findNodeOfSpace($driveSpace, $requestDto->targetFolderNodeId)
-            : $driveNodesService->findRootNode($driveSpace);
-        if ($targetFolderNode === null) {
-            throw new NotFoundException('Target folder not found.');
-        }
-        $responseDto = new DriveNodesBulkResponseDto();
-        $responseDto->result = $driveNodesService->moveNodes($driveSpace, $requestDto->driveNodeIds, $targetFolderNode);
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/move', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 
     /**
      * Moves files and folders of a space to its trash (at most 200, one transaction; folders with their subtree).
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/trash')]
     #[Summary('DriveNodes Bulk Trash')]
-    public function trashDriveNodes(
-        DriveNodesBulkRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesBulkResponseDto {
+    public function trashDriveNodes(DriveNodesBulkRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $responseDto = new DriveNodesBulkResponseDto();
-        $responseDto->result = $driveNodesService->trashNodes($driveSpace, $requestDto->driveNodeIds);
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/trash', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 
     /**
      * Restores trashed files and folders of a space (at most 200, one transaction).
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/restore')]
     #[Summary('DriveNodes Bulk Restore')]
-    public function restoreDriveNodes(
-        DriveNodesBulkRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveNodesService $driveNodesService
-    ): DriveNodesBulkResponseDto {
+    public function restoreDriveNodes(DriveNodesBulkRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        $responseDto = new DriveNodesBulkResponseDto();
-        $responseDto->result = $driveNodesService->restoreNodes($driveSpace, $requestDto->driveNodeIds);
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/restore', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 
     /**
      * Deletes trashed files and folders of a space for good, now (at most 200; needs the manage right): their
-     * versions, their content in the store, and the quota they held.
+     * versions, their content in the store, and the quota they held. The application's links to them go with the
+     * `PURGED` events of the change feed.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/purge')]
     #[Summary('DriveNodes Purge')]
-    public function purgeDriveNodes(
-        DriveNodesBulkRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveMaintenanceService $driveMaintenanceService
-    ): DriveNodesBulkResponseDto {
+    public function purgeDriveNodes(DriveNodesBulkRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_MANAGE);
-        $responseDto = new DriveNodesBulkResponseDto();
-        $responseDto->result = $driveMaintenanceService->purgeTrashedNodes($driveSpace, $requestDto->driveNodeIds);
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/purge', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 
@@ -873,20 +640,15 @@ trait CloudDriveControllerTrait
      * Empties a space's trash for good (needs the manage right); at most 200 trashed nodes per call — `hasMore`
      * asks for another call.
      *
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/trash/empty')]
     #[Summary('DriveTrash Empty')]
-    public function emptyDriveTrash(
-        DriveSpaceGetRequestDto $requestDto,
-        DriveSpacesService $driveSpacesService,
-        DriveMaintenanceService $driveMaintenanceService
-    ): DriveNodesBulkResponseDto {
+    public function emptyDriveTrash(DriveSpaceGetRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
         $this->prepareCloudDriveAction();
-        $driveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_MANAGE);
-        $responseDto = new DriveNodesBulkResponseDto();
-        $responseDto->result = $driveMaintenanceService->emptyTrash($driveSpace);
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/trash/empty', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 
@@ -895,9 +657,7 @@ trait CloudDriveControllerTrait
      * target's quota takes it, taken names, files the target refuses (type policy, not released), links of the
      * application that are lost.
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/transfer/preview')]
     #[Summary('DriveNodes Transfer Preview')]
@@ -908,7 +668,8 @@ trait CloudDriveControllerTrait
     ): DriveSpaceTransferPreviewResponseDto {
         $this->prepareCloudDriveAction();
         $responseDto = new DriveSpaceTransferPreviewResponseDto();
-        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DBDriveSpace::RIGHT_WRITE);
+        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DriveScopeGrant::RIGHT_WRITE);
+        // H1, then the lost links of the application's transfer listeners
         $responseDto->preview = $driveSpaceTransfersService->previewTransfer(
             $this->findDriveTransferNodes($requestDto, $driveSpacesService),
             $targetDriveSpace,
@@ -918,14 +679,11 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Moves files and folders of a space (at most 200, folders with their live content) into another space: a copy of
-     * each file's current content in the store, the file written and scanned in the target, then the moved source
-     * nodes purged. Needs the write right on both spaces. Runs as a job with `asyncTransfer` (`isQueued`).
+     * Moves files and folders of a space (at most 200, folders with their live content) into another space: each
+     * file's current content written and scanned in the target, the application's links moved along, then the moved
+     * source nodes purged. Needs the write right on both spaces. As a job with `asyncTransfer` (`state` QUEUED).
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
-     * @throws InternalErrorException
+     * @throws Exception
      */
     #[Post('/spaces/{driveSpaceId}/nodes/transfer')]
     #[Summary('DriveNodes Transfer')]
@@ -936,7 +694,8 @@ trait CloudDriveControllerTrait
     ): DriveSpaceTransferResponseDto {
         $this->prepareCloudDriveAction();
         $responseDto = new DriveSpaceTransferResponseDto();
-        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DBDriveSpace::RIGHT_WRITE);
+        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DriveScopeGrant::RIGHT_WRITE);
+        // H2 (target written, source locked), the application re-links its rows, H4 (source purged)
         $responseDto->result = $driveSpaceTransfersService->transferNodes(
             $this->findDriveTransferNodes($requestDto, $driveSpacesService),
             $targetDriveSpace,
@@ -946,24 +705,36 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * The nodes of a transfer request, all of its source space.
+     * The nodes of a transfer request, all of its source space (one list call with the ids)
      *
-     * @throws BadRequestException
-     * @throws NotFoundException
-     * @throws ForbiddenException
+     * @throws Exception
      */
     protected function findDriveTransferNodes(DriveNodesTransferRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveNodes
     {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        $sourceDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
+        $sourceDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->driveSpaceId, DriveScopeGrant::RIGHT_WRITE);
+        $driveNodeIds = array_values(array_unique(array_map('intval', $requestDto->driveNodeIds)));
+        if ($driveNodeIds === []) {
+            throw new BadRequestException('Name the files and folders to move (driveNodeIds).');
+        }
+        if (count($driveNodeIds) > DriveNodeListQuery::MAX_NODE_IDS) {
+            throw new BadRequestException(sprintf('At most %d driveNodeIds.', DriveNodeListQuery::MAX_NODE_IDS));
+        }
+        $driveNodeListQuery = new DriveNodeListQuery();
+        $driveNodeListQuery->driveNodeIds = $driveNodeIds;
+        $driveNodeListQuery->isRecursive = true;
+        $driveNodeListQuery->includeSystem = true;
+        $driveNodeListQuery->limit = count($driveNodeIds);
+        $foundDriveNodes = $this->getDriveNodesService()->findNodesByListQuery($sourceDriveSpace, $driveNodeListQuery);
+        $foundDriveNodesById = [];
+        foreach ($foundDriveNodes->getElements() as $foundDriveNode) {
+            $foundDriveNodesById[(int)$foundDriveNode->id] = $foundDriveNode;
+        }
         $driveNodes = new DriveNodes();
-        foreach (DriveNodesService::normalizeBulkNodeIds($requestDto->driveNodeIds) as $driveNodeId) {
-            $driveNode = $driveNodesService->findNodeOfSpace($sourceDriveSpace, $driveNodeId);
-            if ($driveNode === null) {
+        foreach ($driveNodeIds as $driveNodeId) {
+            if (!isset($foundDriveNodesById[$driveNodeId])) {
                 throw new NotFoundException(sprintf('Drive node %d not found in space %d.', $driveNodeId, (int)$sourceDriveSpace->id));
             }
-            $driveNodes->add($driveNode);
+            $driveNodes->add($foundDriveNodesById[$driveNodeId]);
         }
         return $driveNodes;
     }
@@ -971,16 +742,14 @@ trait CloudDriveControllerTrait
     /**
      * The target folder of a transfer request; null = the target's root.
      *
-     * @throws NotFoundException
+     * @throws Exception
      */
     protected function findDriveTransferTargetFolder(DriveNodesTransferRequestDto $requestDto, DriveSpace $targetDriveSpace): ?DriveNode
     {
         if ($requestDto->targetFolderNodeId === null) {
             return null;
         }
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        $targetFolderNode = $driveNodesService->findNodeOfSpace($targetDriveSpace, $requestDto->targetFolderNodeId);
+        $targetFolderNode = $this->getDriveNodesService()->findNodeOfSpace($targetDriveSpace, $requestDto->targetFolderNodeId);
         if ($targetFolderNode === null) {
             throw new NotFoundException('Target folder not found in the target space.');
         }
@@ -988,150 +757,212 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * The list query of a request's filters (family, creation window, own uploads, order).
+     * One call of the service route of the same shape under the current call context: the request DTO's query and
+     * body parameters (path parameters are in `$path`), an operation key on a mutating route, the answer hydrated into
+     * the host route's response DTO.
      *
-     * @throws BadRequestException
+     * @template T of RestResponseDto
+     * @param class-string<T> $responseDtoClass
+     * @param string[] $excludedParameterNames parameters only the host reads
+     * @param array<string, mixed> $extraQuery
+     * @return T
+     * @throws Exception the service's refusal as the client's exception of its status
      */
-    protected function buildDriveNodeListQuery(DriveChildrenGetRequestDto|DriveSearchGetRequestDto $requestDto, int $limit): DriveNodeListQuery
-    {
-        $driveNodeListQuery = new DriveNodeListQuery();
-        $driveNodeListQuery->limit = $limit;
-        $driveNodeListQuery->family = $requestDto->family !== null && $requestDto->family !== '' ? strtoupper($requestDto->family) : null;
-        $driveNodeListQuery->createdFrom = $this->parseDriveListDate($requestDto->createdFrom, 'createdFrom');
-        $driveNodeListQuery->createdTo = $this->parseDriveListDate($requestDto->createdTo, 'createdTo');
-        if ($requestDto->createdByMe) {
-            $authAccount = AuthService::instance()->getAccount();
-            $driveNodeListQuery->createdByAccountId = $authAccount !== null && isset($authAccount->id) ? (int)$authAccount->id : 0;
-        }
-        if ($requestDto->orderBy !== null && $requestDto->orderBy !== '') {
-            $driveNodeListQuery->orderBy = strtolower($requestDto->orderBy);
-        }
-        if ($requestDto->driveNodeIds !== null && trim($requestDto->driveNodeIds) !== '') {
-            $driveNodeIds = [];
-            foreach (explode(',', $requestDto->driveNodeIds) as $driveNodeIdText) {
-                if (!ctype_digit(trim($driveNodeIdText))) {
-                    throw new BadRequestException('driveNodeIds are node ids separated by commas.');
-                }
-                $driveNodeIds[] = (int)trim($driveNodeIdText);
-            }
-            if (count($driveNodeIds) > DriveNodeListQuery::MAX_NODE_IDS) {
-                throw new BadRequestException(sprintf('At most %d driveNodeIds.', DriveNodeListQuery::MAX_NODE_IDS));
-            }
-            $driveNodeListQuery->driveNodeIds = array_values(array_unique($driveNodeIds));
-        }
-        if ($requestDto instanceof DriveSearchGetRequestDto) {
-            $driveNodeListQuery->modifiedFrom = $this->parseDriveListDate($requestDto->modifiedFrom, 'modifiedFrom');
-            $driveNodeListQuery->modifiedTo = $this->parseDriveListDate($requestDto->modifiedTo, 'modifiedTo');
-            $driveNodeListQuery->minSizeBytes = $requestDto->minSizeBytes;
-            $driveNodeListQuery->maxSizeBytes = $requestDto->maxSizeBytes;
-            $driveNodeListQuery->belowFolderNodeId = $requestDto->inFolderId;
-        }
-        if ($requestDto->orderDirection !== null && $requestDto->orderDirection !== '') {
-            $orderDirection = strtolower($requestDto->orderDirection);
-            if (!in_array($orderDirection, [DriveNodeListQuery::DIRECTION_ASC, DriveNodeListQuery::DIRECTION_DESC], true)) {
-                throw new BadRequestException('orderDirection is asc or desc.');
-            }
-            $driveNodeListQuery->orderDirection = $orderDirection;
-        }
-        return $driveNodeListQuery;
+    protected function forwardToDriveService(
+        string $method,
+        string $path,
+        ?RequestDto $requestDto,
+        string $responseDtoClass,
+        bool $isMutating = false,
+        array $excludedParameterNames = [],
+        array $extraQuery = []
+    ): RestResponseDto {
+        $driveServiceRequestParts = $requestDto !== null ? static::buildDriveServiceRequestParts($requestDto, $excludedParameterNames) : new DriveServiceRequestParts();
+        $query = $extraQuery + $driveServiceRequestParts->query;
+        $body = $driveServiceRequestParts->body;
+        $isBodyMethod = in_array(strtoupper($method), ['POST', 'PUT', 'PATCH', 'DELETE'], true);
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson(
+            $method,
+            $path,
+            $query,
+            $isBodyMethod ? ($body !== [] ? $body : new stdClass()) : null,
+            $isMutating ? DriveServiceClient::OPERATION_KEY_AUTO : null
+        );
+        return static::hydrateDriveResponseDto($driveServiceResponse, $responseDtoClass);
     }
 
     /**
-     * @throws BadRequestException
+     * A node answer (C7, C8, C10–C13, D2, F5) with the host's names and thumbnail
+     *
+     * @param string[] $excludedParameterNames
+     * @throws Exception
      */
-    protected function parseDriveListDate(?string $dateString, string $parameterName): ?Date
+    protected function forwardDriveNodeRequest(string $method, string $path, ?RequestDto $requestDto, bool $isMutating = false, array $excludedParameterNames = []): DriveNodeGetResponseDto
     {
-        if ($dateString === null || trim($dateString) === '') {
-            return null;
-        }
-        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($dateString)) === 1 ? Date::fromString(trim($dateString)) : false;
-        if (!$date instanceof Date) {
-            throw new BadRequestException(sprintf('%s is a day as Y-m-d.', $parameterName));
-        }
-        return $date;
-    }
-
-    /**
-     * @throws BadRequestException
-     * @throws NotFoundException
-     */
-    protected function buildDriveNodesListResponse(DriveSpace $driveSpace, DriveNodeListQuery $driveNodeListQuery, ?string $cursor, DriveNodesService $driveNodesService): DriveNodesGetResponseDto
-    {
-        $responseDto = new DriveNodesGetResponseDto();
-        $responseDto->driveNodes = $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery, $cursor);
-        $responseDto->items = $driveNodesService->buildListItems($responseDto->driveNodes, $driveSpace);
-        $responseDto->approximateTotalCount = $driveNodesService->findApproximateTotalCount($driveSpace, $driveNodeListQuery);
-        $pageSize = $responseDto->driveNodes->count();
-        if ($pageSize < $driveNodeListQuery->limit) {
-            return $responseDto;
-        }
-        if ($driveNodeListQuery->isPlainFolderListing()) {
-            $lastNode = array_values($responseDto->driveNodes->getElements())[$pageSize - 1];
-            $responseDto->nextCursor = DriveNodesService::buildListCursor($lastNode);
-        } else {
-            $responseDto->nextCursor = DriveNodesService::buildOffsetCursor((DriveNodesService::parseOffsetCursor($cursor) ?? $driveNodeListQuery->offset) + $pageSize);
-        }
+        /** @var DriveNodeGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService($method, $path, $requestDto, DriveNodeGetResponseDto::class, $isMutating, $excludedParameterNames);
+        $this->getDriveActorNamesService()->fillNames([$responseDto->item, $responseDto->copyOrigin]);
+        $this->getDriveHostUrlsService()->applyToListItem($responseDto->item);
         return $responseDto;
     }
 
+    /** Names (one batch) and thumbnail URLs of a list answer */
+    protected function applyHostStepsToListItems(?iterable $driveNodeListItems): void
+    {
+        if ($driveNodeListItems === null) {
+            return;
+        }
+        $this->getDriveActorNamesService()->fillNames([$driveNodeListItems]);
+        $this->getDriveHostUrlsService()->applyToListItems($driveNodeListItems);
+    }
+
     /**
-     * The length of a streamed request body (nginx sends it to PHP-FPM after buffering the body)
+     * The host's labels of spaces (display name, group label, group code: the hooks of {@see DriveSpacesService}) and
+     * the host's order of a list: by the rank of the group code, the group code, the display name, the id
      *
-     * @throws BadRequestException
+     * @param DriveSpace[] $driveSpaces the spaces of the items
      */
-    protected function requireContentLength(Request $request): int
+    protected function applyDriveSpaceLabels(?DriveSpaceListItems $driveSpaceListItems, array $driveSpaces, DriveSpacesService $driveSpacesService): void
     {
-        $contentLength = $request->headers->get('Content-Length');
-        if ($contentLength === null || !ctype_digit((string)$contentLength)) {
-            throw new BadRequestException('Send the bytes with a Content-Length header.');
+        if ($driveSpaceListItems === null) {
+            return;
         }
-        return (int)$contentLength;
+        $driveSpacesById = [];
+        foreach ($driveSpaces as $driveSpace) {
+            if ($driveSpace instanceof DriveSpace && isset($driveSpace->id)) {
+                $driveSpacesById[(int)$driveSpace->id] = $driveSpace;
+            }
+        }
+        foreach ($driveSpaceListItems->getElements() as $driveSpaceListItem) {
+            $driveSpace = $driveSpacesById[$driveSpaceListItem->id] ?? null;
+            if ($driveSpace === null) {
+                continue;
+            }
+            $driveSpaceListItem->displayName = $driveSpacesService->buildSpaceDisplayName($driveSpace);
+            $driveSpaceListItem->groupLabel = $driveSpacesService->buildSpaceGroupLabel($driveSpace);
+            $driveSpaceListItem->displayGroup = $driveSpacesService->buildSpaceDisplayGroup($driveSpace);
+        }
+        $driveSpaceListItems->sort($this->compareDriveSpaceListItems(...));
     }
 
-    /**
-     * @throws NotFoundException
-     */
-    protected function requireDriveNode(int $driveNodeId, DriveNodesService $driveNodesService): DriveNode
+    /** The order of the space list: display group (its rank, then its name), display name, id */
+    protected function compareDriveSpaceListItems(DriveSpaceListItem $driveSpaceListItem, DriveSpaceListItem $otherDriveSpaceListItem): int
     {
-        $driveNode = $driveNodesService->find($driveNodeId, false);
-        if (!$driveNode instanceof DriveNode) {
-            throw new NotFoundException(sprintf('Drive node %d not found.', $driveNodeId));
-        }
-        return $driveNode;
-    }
-
-    /**
-     * @throws NotFoundException
-     */
-    protected function requireUploadingBlob(int $driveBlobId, DriveSpacesService $driveSpacesService, DriveBlobsService $driveBlobsService): DriveBlob
-    {
-        $driveBlob = $driveBlobsService->find($driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new NotFoundException('Upload not found.');
-        }
-        $driveSpacesService->requireSpaceWithRight((int)$driveBlob->driveSpaceId, DBDriveSpace::RIGHT_WRITE);
-        return $driveBlob;
-    }
-
-    protected function buildDriveNodeResponse(DriveNode $driveNode, DriveNodesService $driveNodesService, DriveVersionsService $driveVersionsService): DriveNodeGetResponseDto
-    {
-        $responseDto = new DriveNodeGetResponseDto();
-        $responseDto->driveNode = $driveNode;
-        $responseDto->path = $driveNodesService->buildPath($driveNode);
-        $responseDto->ancestors = $driveNodesService->findAncestors($driveNode);
-        $responseDto->driveFileVersions = $driveNode->isFile() ? $driveVersionsService->findVersionsOfNode($driveNode, 50) : null;
-        /** @var DriveCopyOriginsService $driveCopyOriginsService */
-        $driveCopyOriginsService = DDDService::instance()->getService(DriveCopyOriginsService::class);
-        $authAccount = AuthService::instance()->getAccount();
-        $responseDto->copyOrigin = $driveCopyOriginsService->findCopyOriginOfNode($driveNode, isset($authAccount->id) ? (int)$authAccount->id : null);
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpace = $driveSpacesService->findSpaceWithRight((int)$driveNode->driveSpaceId, DBDriveSpace::RIGHT_READ);
-        if ($driveSpace !== null) {
-            $driveNodes = new DriveNodes();
-            $driveNodes->add($driveNode);
-            $responseDto->item = $driveNodesService->buildListItems($driveNodes, $driveSpace)->first();
-        }
+        return [
+            $driveSpacesService->getSpaceDisplayGroupRank($driveSpaceListItem->displayGroup),
+            (string)$driveSpaceListItem->displayGroup,
+            mb_strtolower($driveSpaceListItem->displayName),
+            $driveSpaceListItem->id,
+        ] <=> [
+            $driveSpacesService->getSpaceDisplayGroupRank($otherDriveSpaceListItem->displayGroup),
+            (string)$otherDriveSpaceListItem->displayGroup,
+            mb_strtolower($otherDriveSpaceListItem->displayName),
+            $otherDriveSpaceListItem->id,
+        ];
+    }
+
+    /** The write result an agent note reads, from the node answer of F5 (the newest version is the one written) */
+    protected function buildDriveFileWriteResultOfResponse(DriveNodeGetResponseDto $responseDto): DriveFileWriteResult
+    {
+        $driveFileWriteResult = new DriveFileWriteResult();
+        $driveFileWriteResult->driveNode = $responseDto->driveNode ?? null;
+        $driveFileWriteResult->isConflict = (bool)$responseDto->isConflict;
+        $driveFileWriteResult->conflictReason = $responseDto->conflictReason;
+        $newestVersion = $responseDto->driveFileVersions?->first();
+        $driveFileWriteResult->driveFileVersion = $newestVersion instanceof DriveFileVersion ? $newestVersion : null;
+        $driveFileWriteResult->isNewFile = $newestVersion instanceof DriveFileVersion && (int)$newestVersion->versionNumber === 1;
+        return $driveFileWriteResult;
+    }
+
+    /** The answer of a byte route as the host route's DTO */
+    protected function buildDriveUploadBytesResponse(DriveServiceResponse $driveServiceResponse): DriveUploadBytesResponseDto
+    {
+        /** @var DriveUploadBytesResponseDto $responseDto */
+        $responseDto = static::hydrateDriveResponseDto($driveServiceResponse, DriveUploadBytesResponseDto::class);
         return $responseDto;
+    }
+
+    /**
+     * The query and body parameters of a request DTO (by their `#[Parameter(in: …)]`, the DTO's own, not those of
+     * {@see RequestDto}), unset and null values left out
+     *
+     * @param string[] $excludedParameterNames
+     */
+    public static function buildDriveServiceRequestParts(RequestDto $requestDto, array $excludedParameterNames = []): DriveServiceRequestParts
+    {
+        $driveServiceRequestParts = new DriveServiceRequestParts();
+        foreach ((new ReflectionObject($requestDto))->getProperties(ReflectionProperty::IS_PUBLIC) as $reflectionProperty) {
+            // the framework's own request parameters (`noCache`, the output format) are the host's, never the service's
+            if ($reflectionProperty->isStatic() || $reflectionProperty->getDeclaringClass()->getName() === RequestDto::class
+                || in_array($reflectionProperty->getName(), $excludedParameterNames, true) || !$reflectionProperty->isInitialized($requestDto)
+            ) {
+                continue;
+            }
+            $parameterAttributes = $reflectionProperty->getAttributes(Parameter::class);
+            if ($parameterAttributes === []) {
+                continue;
+            }
+            $parameterLocation = $parameterAttributes[0]->newInstance()->in;
+            $value = $reflectionProperty->getValue($requestDto);
+            if ($value === null) {
+                continue;
+            }
+            if ($parameterLocation === Parameter::QUERY) {
+                $driveServiceRequestParts->query[$reflectionProperty->getName()] = $value;
+            } elseif ($parameterLocation === Parameter::BODY || $parameterLocation === Parameter::POST) {
+                $driveServiceRequestParts->body[$reflectionProperty->getName()] = $value;
+            }
+        }
+        return $driveServiceRequestParts;
+    }
+
+    /**
+     * @template T of RestResponseDto
+     * @param class-string<T> $responseDtoClass
+     * @return T
+     */
+    public static function hydrateDriveResponseDto(DriveServiceResponse $driveServiceResponse, string $responseDtoClass): RestResponseDto
+    {
+        $responseDto = new $responseDtoClass();
+        $data = $driveServiceResponse->data ?? new stdClass();
+        $responseDto->setPropertiesFromObject($data, false);
+        return $responseDto;
+    }
+
+    protected function getDriveServiceClient(): DriveServiceClient
+    {
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        return $driveServiceClient;
+    }
+
+    protected function getDriveUploadBytesService(): DriveUploadBytesService
+    {
+        /** @var DriveUploadBytesService $driveUploadBytesService */
+        $driveUploadBytesService = DDDService::instance()->getService(DriveUploadBytesService::class);
+        return $driveUploadBytesService;
+    }
+
+    protected function getDriveHostUrlsService(): DriveHostUrlsService
+    {
+        /** @var DriveHostUrlsService $driveHostUrlsService */
+        $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
+        return $driveHostUrlsService;
+    }
+
+    protected function getDriveActorNamesService(): DriveActorNamesService
+    {
+        /** @var DriveActorNamesService $driveActorNamesService */
+        $driveActorNamesService = DDDService::instance()->getService(DriveActorNamesService::class);
+        return $driveActorNamesService;
+    }
+
+    protected function getDriveNodesService(): DriveNodesService
+    {
+        /** @var DriveNodesService $driveNodesService */
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        return $driveNodesService;
     }
 }

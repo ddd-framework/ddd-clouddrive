@@ -4,103 +4,303 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services;
 
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
-use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
-use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
-use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceBodyStream;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Infrastructure\ObjectStorage\ObjectStorageObject;
-use DDD\Infrastructure\ObjectStorage\StreamingObjectStorage;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Modules\CloudDrive\CloudDriveModule;
-use DDD\Presentation\Base\Dtos\ObjectStorageStreamResponseDto;
 use Symfony\Component\HttpFoundation\Request;
-use Throwable;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Serves the content URL of a grant: reads the signed token, checks again — as the account and audience of the
- * token — the read right, the variant rule and that the version is released (revoked rights or a blob blocked since
- * answer 403), records the access (VIEWED / DOWNLOADED, deduplicated) and streams the bytes from the store through the
- * backend ({@see ObjectStorageStreamResponseDto}: ranges, ETag, never buffered).
+ * Serves the host's content URL (every download passes the host's backend). On EVERY request —
+ * every range request included — it reads the host's own token, builds the token account's CURRENT call context and
+ * asks the service for a fresh 60-second delivery (E3 `POST /deliveries`; an external item: the provider check of the
+ * External services, then K13), so a right withdrawn since the URL was made refuses the next fetch. Then, by
+ * `CloudDrive.settings.content.deliveryMode` ({@see self::createDeliveryResponse()}, the one place bytes come down):
+ *
+ * - `stream` (default): the host calls E4 itself with its credential, passes `Range`, `If-Range`, `If-None-Match`,
+ *   `If-Modified-Since` and streams the answer (200 / 206 / 304 / 416 with the service's headers) in chunks;
+ * - `x-accel`: an empty answer with `X-Accel-Redirect: <accelInternalPrefix>/deliveries?token=…`; the host's nginx
+ *   proxies its internal location to the service and adds the credential.
+ *
+ * No 302 and no URL of the service ever reach the browser. Refusals: an invalid host token 403 `TOKEN_INVALID`, an
+ * expired one 403 `TOKEN_EXPIRED`; the service's 403 / 404 come back as they are.
  */
 class DriveContentStreamsService extends Service
 {
+    public const string DELIVERY_MODE_STREAM = 'stream';
+    public const string DELIVERY_MODE_X_ACCEL = 'x-accel';
+    public const array DELIVERY_MODES = [self::DELIVERY_MODE_STREAM, self::DELIVERY_MODE_X_ACCEL];
+
+    public const string DEFAULT_ACCEL_INTERNAL_PREFIX = '/internal/drive';
+
+    public const string REASON_TOKEN_INVALID = 'TOKEN_INVALID';
+    public const string REASON_TOKEN_EXPIRED = 'TOKEN_EXPIRED';
+
+    /** @var string The SYSTEM job of the delivery of an external item (K13) */
+    public const string EXTERNAL_DELIVERY_JOB = 'external-content';
+
+    /** @var string[] Request headers of the browser passed to E4 (stream mode; nginx passes them in x-accel mode) */
+    public const array FORWARDED_REQUEST_HEADERS = ['Range', 'If-Range', 'If-None-Match', 'If-Modified-Since'];
+
+    /** @var string[] Headers of E4's answer passed to the browser unchanged */
+    public const array PASSED_RESPONSE_HEADERS = [
+        'Content-Type', 'Content-Length', 'Content-Range', 'Content-Disposition', 'ETag', 'Last-Modified', 'Accept-Ranges',
+        'Cache-Control', 'X-Content-Type-Options', 'Content-Security-Policy',
+    ];
+
+    /** @var array<string, mixed>|null `CloudDrive.settings.content` given by a test; null = the configuration */
+    protected ?array $contentSettings = null;
+
     /**
-     * @throws ForbiddenException an invalid or expired token, revoked rights, a blob no longer released
+     * The answer to one fetch of a host content URL (GET or HEAD)
+     *
+     * @throws ForbiddenException an invalid or expired link, revoked rights, a file no longer released
      * @throws NotFoundException
      * @throws BadRequestException
      * @throws InternalErrorException
+     * @throws Exception the service's refusal
      */
-    public function createContentStreamResponse(string $contentToken, Request $request): ObjectStorageStreamResponseDto
+    public function createContentStreamResponse(string $contentToken, Request $request): Response
     {
-        $driveContentToken = $this->getDriveContentTokensService()->readToken($contentToken);
+        $driveContentTokensService = $this->getDriveContentTokensService();
+        $driveContentToken = $driveContentTokensService->readTokenIgnoringExpiry($contentToken);
         // the token of an external drive's item (its own payload) is the other kind this route serves
-        $driveExternalContentToken = $driveContentToken === null ? $this->getDriveContentTokensService()->readExternalToken($contentToken) : null;
+        $driveExternalContentToken = $driveContentToken === null ? $driveContentTokensService->readExternalTokenIgnoringExpiry($contentToken) : null;
         if ($driveContentToken === null && $driveExternalContentToken === null) {
-            throw new ForbiddenException('The content link is invalid or has expired; open the file again.');
+            throw DriveServiceForbiddenException::fromServiceAnswer(403, 'The content link is invalid; open the file again.', self::REASON_TOKEN_INVALID);
         }
-        $driveContentDelivery = $driveContentToken !== null
-            ? $this->resolveDeliveryOfToken($driveContentToken, $request)
-            : $this->resolveDeliveryOfExternalToken($driveExternalContentToken);
-        $driveTransferSettings = DriveTransferSettings::fromConfig();
-        $objectStorageObject = null;
-        if ($driveContentDelivery->sizeBytes !== null && ($driveContentDelivery->etag !== null || $driveContentDelivery->sha256 !== null)) {
-            // a released blob never changes: its size and hash are the store's HEAD without a request (a rendition's
-            // size and ETag were read from the store by the check just now)
-            $objectStorageObject = new ObjectStorageObject();
-            $objectStorageObject->key = $driveContentDelivery->storageKey;
-            $objectStorageObject->size = $driveContentDelivery->sizeBytes;
-            $objectStorageObject->etag = $driveContentDelivery->etag ?? ($driveContentDelivery->sha256 . '-' . strtolower($driveContentDelivery->purpose));
+        if (($driveContentToken ?? $driveExternalContentToken)->isExpired()) {
+            throw DriveServiceForbiddenException::fromServiceAnswer(403, 'The content link has expired; open the file again.', self::REASON_TOKEN_EXPIRED);
         }
-        return ObjectStorageStreamResponseDto::fromObjectStorage(
-            $this->getStreamingObjectStorage(),
-            $driveContentDelivery->storageKey,
-            $request,
-            $driveContentDelivery->contentType,
-            $driveContentDelivery->fileName,
-            false,
-            $driveContentDelivery->inlineContentType,
-            $objectStorageObject,
-            max(0, ($driveContentToken?->expiresAt ?? $driveExternalContentToken->expiresAt) - time()),
-            $driveTransferSettings->streamChunkBytes
-        );
+        $deliveryUrl = $driveContentToken !== null
+            ? $this->requestDeliveryOfToken($driveContentToken)
+            : $this->requestDeliveryOfExternalToken($driveExternalContentToken);
+        return $this->createDeliveryResponse($deliveryUrl, $request);
     }
 
     /**
-     * The checks of an external item's grant, again, on every fetch and as the account of the token: the account's
-     * reach of the space through its drive connection (never the drive's space rights), the item read at the provider
-     * and proved inside the released roots, its revision, a released blob
-     * ({@see ExternalDriveAdminService::resolveContentDelivery()}). Every provider read of it is audited by the
-     * connection gate.
+     * THE download byte step: the service's delivery path (`/drive-content/deliveries?token=…`, 60 s) answered by the
+     * mode of `CloudDrive.settings.content.deliveryMode`: streamed from E4 (`stream`) or handed to the host's nginx
+     * (`x-accel`). Change the mode here and nowhere else.
      *
-     * @throws ForbiddenException a revoked release, an item that left the released folders or changed, external drives off
+     * @throws Exception E4's refusal (stream mode)
+     * @throws InternalErrorException an unknown mode or a delivery path outside `/drive-content`
+     */
+    public function createDeliveryResponse(string $deliveryUrl, Request $request): Response
+    {
+        $deliveryPath = (string)parse_url($deliveryUrl, PHP_URL_PATH);
+        $deliveryQueryString = (string)parse_url($deliveryUrl, PHP_URL_QUERY);
+        if (!str_starts_with($deliveryPath, DriveServiceClient::CONTENT_PREFIX . '/')) {
+            throw new InternalErrorException('The drive service answered a delivery outside its byte routes.');
+        }
+        $deliveryMode = $this->getDeliveryMode();
+        if ($deliveryMode === self::DELIVERY_MODE_X_ACCEL) {
+            $accelPath = $this->getAccelInternalPrefix() . substr($deliveryPath, strlen(DriveServiceClient::CONTENT_PREFIX))
+                . ($deliveryQueryString !== '' ? '?' . $deliveryQueryString : '');
+            // the host sets no Cache-Control, Referrer-Policy or nosniff here — nginx keeps those of the
+            // original answer, and the service sets them on its delivery
+            $accelResponse = new Response('', 200, ['X-Accel-Redirect' => $accelPath]);
+            $accelResponse->headers->remove('Cache-Control');
+            return $accelResponse;
+        }
+        if ($deliveryMode !== self::DELIVERY_MODE_STREAM) {
+            throw new InternalErrorException(sprintf('CloudDrive.settings.content.deliveryMode is one of %s.', implode(', ', self::DELIVERY_MODES)));
+        }
+        parse_str($deliveryQueryString, $deliveryQuery);
+        $forwardedHeaders = [];
+        foreach (self::FORWARDED_REQUEST_HEADERS as $headerName) {
+            $headerValue = $request->headers->get($headerName);
+            if ($headerValue !== null && $headerValue !== '') {
+                $forwardedHeaders[$headerName] = $headerValue;
+            }
+        }
+        // the reader's address for the access record (the service trusts the host as its proxy)
+        $clientIp = $request->getClientIp();
+        if ($clientIp !== null) {
+            $forwardedHeaders['X-Forwarded-For'] = $clientIp;
+        }
+        $isHead = $request->isMethod('HEAD');
+        $driveServiceClient = $this->getDriveServiceClient();
+        $serviceResponse = $driveServiceClient->openByteStream($isHead ? 'HEAD' : 'GET', $deliveryPath, $deliveryQuery, $forwardedHeaders);
+        $statusCode = $serviceResponse->getStatusCode();
+        $serviceHeaders = $serviceResponse->getHeaders(false);
+        $hasBody = !$isHead && $statusCode !== 304;
+        $httpClient = $driveServiceClient->getHttpClient();
+        $response = new StreamedResponse(new DriveServiceBodyStream($serviceResponse, $httpClient, $hasBody), $statusCode);
+        foreach (self::PASSED_RESPONSE_HEADERS as $headerName) {
+            $headerValue = $serviceHeaders[strtolower($headerName)][0] ?? null;
+            if ($headerValue !== null) {
+                $response->headers->set($headerName, $headerValue);
+            }
+        }
+        if (!str_contains((string)$response->headers->get('Cache-Control', ''), 'private')) {
+            $response->headers->set('Cache-Control', 'private, no-store');
+        }
+        $response->headers->set('Referrer-Policy', 'no-referrer');
+        $response->headers->set('X-Accel-Buffering', 'no');
+        return $response;
+    }
+
+    /**
+     * E3 under the token account's current context (its rights now, the token's audience, the operator behind an
+     * agent): the service checks the read right, the variant rule and the released blob again
+     *
+     * @throws Exception
+     */
+    protected function requestDeliveryOfToken(DriveContentToken $driveContentToken): string
+    {
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/deliveries', [], [
+            'driveNodeId' => $driveContentToken->driveNodeId,
+            'versionId' => $driveContentToken->driveFileVersionId > 0 ? $driveContentToken->driveFileVersionId : null,
+            'purpose' => $driveContentToken->purpose,
+        ], null, $this->buildCallContextOfToken($driveContentToken));
+        return $this->requireDeliveryUrl($driveServiceResponse->get('url'));
+    }
+
+    /**
+     * The USER context of the token's account as it is now (the host's provider, {@see DriveCallContextProvider}),
+     * with the token's audience (never lifting a SHARED one of the provider), acting account and on-behalf account
+     *
+     * @throws ForbiddenException the account no longer exists
+     */
+    protected function buildCallContextOfToken(DriveContentToken $driveContentToken): DriveCallContext
+    {
+        $account = $driveContentToken->accountId !== null ? $this->requireAccount($driveContentToken->accountId) : null;
+        $driveCallContext = $this->getDriveCallContextsService()->getDriveCallContextProvider()->buildCallContext($account);
+        $driveCallContext->mode = DriveCallContext::MODE_USER;
+        // a SHARED audience the provider binds the account to (a partner login) is never lifted by the token
+        if ($driveCallContext->audience !== DriveCallContext::AUDIENCE_SHARED) {
+            $driveCallContext->audience = $driveContentToken->audience !== '' ? $driveContentToken->audience : DriveCallContext::AUDIENCE_INTERNAL;
+        }
+        if ($driveContentToken->actingAccountId !== null) {
+            // a staff member impersonating the token's account: its rights, the staff member as the actor
+            $driveCallContext->principalKey = DriveCallContext::principalKeyOfAccount($driveContentToken->actingAccountId);
+        }
+        $driveCallContext->onBehalfOfPrincipalKey = $driveContentToken->onBehalfOfAccountId !== null
+            ? DriveCallContext::principalKeyOfAccount($driveContentToken->onBehalfOfAccountId) : null;
+        return $driveCallContext;
+    }
+
+    /**
+     * An external item: the account's reach through its connection, the item inside the released roots at the token's
+     * revision and its released blob ({@see ExternalDriveAdminService::resolveContentDelivery()}, as the token's
+     * account), then the delivery of that blob (K13, SYSTEM: the host checked it at the provider just now)
+     *
+     * @throws ForbiddenException
      * @throws NotFoundException
      * @throws InternalErrorException
+     * @throws Exception
      */
-    protected function resolveDeliveryOfExternalToken(DriveExternalContentToken $driveExternalContentToken): DriveContentDelivery
+    protected function requestDeliveryOfExternalToken(DriveExternalContentToken $driveExternalContentToken): string
     {
         if (!class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
             throw new ForbiddenException('External drives are not available.');
         }
         $previousAccount = AuthService::instance()->getAccount();
         try {
-            $accountToken = new DriveContentToken();
-            $accountToken->accountId = $driveExternalContentToken->accountId;
-            $this->enterAccountOfToken($accountToken);
-            return $this->getExternalDriveAdminService()->resolveContentDelivery($driveExternalContentToken);
+            AuthService::instance()->setAccount($this->requireAccount($driveExternalContentToken->accountId));
+            $driveContentDelivery = $this->getExternalDriveAdminService()->resolveContentDelivery($driveExternalContentToken);
         } finally {
             AuthService::instance()->setAccount($previousAccount);
         }
+        $driveBlobId = $driveContentDelivery->driveBlobId ?? null;
+        if (!is_int($driveBlobId) || $driveBlobId <= 0) {
+            throw new InternalErrorException('The external item\'s delivery names no blob.');
+        }
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/system/blobs/' . $driveBlobId . '/deliveries', [], [
+            'purpose' => $driveExternalContentToken->purpose,
+            'fileName' => $driveContentDelivery->fileName,
+            'contentType' => $driveContentDelivery->contentType,
+            'isOfficeRendition' => $driveExternalContentToken->isOfficeRendition,
+        ], null, DriveCallContext::forSystem(self::EXTERNAL_DELIVERY_JOB));
+        return $this->requireDeliveryUrl($driveServiceResponse->get('url'));
+    }
+
+    /**
+     * @throws InternalErrorException
+     */
+    protected function requireDeliveryUrl(mixed $deliveryUrl): string
+    {
+        if (!is_string($deliveryUrl) || $deliveryUrl === '') {
+            throw new InternalErrorException('The drive service answered no delivery.');
+        }
+        return $deliveryUrl;
+    }
+
+    /**
+     * The account of a token (rights off: the token is the authorisation to look it up)
+     *
+     * @throws ForbiddenException
+     */
+    protected function requireAccount(int $accountId): Account
+    {
+        /** @var AccountsService $accountsService */
+        $accountsService = DDDService::instance()->getService(AccountsService::class);
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            $account = $accountsService->find($accountId, false);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        if (!$account instanceof Account) {
+            throw new ForbiddenException('The account of this content link no longer exists.');
+        }
+        return $account;
+    }
+
+    /** @var string Overrides `CloudDrive.settings.content.deliveryMode` */
+    public const string DELIVERY_MODE_ENVIRONMENT_VARIABLE = 'CLOUDDRIVE_DELIVERY_MODE';
+
+    /** @var string Overrides `CloudDrive.settings.content.accelInternalPrefix` */
+    public const string ACCEL_INTERNAL_PREFIX_ENVIRONMENT_VARIABLE = 'CLOUDDRIVE_ACCEL_INTERNAL_PREFIX';
+
+    /** `CloudDrive.settings.content.deliveryMode` or `CLOUDDRIVE_DELIVERY_MODE`: `stream` (default) or `x-accel` */
+    public function getDeliveryMode(): string
+    {
+        $environmentValue = $this->contentSettings === null ? Config::getEnv(self::DELIVERY_MODE_ENVIRONMENT_VARIABLE) : null;
+        $deliveryMode = strtolower(trim((string)(is_string($environmentValue) && $environmentValue !== '' ? $environmentValue : ($this->getContentSettings()['deliveryMode'] ?? self::DELIVERY_MODE_STREAM))));
+        return $deliveryMode !== '' ? $deliveryMode : self::DELIVERY_MODE_STREAM;
+    }
+
+    /** `CloudDrive.settings.content.accelInternalPrefix` or `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` without a trailing slash (default `/internal/drive`) */
+    public function getAccelInternalPrefix(): string
+    {
+        $environmentValue = $this->contentSettings === null ? Config::getEnv(self::ACCEL_INTERNAL_PREFIX_ENVIRONMENT_VARIABLE) : null;
+        $accelInternalPrefix = trim((string)(is_string($environmentValue) && $environmentValue !== '' ? $environmentValue : ($this->getContentSettings()['accelInternalPrefix'] ?? '')));
+        return $accelInternalPrefix !== '' ? rtrim($accelInternalPrefix, '/') : self::DEFAULT_ACCEL_INTERNAL_PREFIX;
+    }
+
+    /** @return array<string, mixed> */
+    public function getContentSettings(): array
+    {
+        if ($this->contentSettings === null) {
+            $contentSettings = Config::get('CloudDrive.settings.content');
+            return is_array($contentSettings) ? $contentSettings : [];
+        }
+        return $this->contentSettings;
+    }
+
+    /** @param array<string, mixed>|null $contentSettings replaces `CloudDrive.settings.content` (tests); null = the configuration */
+    public function setContentSettings(?array $contentSettings): void
+    {
+        $this->contentSettings = $contentSettings;
     }
 
     protected function getExternalDriveAdminService(): ExternalDriveAdminService
@@ -110,87 +310,6 @@ class DriveContentStreamsService extends Service
         return $externalDriveAdminService;
     }
 
-    /**
-     * The checks of the grant, again, in the context of the token (its account and audience), and the access record.
-     *
-     * @throws ForbiddenException
-     * @throws NotFoundException
-     * @throws BadRequestException
-     * @throws InternalErrorException
-     */
-    protected function resolveDeliveryOfToken(DriveContentToken $driveContentToken, Request $request): DriveContentDelivery
-    {
-        $previousAccount = AuthService::instance()->getAccount();
-        $driveSpacesService = $this->getDriveSpacesService();
-        $previousAudience = $driveSpacesService->getCurrentAudience();
-        try {
-            $this->enterAccountOfToken($driveContentToken);
-            if ($driveContentToken->audience !== '') {
-                $driveSpacesService->enableAudience($driveContentToken->audience);
-            }
-            $driveNode = $this->getDriveNodesService()->find($driveContentToken->driveNodeId, false);
-            $driveFileVersion = $this->getDriveVersionsService()->find($driveContentToken->driveFileVersionId, false);
-            if (!$driveNode instanceof DriveNode || !$driveFileVersion instanceof DriveFileVersion) {
-                throw new NotFoundException('The file of this content link no longer exists.');
-            }
-            try {
-                $driveContentDelivery = $this->getDriveContentGrantsService()->resolveContentDelivery($driveNode, $driveContentToken->purpose, $driveFileVersion);
-            } catch (NotFoundException $notFoundException) {
-                // the space is no longer readable for the account (read rights answer not found): the link is revoked
-                throw new ForbiddenException('This content link is no longer allowed: ' . $notFoundException->getMessage());
-            }
-            if (!$request->isMethod('HEAD')) {
-                $this->recordAccess($driveNode, $driveContentDelivery, $driveContentToken, $driveSpacesService->getCurrentAudience());
-            }
-            return $driveContentDelivery;
-        } finally {
-            $driveSpacesService->restoreAudience($previousAudience);
-            AuthService::instance()->setAccount($previousAccount);
-        }
-    }
-
-    /** Makes the account of the token the current account (none for a token made without one) */
-    protected function enterAccountOfToken(DriveContentToken $driveContentToken): void
-    {
-        $account = null;
-        if ($driveContentToken->accountId !== null) {
-            /** @var AccountsService $accountsService */
-            $accountsService = DDDService::instance()->getService(AccountsService::class);
-            DDDService::instance()->deactivateEntityRightsRestrictions();
-            try {
-                $account = $accountsService->find($driveContentToken->accountId, false);
-            } finally {
-                DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-            }
-            if ($account === null) {
-                throw new ForbiddenException('The account of this content link no longer exists.');
-            }
-        }
-        AuthService::instance()->setAccount($account);
-    }
-
-    /** VIEWED / DOWNLOADED, once per reader, file, version and kind within `accessEventDedupSeconds`; never fails the fetch */
-    protected function recordAccess(DriveNode $driveNode, DriveContentDelivery $driveContentDelivery, DriveContentToken $driveContentToken, string $audience): void
-    {
-        $driveContentGrant = new DriveContentGrant();
-        $driveContentGrant->purpose = $driveContentDelivery->purpose;
-        $driveContentGrant->driveNodeId = $driveContentDelivery->driveNodeId;
-        $driveContentGrant->driveFileVersionId = $driveContentDelivery->driveFileVersionId;
-        try {
-            $this->getDriveActivityEventsService()->recordContentAccess($driveNode, $driveContentGrant, $audience, $driveContentToken->onBehalfOfAccountId);
-        } catch (Throwable) {
-            // the access record is a log: a failing record never blocks the download
-        }
-    }
-
-    /**
-     * @throws InternalErrorException
-     */
-    protected function getStreamingObjectStorage(): StreamingObjectStorage
-    {
-        return $this->getDriveBlobsService()->getStreamingObjectStorage();
-    }
-
     protected function getDriveContentTokensService(): DriveContentTokensService
     {
         /** @var DriveContentTokensService $driveContentTokensService */
@@ -198,45 +317,17 @@ class DriveContentStreamsService extends Service
         return $driveContentTokensService;
     }
 
-    protected function getDriveContentGrantsService(): DriveContentGrantsService
+    protected function getDriveCallContextsService(): DriveCallContextsService
     {
-        /** @var DriveContentGrantsService $driveContentGrantsService */
-        $driveContentGrantsService = DDDService::instance()->getService(DriveContentGrantsService::class);
-        return $driveContentGrantsService;
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
     }
 
-    protected function getDriveSpacesService(): DriveSpacesService
+    protected function getDriveServiceClient(): DriveServiceClient
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
-    }
-
-    protected function getDriveNodesService(): DriveNodesService
-    {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        return $driveNodesService;
-    }
-
-    protected function getDriveVersionsService(): DriveVersionsService
-    {
-        /** @var DriveVersionsService $driveVersionsService */
-        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-        return $driveVersionsService;
-    }
-
-    protected function getDriveBlobsService(): DriveBlobsService
-    {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
-    }
-
-    protected function getDriveActivityEventsService(): DriveActivityEventsService
-    {
-        /** @var DriveActivityEventsService $driveActivityEventsService */
-        $driveActivityEventsService = DDDService::instance()->getService(DriveActivityEventsService::class);
-        return $driveActivityEventsService;
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        return $driveServiceClient;
     }
 }

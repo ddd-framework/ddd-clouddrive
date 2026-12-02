@@ -13,11 +13,10 @@ use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
-use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
-use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
@@ -25,8 +24,9 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
 /**
- * `findFiles` in the mounts of the drive store: a space of ours through the node search
- * ({@see DriveNodesService::findNodesByListQuery()}: name, family, change date, below a folder, offset pages), an
+ * `findFiles` in the mounts of the drive store: a space of ours through the service's node search (C3: name, family,
+ * change date, size, below a folder, the service's continuation; kinds and tags filtered here, the stem matches of a
+ * name merged here), an
  * external mount through {@see ExternalDriveAgentStoreService::findFiles()} (the provider's name and content search
  * inside the space's root).
  */
@@ -77,58 +77,83 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             return $agentDriveFindResult;
         }
         $driveSpace = $this->requireSpace((int)$agentDriveMount->spaceKey);
-        $driveNodeListQuery = new DriveNodeListQuery();
-        $driveNodeListQuery->isRecursive = true;
-        $driveNodeListQuery->nameQuery = $agentDriveFindRequest->query !== '' ? $agentDriveFindRequest->query : null;
-        $driveNodeListQuery->modifiedFrom = $agentDriveFindRequest->changedSince;
-        $driveNodeListQuery->modifiedTo = $agentDriveFindRequest->changedUntil;
-        $driveNodeListQuery->minSizeBytes = $agentDriveFindRequest->minSizeBytes;
-        $driveNodeListQuery->maxSizeBytes = $agentDriveFindRequest->maxSizeBytes;
-        $driveNodeListQuery->tags = $agentDriveFindRequest->tags;
-        $driveNodeListQuery->limit = max(1, $agentDriveFindRequest->limit);
+        $limit = max(1, min(AgentDriveServiceCallsService::MAX_SEARCH_LIMIT, $agentDriveFindRequest->limit));
+        // C3: the service's node search with the filters it knows; the kinds and tags are filtered here
+        $searchParameters = [
+            'query' => $agentDriveFindRequest->query,
+            'limit' => $limit,
+            'changedSince' => $agentDriveFindRequest->changedSince?->format('Y-m-d'),
+            'changedUntil' => $agentDriveFindRequest->changedUntil?->format('Y-m-d'),
+            'minSizeBytes' => $agentDriveFindRequest->minSizeBytes,
+            'maxSizeBytes' => $agentDriveFindRequest->maxSizeBytes,
+        ];
         $familyKinds = array_values(array_intersect($requestedKinds, array_keys(static::FAMILIES_BY_KIND)));
-        if (count($familyKinds) === 1 && count($requestedKinds) === 1) {
-            $driveNodeListQuery->family = static::FAMILIES_BY_KIND[$familyKinds[0]];
-        }
+        $family = count($familyKinds) === 1 && count($requestedKinds) === 1 ? static::FAMILIES_BY_KIND[$familyKinds[0]] : null;
+        $searchParameters['family'] = $family;
         if ($agentDriveFindRequest->pathInMount !== '') {
-            $driveNodeListQuery->belowFolderNodeId = (int)$this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount)->id;
+            $searchParameters['inFolderId'] = (int)$this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount)->id;
         }
-        $offset = $agentDriveFindRequest->continuation !== null && ctype_digit($agentDriveFindRequest->continuation) ? (int)$agentDriveFindRequest->continuation : 0;
-        $driveNodeListQuery->offset = $offset;
-        $driveNodesService = $this->getDriveNodesService();
-        $foundNodes = $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery);
+        $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
+        $searchParameters['continuation'] = $continuation;
+        $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
+        $driveNodeListPage = $agentDriveServiceCallsService->searchSpace((int)$driveSpace->id, $searchParameters);
+        $foundNodes = $driveNodeListPage->driveNodes;
+        $nextContinuation = $driveNodeListPage->nextContinuation;
         $hitNodes = $foundNodes;
         $driveNameQuery = DriveNameQuery::fromQuery($agentDriveFindRequest->query);
-        if ($offset === 0 && $foundNodes->count() < $driveNodeListQuery->limit && $driveNameQuery->hasStemWord()) {
-            $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates($driveSpace, $driveNodeListQuery, $driveNameQuery), $driveNameQuery, $driveNodeListQuery->limit);
+        if ($continuation === null && $foundNodes->count() < $limit && $driveNameQuery->hasStemWord()) {
+            $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates((int)$driveSpace->id, $searchParameters, $driveNameQuery), $driveNameQuery, $limit);
         }
         /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
         $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         foreach ($hitNodes->getElements() as $foundNode) {
-            if ($driveNodeListQuery->family === null && !static::matchesKinds($foundNode, $requestedKinds)) {
+            if ($family === null && !static::matchesKinds($foundNode, $requestedKinds)) {
+                continue;
+            }
+            if (!static::matchesTags($foundNode, $agentDriveFindRequest->tags)) {
                 continue;
             }
             $agentDriveFile = $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $foundNode);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
-        if ($foundNodes->count() >= $driveNodeListQuery->limit) {
-            $agentDriveFindResult->continuation = (string)($offset + $driveNodeListQuery->limit);
-        }
+        $agentDriveFindResult->continuation = $nextContinuation;
         return $agentDriveFindResult;
     }
 
     /**
-     * The stem candidates of a name search: one more query of the node index with the start every stem match shares
-     * (`nameFolded LIKE '%<five letters>%'`) and the other filters of the search, at most
-     * {@see STEM_CANDIDATE_LIMIT} nodes; {@see mergeStemHits()} keeps those {@see DriveNameQuery::scoreName()} accepts.
+     * The stem candidates of a name search: one more search with the start every stem match shares (the prefilter of
+     * {@see DriveNameQuery::findStemPrefilter()}) and the other filters, at most {@see STEM_CANDIDATE_LIMIT} nodes;
+     * {@see mergeStemHits()} keeps those {@see DriveNameQuery::scoreName()} accepts.
+     *
+     * @param array<string, mixed> $searchParameters
      */
-    protected function findStemCandidates(DriveSpace $driveSpace, DriveNodeListQuery $driveNodeListQuery, DriveNameQuery $driveNameQuery): DriveNodes
+    protected function findStemCandidates(int $driveSpaceId, array $searchParameters, DriveNameQuery $driveNameQuery): DriveNodes
     {
-        $stemListQuery = clone $driveNodeListQuery;
-        $stemListQuery->nameQuery = $driveNameQuery->findStemPrefilter();
-        $stemListQuery->offset = 0;
-        $stemListQuery->limit = static::STEM_CANDIDATE_LIMIT;
-        return $this->getDriveNodesService()->findNodesByListQuery($driveSpace, $stemListQuery);
+        $searchParameters['query'] = $driveNameQuery->findStemPrefilter();
+        $searchParameters['continuation'] = null;
+        $searchParameters['limit'] = static::STEM_CANDIDATE_LIMIT;
+        $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveSpaceId, $searchParameters);
+        $candidateNodes = $driveNodeListPage->driveNodes;
+        return $candidateNodes;
+    }
+
+    /**
+     * Whether a node carries every tag asked for (none asked: every node); compared case-insensitively
+     *
+     * @param string[] $tags
+     */
+    public static function matchesTags(DriveNode $driveNode, array $tags): bool
+    {
+        if ($tags === []) {
+            return true;
+        }
+        $nodeTags = array_map('mb_strtolower', $driveNode->getTagList());
+        foreach ($tags as $tag) {
+            if (!in_array(mb_strtolower(trim((string)$tag)), $nodeTags, true)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -190,22 +215,16 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         return false;
     }
 
-    /** @throws NotFoundException */
+    /**
+     * The space of the mount under the caller's read right (B2)
+     *
+     * @throws NotFoundException
+     */
     protected function requireSpace(int $driveSpaceId): DriveSpace
     {
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        // the mount is the call's: its store decided the reach when it mounted the space
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveSpace = $driveSpacesService->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        if (!$driveSpace instanceof DriveSpace) {
-            throw new NotFoundException('This drive space no longer exists.');
-        }
-        return $driveSpace;
+        return $driveSpacesService->requireSpaceWithRight($driveSpaceId, DriveScopeGrant::RIGHT_READ);
     }
 
     /** @throws BadRequestException|NotFoundException */
@@ -230,10 +249,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         return $driveNode;
     }
 
-    protected function getDriveNodesService(): DriveNodesService
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
     {
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        return $driveNodesService;
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
     }
 }

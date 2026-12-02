@@ -11,7 +11,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveSaveRefusal;
 use DDD\Domain\AI\Entities\Drives\AgentDriveSaveRefusals;
 use DDD\Domain\AI\Services\Drives\AgentDriveSavePrecheck;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\DriveImportsService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
@@ -58,7 +58,7 @@ class CloudDriveAgentDriveSavePrecheckService extends Service implements AgentDr
         $driveImportOptions->hasOwnerConsent = $targetMount->getEffectiveWriteMode() === AgentDriveMount::MODE_WRITE_WITH_CONSENT;
         $driveImportOptions->isOwnDrive = $targetMount->isOwnDrive;
         try {
-            $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DBDriveSpace::RIGHT_WRITE);
+            $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
             $driveImportResult = $this->getDriveImportsService()->findImportRefusals($fileReferences, $targetSpace, $targetFolderPath, $driveImportOptions);
         } catch (NotFoundException|BadRequestException|ForbiddenException) {
             return $agentDriveSaveRefusals;   // the save itself reports a target it cannot write

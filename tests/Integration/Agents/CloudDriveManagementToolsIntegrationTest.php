@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\CloudDrive\Integration\Agents;
+
+use DDD\Domain\AI\Services\Conversations\Agent\OwnerConsentsService;
+use DDD\Domain\AI\Services\Conversations\AIConversationMessagesService;
+use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
+use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
+use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Domain\CloudDrive\Services\DriveVersionsService;
+use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
+use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Services\DDDService;
+use DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveChangesCommitRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileEventsListRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileGetRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesOrganizeRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesRestoreRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFilesTrashRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFileVersionRescanRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFolderCreateRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveFolderShowRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveLocationShowRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveSpaceGetRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveSpaceSettingsSetRequestDto;
+use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveStatusRequestDto;
+use DDD\Tests\CloudDrive\Integration\Agents\Support\AgentDriveServerTestCase;
+use DDD\Tests\CloudDrive\Integration\Agents\Support\TestConversationMessagesService;
+use DDD\Tests\CloudDrive\Integration\Agents\Support\TestMountResolverService;
+use DDD\Tests\CloudDrive\Integration\Agents\Support\TestOwnerConsentsService;
+
+/**
+ * The 13 tools of `cloudDrive.management`, each called once with its DTO against the drive service: a writable team
+ * space mounted beside the own drive and the library (read-only); the owner's yes and the chat's widgets are test
+ * doubles, every drive call is the real route.
+ */
+class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
+{
+    protected CloudDriveManagementMCPPackage $package;
+
+    protected AgentDriveStoresService $agentDriveStoresService;
+
+    protected TestOwnerConsentsService $ownerConsentsService;
+
+    protected TestConversationMessagesService $conversationMessagesService;
+
+    protected DriveSpace $teamSpace;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $testMountResolverService = new TestMountResolverService();
+        $this->useService(DriveSpaceMountResolverService::class, $testMountResolverService);
+        $this->teamSpace = $this->createTeamSpace(['Reports/plan.md' => 'v1', 'Reports/old.txt' => 'old']);
+        $testMountResolverService->teamSpace = $this->teamSpace;
+        $this->createLibrary(['Brand/Logo.svg' => '<svg xmlns="http://www.w3.org/2000/svg"/>']);
+        $this->agentDriveStoresService = new AgentDriveStoresService();
+        $this->agentDriveStoresService->setAgentDriveStores([static::getStore()]);
+        $this->ownerConsentsService = (new \ReflectionClass(TestOwnerConsentsService::class))->newInstanceWithoutConstructor();
+        $this->conversationMessagesService = (new \ReflectionClass(TestConversationMessagesService::class))->newInstanceWithoutConstructor();
+        $this->package = new CloudDriveManagementMCPPackage();
+    }
+
+    public function testTheReadToolsAnswerFromTheService(): void
+    {
+        $this->asAgent(function (): void {
+            $statusDto = $this->package->driveStatus(new DriveStatusRequestDto(), $this->agentDriveStoresService, $this->getService(DriveWorkingCopiesService::class), $this->buildProvenance());
+            self::assertStringContainsString('drivespaces/team', $statusDto->toLlmMarkdown());
+
+            $fileRequestDto = new DriveFileGetRequestDto();
+            $fileRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $fileDto = $this->package->getDriveFile($fileRequestDto, $this->agentDriveStoresService, $this->getService(DriveVersionsService::class), static::getStore(), $this->buildProvenance());
+            self::assertStringContainsString('plan.md', $fileDto->toLlmMarkdown());
+            self::assertMatchesRegularExpression('/v1 · .* · current/', $fileDto->toLlmMarkdown());
+
+            $spaceRequestDto = new DriveSpaceGetRequestDto();
+            $spaceRequestDto->space = 'team';
+            $spaceDto = $this->package->getDriveSpace($spaceRequestDto, $this->agentDriveStoresService, $this->getService(DriveSpacesService::class), $this->getService(DriveNodesService::class), $this->buildProvenance());
+            self::assertStringContainsString('folder drivespaces/team/Reports/', $spaceDto->toLlmMarkdown());
+            self::assertStringContainsString('2 files', $spaceDto->toLlmMarkdown());
+
+            $eventsRequestDto = new DriveFileEventsListRequestDto();
+            $eventsRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $eventsDto = $this->package->listDriveFileEvents($eventsRequestDto, $this->agentDriveStoresService, $this->getService(AgentDriveServiceCallsService::class), static::getStore(), $this->buildProvenance());
+            self::assertStringNotContainsString('no events', $eventsDto->toLlmMarkdown());
+
+            $locationRequestDto = new DriveLocationShowRequestDto();
+            $locationRequestDto->path = 'drivespaces/team/Reports';
+            $this->package->showDriveLocation($locationRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->conversationMessagesService, static::getStore(), $this->buildProvenance());
+            $folderRequestDto = new DriveFolderShowRequestDto();
+            $folderRequestDto->path = 'drivespaces/team/Reports';
+            $this->package->showDriveFolder($folderRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->conversationMessagesService, static::getStore(), $this->buildProvenance());
+            self::assertCount(2, $this->conversationMessagesService->appendedWidgets);
+            self::assertSame('Reports', $this->conversationMessagesService->appendedWidgets[1]->path);
+            self::assertSame((int)$this->teamSpace->id, $this->conversationMessagesService->appendedWidgets[0]->driveSpaceId);
+        });
+    }
+
+    public function testTheWriteToolsChangeTheTeamSpaceAndTheLibraryStaysReadOnly(): void
+    {
+        $this->asAgent(function (): void {
+            $folderRequestDto = new DriveFolderCreateRequestDto();
+            $folderRequestDto->parentPath = 'drivespaces/team/Reports';
+            $folderRequestDto->name = 'Archive';
+            self::assertStringContainsString('Archive', $this->package->createDriveFolder($folderRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->getService(DriveSpacesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance())->toLlmMarkdown());
+            try {
+                $this->package->createDriveFolder($folderRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->getService(DriveSpacesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance());
+                self::fail('A taken name is refused.');
+            } catch (BadRequestException $refusal) {
+                self::assertStringContainsString('exists already', $refusal->getMessage());
+            }
+
+            $organizeRequestDto = new DriveFilesOrganizeRequestDto();
+            $organizeRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $organizeRequestDto->moveTo = 'drivespaces/team/Reports/Archive';
+            $organizeRequestDto->rename = 'plan-2026.md';
+            $organizeRequestDto->tags = ['plan', '2026'];
+            $organizeDto = $this->package->organizeDriveFiles($organizeRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance());
+            self::assertStringContainsString('Reports/Archive/plan-2026.md', $organizeDto->toLlmMarkdown());
+
+            $trashRequestDto = new DriveFilesTrashRequestDto();
+            $trashRequestDto->paths = ['drivespaces/team/Reports/old.txt'];
+            $trashDto = $this->package->trashDriveFiles($trashRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance());
+            self::assertSame(1, preg_match('#restore with (drive/\d+)#', $trashDto->toLlmMarkdown(), $referenceMatch));
+            $restoreRequestDto = new DriveFilesRestoreRequestDto();
+            $restoreRequestDto->references = [$referenceMatch[1]];
+            $restoreDto = $this->package->restoreDriveFiles($restoreRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->getService(DriveSpacesService::class), $this->buildProvenance());
+            self::assertStringContainsString('restored drivespaces/team/Reports/old.txt', $restoreDto->toLlmMarkdown());
+
+            $settingsRequestDto = new DriveSpaceSettingsSetRequestDto();
+            $settingsRequestDto->space = 'team';
+            $settingsRequestDto->maxFileSizeMegabytes = 50;
+            $settingsDto = $this->package->setDriveSpaceSettings($settingsRequestDto, $this->agentDriveStoresService, $this->getService(DriveSpacesService::class), $this->ownerConsentsService, $this->buildProvenance());
+            self::assertStringContainsString('largest file 50 MB', $settingsDto->toLlmMarkdown());
+            self::assertCount(1, $this->ownerConsentsService->askedRequests, 'the settings ask the owner');
+
+            $libraryTrashDto = new DriveFilesTrashRequestDto();
+            $libraryTrashDto->paths = [$this->findLibraryMountPrefix() . 'Brand/Logo.svg'];
+            $this->expectException(ForbiddenException::class);
+            $this->package->trashDriveFiles($libraryTrashDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance());
+        });
+    }
+
+    public function testTheOwnDriveToolsAndTheRescanAnswerWithoutAWorkingCopyOrAFailedScan(): void
+    {
+        $this->asAgent(function (): void {
+            $commitRequestDto = new DriveChangesCommitRequestDto();
+            $commitRequestDto->message = 'nothing to commit';
+            try {
+                $this->package->commitDriveChanges($commitRequestDto, $this->agentDriveStoresService, $this->getService(DriveWorkingCopiesService::class), $this->buildProvenance());
+                self::fail('Without a working copy of the own drive nothing is committed.');
+            } catch (BadRequestException $refusal) {
+                self::assertStringContainsString('no own drive to commit', $refusal->getMessage());
+            }
+            $fileRequestDto = new DriveFileGetRequestDto();
+            $fileRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $fileDto = $this->package->getDriveFile($fileRequestDto, $this->agentDriveStoresService, $this->getService(DriveVersionsService::class), static::getStore(), $this->buildProvenance());
+            $versionId = (int)static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($this->findMountOfSpace($this->findMounts(), $this->teamSpace), 'Reports/plan.md'))?->currentVersionId;
+            self::assertGreaterThan(0, $versionId, $fileDto->toLlmMarkdown());
+            $rescanRequestDto = new DriveFileVersionRescanRequestDto();
+            $rescanRequestDto->versionId = $versionId;
+            $rescanDto = $this->package->rescanDriveFileVersion($rescanRequestDto, $this->getService(AgentDriveServiceCallsService::class));
+            self::assertStringContainsString('only a failed scan runs again', $rescanDto->toLlmMarkdown());
+        });
+    }
+
+    protected function findLibraryMountPrefix(): string
+    {
+        foreach ($this->findMounts()->getElements() as $agentDriveMount) {
+            if (!$agentDriveMount->isOwnDrive && $agentDriveMount->mountName !== 'team') {
+                return $agentDriveMount->getPathPrefix();
+            }
+        }
+        self::fail('No library mounted.');
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T> $serviceClass
+     * @return T
+     */
+    protected function getService(string $serviceClass): object
+    {
+        return DDDService::instance()->getService($serviceClass);
+    }
+}

@@ -10,15 +10,18 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Presentation\Api\Public\CloudDrive\Dtos\DriveContentStreamRequestDto;
-use DDD\Presentation\Base\Dtos\ObjectStorageStreamResponseDto;
 use DDD\Presentation\Base\OpenApi\Attributes\Summary;
 use DDD\Presentation\Base\Router\Routes\Get;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
- * The content URLs of the drive (downloads, previews, thumbnails): every byte is streamed from the store through the
- * backend. The URL carries a signed, short-lived token instead of a session, so it works in `<img>`, `<video>` and a
- * plain link; the rights and the scan state are checked again on every fetch.
+ * The host's content URLs of the drive (downloads, previews, thumbnails): every byte passes the
+ * host's backend, never a link of the drive service. The URL carries the host's own signed, short-lived token instead
+ * of a session, so it works in `<img>`, `<video>` and a plain link; on every fetch (every range request too) the host
+ * asks the service for a fresh delivery under the token account's current rights, then streams it
+ * (`CloudDrive.settings.content.deliveryMode` `stream`) or hands it to its nginx (`x-accel`,
+ * {@see DriveContentStreamsService}).
  *
  * Mount it on a path WITHOUT authentication (the token is the authorisation) and point
  * `CloudDrive.settings.transfer.contentUrlPrefix` at the full path it answers on (default `/api/public/drive/content`),
@@ -28,9 +31,10 @@ use Symfony\Component\HttpFoundation\Request;
 trait CloudDriveContentControllerTrait
 {
     /**
-     * The content of a grant (GET and HEAD; one `Range` answers 206).
+     * The content of a host content URL (GET and HEAD; `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since`
+     * answer 206 / 304 / 416 as the service does).
      *
-     * @throws ForbiddenException an invalid or expired link, revoked rights, a file no longer released
+     * @throws ForbiddenException an invalid (`TOKEN_INVALID`) or expired (`TOKEN_EXPIRED`) link, revoked rights, a file no longer released
      * @throws NotFoundException
      * @throws BadRequestException
      * @throws InternalErrorException
@@ -41,7 +45,7 @@ trait CloudDriveContentControllerTrait
         DriveContentStreamRequestDto $requestDto,
         Request $request,
         DriveContentStreamsService $driveContentStreamsService
-    ): ObjectStorageStreamResponseDto {
+    ): Response {
         return $driveContentStreamsService->createContentStreamResponse($requestDto->contentToken, $request);
     }
 }

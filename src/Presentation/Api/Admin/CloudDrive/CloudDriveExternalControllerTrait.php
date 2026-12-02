@@ -9,13 +9,17 @@ use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionsAccountRights;
 use DDD\Domain\AI\Services\Conversations\Entitlements\AIConversationEntitlementsService;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItemDetails;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Services\Content\DriveUploadBytesService;
+use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -54,6 +58,7 @@ use DDD\Presentation\Base\OpenApi\Attributes\Summary;
 use DDD\Presentation\Base\Router\Routes\Get;
 use DDD\Presentation\Base\Router\Routes\Post;
 use DDD\Presentation\Base\Router\Routes\Put;
+use stdClass;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -115,9 +120,9 @@ trait CloudDriveExternalControllerTrait
         if ($authAccount === null || !isset($authAccount->id)) {
             throw new ForbiddenException('External drives need a signed-in account.');
         }
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        $driveSpacesService->enableAudience($this->getDriveAudience());
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        $driveCallContextsService->setCurrentAudience($this->getDriveAudience());
         return (int)$authAccount->id;
     }
 
@@ -356,6 +361,8 @@ trait CloudDriveExternalControllerTrait
         $driveUploadRequest->fileName = $requestDto->fileName !== null && trim($requestDto->fileName) !== '' ? trim($requestDto->fileName) : null;
         $responseDto = new DriveUploadReservationResponseDto();
         $responseDto->reservation = $externalDriveAdminService->reserveUpload($externalDriveAdminService->requireSpace($requestDto->driveSpaceId), $accountId, $driveUploadRequest);
+        // the service's byte routes and the upload token stay with the host
+        DriveUploadBytesService::stripHostOnlyFields($responseDto->reservation);
         return $responseDto;
     }
 
@@ -374,12 +381,14 @@ trait CloudDriveExternalControllerTrait
         $externalDriveAdminService = $this->getExternalDriveAdminService();
         $responseDto = new DriveUploadReservationResponseDto();
         $responseDto->reservation = $externalDriveAdminService->buildUploadReservation($externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId));
+        DriveUploadBytesService::stripHostOnlyFields($responseDto->reservation);
         return $responseDto;
     }
 
     /**
-     * The whole content of a single-part upload, streamed from the request body into the store. Send
-     * `Content-Type: application/octet-stream` and `Content-Length`.
+     * The whole content of a single-part upload, streamed from the request body through the backend into the drive
+     * (F3 with the upload token of K9 / K17, which the host holds). Send `Content-Type: application/octet-stream` and
+     * `Content-Length`.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -392,17 +401,12 @@ trait CloudDriveExternalControllerTrait
     {
         $accountId = $this->prepareCloudDriveExternalAction();
         $externalDriveAdminService = $this->getExternalDriveAdminService();
-        $driveBlob = $externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId);
-        $contentLength = $this->requireContentLengthOfExternalUpload($request);
-        $externalDriveAdminService->writeUploadContent($driveBlob, $request->getContent(true), $contentLength);
-        $responseDto = new DriveUploadBytesResponseDto();
-        $responseDto->driveBlobId = (int)$driveBlob->id;
-        $responseDto->sizeBytes = $contentLength;
-        return $responseDto;
+        $this->requireContentLengthOfExternalUpload($request);
+        return $this->sendExternalDriveUploadBytes($externalDriveAdminService, $requestDto->driveBlobId, $accountId, null, $request);
     }
 
     /**
-     * One part of a multipart upload, streamed from the request body into the store's part. Send
+     * One part of a multipart upload, streamed from the request body through the backend into the drive's part (F4). Send
      * `Content-Type: application/octet-stream`, `Content-Length` and optionally `Content-MD5`.
      *
      * @throws NotFoundException
@@ -416,14 +420,8 @@ trait CloudDriveExternalControllerTrait
     {
         $accountId = $this->prepareCloudDriveExternalAction();
         $externalDriveAdminService = $this->getExternalDriveAdminService();
-        $driveBlob = $externalDriveAdminService->requireUpload($requestDto->driveBlobId, $accountId);
-        $contentLength = $this->requireContentLengthOfExternalUpload($request);
-        $uploadedPart = $externalDriveAdminService->writeUploadPart($driveBlob, $requestDto->partNumber, $request->getContent(true), $contentLength, $request->headers->get('Content-MD5'));
-        $responseDto = new DriveUploadBytesResponseDto();
-        $responseDto->driveBlobId = (int)$driveBlob->id;
-        $responseDto->partNumber = $uploadedPart->partNumber;
-        $responseDto->sizeBytes = (int)($uploadedPart->size ?? $contentLength);
-        return $responseDto;
+        $this->requireContentLengthOfExternalUpload($request);
+        return $this->sendExternalDriveUploadBytes($externalDriveAdminService, $requestDto->driveBlobId, $accountId, $requestDto->partNumber, $request);
     }
 
     /**
@@ -512,7 +510,7 @@ trait CloudDriveExternalControllerTrait
         DriveNodesService $driveNodesService
     ): DriveExternalCopyToDriveResponseDto {
         $accountId = $this->prepareCloudDriveExternalAction();
-        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DBDriveSpace::RIGHT_WRITE);
+        $targetDriveSpace = $driveSpacesService->requireSpaceWithRight($requestDto->targetDriveSpaceId, DriveScopeGrant::RIGHT_WRITE);
         $targetFolderPath = trim((string)($requestDto->targetFolderPath ?? ''));
         if ($requestDto->targetFolderNodeId !== null) {
             $targetFolderNode = $driveNodesService->findNodeOfSpace($targetDriveSpace, $requestDto->targetFolderNodeId);
@@ -545,6 +543,37 @@ trait CloudDriveExternalControllerTrait
         $driveNodes = new DriveNodes();
         $driveNodes->add($driveImportedFile->driveNode);
         $responseDto->item = $driveNodesService->buildListItems($driveNodes, $targetDriveSpace)->first();
+        if ($responseDto->item !== null) {
+            /** @var DriveActorNamesService $driveActorNamesService */
+            $driveActorNamesService = DDDService::instance()->getService(DriveActorNamesService::class);
+            $driveActorNamesService->fillNames([$responseDto->item]);
+            /** @var DriveHostUrlsService $driveHostUrlsService */
+            $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
+            $driveHostUrlsService->applyToListItem($responseDto->item);
+        }
+        return $responseDto;
+    }
+
+    /**
+     * The upload byte step of an external drive: the connection's reach of the upload (`requireUpload()`), the
+     * reservation again with a fresh upload token (K17), then the request body streamed to F3 / F4
+     * ({@see DriveUploadBytesService::sendRequestBody()})
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    protected function sendExternalDriveUploadBytes(ExternalDriveAdminService $externalDriveAdminService, int $driveBlobId, int $accountId, ?int $partNumber, Request $request): DriveUploadBytesResponseDto
+    {
+        $driveUploadReservation = $externalDriveAdminService->buildUploadReservation($externalDriveAdminService->requireUpload($driveBlobId, $accountId));
+        /** @var DriveUploadBytesService $driveUploadBytesService */
+        $driveUploadBytesService = DDDService::instance()->getService(DriveUploadBytesService::class);
+        $driveUploadTarget = $driveUploadBytesService->findUploadTargetOfReservation($driveUploadReservation, $partNumber);
+        $driveServiceResponse = $driveUploadBytesService->sendRequestBody($request, $driveUploadTarget->bytePath, $driveUploadTarget->uploadToken);
+        $responseDto = new DriveUploadBytesResponseDto();
+        $data = $driveServiceResponse->data ?? new stdClass();
+        $responseDto->setPropertiesFromObject($data, false);
         return $responseDto;
     }
 

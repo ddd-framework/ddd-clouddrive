@@ -8,7 +8,8 @@ use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptions;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
-use DDD\Domain\CloudDrive\Repo\DB\Blobs\DBDriveBlobs;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Blobs\RemoteDriveBlobs;
 use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 
 /**
@@ -19,7 +20,7 @@ use DDD\Domain\CloudDrive\Services\DriveBlobsService;
  * @method static DriveBlobsService getService()
  */
 #[QueryOptions]
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveBlobs::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveBlobs::class, isDefault: true)]
 class DriveBlobs extends EntitySet
 {
     use QueryOptionsTrait;

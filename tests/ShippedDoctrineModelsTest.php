@@ -6,7 +6,10 @@ namespace DDD\Tests\CloudDrive;
 
 use DDD\Testing\Modules\ShippedDoctrineModelsTestCase;
 
-/** Every concrete DB repository of the package ships the Doctrine model it names */
+/**
+ * Every DB repository of the client (the mirror tables of connected drives, the host's feed cursor and outbox) ships
+ * its Doctrine model; the drive's own entities have none (they are REMOTE).
+ */
 class ShippedDoctrineModelsTest extends ShippedDoctrineModelsTestCase
 {
     protected function getPackageRootDirectory(): string

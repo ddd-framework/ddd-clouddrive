@@ -10,7 +10,26 @@ declare(strict_types=1);
 use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 
-require __DIR__ . '/../vendor/autoload.php';
+// the package's own vendor in CI; inside a host's vendor/ (built in place) the host's autoloader plus the test namespace
+if (is_file(__DIR__ . '/../vendor/autoload.php')) {
+    require __DIR__ . '/../vendor/autoload.php';
+} else {
+    /** @var Composer\Autoload\ClassLoader $hostClassLoader */
+    $hostClassLoader = require __DIR__ . '/../../../autoload.php';
+    $hostClassLoader->addPsr4('DDD\\Tests\\CloudDrive\\', __DIR__ . '/');
+    // the package's suite tests the package: the host's same-path overrides (`App\…`) must not replace its classes
+    $hostClassLoader->setPsr4('App\\', []);
+    $classMapProperty = new ReflectionProperty($hostClassLoader, 'classMap');
+    $classMapProperty->setValue($hostClassLoader, array_filter(
+        $classMapProperty->getValue($hostClassLoader),
+        static fn(string $className): bool => !str_starts_with($className, 'App\\'),
+        ARRAY_FILTER_USE_KEY
+    ));
+}
+// entities read the default repository type from the environment, which the package's suite does not set
+if (!getenv('LAZYLOAD_DEFAULT_REPO_TYPE')) {
+    DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::setDafaultRepoType(DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::DB);
+}
 
 // the browser's file sink port (ddd-agent-browser ≥ 0.2.0): stand-ins when the package is not installed
 if (!interface_exists('DDD\\Domain\\AI\\Services\\Browser\\BrowserFileSink')) {

@@ -6,30 +6,29 @@ namespace DDD\Domain\CloudDrive\Entities\Spaces;
 
 use DDD\Domain\Base\Entities\ChangeHistory\ChangeHistoryTrait;
 use DDD\Domain\Base\Entities\Entity;
-use DDD\Domain\Base\Entities\LazyLoad\LazyLoad;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Spaces\RemoteDriveSpace;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
-use DDD\Domain\Common\Entities\Accounts\Account;
-use DDD\Infrastructure\Libs\Config;
-use DDD\Infrastructure\Traits\Serializer\Attributes\HideProperty;
-use DDD\Presentation\Base\OpenApi\Attributes\Ignore;
+use DDD\Infrastructure\Services\DDDService;
 use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
 
 /**
- * One drive: a tree of folders and versioned files with one audience, fixed at creation. Who may read, write and
- * manage a space is answered by {@see DBDriveSpace} and the host's DriveSpaceRightsExtension implementations; every
- * drive table is filtered through it. A host does NOT subclass this class (unsupported: a second Doctrine model on the
- * same table); it links its own records to a space in a table of its own (`driveSpaceId`). `spaceKind` selects the
- * defaults of `CloudDrive.spaceKinds` and decides no right.
+ * One drive: a tree of folders and versioned files with one audience, fixed at creation. It lives in the drive service
+ * (`mgamadeus/ddd-clouddrive-server`); a host reads it through {@see RemoteDriveSpace} and the client services. Who may
+ * read, write and manage it is decided by the service from the space's scope keys and the call context the host signs
+ * ({@see \DDD\Domain\CloudDrive\Services\DriveCallContextProvider}). A host links its own records to a
+ * space in a table of its own (`driveSpaceId`, no foreign key). `spaceKind` selects the defaults of the service's
+ * space kinds and decides no right.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveSpace::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveSpace::class, isDefault: true)]
 class DriveSpace extends Entity
 {
     use ChangeHistoryTrait, QueryOptionsTrait;
@@ -44,16 +43,24 @@ class DriveSpace extends Entity
     /** @var string The kind of an EXTERNAL space: no quota or retention of ours, read-only mount, writes through the tools */
     public const string EXTERNAL_SPACE_KIND = 'externalDrive';
 
-    /** @var int|null Optional owner; decides no right and may change */
-    public ?int $accountId = null;
+    /** @var string|null The space's key, unique (≤ 191 chars): `world:<id>:files`, `agentSpace:<id>`, `evalScratch:<key>`, `external:<connectionId>:<rootItemId>` */
+    #[Length(max: 191)]
+    public ?string $spaceKey = null;
 
-    /** @var Account|null The owner as the host's account entity: never serialized, never part of the API schema (the host's account shape is not the drive's contract; `accountId` is) */
-    #[LazyLoad(addAsParent: true)]
-    #[HideProperty]
-    #[Ignore]
-    public ?Account $account;
+    /** @var string|null Optional owner as a principal key (`account:<id>`); decides no right and may change */
+    #[Length(max: 191)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $ownerPrincipalKey = null;
 
-    /** @var string Selects the defaults of `CloudDrive.spaceKinds` (quota, largest file, retention) */
+    /** @var int|null The space's change sequence: the `spaceSeq` of its newest change event */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    public ?int $changeSeq = 0;
+
+    /** @var string[]|null The space's scope keys; only in answers to SYSTEM calls (USER answers never carry them) */
+    public ?array $scopeKeys;
+
+    /** @var string Selects the defaults of the service's space kinds (L2 `spaceKinds`: quota, largest file, retention, label) */
     #[NotNull]
     #[Length(max: 64)]
     public ?string $spaceKind = self::DEFAULT_SPACE_KIND;
@@ -100,10 +107,6 @@ class DriveSpace extends Entity
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?int $folderCount = 0;
 
-    /** @var string|null A throwaway space of one eval case: the case's workspace key; erased at the case's end */
-    #[Length(max: 128)]
-    public ?string $scratchKey = null;
-
     /** @var bool The audience reads only; the staff still writes */
     #[NotNull]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
@@ -115,19 +118,27 @@ class DriveSpace extends Entity
         return $this->spaceKind === self::EXTERNAL_SPACE_KIND;
     }
 
+    /** The owner's account id when the owner is an account (`account:<id>`), else null */
+    public function findOwnerAccountId(): ?int
+    {
+        $ownerPrincipalKey = $this->ownerPrincipalKey ?? null;
+        return $ownerPrincipalKey !== null && preg_match('/^account:(\d+)$/', $ownerPrincipalKey, $matches) ? (int)$matches[1] : null;
+    }
+
     public function isShared(): bool
     {
         return $this->audience === self::AUDIENCE_SHARED;
     }
 
-    /** One setting of the space's kind, with the `default` kind and the module's default as fallbacks */
+    /**
+     * One setting of the space's kind as the drive service names it (L2 `spaceKinds`, {@see DriveServiceSettingsService}),
+     * with the `default` kind and `$defaultValue` as fallbacks
+     */
     public function getSpaceKindSetting(string $settingName, mixed $defaultValue = null): mixed
     {
-        $spaceKinds = Config::get('CloudDrive.spaceKinds');
-        $spaceKinds = is_array($spaceKinds) ? $spaceKinds : [];
-        return $spaceKinds[$this->spaceKind ?? self::DEFAULT_SPACE_KIND][$settingName]
-            ?? $spaceKinds[self::DEFAULT_SPACE_KIND][$settingName]
-            ?? $defaultValue;
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        return $driveServiceSettingsService->findSpaceKindSetting($this->spaceKind ?? self::DEFAULT_SPACE_KIND, $settingName) ?? $defaultValue;
     }
 
     public function getEffectiveQuotaBytes(): int

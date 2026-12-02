@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\CloudDrive\Integration\Core;
+
+use DDD\Domain\Base\Entities\StaticRegistry;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
+use DDD\Domain\CloudDrive\Services\DriveBlobsService;
+use DDD\Domain\CloudDrive\Services\DriveChangesService;
+use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
+use DDD\Domain\CloudDrive\Services\DriveImportsService;
+use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Domain\CloudDrive\Services\DriveVersionsService;
+use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
+use DDD\Domain\Common\Entities\Files\Sources\FileContent;
+use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
+use DDD\Domain\Common\Entities\Files\Sources\FileReference;
+use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Services\DDDService;
+
+/**
+ * DriveImportsService against the real server: bytes the host holds copied into a folder (F1, F3, F5 with the import
+ * fields, D5 for the content state), a second copy as a new version, the typed origin on the version; the refusal
+ * without the write right.
+ */
+class ImportsIntegrationTest extends DriveCoreIntegrationTestCase
+{
+    /** @var string[] Services a host overrides at the same path: the package's own are tested here */
+    public const array PACKAGE_SERVICES = [
+        DriveActorNamesService::class, DriveNodesService::class, DriveChangesService::class, DriveSpacesService::class,
+        DriveVersionsService::class, DriveBlobsService::class, DriveContentGrantsService::class, DriveImportsService::class,
+    ];
+
+    protected function setUp(): void
+    {
+        foreach (static::PACKAGE_SERVICES as $serviceClass) {
+            StaticRegistry::$frameworkToAppClassNames[$serviceClass] = $serviceClass;
+        }
+        parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (static::PACKAGE_SERVICES as $serviceClass) {
+            unset(StaticRegistry::$frameworkToAppClassNames[$serviceClass]);
+        }
+        parent::tearDown();
+    }
+
+    public function testImportOfHeldBytesWritesAnImportedFile(): void
+    {
+        $driveSpace = $this->createSpace('imports');
+        $driveImportsService = static::getDriveImportsService();
+        $driveImportOptions = new DriveImportOptions();
+        $driveImportOptions->scanWaitSeconds = 10;
+        $driveImportOptions->importProvider = null;
+        $content = static::uniqueContent('imported');
+        $driveImportResult = $this->asWriterOf($driveSpace, fn() => $driveImportsService->importFileContentOfOrigin(static::buildFileContent('report.txt', $content), $driveSpace, 'imports/in', $driveImportOptions));
+        $this->assertSame([], $driveImportResult->refusedLines);
+        $this->assertSame(1, $driveImportResult->importedFiles->count());
+        $driveImportedFile = $driveImportResult->importedFiles->first();
+        $this->assertSame(DriveBlob::STATE_RELEASED, $driveImportedFile->contentState);
+        $this->assertSame('/imports/in/report.txt', '/' . ltrim($driveImportedFile->path, '/'));
+        $driveNode = $driveImportedFile->driveNode;
+        $this->assertInstanceOf(DriveNode::class, $driveNode);
+
+        // the version carries the typed origin of the copy
+        $driveFileVersion = $this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->find((int)$driveNode->latestVersionId));
+        $this->assertSame(DriveNode::ORIGIN_IMPORT, $driveFileVersion?->origin);
+        $this->assertSame(DriveFileVersion::IMPORT_SOURCE_NAME_EXTERNAL, $driveFileVersion?->importSourceName);
+        $this->assertSame('901', $driveFileVersion?->importSourceReference);
+        $this->assertStringStartsWith('imported from Media library (external/901)', (string)$driveFileVersion?->comment);
+
+        // the same name again: a new version of the same file
+        $secondContent = static::uniqueContent('imported again');
+        $secondResult = $this->asWriterOf($driveSpace, fn() => $driveImportsService->importFileContentOfOrigin(static::buildFileContent('report.txt', $secondContent), $driveSpace, 'imports/in', $driveImportOptions));
+        $this->assertSame(1, $secondResult->importedFiles->count(), implode('; ', $secondResult->refusedLines));
+        $this->assertSame((int)$driveNode->id, (int)$secondResult->importedFiles->first()->driveNode->id);
+        $this->assertSame($secondContent, $this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->readVersionContent((int)$driveNode->id, null, 1024)));
+    }
+
+    public function testImportWithoutWriteRightIsRefused(): void
+    {
+        $driveSpace = $this->createSpace('imports-rights');
+        $refusal = UploadsIntegrationTest::catchThrowable(fn() => $this->asWriterOf(
+            $driveSpace,
+            fn() => static::getDriveImportsService()->importFileContentOfOrigin(static::buildFileContent('x.txt', 'x'), $driveSpace, 'in'),
+            DriveScopeGrant::RIGHT_READ
+        ));
+        $this->assertInstanceOf(ForbiddenException::class, $refusal);
+    }
+
+    public static function buildFileContent(string $name, string $content): FileContent
+    {
+        $fileReference = new FileReference();
+        // the service knows only `external` and its own file sources (contract: a host's source names are not registered there)
+        $fileReference->sourceName = DriveFileVersion::IMPORT_SOURCE_NAME_EXTERNAL;
+        $fileReference->id = '901';
+        $fileFacts = new FileFacts();
+        $fileFacts->fileReference = $fileReference;
+        $fileFacts->name = $name;
+        $fileFacts->contentType = 'text/plain';
+        $fileFacts->sizeBytes = strlen($content);
+        $fileFacts->audience = FileAudience::INTERNAL;
+        $fileFacts->containerLabel = 'Media library';
+        return FileContent::fromFactsAndContent($fileFacts, $content);
+    }
+
+    public static function getDriveImportsService(): DriveImportsService
+    {
+        /** @var DriveImportsService $driveImportsService */
+        $driveImportsService = DDDService::instance()->getService(DriveImportsService::class);
+        return $driveImportsService;
+    }
+
+    public static function getDriveVersionsService(): DriveVersionsService
+    {
+        /** @var DriveVersionsService $driveVersionsService */
+        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
+        return $driveVersionsService;
+    }
+}

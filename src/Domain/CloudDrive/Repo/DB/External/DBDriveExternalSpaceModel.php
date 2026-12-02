@@ -8,7 +8,6 @@ use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineModel;
 use Doctrine\ORM\Mapping as ORM;
 use Doctrine\ORM\PersistentCollection;
 use DateTime;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpaceModel;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 
 #[ORM\Entity]
@@ -41,9 +40,5 @@ class DBDriveExternalSpaceModel extends DoctrineModel
 
 	#[ORM\Column(type: 'datetime')]
 	public ?DateTime $updated;
-
-	#[ORM\ManyToOne(targetEntity: DBDriveSpaceModel::class)]
-	#[ORM\JoinColumn(name: 'driveSpaceId', referencedColumnName: 'id')]
-	public ?DBDriveSpaceModel $driveSpace;
 
 }

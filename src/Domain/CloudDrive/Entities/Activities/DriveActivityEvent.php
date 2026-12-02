@@ -10,7 +10,8 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
-use DDD\Domain\CloudDrive\Repo\DB\Activities\DBDriveActivityEvent;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Activities\RemoteDriveActivityEvent;
 use DDD\Domain\CloudDrive\Services\DriveActivityEventsService;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
@@ -26,7 +27,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  *
  * Without the table (code deployed before the schema) nothing is recorded and the history shows the changes only.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveActivityEvent::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveActivityEvent::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveNodeId', 'id'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveChangeEventId'])]
 class DriveActivityEvent extends Entity
@@ -58,13 +59,15 @@ class DriveActivityEvent extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $driveFileVersionId = null;
 
-    /** @var int|null Who acted; null = the system */
+    /** @var string|null Who acted; null = the system (principal key `account:<id>`, `system:<job>`) */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $actorAccountId = null;
+    #[Length(max: 191)]
+    public ?string $actorPrincipalKey = null;
 
-    /** @var int|null The account the actor acted for (the staff or the agent for a partner or the space's owner) */
+    /** @var string|null The account the actor acted for (the staff or the agent for a partner or the space's owner) (principal key `account:<id>`, `system:<job>`) */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $onBehalfOfAccountId = null;
+    #[Length(max: 191)]
+    public ?string $onBehalfOfPrincipalKey = null;
 
     /** @var string|null The audience the actor acted as: INTERNAL or SHARED */
     #[Length(max: 16)]

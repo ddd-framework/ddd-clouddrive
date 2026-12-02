@@ -31,18 +31,19 @@ class InMemoryDriveVersionsService extends DriveVersionsService
         return $driveFileVersion;
     }
 
-    public function findVersionsOfNode(DriveNode $driveNode, int $limit = 50): DriveFileVersions
+    public function findVersionsOfNode(DriveNode|int $driveNode, int $limit = 50): DriveFileVersions
     {
+        $driveNodeId = $driveNode instanceof DriveNode ? (int)$driveNode->id : $driveNode;
         $driveFileVersions = new DriveFileVersions();
         foreach ($this->versions as $driveFileVersion) {
-            if ((int)$driveFileVersion->driveNodeId === (int)$driveNode->id) {
+            if ((int)$driveFileVersion->driveNodeId === $driveNodeId) {
                 $driveFileVersions->add($driveFileVersion);
             }
         }
         return $driveFileVersions;
     }
 
-    public function findVersionsByIds(array $driveFileVersionIds): DriveFileVersions
+    public function findVersionsByIds(array $driveFileVersionIds, ?int $driveSpaceId = null): DriveFileVersions
     {
         $driveFileVersions = new DriveFileVersions();
         foreach ($this->versions as $driveFileVersion) {

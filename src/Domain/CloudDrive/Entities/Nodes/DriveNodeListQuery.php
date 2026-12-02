@@ -64,8 +64,8 @@ class DriveNodeListQuery extends ValueObject
     /** @var string[] The filter names a space's search takes (the external search's names; file types go by `family`) */
     public const array SEARCH_FILTERS = ['modifiedFrom', 'modifiedTo', 'createdFrom', 'createdTo', 'minSizeBytes', 'maxSizeBytes', 'inFolderId'];
 
-    /** @var int|null Only nodes this account created */
-    public ?int $createdByAccountId = null;
+    /** @var string|null Only nodes this account created (principal key `account:<id>`, `system:<job>`) */
+    public ?string $createdByPrincipalKey = null;
 
     /** @var string One of ORDER_BY_VALUES */
     public string $orderBy = self::ORDER_BY_NAME;
@@ -90,7 +90,7 @@ class DriveNodeListQuery extends ValueObject
     public function isUnfiltered(): bool
     {
         return $this->nameQuery === null && $this->family === null && $this->createdFrom === null && $this->createdTo === null
-            && $this->createdByAccountId === null && $this->driveNodeIds === [] && !$this->hasSearchFilters();
+            && $this->createdByPrincipalKey === null && $this->driveNodeIds === [] && !$this->hasSearchFilters();
     }
 
     /** True when a change window, a size range, a folder, tags or kinds narrow the list */
@@ -104,7 +104,7 @@ class DriveNodeListQuery extends ValueObject
     public function isPlainFolderListing(): bool
     {
         return !$this->isRecursive && $this->nameQuery === null && $this->family === null && $this->createdFrom === null
-            && $this->createdTo === null && $this->createdByAccountId === null && $this->driveNodeIds === []
+            && $this->createdTo === null && $this->createdByPrincipalKey === null && $this->driveNodeIds === []
             && !$this->hasSearchFilters() && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC;
     }
 }

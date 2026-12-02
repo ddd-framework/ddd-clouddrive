@@ -12,7 +12,6 @@ use DDD\Domain\AI\Services\Conversations\FileChanges\AIConversationFileChangesSe
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -109,9 +108,9 @@ class CloudDriveAgentFileChangesService extends Service
         try {
             $driveVersionsService = $this->getDriveVersionsService();
             // the ingest fills what the write did not know yet (sha256, the type read from the bytes)
-            $currentVersion = $driveVersionsService->find((int)$writtenVersion->id, false);
+            $currentVersion = $driveVersionsService->findVersionsByIds([(int)$writtenVersion->id])->first();
             $writtenVersion = $currentVersion instanceof DriveFileVersion ? $currentVersion : $writtenVersion;
-            $previousVersion = $previousVersionId !== null ? $driveVersionsService->find($previousVersionId, false) : null;
+            $previousVersion = $previousVersionId !== null ? $driveVersionsService->findVersionsByIds([$previousVersionId])->first() : null;
             $fileChangeDraft = $this->buildDraft(
                 $callProvenance,
                 $agentDriveMount,
@@ -302,10 +301,10 @@ class CloudDriveAgentFileChangesService extends Service
      */
     public static function isPossiblyTextContentType(?string $contentType): bool
     {
-        if (DriveBlobsService::isContentTypeUnknown($contentType)) {
+        $normalizedContentType = UntrustedContentHeaders::normalizeContentType($contentType);
+        if ($normalizedContentType === '' || $normalizedContentType === UntrustedContentHeaders::OPAQUE_CONTENT_TYPE) {
             return true;
         }
-        $normalizedContentType = UntrustedContentHeaders::normalizeContentType($contentType);
         return str_starts_with($normalizedContentType, 'text/') || in_array($normalizedContentType, static::TEXT_CONTENT_TYPES, true);
     }
 

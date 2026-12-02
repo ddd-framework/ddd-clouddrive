@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\AI\External;
 
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
-use Throwable;
+use DDD\Domain\CloudDrive\Repo\DB\External\DBDriveExternalItemModel;
+use DDD\Domain\CloudDrive\Repo\DB\External\DBDriveExternalRenditionModel;
+use DDD\Domain\CloudDrive\Repo\DB\External\DBDriveExternalSpaceModel;
+use DDD\Domain\CloudDrive\Services\Outbox\DriveHostTransactionsService;
+use DDD\Domain\CloudDrive\Services\Outbox\DriveOutboxService;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionDriveRoot;
@@ -27,7 +31,6 @@ use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpace;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpaces;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
@@ -38,7 +41,9 @@ use DDD\Infrastructure\Services\Service;
  * the host's membership hook; fail closed) and the roots of that reach, never through the drive's own space rights.
  * When the roots of a connection change, its spaces are synced: a new root gets a space, a removed root's space stays
  * dormant (unreachable, kept with binding and mirror) and is reused when that root is released again.
- * A disconnected (REVOKED) connection's spaces are deleted with binding, mirror and renditions (our copies only).
+ * A disconnected (REVOKED) connection's spaces are revoked: binding, mirror and renditions go in the host's transaction,
+ * the space with its blobs by K8 through the outbox (our copies only). The spaces live in the drive service under the
+ * key `external:<agentConnectionId>:<rootItemId>` and are reached only as SYSTEM ({@see ExternalDriveBlobsService}).
  */
 class ExternalDriveSpacesService extends Service implements AgentConnectionDriveRootsChangedListener
 {
@@ -55,7 +60,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     /**
      * One space per (connection, root): an ACTIVE root without a space gets one; the space of a root that went (or of
      * a connection that is not usable) stays dormant and comes back unchanged when the root is released again. Returns
-     * the spaces of the ACTIVE roots.
+     * the spaces of the ACTIVE roots. A REVOKED connection's spaces are revoked ({@see revokeSpace()}).
      */
     public function syncSpacesOfConnection(AgentConnection $agentConnection): DriveSpaces
     {
@@ -85,76 +90,148 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         }
         $isUsable = $agentConnection->isUsable();
         $keptSpaces = DriveSpaces::newInstance();
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            foreach ($this->findBindingsOfConnection((int)$agentConnection->id)->getElements() as $driveExternalSpace) {
-                $rootId = (string)$driveExternalSpace->externalRootItemId;
-                $driveSpace = $this->getDriveSpacesService()->find((int)$driveExternalSpace->driveSpaceId, false);
-                if (!$driveSpace instanceof DriveSpace) {
-                    $driveExternalSpace->delete();
-                    continue;
-                }
-                if ($agentConnection->status === AgentConnection::STATUS_REVOKED) {
-                    // disconnected for good: its spaces go with binding, mirror and renditions (our rows only;
-                    // nothing at the provider is touched)
-                    $driveSpace->delete();
-                    continue;
-                }
-                if (!$isUsable || !isset($rootNamesById[$rootId])) {
-                    // dormant, not deleted: one space per (connection, root) for good, so a root released again gets
-                    // the same space back (deep links, mirror). Unreachable meanwhile: listing and every access check
-                    // the root against the roots of the reach.
-                    continue;
-                }
-                $driveSpace->title = $this->buildSpaceTitle($agentConnection, $rootNamesById[$rootId], count($rootNamesById));
-                $driveSpace->updatePartialIgnoringRights('title');
-                $keptSpaces->add($driveSpace);
-                unset($rootNamesById[$rootId]);
+        $driveExternalSpaces = $this->findBindingsOfConnection((int)$agentConnection->id);
+        $spacesById = $this->findSpacesOfBindings($driveExternalSpaces);
+        foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
+            $rootId = (string)$driveExternalSpace->externalRootItemId;
+            if ($agentConnection->status === AgentConnection::STATUS_REVOKED) {
+                // disconnected for good: binding, mirror and renditions go here, the space and its blobs in the
+                // service by K8 through the outbox (nothing at the provider is touched)
+                $this->revokeSpace($driveExternalSpace);
+                continue;
             }
-            if ($isUsable) {
-                foreach ($rootNamesById as $rootId => $rootName) {
-                    $spaceTitle = $this->buildSpaceTitle($agentConnection, (string)$rootName, count($rootNamesById) + $keptSpaces->count());
-                    // ObjectSet::add() takes its elements by reference: a variable, never a call
-                    $boundSpace = $this->createBoundSpace($agentConnection, (string)$rootId, $spaceTitle);
-                    $keptSpaces->add($boundSpace);
-                }
+            $driveSpace = $spacesById[(int)$driveExternalSpace->driveSpaceId] ?? null;
+            if (!$driveSpace instanceof DriveSpace) {
+                // the service has no such space any more (erased): the binding and its mirror point nowhere
+                $this->deleteMirrorOfSpace((int)$driveExternalSpace->driveSpaceId);
+                continue;
             }
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+            if (!$isUsable || !isset($rootNamesById[$rootId])) {
+                // dormant, not deleted: one space per (connection, root) for good, so a root released again gets
+                // the same space back (deep links, mirror). Unreachable meanwhile: listing and every access check
+                // the root against the roots of the reach.
+                continue;
+            }
+            $spaceTitle = $this->buildSpaceTitle($agentConnection, $rootNamesById[$rootId], count($rootNamesById));
+            if ((string)$driveSpace->title !== $spaceTitle) {
+                $driveSpace = $this->getExternalDriveBlobsService()->updateSpaceTitle((int)$driveSpace->id, $spaceTitle);
+            }
+            $keptSpaces->add($driveSpace);
+            unset($rootNamesById[$rootId]);
+        }
+        if ($isUsable) {
+            foreach ($rootNamesById as $rootId => $rootName) {
+                $spaceTitle = $this->buildSpaceTitle($agentConnection, (string)$rootName, count($rootNamesById) + $keptSpaces->count());
+                // ObjectSet::add() takes its elements by reference: a variable, never a call
+                $boundSpace = $this->createBoundSpace($agentConnection, (string)$rootId, $spaceTitle);
+                $keptSpaces->add($boundSpace);
+            }
         }
         return $keptSpaces;
     }
 
     /**
-     * A new EXTERNAL space and its binding in one transaction: a space without its binding would be an internal space
-     * nobody reaches, a binding without its space points nowhere. Called with the rights restrictions switched off.
+     * A new EXTERNAL space and its binding: K1 with the key `external:<agentConnectionId>:<rootItemId>` (idempotent
+     * by key), then the binding row in the host's transaction. A crash between the two repeats K1 and finds the
+     * space; a binding that exists already is kept.
      */
-    protected function createBoundSpace(AgentConnection $agentConnection, string $rootId, string $spaceTitle): DriveSpace
+    public function createBoundSpace(AgentConnection $agentConnection, string $rootId, string $spaceTitle): DriveSpace
     {
-        $connection = EntityManagerFactory::getInstance()->getConnection();
-        $connection->beginTransaction();
-        try {
-            $driveSpace = DriveSpace::newInstance();
-            $driveSpace->spaceKind = DriveSpace::EXTERNAL_SPACE_KIND;
-            $driveSpace->audience = DriveSpace::AUDIENCE_INTERNAL;
-            $driveSpace->title = $spaceTitle;
-            $driveSpace->quotaBytes = static::EXTERNAL_QUOTA_BYTES;
-            $driveSpace->maxFileSizeBytes = static::EXTERNAL_MAXIMUM_FILE_BYTES;
-            /** @var DriveSpace $storedSpace */
-            $storedSpace = $driveSpace->update();
-            $driveExternalSpace = DriveExternalSpace::newInstance();
-            $driveExternalSpace->driveSpaceId = (int)$storedSpace->id;
-            $driveExternalSpace->agentConnectionId = (int)$agentConnection->id;
-            $driveExternalSpace->externalRootItemId = $rootId;
-            $driveExternalSpace->update();
-            $connection->commit();
-        } catch (Throwable $throwable) {
-            if ($connection->isTransactionActive()) {
-                $connection->rollBack();
-            }
-            throw $throwable;
+        $driveSpace = $this->getExternalDriveBlobsService()->ensureSpace(
+            ExternalDriveBlobsService::buildSpaceKey((int)$agentConnection->id, $rootId),
+            $spaceTitle,
+            static::EXTERNAL_QUOTA_BYTES,
+            static::EXTERNAL_MAXIMUM_FILE_BYTES
+        );
+        if ((string)$driveSpace->title !== $spaceTitle) {
+            // the key's space existed (a root released again after its binding went): the title of now
+            $driveSpace = $this->getExternalDriveBlobsService()->updateSpaceTitle((int)$driveSpace->id, $spaceTitle);
         }
-        return $storedSpace;
+        $this->getDriveHostTransactionsService()->runInTransaction($this->bindSpaceOnce(...), (int)$driveSpace->id, (int)$agentConnection->id, $rootId);
+        return $driveSpace;
+    }
+
+    /** The binding of a space to its connection and root, unless it has one (inside the host transaction) */
+    protected function bindSpaceOnce(int $driveSpaceId, int $agentConnectionId, string $rootId): void
+    {
+        if ($this->findBindingOfSpace($driveSpaceId) !== null) {
+            return;
+        }
+        $driveExternalSpace = DriveExternalSpace::newInstance();
+        $driveExternalSpace->driveSpaceId = $driveSpaceId;
+        $driveExternalSpace->agentConnectionId = $agentConnectionId;
+        $driveExternalSpace->externalRootItemId = $rootId;
+        $this->storeBinding($driveExternalSpace);
+    }
+
+    /**
+     * Revoke of one space: its binding, mirror items and renditions are deleted in the host's
+     * transaction and the erase of the space (K8: rows, blobs, objects; writes SPACE_ERASED) goes into the outbox in
+     * that same transaction, retried with one operation key until the service took it.
+     */
+    public function revokeSpace(DriveExternalSpace $driveExternalSpace): void
+    {
+        $driveSpaceId = (int)$driveExternalSpace->driveSpaceId;
+        $this->getDriveHostTransactionsService()->runInTransaction($this->revokeSpaceInTransaction(...), $driveSpaceId);
+    }
+
+    /** The mirror rows go and the erase goes into the outbox, in one host transaction */
+    protected function revokeSpaceInTransaction(int $driveSpaceId): void
+    {
+        $this->deleteMirrorOfSpace($driveSpaceId);
+        $this->getDriveOutboxService()->enqueueSpaceErase($driveSpaceId, ExternalDriveBlobsService::SYSTEM_JOB);
+    }
+
+    /**
+     * The host rows of an EXTERNAL space: renditions, mirror items, binding (no foreign key cascades them; repeatable:
+     * rows already gone are fine). Also run by the feed consumer on SPACE_ERASED.
+     */
+    public function deleteMirrorOfSpace(int $driveSpaceId): void
+    {
+        $entityManager = EntityManagerFactory::getInstance();
+        $itemIds = array_map('intval', array_column($entityManager->createQueryBuilder()
+            ->select('item.id')->from(DBDriveExternalItemModel::class, 'item')
+            ->where('item.driveSpaceId = :driveSpaceId')->setParameter('driveSpaceId', $driveSpaceId)
+            ->getQuery()->getArrayResult(), 'id'));
+        foreach (array_chunk($itemIds, 1000) as $itemIdsChunk) {
+            $entityManager->createQueryBuilder()->delete(DBDriveExternalRenditionModel::class, 'rendition')
+                ->where('rendition.driveExternalItemId IN (:itemIds)')->setParameter('itemIds', $itemIdsChunk)
+                ->getQuery()->execute();
+        }
+        $entityManager->createQueryBuilder()->delete(DBDriveExternalItemModel::class, 'item')
+            ->where('item.driveSpaceId = :driveSpaceId')->setParameter('driveSpaceId', $driveSpaceId)
+            ->getQuery()->execute();
+        $entityManager->createQueryBuilder()->delete(DBDriveExternalSpaceModel::class, 'binding')
+            ->where('binding.driveSpaceId = :driveSpaceId')->setParameter('driveSpaceId', $driveSpaceId)
+            ->getQuery()->execute();
+    }
+
+    /**
+     * The spaces of bindings, by id, in one call (K5)
+     *
+     * @return array<int, DriveSpace>
+     */
+    protected function findSpacesOfBindings(DriveExternalSpaces $driveExternalSpaces): array
+    {
+        $driveSpaceIds = [];
+        foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
+            $driveSpaceIds[] = (int)$driveExternalSpace->driveSpaceId;
+        }
+        $spacesById = [];
+        foreach ($this->getExternalDriveBlobsService()->findSpacesByIds($driveSpaceIds)->getElements() as $driveSpace) {
+            $spacesById[(int)$driveSpace->id] = $driveSpace;
+        }
+        return $spacesById;
+    }
+
+    protected function storeBinding(DriveExternalSpace $driveExternalSpace): void
+    {
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            $driveExternalSpace->update();
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
     }
 
     /**
@@ -201,23 +278,19 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             if ($allowedRootIds === null) {
                 continue;
             }
-            DDDService::instance()->deactivateEntityRightsRestrictions();
-            try {
-                foreach ($this->findBindingsOfConnection((int)$agentConnection->id)->getElements() as $driveExternalSpace) {
-                    $rootItemId = (string)$driveExternalSpace->externalRootItemId;
-                    $rootIdsOfReach = $agentConnectionReach->acrossMemberSpaces
-                        ? $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach->withDriveRoot($rootItemId))
-                        : $allowedRootIds;
-                    if ($rootIdsOfReach === null || !in_array($rootItemId, $rootIdsOfReach, true)) {
-                        continue;
-                    }
-                    $driveSpace = $this->getDriveSpacesService()->find((int)$driveExternalSpace->driveSpaceId, false);
-                    if ($driveSpace instanceof DriveSpace) {
-                        $reachableSpaces->add($driveSpace);
-                    }
+            $driveExternalSpaces = $this->findBindingsOfConnection((int)$agentConnection->id);
+            $reachedBindings = DriveExternalSpaces::newInstance();
+            foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
+                $rootItemId = (string)$driveExternalSpace->externalRootItemId;
+                $rootIdsOfReach = $agentConnectionReach->acrossMemberSpaces
+                    ? $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach->withDriveRoot($rootItemId))
+                    : $allowedRootIds;
+                if ($rootIdsOfReach !== null && in_array($rootItemId, $rootIdsOfReach, true)) {
+                    $reachedBindings->add($driveExternalSpace);
                 }
-            } finally {
-                DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+            }
+            foreach ($this->findSpacesOfBindings($reachedBindings) as $driveSpace) {
+                $reachableSpaces->add($driveSpace);
             }
         }
         return $reachableSpaces;
@@ -389,11 +462,25 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         return $agentConnectionDriveRootRulesService;
     }
 
-    protected function getDriveSpacesService(): DriveSpacesService
+    protected function getExternalDriveBlobsService(): ExternalDriveBlobsService
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
+        /** @var ExternalDriveBlobsService $externalDriveBlobsService */
+        $externalDriveBlobsService = DDDService::instance()->getService(ExternalDriveBlobsService::class);
+        return $externalDriveBlobsService;
+    }
+
+    protected function getDriveHostTransactionsService(): DriveHostTransactionsService
+    {
+        /** @var DriveHostTransactionsService $driveHostTransactionsService */
+        $driveHostTransactionsService = DDDService::instance()->getService(DriveHostTransactionsService::class);
+        return $driveHostTransactionsService;
+    }
+
+    protected function getDriveOutboxService(): DriveOutboxService
+    {
+        /** @var DriveOutboxService $driveOutboxService */
+        $driveOutboxService = DDDService::instance()->getService(DriveOutboxService::class);
+        return $driveOutboxService;
     }
 
     protected function buildSpaceTitle(AgentConnection $agentConnection, string $rootName, int $rootCount): string

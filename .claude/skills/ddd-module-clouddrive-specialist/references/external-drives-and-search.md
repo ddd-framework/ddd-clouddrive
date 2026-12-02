@@ -11,25 +11,33 @@ Needs mgamadeus/ddd-agents with AgentConnections (the classes below `…\Externa
 
 A released root of a drive connection (capability FILES; e.g. a Google Drive folder, one shared drive, a rule root of
 "all shared drives") is a `DriveSpace` of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`, `isExternal()`),
-bound by a `DriveExternalSpace` row (connection, provider root; unique `driveSpaceId`).
-`ExternalDriveSpacesService::syncSpacesOfConnection()` keeps one space per active root. Root kinds of the facts:
-`DriveExternalSpaceFacts::ROOT_KIND_FOLDER`, `ROOT_KIND_SHARED_DRIVE`.
+bound in the host by a `DriveExternalSpace` row (connection, provider root; unique `driveSpaceId`). The space itself
+lives in the drive service under the key `external:<agentConnectionId>:<rootProviderItemId>`
+(`ExternalDriveBlobsService::buildSpaceKey()`). `ExternalDriveSpacesService::syncSpacesOfConnection()` keeps one space
+per active root; the space of a root that went stays dormant and comes back unchanged when the root is released again.
+Root kinds of the facts: `DriveExternalSpaceFacts::ROOT_KIND_FOLDER`, `ROOT_KIND_SHARED_DRIVE`.
+
+**SYSTEM only, one seam.** The service reaches an external space only in SYSTEM (`system:external-drive`).
+`ExternalDriveBlobsService` is the only place the host talks to the service about connected drives (the space by its
+key, its title, the intake of bytes, a blob's facts and bytes, deliveries, the PDF rendition, a copy into another
+space, a blob's purge, which answers 409 `BLOB_IN_USE` while a version uses it); it checks no right, so every caller
+checks the connection's reach first.
 
 Registered only beside AgentConnections (prefixes `Services\AI\External`, `Services\External`, `Entities\External`,
-`Repo\DB\External`); every read path answers nothing while `AI.agentConnections.enabled` is off. The tables
-`DriveExternalItems`, `DriveExternalRenditions`, `DriveExternalSpaces` are required by the installation check only
-while the drive AND AgentConnections are enabled. `DriveSpaces` itself carries no column of the feature.
-`syncSpacesOfConnection()` (listener of changed roots) deletes the spaces of roots that are gone, with binding, mirror
-and renditions.
+`Repo\DB\External`); every read path answers nothing while `AI.agentConnections.enabled` is off. The host tables
+`DriveExternalItems`, `DriveExternalRenditions`, `DriveExternalSpaces` keep `driveSpaceId` / `driveBlobId` without
+foreign keys (the drive's entities live in the service); a rendition keeps `driveBlobId`, no store key. The
+installation check requires them only while the drive (its service URL) AND AgentConnections are enabled. A REVOKED
+connection's spaces are revoked (`revokeSpace()`): binding, mirror and renditions go in the host's transaction, the
+space with its blobs by its erase through the outbox (`DriveOutboxService::enqueueSpaceErase()`).
 
 **Who sees and changes what is the connection's answer alone** (owner, or a release to an agent space the account is
 a member of; the roots and the FILES level of that reach). The drive's space rights never reach an external space.
 Every provider call runs through the AgentConnections gate (reads: level READ, roots, audit; writes: the operation's
 level, roots, stage guard, audit; the person's click is the yes). The check is
 `ExternalDriveSpacesService::requireReachOfSpace()` (agent calls) / `requireReachOfSpaceForPerson()` (the admin
-routes); the drive's own rights never reach an external space (`DBDriveSpace` read and update rights and every scoped
-write leave `externalDrive` out, even for an unrestricted caller: `applyExternalSpaceExclusion`), and the external
-services work with the rights switched off after that check.
+routes); the drive's own rights never reach an external space (the service refuses a USER call on one, even for an
+unrestricted caller), and the external services run as SYSTEM after that check.
 
 ## Mounting the admin routes
 
@@ -125,14 +133,15 @@ controllers and on `GET /search`. Each route keeps its own older names: `GET /sp
 external search hands `inContent` to the provider's search; our spaces have no content search (`inContent=true` is
 answered in `unsupportedFilters`). `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
 
-The node side: `DriveNodeListQuery::$kinds`, `DriveNodesService::applyKindsFilter()` and `buildFamilyCondition()`.
+The client side: `DriveSearchService::buildListQuery()` (`DriveNodeListQuery::$kinds`) and `findUnsupportedFilters()`;
+the service applies the filters.
 
 ## `GET /search` over our spaces
 
 `CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()` → `DriveSearchService::searchReadableSpaces()`: every space
 of ours the caller reads (space rights and audience; at most `DriveSearchService::MAX_SPACES` = 500, more set
-`isCut`), optionally only `spaceIds`, in one query (`DriveNodesService::findNodesOfSpacesByListQuery()`), offset pages
-(`DEFAULT_LIMIT` 50, `MAX_LIMIT` 200). External spaces never: the screen searches each usable connected drive through
+`isCut`), optionally only `spaceIds`, in one call of the service's search, offset pages (`DEFAULT_LIMIT` 50,
+`MAX_LIMIT` 200); the client fills the people's names. External spaces never: the screen searches each usable connected drive through
 its own route. No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
 which set filters it did not). Answer: `items` (each with `driveSpaceId`), `nextContinuation`,
 `supportedSearchFilters`, `unsupportedFilters`, `isCut`.

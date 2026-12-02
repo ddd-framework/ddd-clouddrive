@@ -10,7 +10,8 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
-use DDD\Domain\CloudDrive\Repo\DB\Changes\DBDriveChangeEvent;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Changes\RemoteDriveChangeEvent;
 use DDD\Domain\CloudDrive\Services\DriveChangesService;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
@@ -19,7 +20,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * One change of a space, in the order they happened: the feed a working copy pulls (`changesSince`) and the activity
  * people read. The id is the cursor.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveChangeEvent::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveChangeEvent::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'id'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveNodeId'])]
 class DriveChangeEvent extends Entity
@@ -40,6 +41,12 @@ class DriveChangeEvent extends Entity
     public const string EVENT_PURGED = 'PURGED';
     public const string EVENT_COPIED_IN = 'COPIED_IN';
     public const string EVENT_READ_BY_AGENT = 'READ_BY_AGENT';
+
+    /** An asynchronous transfer finished its first step (feed only; payload: the transfer and its id mapping) */
+    public const string EVENT_TRANSFER_PREPARED = 'TRANSFER_PREPARED';
+
+    /** A space was erased (feed only, kept after the space's rows are gone; payload: space key, space id, node ids) */
+    public const string EVENT_SPACE_ERASED = 'SPACE_ERASED';
 
     /** A person opened a preview (an access, recorded in the activity: {@see \DDD\Domain\CloudDrive\Entities\Activities\DriveActivityEvent}) */
     public const string EVENT_VIEWED = 'VIEWED';
@@ -86,8 +93,23 @@ class DriveChangeEvent extends Entity
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $previousPath = null;
 
+    /** @var string|null Who acted (principal key `account:<id>`, `system:<job>`); null = the system */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $actorAccountId = null;
+    #[Length(max: 191)]
+    public ?string $actorPrincipalKey = null;
+
+    /** @var int|null The space's gapless sequence number of this event, in commit order (a working copy's cursor) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    public ?int $spaceSeq = null;
+
+    /** @var string|null The id of the writing transaction (an `xid8` as text), the first half of the feed cursor `<txid>:<id>` */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
+    public ?string $txid = null;
+
+    /** @var DriveChangeEventPayload|null Only on TRANSFER_PREPARED and SPACE_ERASED */
+    public ?DriveChangeEventPayload $payload = null;
 
     /** @var string|null The working copy that made the change: its own pull skips it */
     #[Length(max: 128)]

@@ -21,8 +21,8 @@ use Symfony\Component\Validator\Constraints\Length;
 
 /**
  * The cached bytes of one external item at one revision in one format (the original, a PDF, a CSV, the structured
- * read as markdown), stored in our object store after the intake. Deleted with the space (disconnect deletes our
- * copies only).
+ * read as markdown): a host row pointing at a RELEASED blob of the EXTERNAL space in the drive service. Deleted with
+ * the space's mirror on revoke (our copies only; the blobs go with K8).
  *
  * @property DriveExternalRenditions $parent
  * @method DriveExternalRenditions getParent()
@@ -44,8 +44,9 @@ class DriveExternalRendition extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $driveExternalItemId = null;
 
+    /** @var DriveExternalItem|null The item (no foreign key constraint: revoke and forgetting an item delete the renditions themselves) */
     #[LazyLoad(repoType: LazyLoadRepo::DB, addAsParent: true)]
-    #[DatabaseForeignKey(onDeleteAction: DatabaseForeignKey::ACTION_CASCADE)]
+    #[DatabaseForeignKey(applyForeignKeyConstraint: false)]
     public ?DriveExternalItem $driveExternalItem;
 
     #[Length(max: 128)]
@@ -64,10 +65,7 @@ class DriveExternalRendition extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $sizeBytes = null;
 
-    #[Length(max: 512)]
-    public ?string $storageKey = null;
-
-    /** @var int|null The blob of the EXTERNAL space that holds the bytes (intake: type policy, malware scan) */
+    /** @var int|null The blob of the EXTERNAL space in the drive service that holds the bytes (intake K9/F3/K11; read by K12, served by K13) */
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $driveBlobId = null;
 

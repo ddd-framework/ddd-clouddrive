@@ -13,7 +13,8 @@ use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
-use DDD\Domain\CloudDrive\Repo\DB\Versions\DBDriveFileVersion;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\Versions\RemoteDriveFileVersion;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Infrastructure\Services\DDDService;
@@ -26,7 +27,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * One version of a file: its blob, the comment (a commit message), author and origin. A version is never changed
  * after it was written; its blob's state decides whether people can read it (RELEASED) or only its working copy.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveFileVersion::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveFileVersion::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE, indexColumns: ['driveNodeId', 'versionNumber'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'driveBlobId'])]
 class DriveFileVersion extends Entity
@@ -83,11 +84,13 @@ class DriveFileVersion extends Entity
     public ?bool $isContentUntrusted = false;
 
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $authorAccountId = null;
+    #[Length(max: 191)]
+    public ?string $authorPrincipalKey = null;
 
-    /** @var int|null The account an agent wrote this version for */
+    /** @var string|null The account an agent wrote this version for (principal key `account:<id>`, `system:<job>`) */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
-    public ?int $onBehalfOfAccountId = null;
+    #[Length(max: 191)]
+    public ?string $onBehalfOfPrincipalKey = null;
 
     /** @var string|null The conversation whose agent wrote it */
     #[Length(max: 64)]

@@ -39,9 +39,6 @@ class DBDriveExternalRenditionModel extends DoctrineModel
 	#[ORM\Column(type: 'integer')]
 	public ?int $sizeBytes;
 
-	#[ORM\Column(type: 'string')]
-	public ?string $storageKey;
-
 	#[ORM\Column(type: 'integer')]
 	public ?int $driveBlobId;
 

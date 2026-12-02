@@ -14,7 +14,7 @@ use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveBlobsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveService;
 use Throwable;
 
 /**
@@ -67,7 +67,7 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
             }
         }
         self::assertSame(0, FakeAgentConnectionAdapter::$recordedSteps?->count() ?? 0, 'nothing reached the provider');
-        self::assertSame([], $this->driveBlobsService->blobsById);
+        self::assertSame([], $this->driveService->blobsById);
 
         $this->expectException(BadRequestException::class);
         $this->externalDriveAdminService->createFolder($this->space(self::SPACE_REPORTS), self::MEMBER_ACCOUNT_ID, null, 'a/b');
@@ -165,19 +165,19 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
         self::assertSame('fresh bytes', $this->findProviderItemByName('New.txt', 'root-a')['content'] ?? null, 'the provider holds exactly the uploaded bytes');
         self::assertContains('person.drive.upload', $this->agentConnectionActionsService->findRecordedToolNames());
         // the bytes stay as the file's rendition of its new revision: its first preview fetches nothing
-        self::assertSame(DriveBlob::STATE_RELEASED, $this->driveBlobsService->blobsById[$driveBlobId]->state);
+        self::assertSame(DriveBlob::STATE_RELEASED, $this->driveService->blobsById[$driveBlobId]->state);
         self::assertTrue($this->externalDriveContentService->isBlobHeldByRendition($driveBlobId));
         $writtenItem = $this->externalDriveContentService->requireMirrorItem($this->space(self::SPACE_REPORTS), (string)$this->findProviderItemByName('New.txt', 'root-a')['id']);
         self::assertSame($driveBlobId, (int)$this->externalDriveContentService->findRendition($writtenItem, DriveExternalRendition::FORMAT_ORIGINAL)?->driveBlobId);
-        self::assertSame([], $this->driveBlobsService->purgedBlobIds);
+        self::assertSame([], $this->driveService->purgedBlobIds);
         self::assertContains('New.txt', $this->namesOf($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID)));
     }
 
     public function testBytesTheIntakeBlocksNeverReachTheProviderAndLeaveNoQuota(): void
     {
-        $driveBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Invoice.txt', 'x ' . InMemoryExternalDriveBlobsService::MALWARE_MARKER . ' y');
+        $driveBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Invoice.txt', 'x ' . InMemoryDriveService::MALWARE_MARKER . ' y');
         $driveBlob = $this->externalDriveAdminService->requireUpload($driveBlobId, self::MEMBER_ACCOUNT_ID);
-        self::assertGreaterThan(0, $this->driveBlobsService->reservedBytesBySpaceId[self::SPACE_REPORTS]);
+        self::assertGreaterThan(0, $this->driveService->reservedBytesBySpaceId[self::SPACE_REPORTS]);
 
         try {
             $this->externalDriveAdminService->completeUpload($driveBlob, self::MEMBER_ACCOUNT_ID, null, 'Invoice.txt', null, false, 0.0);
@@ -188,20 +188,20 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
         }
         self::assertNull($this->findProviderItemByName('Invoice.txt', 'root-a'));
         self::assertSame(0, FakeAgentConnectionAdapter::$recordedSteps?->count() ?? 0);
-        self::assertSame([$driveBlobId], $this->driveBlobsService->purgedBlobIds);
-        self::assertSame(0, $this->driveBlobsService->reservedBytesBySpaceId[self::SPACE_REPORTS], 'the space\'s quota does not keep the refused bytes');
+        self::assertSame([$driveBlobId], $this->driveService->purgedBlobIds);
+        self::assertSame(0, $this->driveService->reservedBytesBySpaceId[self::SPACE_REPORTS], 'the space\'s quota does not keep the refused bytes');
     }
 
     public function testAScanThatCannotRunYetIsTriedAgainWithinTheWait(): void
     {
         $driveBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Late.txt', 'late');
-        $this->driveBlobsService->scanFailuresBeforeVerdict = 1;
+        $this->driveService->scanFailuresBeforeVerdict = 1;
         $itemDetails = $this->externalDriveAdminService->completeUpload($this->externalDriveAdminService->requireUpload($driveBlobId, self::MEMBER_ACCOUNT_ID), self::MEMBER_ACCOUNT_ID, null, 'Late.txt', null, false, 2.0);
         self::assertSame('Late.txt', $itemDetails->item->name);
-        self::assertSame(2, $this->driveBlobsService->ingestCount);
+        self::assertSame(2, $this->driveService->ingestCount);
 
         $driveBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Never.txt', 'never scanned');
-        $this->driveBlobsService->scanFailuresBeforeVerdict = 5;
+        $this->driveService->scanFailuresBeforeVerdict = 5;
         try {
             $this->externalDriveAdminService->completeUpload($this->externalDriveAdminService->requireUpload($driveBlobId, self::MEMBER_ACCOUNT_ID), self::MEMBER_ACCOUNT_ID, null, 'Never.txt', null, false, 0.0);
             self::fail('unscanned bytes were uploaded');
@@ -209,7 +209,7 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
             self::assertStringContainsString('scan failed', $refusal->getMessage());
         }
         self::assertNull($this->findProviderItemByName('Never.txt', 'root-a'));
-        self::assertContains($driveBlobId, $this->driveBlobsService->purgedBlobIds);
+        self::assertContains($driveBlobId, $this->driveService->purgedBlobIds);
     }
 
     public function testAFileOfThatNameIsAConflictUntilThePersonSaysWhatItReplaces(): void
@@ -223,7 +223,7 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
         self::assertSame('a file of this name exists in the folder', $conflict->conflictReason);
         self::assertSame($notes->id, $conflict->item->id, 'the answer shows the file in the way');
         self::assertSame('notes', $this->findProviderItemByName('Notes.txt', 'root-a')['content']);
-        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveBlobsService->blobsById[$driveBlobId]->state, 'the upload stays open for the retry');
+        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveService->blobsById[$driveBlobId]->state, 'the upload stays open for the retry');
 
         $staleConflict = $this->externalDriveAdminService->completeUpload($driveBlob, self::MEMBER_ACCOUNT_ID, null, 'Notes.txt', 'a-revision-of-yesterday', false, 0.0);
         self::assertTrue($staleConflict->isConflict);
@@ -257,8 +257,8 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
         }
         self::assertInstanceOf(AgentConnectionRefusedException::class, $refusal, 'the provider-side revision lock refuses the stale write');
         self::assertSame('notes of someone else', $this->findProviderItemByName('Notes.txt', 'root-a')['content']);
-        self::assertSame([$driveBlobId], $this->driveBlobsService->purgedBlobIds, 'bytes the provider did not take leave the space');
-        self::assertSame(0, $this->driveBlobsService->reservedBytesBySpaceId[self::SPACE_REPORTS]);
+        self::assertSame([$driveBlobId], $this->driveService->purgedBlobIds, 'bytes the provider did not take leave the space');
+        self::assertSame(0, $this->driveService->reservedBytesBySpaceId[self::SPACE_REPORTS]);
     }
 
     public function testAFolderOrANativeDocumentOfThatNameIsNeverReplaced(): void
@@ -284,8 +284,8 @@ class ExternalDriveAdminWritesTest extends ExternalDriveAdminTestCase
         } catch (ForbiddenException) {
         }
         // a blob of one of our own spaces is no upload of this route
-        $this->driveSpacesService->addSpace(1, 'Own drive', DriveSpace::DEFAULT_SPACE_KIND);
-        $this->driveBlobsService->blobsById[$driveBlobId]->driveSpaceId = 1;
+        $this->driveService->addSpace(1, 'Own drive', DriveSpace::DEFAULT_SPACE_KIND);
+        $this->driveService->blobsById[$driveBlobId]->driveSpaceId = 1;
         $this->expectException(NotFoundException::class);
         $this->externalDriveAdminService->requireUpload($driveBlobId, self::OWNER_ACCOUNT_ID);
     }

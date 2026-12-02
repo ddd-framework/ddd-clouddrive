@@ -31,6 +31,7 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalConnectionListItem;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentDelivery;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalConnectionListItems;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItems;
@@ -54,18 +55,16 @@ use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
-use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceUsage;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadReservation;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
 use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Domain\CloudDrive\Services\DriveImportsService;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
-use DDD\Domain\CloudDrive\Services\DriveOfficeRenditionsService;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
-use DDD\Domain\CloudDrive\Services\DriveTypePoliciesService;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
 use DDD\Domain\Common\Entities\Files\Sources\FileContent;
@@ -149,6 +148,9 @@ class ExternalDriveAdminService extends Service
         AgentConnectionDriveItem::KIND_GOOGLE_SLIDES => DriveFileFamily::FAMILY_PRESENTATION,
         AgentConnectionDriveItem::KIND_GOOGLE_OTHER => DriveFileFamily::FAMILY_OTHER,
     ];
+
+    /** @var string[] The extensions of Office files the drive service converts to a PDF (K14) */
+    public const array OFFICE_RENDITION_EXTENSIONS = ['docx', 'odt', 'xlsx', 'ods', 'pptx', 'odp'];
 
     /** @var string[] The native kinds the provider exports as a PDF */
     public const array KINDS_WITH_PDF_EXPORT = [
@@ -254,7 +256,7 @@ class ExternalDriveAdminService extends Service
         $driveExternalSpaceListItem->audience = $driveSpace->audience;
         $driveExternalSpaceListItem->rootNodeId = (int)$rootItem->id;
         // an external space holds no versions: its used bytes are cached renditions, nothing to split
-        $driveExternalSpaceListItem->quota = $this->getDriveSpacesService()->buildSpaceQuota($driveSpace, new DriveSpaceUsage());
+        $driveExternalSpaceListItem->quota = static::buildSpaceQuota($driveSpace);
         $driveExternalSpaceListItem->canWrite = $driveExternalSpaceFacts->canWrite;
         $driveExternalSpaceListItem->canManage = false;
         $driveExternalSpaceListItem->external = $driveExternalSpaceFacts;
@@ -341,10 +343,21 @@ class ExternalDriveAdminService extends Service
             return null;
         }
         $ownerAccountId = (int)$agentConnection->accountId;
-        /** @var DriveNodesService $driveNodesService */
-        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
-        $ownerLabel = trim((string)($driveNodesService->findAccountDisplayNames([$ownerAccountId])[$ownerAccountId] ?? ''));
+        $ownerLabel = trim((string)($this->findAccountDisplayNames([$ownerAccountId])[$ownerAccountId] ?? ''));
         return $ownerLabel !== '' ? $ownerLabel : null;
+    }
+
+    /**
+     * Display names of accounts by id: the host's names hook of the drive (`DriveNodesService::findAccountDisplayNames()`,
+     * which a host overrides); none while the client offers no such hook
+     *
+     * @param int[] $accountIds
+     * @return string[]
+     */
+    protected function findAccountDisplayNames(array $accountIds): array
+    {
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        return is_object($driveNodesService) && method_exists($driveNodesService, 'findAccountDisplayNames') ? (array)$driveNodesService->findAccountDisplayNames($accountIds) : [];
     }
 
     /**
@@ -1040,7 +1053,7 @@ class ExternalDriveAdminService extends Service
 
     /**
      * Where the PDF rendition of an item stands: an Office file is fetched once and converted by the worker
-     * ({@see DriveOfficeRenditionsService::requestRenditionOfBlob()}: READY, PENDING or FAILED); a Google Doc, Sheet
+     * (K14 of the drive service: READY, PENDING or FAILED); a Google Doc, Sheet
      * or Slides is the provider's PDF export, READY at once.
      *
      * @throws NotFoundException
@@ -1065,9 +1078,10 @@ class ExternalDriveAdminService extends Service
         }
         $driveExternalRendition = $contentService->materializeAs($driveSpace, $driveReach, $driveExternalItem, DriveExternalRendition::FORMAT_ORIGINAL, $accountId);
         $driveExternalItem = $this->requireItem($driveExternalItemId);
-        $driveOfficeRendition = $this->getDriveOfficeRenditionsService()->requestRenditionOfBlob($this->requireReleasedBlob($driveExternalRendition), (string)$driveExternalItem->displayName);
+        $driveOfficeRendition = $this->getExternalDriveBlobsService()->requestRendition((int)$this->requireReleasedBlob($driveExternalRendition)->id, (string)$driveExternalItem->displayName);
         if ($driveOfficeRendition->state !== DriveOfficeRendition::STATE_READY) {
-            return $driveOfficeRendition;
+            // the service's grant (if any) is never handed on: its URL is the service's internal path
+            return DriveOfficeRendition::create($driveOfficeRendition->state, $driveOfficeRendition->reason);
         }
         $driveContentDelivery = $this->buildContentDelivery($driveExternalItem, $driveExternalRendition, DriveContentGrant::PURPOSE_RENDITION, true);
         return DriveOfficeRendition::create(DriveOfficeRendition::STATE_READY, null, $this->buildContentGrant($driveExternalItem, $driveExternalRendition, $driveContentDelivery, $accountId, true));
@@ -1077,8 +1091,9 @@ class ExternalDriveAdminService extends Service
      * What to stream for a content token of an external item, checked again on EVERY fetch for the account of the
      * token: its reach of the space through the connection (a revoked release, a connection that is no longer usable
      * or a level switched off answers forbidden), the item read at the provider and proved inside the released roots,
-     * the revision the token was made for, and the blob still released. Called by
-     * {@see \DDD\Domain\CloudDrive\Services\DriveContentStreamsService} only.
+     * the revision the token was made for, and the blob still released. Answers the
+     * blob's facts as a {@see DriveExternalContentDelivery} (`driveBlobId`, name, type, `isOfficeRendition`); the
+     * host's content route then asks K13 for the delivery and streams it (the service's path never reaches a browser).
      *
      * @throws ForbiddenException
      * @throws NotFoundException
@@ -1122,29 +1137,72 @@ class ExternalDriveAdminService extends Service
     protected function buildContentDelivery(DriveExternalItem $driveExternalItem, DriveExternalRendition $driveExternalRendition, string $purpose, bool $isOfficeRendition): DriveContentDelivery
     {
         $driveBlob = $this->requireReleasedBlob($driveExternalRendition);
+        $driveExternalContentDelivery = new DriveExternalContentDelivery();
+        $driveExternalContentDelivery->driveNodeId = (int)$driveExternalItem->id;
+        $driveExternalContentDelivery->driveBlobId = (int)$driveBlob->id;
+        $driveExternalContentDelivery->purpose = $purpose;
+        $driveExternalContentDelivery->isOfficeRendition = $isOfficeRendition;
         if ($isOfficeRendition) {
-            $driveContentDelivery = $this->getDriveOfficeRenditionsService()->findRenditionDeliveryOfBlob($driveBlob, (string)$driveExternalItem->displayName);
-            if ($driveContentDelivery === null) {
-                throw new NotFoundException('This file has no PDF rendition (yet).');
-            }
-            $driveContentDelivery->driveNodeId = (int)$driveExternalItem->id;
-            return $driveContentDelivery;
+            // the host's content route asks K13 with `isOfficeRendition` (the PDF the service made by K14)
+            $driveExternalContentDelivery->purpose = DriveContentGrant::PURPOSE_RENDITION;
+            $driveExternalContentDelivery->fileName = static::buildPdfFileName((string)$driveExternalItem->displayName);
+            $driveExternalContentDelivery->contentType = ExternalDriveContentService::PDF_CONTENT_TYPE;
+            $driveExternalContentDelivery->inlineContentType = ExternalDriveContentService::PDF_CONTENT_TYPE;
+            return $driveExternalContentDelivery;
         }
-        $driveContentDelivery = new DriveContentDelivery();
-        $driveContentDelivery->driveNodeId = (int)$driveExternalItem->id;
-        $driveContentDelivery->purpose = $purpose;
-        $driveContentDelivery->storageKey = (string)$driveBlob->storageKey;
         // the original under the provider's name; a view or an export under the name it was stored with (`Plan.gdoc.md`, `Plan.pdf`)
-        $driveContentDelivery->fileName = $driveExternalRendition->format === DriveExternalRendition::FORMAT_ORIGINAL
+        $driveExternalContentDelivery->fileName = $driveExternalRendition->format === DriveExternalRendition::FORMAT_ORIGINAL
             ? (string)$driveExternalItem->displayName
             : (string)$driveExternalRendition->fileName;
-        $driveContentDelivery->sizeBytes = (int)$driveBlob->sizeBytes;
-        $driveContentDelivery->contentType = $driveBlob->contentType;
-        $driveContentDelivery->sha256 = $driveBlob->sha256;
-        $driveContentDelivery->inlineContentType = $purpose === DriveContentGrant::PURPOSE_DOWNLOAD
+        $driveExternalContentDelivery->sizeBytes = (int)$driveBlob->sizeBytes;
+        $driveExternalContentDelivery->contentType = $driveBlob->contentType;
+        $driveExternalContentDelivery->sha256 = $driveBlob->sha256;
+        $driveExternalContentDelivery->inlineContentType = $purpose === DriveContentGrant::PURPOSE_DOWNLOAD
             ? null
-            : $this->getDriveContentGrantsService()->resolveInlineContentType($driveBlob->contentType);
-        return $driveContentDelivery;
+            : $this->resolveInlineContentType($driveBlob->contentType);
+        return $driveExternalContentDelivery;
+    }
+
+    /** The quota card of an EXTERNAL space: what the service's K5 answers (a mirror has no versions and no trash) */
+    public static function buildSpaceQuota(DriveSpace $driveSpace): DriveSpaceQuota
+    {
+        $driveSpaceQuota = new DriveSpaceQuota();
+        $driveSpaceQuota->usedBytes = (int)($driveSpace->usedBytes ?? 0);
+        $driveSpaceQuota->quotaBytes = $driveSpace->getEffectiveQuotaBytes();
+        $driveSpaceQuota->effectiveQuotaBytes = $driveSpaceQuota->quotaBytes;
+        $driveSpaceQuota->maxFileSizeBytes = $driveSpace->getEffectiveMaxFileSizeBytes();
+        $driveSpaceQuota->fileCount = (int)($driveSpace->fileCount ?? 0);
+        $driveSpaceQuota->folderCount = (int)($driveSpace->folderCount ?? 0);
+        $driveSpaceQuota->trashRetentionDays = $driveSpace->getTrashRetentionDays();
+        $driveSpaceQuota->keptVersionCount = $driveSpace->getKeptVersionCount();
+        $driveSpaceQuota->versionRetentionDays = $driveSpace->getVersionRetentionDays();
+        $driveSpaceQuota->currentVersionBytes = 0;
+        $driveSpaceQuota->olderVersionBytes = 0;
+        $driveSpaceQuota->trashedBytes = 0;
+        $driveSpaceQuota->pendingBytes = $driveSpaceQuota->usedBytes;
+        return $driveSpaceQuota;
+    }
+
+    /** `Name.pdf` of an Office file's rendition (the name the service's K14 delivery carries) */
+    public static function buildPdfFileName(string $fileName): string
+    {
+        $baseName = preg_replace('/\.[A-Za-z0-9]{1,8}$/', '', $fileName) ?? $fileName;
+        return mb_substr(($baseName !== '' ? $baseName : 'document'), 0, 250) . '.pdf';
+    }
+
+    /**
+     * The type a content is shown inline as, or null (an attachment): the drive's inline allow-list
+     * (`DriveContentGrantsService::resolveInlineContentType()`); raster images, PDF and plain text while the client
+     * offers no such rule. The service applies its own rule again when it serves the bytes.
+     */
+    protected function resolveInlineContentType(?string $contentType): ?string
+    {
+        $driveContentGrantsService = $this->getDriveContentGrantsService();
+        if (method_exists($driveContentGrantsService, 'resolveInlineContentType')) {
+            return $driveContentGrantsService->resolveInlineContentType($contentType);
+        }
+        $mediaType = strtolower(trim(explode(';', (string)$contentType)[0]));
+        return in_array($mediaType, ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'], true) ? $mediaType : null;
     }
 
     /**
@@ -1320,12 +1378,8 @@ class ExternalDriveAdminService extends Service
     {
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            return $this->getDriveBlobsService()->reserveUpload($driveSpace, $driveUploadRequest);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        // K9; the upload token stays with the host (its upload routes stream the bytes, D1)
+        return $this->getExternalDriveBlobsService()->reserveUpload((int)$driveSpace->id, $driveUploadRequest)->reservation;
     }
 
     /**
@@ -1349,7 +1403,8 @@ class ExternalDriveAdminService extends Service
     /** How to send the bytes of a reserved upload (again): the parts the store holds already */
     public function buildUploadReservation(DriveBlob $driveBlob): DriveUploadReservation
     {
-        return $this->getDriveBlobsService()->buildReservation($driveBlob);
+        // K17: the reservation again with the parts the store holds (its fresh token stays with the host)
+        return $this->getExternalDriveBlobsService()->reserveParts((int)$driveBlob->id)->reservation;
     }
 
     /**
@@ -1361,12 +1416,8 @@ class ExternalDriveAdminService extends Service
      */
     public function writeUploadContent(DriveBlob $driveBlob, mixed $stream, int $contentLength): void
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $this->getDriveBlobsService()->writeUploadContent($driveBlob, $stream, $contentLength);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        // F3 with the upload token of a fresh K17: the bytes stream through the host, never buffered whole
+        $this->getExternalDriveBlobsService()->sendUploadContent((int)$driveBlob->id, $stream, $contentLength);
     }
 
     /**
@@ -1378,12 +1429,13 @@ class ExternalDriveAdminService extends Service
      */
     public function writeUploadPart(DriveBlob $driveBlob, int $partNumber, mixed $stream, int $contentLength, ?string $contentMd5 = null): ObjectStorageUploadedPart
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            return $this->getDriveBlobsService()->writeUploadPart($driveBlob, $partNumber, $stream, $contentLength, $contentMd5);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        // F4 with the upload token of a fresh K17
+        $etag = $this->getExternalDriveBlobsService()->sendUploadPart((int)$driveBlob->id, $partNumber, $stream, $contentLength, $contentMd5);
+        $objectStorageUploadedPart = new ObjectStorageUploadedPart();
+        $objectStorageUploadedPart->partNumber = $partNumber;
+        $objectStorageUploadedPart->etag = (string)$etag;
+        $objectStorageUploadedPart->size = $contentLength;
+        return $objectStorageUploadedPart;
     }
 
     /**
@@ -1520,7 +1572,7 @@ class ExternalDriveAdminService extends Service
      * Whether the file already carries this upload, by the mirror's own rows: the ORIGINAL rendition of the file's
      * current revision is the upload's blob ({@see completeUpload()} stores it right after the provider's write), or —
      * when equal content released in the space before won at the intake — the upload's blob waits for the sweep with
-     * the hash the intake computed, and that is the hash of this rendition ({@see keepHashOfSupersededUpload()}).
+     * the hash the intake computed (K10 answers it), and that is the hash of this rendition.
      * A file whose current revision has no such rendition (it changed since, or never came from this upload) is not it.
      */
     protected function isUploadContentOfItem(DriveExternalItem $driveExternalItem, DriveBlob $driveBlob): bool
@@ -1587,17 +1639,6 @@ class ExternalDriveAdminService extends Service
     }
 
     /**
-     * An uploaded blob that lost against equal content released in the space before (the intake marked it for the
-     * sweep) keeps the hash the intake computed for it, so a repeated completion recognises the upload until the sweep
-     * removes the row.
-     */
-    protected function keepHashOfSupersededUpload(DriveBlob $uploadedBlob, string $sha256): void
-    {
-        $uploadedBlob->sha256 = $sha256;
-        $uploadedBlob->updatePartialIgnoringRights('sha256');
-    }
-
-    /**
      * The intake of an upload's bytes: the size check of the store, SHA-256, the space's type policy with the file's
      * name, the malware scan. Answers the RELEASED blob (an equal released blob of the space wins); anything else is
      * refused with the intake's reason and the blob is purged.
@@ -1608,27 +1649,18 @@ class ExternalDriveAdminService extends Service
     protected function ingestUpload(DriveSpace $driveSpace, DriveBlob $driveBlob, string $fileName, ?float $scanWaitSeconds): DriveBlob
     {
         $uploadedBlobId = (int)$driveBlob->id;
-        $driveBlobsService = $this->getDriveBlobsService();
+        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
         $scanWaitEndsAt = microtime(true) + ($scanWaitSeconds ?? DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS);
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveBlob = $driveBlobsService->completeUpload($driveBlob);
-            $uploadedBlob = $driveBlob;
-            $driveTypePolicy = $this->getDriveTypePoliciesService()->buildTypePolicyForSpace($driveSpace, DriveSpace::AUDIENCE_INTERNAL);
-            while (true) {
-                $driveBlob = $driveBlobsService->ingestBlob($driveBlob, true, $driveTypePolicy, $fileName);
-                // a scan that could not run (the scanner is starting, busy) is tried again while the wait lasts
-                if ($driveBlob->state !== DriveBlob::STATE_SCAN_FAILED || microtime(true) + static::SCAN_RETRY_MICROSECONDS / 1000000 >= $scanWaitEndsAt) {
-                    break;
-                }
-                usleep(static::SCAN_RETRY_MICROSECONDS);
+        while (true) {
+            // K11: completion, the space's type policy and the scan inside the call (a RELEASED blob of equal
+            // content released before wins and is answered instead; the uploaded one waits for the sweep, keeping the
+            // hash the intake computed, so a repeated completion recognises it)
+            $driveBlob = $externalDriveBlobsService->ingestBlob($uploadedBlobId, $fileName, $scanWaitSeconds !== null ? (int)ceil($scanWaitSeconds) : null);
+            // a scan that could not run (the scanner is starting, busy) is tried again while the wait lasts
+            if ($driveBlob->state !== DriveBlob::STATE_SCAN_FAILED || microtime(true) + static::SCAN_RETRY_MICROSECONDS / 1000000 >= $scanWaitEndsAt) {
+                break;
             }
-            if ($driveBlob->state === DriveBlob::STATE_RELEASED && (int)$driveBlob->id !== $uploadedBlobId && $uploadedBlob->state === DriveBlob::STATE_PURGING) {
-                // equal content released in the space before won: the uploaded blob waits for the sweep
-                $this->keepHashOfSupersededUpload($uploadedBlob, (string)$driveBlob->sha256);
-            }
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+            usleep(static::SCAN_RETRY_MICROSECONDS);
         }
         if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
             $state = strtolower(str_replace('_', ' ', (string)$driveBlob->state));
@@ -1649,12 +1681,8 @@ class ExternalDriveAdminService extends Service
         if ((int)$driveBlob->id !== $uploadedBlobId || $this->getContentService()->isBlobHeldByRendition($uploadedBlobId)) {
             return;
         }
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $this->getDriveBlobsService()->purgeBlob($driveBlob);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        // K16; a blob a version still uses (409 BLOB_IN_USE) stays
+        $this->getExternalDriveBlobsService()->purgeBlob($uploadedBlobId);
     }
 
     // ── copy into our own drive ─────────────────────────────────────────────────────────────────────────────────────
@@ -1706,8 +1734,10 @@ class ExternalDriveAdminService extends Service
         if ((int)$driveBlob->sizeBytes > $maxBytes) {
             throw new BadRequestException(sprintf('"%s" has %d MB; a copy into the drive takes files up to %d MB.', $driveExternalItem->displayName, (int)ceil((int)$driveBlob->sizeBytes / 1048576), intdiv($maxBytes, 1048576)));
         }
-        $content = $this->getDriveBlobsService()->getObjectStorage()->getObjectContent((string)$driveBlob->storageKey);
-        if ($content === null) {
+        try {
+            // K12: the released bytes, at most what the import takes; the drive's import writes them (F1, F3, F5)
+            $content = $this->getExternalDriveBlobsService()->readBlobContent((int)$driveBlob->id, $maxBytes);
+        } catch (DriveServiceNotFoundException) {
             throw new NotFoundException(sprintf('The stored content of "%s" is missing.', $driveExternalItem->displayName));
         }
         $fileFacts = new FileFacts();
@@ -1817,8 +1847,16 @@ class ExternalDriveAdminService extends Service
         if (in_array((string)$driveExternalItem->kind, static::KINDS_WITH_PDF_EXPORT, true)) {
             return true;
         }
-        return (string)$driveExternalItem->kind === AgentConnectionDriveItem::KIND_FILE
-            && $this->getDriveOfficeRenditionsService()->isRenditionOfferedForFile((string)$driveExternalItem->displayName, (int)($driveExternalItem->sizeBytes ?? 0), $driveExternalItem->mimeType ?? null);
+        if ((string)$driveExternalItem->kind !== AgentConnectionDriveItem::KIND_FILE
+            || !in_array(DriveFileFamily::findExtension((string)$driveExternalItem->displayName), static::OFFICE_RENDITION_EXTENSIONS, true)) {
+            return false;
+        }
+        // the service's switch and source limit (L2, cached per process)
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        $driveServiceSettings = $driveServiceSettingsService->getSettings();
+        return $driveServiceSettings->officeRenditionsEnabled
+            && (int)($driveExternalItem->sizeBytes ?? 0) <= $driveServiceSettings->officeRenditionMaxSourceBytes;
     }
 
     /** An item with its path of display names and the folders above it (the root first) */
@@ -2080,24 +2118,13 @@ class ExternalDriveAdminService extends Service
     /** The space of an id when it is an EXTERNAL space */
     protected function findSpace(int $driveSpaceId): ?DriveSpace
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveSpace = $this->getDriveSpacesService()->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        $driveSpace = $this->getExternalDriveBlobsService()->findSpace($driveSpaceId);
         return $driveSpace instanceof DriveSpace && $driveSpace->isExternal() ? $driveSpace : null;
     }
 
     protected function findBlob(int $driveBlobId): ?DriveBlob
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveBlob = $this->getDriveBlobsService()->find($driveBlobId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        return $driveBlob instanceof DriveBlob ? $driveBlob : null;
+        return $this->getExternalDriveBlobsService()->findBlob($driveBlobId);
     }
 
     /**
@@ -2155,25 +2182,12 @@ class ExternalDriveAdminService extends Service
         return $agentConnectionDriveScopeService;
     }
 
-    protected function getDriveSpacesService(): DriveSpacesService
-    {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
-    }
 
-    protected function getDriveBlobsService(): DriveBlobsService
+    protected function getExternalDriveBlobsService(): ExternalDriveBlobsService
     {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        return $driveBlobsService;
-    }
-
-    protected function getDriveTypePoliciesService(): DriveTypePoliciesService
-    {
-        /** @var DriveTypePoliciesService $driveTypePoliciesService */
-        $driveTypePoliciesService = DDDService::instance()->getService(DriveTypePoliciesService::class);
-        return $driveTypePoliciesService;
+        /** @var ExternalDriveBlobsService $externalDriveBlobsService */
+        $externalDriveBlobsService = DDDService::instance()->getService(ExternalDriveBlobsService::class);
+        return $externalDriveBlobsService;
     }
 
     protected function getDriveContentGrantsService(): DriveContentGrantsService
@@ -2188,13 +2202,6 @@ class ExternalDriveAdminService extends Service
         /** @var DriveContentTokensService $driveContentTokensService */
         $driveContentTokensService = DDDService::instance()->getService(DriveContentTokensService::class);
         return $driveContentTokensService;
-    }
-
-    protected function getDriveOfficeRenditionsService(): DriveOfficeRenditionsService
-    {
-        /** @var DriveOfficeRenditionsService $driveOfficeRenditionsService */
-        $driveOfficeRenditionsService = DDDService::instance()->getService(DriveOfficeRenditionsService::class);
-        return $driveOfficeRenditionsService;
     }
 
     protected function getDriveImportsService(): DriveImportsService

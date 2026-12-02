@@ -30,14 +30,14 @@ class DriveChangeEventListItem extends ValueObject
 
     public ?DateTime $occurredAt = null;
 
-    /** @var int|null null = the system (scan, maintenance) */
-    public ?int $actorAccountId = null;
+    /** @var string|null null = the system (scan, maintenance) (principal key `account:<id>`, `system:<job>`) */
+    public ?string $actorPrincipalKey = null;
 
     /** @var string|null The actor's name as the reader's audience sees it */
     public ?string $actorName = null;
 
-    /** @var int|null The account the actor acted for */
-    public ?int $onBehalfOfAccountId = null;
+    /** @var string|null The account the actor acted for (principal key `account:<id>`, `system:<job>`) */
+    public ?string $onBehalfOfPrincipalKey = null;
 
     public ?string $onBehalfOfName = null;
 

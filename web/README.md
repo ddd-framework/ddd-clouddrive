@@ -169,7 +169,7 @@ screen (`saveText`, `saveTextAsCopy` of `createDriveFileManagerActions`).
 `POST {apiPrefix}/uploads/{id}/complete`); the server writes the note `DRIVE_FILE_CHANGED_BY_PERSON` into that
 conversation when the caller may read it ("version 3 → 4, read it again"). The client never writes the note itself.
 
-**Office documents.** With `CloudDrive.settings.officeRenditions.enabled` the list item and the card carry
+**Office documents.** With Office renditions switched on in the drive service (its `CloudDrive.Server.settings`) the list item and the card carry
 `hasPdfRendition`; the viewer asks `GET {apiPrefix}/nodes/{id}/rendition` (`useDriveRenditionMutation`), shows
 "is being prepared" while the answer is `PENDING` (asked again every 3 s, at most 3 minutes), the reason on `FAILED`
 and the PDF of the grant on `READY`.

@@ -28,7 +28,6 @@ use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -53,7 +52,7 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionDriveStepsService;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 
 /**
  * The EXTERNAL spaces inside the agent's drive mounts: one read-only mount per space the acting account reaches through
@@ -245,15 +244,9 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             throw new BadRequestException(sprintf('"%s" is no path of an external drive.', $agentDrivePath->argument));
         }
         $driveSpaceId = (int)substr($agentDriveMount->spaceKey, strlen(static::SPACE_KEY_PREFIX));
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveSpace = $driveSpacesService->find($driveSpaceId, false);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        if (!$driveSpace instanceof DriveSpace) {
+        // an EXTERNAL space is SYSTEM-only in the drive service; its reach is checked by the caller on every call
+        $driveSpace = $this->getExternalDriveBlobsService()->findSpace($driveSpaceId);
+        if (!$driveSpace instanceof DriveSpace || !$driveSpace->isExternal()) {
             throw new NotFoundException('This external drive no longer exists.');
         }
         return $driveSpace;
@@ -469,7 +462,13 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
                     $copyPart = $this->buildExternalCopyPart($callProvenance, $sourcePath, $targetSpace, $targetConnectionId, $accountId);
                 } else {
                     $driveTransferSource = $cloudDriveAgentDriveStoreService->requireSourceBlobForTransfer($callProvenance, $sourcePath);
-                    $copyPart = $this->buildOwnCopyPart($driveTransferSource->name, $driveTransferSource->driveBlob, $targetSpace);
+                    $copyPart = $this->buildOwnCopyPart(
+                        $driveTransferSource->name,
+                        $driveTransferSource->driveBlob,
+                        $targetSpace,
+                        $driveTransferSource->driveNodeId ?? null,
+                        $driveTransferSource->driveFileVersionId ?? null
+                    );
                 }
             } catch (NotFoundException|BadRequestException|ForbiddenException|AgentConnectionRefusedException $partRefusal) {
                 $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $partRefusal->getMessage();
@@ -509,7 +508,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
      */
     protected function findDeepestExistingFolder(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, AgentDrivePath $targetPath, int $accountId): DriveExternalTargetFolder
     {
-        $segments = array_values(array_filter(explode('/', trim((string)$targetPath->pathInMount, '/')), static fn (string $segment): bool => $segment !== ''));
+        $segments = preg_split('#/+#', trim((string)$targetPath->pathInMount, '/'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $missingSegments = [];
         while (true) {
             try {
@@ -551,23 +550,49 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
 
     /**
      * A snapshot of bytes in the target's space, which the step uploads (`driveBlob/<id>`, opened only for that space's
-     * connection by {@see ExternalDriveStepContentSourceService}).
+     * connection by {@see ExternalDriveStepContentSourceService}): a blob of another EXTERNAL space is copied inside
+     * the store (K15, then released by K11); a file of our own drive is read under the caller's context (D4: its READ
+     * right) and goes through the intake of the target space (K9, F3, K11).
      *
      * @param DriveBlob $sourceBlob released content
+     * @throws BadRequestException|NotFoundException
      */
-    protected function buildOwnCopyPart(string $name, DriveBlob $sourceBlob, DriveSpace $targetSpace): DriveExternalCopyPart
+    protected function buildOwnCopyPart(string $name, DriveBlob $sourceBlob, DriveSpace $targetSpace, ?int $sourceDriveNodeId = null, ?int $sourceDriveFileVersionId = null): DriveExternalCopyPart
     {
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        // an external space and its blobs are system rows the drive's rights never grant: the caller proved the source
-        // readable, the gate proves the reach before the step uploads the snapshot
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $snapshotBlob = $driveBlobsService->copyBlobIntoSpace($sourceBlob, $targetSpace);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
+        $isExternalSource = $sourceBlob->driveSpaceId !== null && $this->getSpacesService()->findBindingOfSpace((int)$sourceBlob->driveSpaceId) !== null;
+        if ($isExternalSource) {
+            // an external space and its blobs are SYSTEM-only: the caller proved the source readable through its
+            // connection, the gate proves the reach before the step uploads the snapshot
+            $driveExternalUpload = $externalDriveBlobsService->copyBlobIntoSpace((int)$sourceBlob->id, (int)$targetSpace->id);
+            $snapshotBlob = $externalDriveBlobsService->ingestBlob($driveExternalUpload->getDriveBlobId(), $name);
+        } else {
+            if ($sourceDriveNodeId === null) {
+                throw new BadRequestException('the source file of the drive is not named (no node to read)');
+            }
+            $content = $this->readOwnDriveFileContent($sourceDriveNodeId, $sourceDriveFileVersionId, min(ExternalDriveSpacesService::EXTERNAL_MAXIMUM_FILE_BYTES, $targetSpace->getEffectiveMaxFileSizeBytes()));
+            $snapshotBlob = $externalDriveBlobsService->storeThroughIntake((int)$targetSpace->id, $content, $sourceBlob->contentType, $name);
+        }
+        if ($snapshotBlob->state !== DriveBlob::STATE_RELEASED) {
+            throw new BadRequestException(sprintf('the drive did not release the copy (%s)', strtolower((string)$snapshotBlob->state)));
         }
         return DriveExternalCopyPart::ofContentReference($name, ExternalDriveStepContentSourceService::buildContentReference($snapshotBlob));
+    }
+
+    /** D4: the bytes of a released version of our own drive under the caller's context (its READ right decides) */
+    protected function readOwnDriveFileContent(int $driveNodeId, ?int $driveFileVersionId, int $maxBytes): string
+    {
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        $response = $driveServiceClient->requestBytes('GET', '/nodes/' . $driveNodeId . '/bytes', ['versionId' => $driveFileVersionId, 'maxBytes' => $maxBytes], null, [], $maxBytes);
+        return (string)$response->bytes;
+    }
+
+    protected function getExternalDriveBlobsService(): ExternalDriveBlobsService
+    {
+        /** @var ExternalDriveBlobsService $externalDriveBlobsService */
+        $externalDriveBlobsService = DDDService::instance()->getService(ExternalDriveBlobsService::class);
+        return $externalDriveBlobsService;
     }
 
     public static function joinPath(string $folderPath, string $name): string

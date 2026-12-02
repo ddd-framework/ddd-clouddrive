@@ -12,8 +12,8 @@ use Normalizer;
 /**
  * Which files a space takes, for one audience: an allow-list of families, extensions and content types, a largest
  * file, and whether the bytes must match the name. Built per space kind and audience by
- * {@see \DDD\Domain\CloudDrive\Services\DriveTypePoliciesService::buildTypePolicyForSpace()} from
- * `CloudDrive.typePolicies`. An empty list restricts nothing; a policy without any list restricts nothing at all
+ * the drive service from its `CloudDrive.Server.typePolicies` (the class is shared with it; the client no longer builds
+ * one). An empty list restricts nothing; a policy without any list restricts nothing at all
  * ({@see isRestricted()}) and the drive behaves as without a policy.
  *
  * Checked three times: the name and the announced type at the upload's reservation, the name at every write (uploads,

@@ -10,7 +10,8 @@ use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
-use DDD\Domain\CloudDrive\Repo\DB\WorkingCopies\DBDriveWorkingCopyEntry;
+use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
+use DDD\Domain\CloudDrive\Repo\Remote\WorkingCopies\RemoteDriveWorkingCopyEntry;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
@@ -21,7 +22,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * new file) and the staged blob with the new content. A commit turns it into a version when the node's write head is
  * still the base (compare and swap) and deletes it.
  */
-#[LazyLoadRepo(LazyLoadRepo::DB, DBDriveWorkingCopyEntry::class)]
+#[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveWorkingCopyEntry::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE, indexColumns: ['driveWorkingCopyId', 'path'])]
 class DriveWorkingCopyEntry extends Entity
 {

@@ -1,5 +1,114 @@
 # Changelog
 
+## Unreleased
+
+Breaking (planned as 0.10.0): the package becomes the client of the drive service `mgamadeus/ddd-clouddrive-server`.
+It owns no drive tables, workers, object store or scanner any more; every drive call goes over HTTP to the service.
+Needs `mgamadeus/ddd` 3.53.0 (`LazyLoadRepo::REMOTE`; until the host pins it the client keeps
+`DriveRemoteRepo::TYPE = 'REMOTE'`), `ext-sodium` and `symfony/http-client`. A host drops the drive's tables, message
+transports, workers and drive crons and adds the two host tables `DriveOutboxEntries`, `DriveFeedConsumerCursors` with
+the crons `app:clouddrive:feed:consume` and `app:clouddrive:outbox:send`. Upgrade notes: README, scope:
+`docs/client-scope-ledger.md`.
+
+- feat(remote): `DriveServiceClient` (credential, EdDSA-signed call context per call with `cb`, context registration
+  from 6 KiB, operation keys stable across retries, retries on 502/503/504 and `OPERATION_IN_PROGRESS`, refusals as
+  `DriveService*Exception` with `reasonCode`), remote repositories `Repo/Remote/*` bound with `isDefault: true`.
+  Environment `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID`,
+  `CLOUDDRIVE_CONTEXT_KEY_ID`, `CLOUDDRIVE_CONTEXT_SIGNING_KEY` (Ed25519 seed, standard base64).
+- feat(rights): `DriveCallContextProvider` with the default `DriveCallContextProviderService` and
+  `Testing/DriveCallContextProviderContractTestCase`; `DriveCallContextsService` (`runAsSystem`, `runWithContext`,
+  innermost wins, `runWithAudience`). Rights extensions and `DriveSpaceRightsContractTestCase` removed; host overrides
+  work with principal keys instead of account ids.
+- refactor(core): the client services keep their method names and call the service routes B–L; space kinds and labels
+  from L2 (`DriveServiceSettingsService`), status from L1 (`DriveServiceStatusService`); `spaceKinds.php`,
+  `typePolicies.php`, message handlers, `app:drive:*` commands, scanners, SVG sanitiser, text merge, renditions and the
+  activity recording moved to the server.
+- feat(content): bytes always pass the host. Downloads: host content URL, a fresh E3 token per request, then
+  `CloudDrive.settings.content.deliveryMode` `stream` (E4 streamed, Range/ETag/206/304/416) or `x-accel`
+  (`X-Accel-Redirect: <accelInternalPrefix>/deliveries?token=…`; Cache-Control, Referrer-Policy, nosniff are the
+  service's); env `CLOUDDRIVE_DELIVERY_MODE`, `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX`. Uploads: the host routes stream to
+  F3/F4 with credential and token; no upload URL or token reaches the browser. `CLOUDDRIVE_CONTENT_TOKEN_SECRET` without
+  fallback. Working-copy byte paths answered absolute on `CLOUDDRIVE_SERVER_BASE_URL`.
+- refactor(agents): the agent drive store, finder, browser sink, eval participant, file source and management tools
+  call the drive service; own drives by space key `agentSpace:<id>`; `AgentSpaceDriveSpaces` and
+  `AgentOwnDriveSpaceRightsExtensionService` removed.
+- feat(external): connected drives keep their mirror tables under `Repo\DB\External\` without foreign keys; bytes in the
+  service under `external:<agentConnectionId>:<rootProviderItemId>` (SYSTEM only); host outbox (24 h retry) and feed
+  consumer (`PURGED`, `SPACE_ERASED`, `TRANSFER_PREPARED`).
+- feat(web): `@mgamadeus/ddd-clouddrive` types carry principal keys and `spaceKey`, `ownerPrincipalKey`, `changeSeq`;
+  upload paths unchanged (minor).
+- fix(remote): `DriveCallContextSigner` and `DriveServiceResponse` carry `#[Exclude]`: they are value objects in a
+  `Services` namespace with scalar constructor arguments, so a host's autowiring failed on them (`lint:container`:
+  "Cannot autowire service DriveCallContextSigner: argument $hostId").
+- fix(feed): one bad event no longer stops the feed. Every event (a run of `PURGED`: one unit) runs in its own
+  savepoint (`DriveHostTransactionsService::runInSavepoint()`); a failing one keeps the events before it, the cursor
+  stays before it with an error count (`DriveFeedConsumerCursor::$failingEventCursor`, `$failedAttempts`) and after
+  `DriveFeedConsumerService::MAX_EVENT_ATTEMPTS` (5) it is reported to the issue log and passed over. The purge port
+  runs each `DriveNodeLifecycleListener` in its own savepoint (a database error on PostgreSQL no longer aborts the
+  page) and throws the first failure after all ran (was: a logged warning). The cursor only moves forward
+  (`compareCursors()`; a `nextCursor` before the stored one is refused).
+- feat(feed): feed epoch (J1 `epoch`). The cursor row keeps the feed's epoch (`DriveFeedConsumerCursor::$epoch`) and
+  sends it with every page; a row without one (the first page after the update, or after a reset) takes the page's. A
+  409 `CURSOR_FROM_OTHER_EPOCH` (the body's current `epoch` in the log) or a page of another epoch halts the consumer
+  (`$haltReasonCode`, `$haltedAt`; one issue-log entry at CRITICAL; the command ends with failure; nothing read) until
+  `app:clouddrive:feed:reset-cursor [--consumer=…] --to-start` (`resetCursorOfConsumer()`: cursor and epoch reset,
+  halt and error count cleared; without `--to-start` it shows the state). README › Restore drill. Schema: five nullable
+  columns on `DriveFeedConsumerCursors` (`epoch`, `failingEventCursor`, `failedAttempts`, `haltReasonCode`,
+  `haltedAt`).
+- feat(remote): the 409 reasons `FOLDER_TRASHED`, `BLOB_PURGED`, `NODE_LOCKED_BY_TRANSFER`, `CURSOR_FROM_OTHER_EPOCH`
+  as `DriveServiceConflictException::REASON_*` constants (the sandbox matches them).
+- fix(remote): an unknown route (404 with the service's route sentence or reason `ROUTE_NOT_FOUND`, or a 404 that is
+  no JSON object of the service) and a 405 are `DriveServiceProtocolException` (`REASON_ROUTE_NOT_FOUND`,
+  `REASON_METHOD_NOT_ALLOWED`), never a node's `DriveServiceNotFoundException`; the outbox retries them (release skew
+  during a rollout).
+- feat(remote): every refusal carries the service's release (`X-App-Release`, plain version strings only) in
+  `$serviceRelease` and its message; issue-log entries of the outbox and the feed name it (`serviceRelease`).
+- refactor(host transactions): `DriveHostTransactionsService::runInTransaction()` and `runInSavepoint()` forward
+  `mixed ...$arguments` to the callback: pass `$this->method(...)` with its arguments instead of a closure. Overrides
+  of `runInTransaction()` must add the parameter.
+- fix(transfers): the synchronous transfer runs the `DriveSpaceTransferListener::onNodesTransferred()` re-links in one
+  host transaction without swallowing a throw: a failing listener rolls the re-links back, H4 is not sent, the transfer
+  stays PREPARED and the error is thrown (was: a warning, links lost).
+- fix(remote): no exception, issue-log entry or outbox `lastError` carries a URL or a query
+  (`DriveServiceClient::removeUrlsFromMessage()`, `DriveOutboxService::buildLastError()`); a transport error is not
+  chained.
+- fix(remote): URLs handed out (staged uploads, restore grants) and sent back resolve to the service path again
+  (`resolveServicePath()`): a service URL with a base path no longer gets the path twice.
+- feat(remote): `service.runnerBaseUrl` (`CLOUDDRIVE_RUNNER_BASE_URL`, default `url`) for the URLs handed to the
+  sandbox runner (`buildRunnerUrl()`, `getRunnerBaseUrl()`); `service.extraHeaders` (`CLOUDDRIVE_SERVER_EXTRA_HEADERS`,
+  JSON object, values never logged) and `service.clientCertificatePath`/`clientKeyPath`
+  (`CLOUDDRIVE_SERVER_CLIENT_CERT`/`_KEY` → `local_cert`/`local_pk`) for a gateway in front of the service
+  (`buildHttpClientOptions()`).
+- fix(locks): `app:clouddrive:feed:consume` refreshes its lock after every page, `app:clouddrive:outbox:send` after
+  every entry (`consume(…, $heartbeat)`, `sendDueEntries(…, $heartbeat)`); a lost lock stops the run.
+- fix(outbox): entries of the same path keep their order: one waits while an older one of its path is pending
+  (`heldBackCount`), so `UNLINKED` never overtakes a `LINKED` that waits for its retry.
+- fix(rights): a SHARED audience the host's provider gives an account (a partner login) is never lifted: no mount,
+  `setCurrentAudience()`, `runAsSystem()`, rights switch, outbox entry or content token turns it into INTERNAL, so the
+  service applies an area's write lock to every call of that account (`DriveCallContextsService::resolveAudience()`).
+- fix(rights): the provider's impersonation (`onBehalfOfPrincipalKey` of a staff member acting for an account) reaches
+  the call context, the outbox claims, the history and content tokens: token key `g` = the acting account
+  (`DriveContentToken::$actingAccountId`), its fetch acts as that principal on behalf of the token's account
+  (`DriveCallContext::ANONYMOUS_PRINCIPAL_KEY` marks nobody).
+- fix(agents): `CloudDriveBrowserFileSinkService::buildOperatorContext()` refuses an operator that does not resolve
+  (`ForbiddenException`): the sink never writes as nobody.
+- test: unit suite without a server; integration suite against the real server (`DDD_CLOUDDRIVE_SERVER_TEST_DB=1`).
+- feat(remote): `DriveServiceConflictException::REASON_UPLOAD_COMPLETED` (`UPLOAD_COMPLETED`): a single PUT (F3, I16)
+  on a blob that is no longer UPLOADING is refused with 409; read the blob instead of sending again.
+- refactor(working copies): `DriveWorkingCopiesService::completeStagedBlob()` takes Core's
+  `ObjectStorageUploadedParts` instead of `array{partNumber, etag}` rows (`buildPartsBody()` sends them sorted by part
+  number). Callers pass the typed set.
+- refactor: tuples on service and entity surfaces became value objects: `DriveUploadPartRange(s)`
+  (`DriveBlobsService::buildPartRanges()`), `DriveUploadTarget` (`DriveUploadBytesService::findUploadTarget*()`),
+  `DriveFilePath` (`DriveVersionsService::splitFilePath()`), `DriveSpaceAnswer` / `DriveSpacesAnswer`
+  (`DriveSpacesService::findSpaceAndItem()`, `listSpaces()`, `querySpaces()`), `DriveNodeWriteAnswer`,
+  `DriveReleasedBlob` and `DriveNodeListPage` (`AgentDriveServiceCallsService`), `DriveServiceRequestParts`
+  (`CloudDriveControllerTrait::buildDriveServiceRequestParts()`). Overrides of these methods change their return type.
+- refactor: no closures in regular methods: `DriveServiceCallsTrait::runAsSystem()` and
+  `DriveBlobsService::runSystemRoute()` forward `mixed ...$arguments` like the other runners; shared helpers
+  `DriveServiceClient::removeNullValues()`, `removeNullAndEmptyValues()`, `normalizePositiveIds()`,
+  `findObjectElements()`.
+
 ## 0.9.0
 
 - **Card head for the file canvas** (`./canvas`): `registerCloudDriveCanvases({ fileHeaderVariant: 'title' })` hands

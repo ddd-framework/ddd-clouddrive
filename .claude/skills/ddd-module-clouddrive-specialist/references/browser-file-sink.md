@@ -7,8 +7,10 @@ worker) are documented in the browser module's skill; this file is the drive sid
 
 ## Where files land
 
-The own drive of the call's agent space (an eval case's scratch drive in an eval), as the signed-in account of the
-tool call: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
+The own drive of the call's agent space (an eval case's scratch drive in an eval). Every call runs USER as the
+operator of the context (`BrowserFileSinkContext::$accountId`, the context the host's provider builds for that account,
+e.g. the own-drive grant `agentDrive:account:<id>`); only an eval case's scratch drive runs SYSTEM
+`system:browser-sink`. The own drive is found or created by the mount resolver. Folders: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
 named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FOLDER_SEGMENT_PATTERN`, at most
 `MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`.
 
@@ -17,11 +19,12 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FO
 - **No type refusals:** HTML, SVG as it came, PDF, Office files, archives and programs are stored; the type is read
   from the bytes. The drive delivers such files only through the backend as a download (attachment, nosniff), never
   inline; nothing runs them.
-- The bytes go in like a person's upload (reserve, store, complete; origin UPLOAD), a file on disk is sent from disk,
+- The bytes go to the drive service like a person's upload (reserve, the bytes to its byte routes, complete with
+  origin UPLOAD; a failed send gives the upload up at once), a file on disk is sent from disk,
   in parts when the reservation opened a multipart upload (part size `DriveBlobsService::findPartSizeBytes()`; up to `PART_MEMORY_BYTES` of a part are buffered in memory, the rest in a temporary file; retries `PART_RETRY_DELAYS_SECONDS`); equal bytes
   share the blob the space holds.
-- The ingest runs as a **bulk ingest** (`isBulk: true`): with `bulkIngestTransport` on it waits on
-  `drive_ingest_bulk` ([ingest-and-bulk-transport.md](ingest-and-bulk-transport.md)).
+- The ingest runs as a **bulk ingest** (`isBulk: true`): the service ingests it on its bulk transport
+  ([ingest-and-bulk-transport.md](ingest-and-bulk-transport.md)), so a person's uploads do not wait behind it.
 - The node is marked untrusted (`DriveNode::$isContentUntrusted`), its source is in the version comment, and it gets
   the tag `web-download`.
 - For files the agent uses at once (`KINDS_WAITING_FOR_SCAN`: design tokens, logo) the sink waits for the scan within
@@ -33,7 +36,7 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FO
 | State (`BrowserStoredFile::STATE_*`) | Blob |
 |---|---|
 | `stored` | RELEASED |
-| `scanPending` | not decided yet, or SCAN_FAILED (the maintenance scans again): locked until released |
+| `scanPending` | not decided yet, or SCAN_FAILED (the service's maintenance scans again): locked until released |
 | `locked` | BLOCKED with `SCAN_TOO_LARGE`: stored, above the scan limit, nobody can read it until a higher limit releases it |
 | `quarantined` | BLOCKED by a finding: nobody can read it |
 | `failed` | another refusal of the drive (type policy, quota, FAILED, PURGING) with its reason |

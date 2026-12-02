@@ -1,233 +1,192 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, wires, operates and extends mgamadeus/ddd-clouddrive, the file drive: spaces, rights, partner audience, versions, ingest, malware scan (clamscan, clamd, stateReasonCode, rescans by app:drive:maintain), drive_ingest and drive_ingest_bulk, working copies, renditions, imports (DriveImportsService, personalFolders), copy origin, connected drives as places (CloudDriveExternalControllerTrait), search over every space, the browser file sink, the npm screen and canvas (places, fileHeaderVariant card head) and the agent part (findFiles, external mounts). Use when adding the drive, granting a team or partner access to a space, setting up clamd, a file is BLOCKED or stays in its scan, scan messages pile up, copying media or attachments into a drive, deciding which folders hold personal data, renditions do not start, showing a connected Google Drive in the file manager, searching every space, where a copy came from, styling the file canvas beside the agent chat, or wiring the drive for the agent or browser."
+description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* environment, call contexts (DriveCallContextProvider, USER vs SYSTEM, runAsSystem, principal keys), remote repositories (DriveRemoteRepo REMOTE), bytes through the host (content URL, stream or x-accel with the nginx location), imports and personalFolders, copy origin, connected drives as places, search over every space, change feed and outbox (app:clouddrive:feed:consume, app:clouddrive:outbox:send), the npm screen and canvas, the agent part, integration tests, the upgrade from 0.9. Use when adding the drive to a host, granting a team or partner access to a space, a drive call answers 401, 403 or 404, a download or Range request fails, setting up x-accel, copying media into a drive, deciding which folders hold personal data, showing a connected Google Drive, the outbox or feed lags, wiring the drive for the agent or browser, or replacing 0.9 rights extensions."
 metadata:
   author: mgamadeus
-  version: 0.9.0
-  framework: mgamadeus/ddd-clouddrive >= 0.8.0
+  version: 0.10.0
+  framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
 # DDD CloudDrive Specialist
 
-The file drive of a DDD application. The README is the full manual; this skill is the map, the rules that bite, and
-the parts that connect the drive to the rest of the system (file sources, imports, the agent).
+The host's side of the cloud drive. Since 0.10 the drive is a service of its own (`mgamadeus/ddd-clouddrive-server`);
+this package is its client. The README is the full manual; this skill is the map, the rules that bite, and the parts
+that connect the drive to the rest of the system (file sources, imports, connected drives, the agent).
+
+**Moved to the server** (skill `ddd-module-clouddrive-server-specialist`, the server's `docs/operations.md`): ingest,
+scanners and clamd, `stateReasonCode`, rescans, the ingest and render transports and their workers, Office renditions,
+type policies, space kinds, retention, the object store, the drive's tables and the app:drive:* commands
+(maintain, spaces:create, backfill-content-types, reconcile, schema:apply). Pointers:
+[references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md),
+[references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md).
 
 ## Map: where each topic is documented
 
 | Topic | README section / code |
 |---|---|
-| Spaces, rights (`DriveSpaceRightsExtension`), audiences INTERNAL / SHARED, type policies, activity, transfers | "What it does"; `Services/DriveSpacesService.php`, `DriveSpaceRightsExtensionsService.php`, `DriveTypePoliciesService.php` |
-| Folders, files, versions, blobs, trash, change feed | "What it does" › Files; `DriveNodesService`, `DriveVersionsService`, `DriveChangesService` |
-| Bytes through the backend: uploads (single / parts), downloads, previews, content grants, inline rules, SVG copies | "What it does" › Bytes, "Host requirements"; `DriveBlobsService`, `DriveContentGrantsService`, `DriveContentStreamsService` |
-| Blob states, `stateReasonCode`, scanners (clamscan, clamd, a host's own), scan limit, rescans | [references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md); `DriveBlobsService`, `DriveMalwareScannersService`, `ClamdDriveMalwareScannerService` |
-| Ingest messages, `drive_ingest` / `drive_ingest_bulk`, no repeated messages, `app:drive:maintain`, rollout order | [references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md); `DriveVersionsService::ingestVersion()`, `DriveMaintenanceService` |
-| Working copies of a sandbox (stage, commit with compare and swap, pull, conflicts) | "What it does" › Working copies; `DriveWorkingCopiesService`, `DriveTextMergeService` |
-| Office renditions (PDF preview), the switch for derived objects | "Office renditions"; `DriveOfficeRenditionsService` |
+| The client, call contexts, SYSTEM vs USER, remote repositories | "What the client is"; `Services/Remote/DriveServiceClient.php`, `DriveCallContextsService`, `DriveCallContextProviderService`, `Repo/Remote/` |
+| Environment and settings | "Install" 2–3; `config/app/CloudDrive/settings.php` |
+| Bytes through the host: content URL, `stream` / `x-accel`, uploads, working-copy byte paths | "Bytes through the host"; `DriveContentStreamsService`, `DriveContentTokensService`, `Services/Content/DriveUploadBytesService.php`, `DriveHostUrlsService` |
+| Routes and the hooks of the host (names, labels, mounts, audience) | "Routes", "Hooks of the host"; `CloudDriveControllerTrait`, `DriveSpacesService`, `DriveActorNamesService` |
+| Change feed and outbox, host tables, crons | "Change feed and outbox"; `DriveFeedConsumerService`, `DriveOutboxService` |
 | Files of other sources: the source `drive`, imports | "Files of other sources"; `Services/Files/CloudDriveFileSourceService.php`, `DriveImportsService` |
-| Where a copy came from (`copyOrigin`, typed import fields) | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
-| Connected drives in the file manager (routes, reason codes, mirror), one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `DriveSearchService` |
-| Agent part (store, mounts, `findFiles` with stem search, file changes, external mounts, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
-| Files from the agent's browser (sink, states, `web-download` tag) | [references/browser-file-sink.md](references/browser-file-sink.md); `CloudDriveBrowserFileSinkService` |
-| npm screen: places navigator, overview, search over every place, reconnect, canvas head | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
-| npm exports one by one: connected-drive adapter, copy dialogs, mapping helpers, navigator and search types | [references/web-exports.md](references/web-exports.md) |
-| Installation, config files, transports | "Install"; `config/app/CloudDrive/settings.php`, `spaceKinds.php`, `typePolicies.php` |
+| Where a copy came from | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
+| Connected drives as places, one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `ExternalDriveBlobsService`, `DriveSearchService` |
+| Agent part (store, mounts, `findFiles`, file changes, external mounts, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
+| Files from the agent's browser | [references/browser-file-sink.md](references/browser-file-sink.md); `CloudDriveBrowserFileSinkService` |
+| npm screen: places navigator, overview, search over every place, canvas head | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
+| npm exports one by one | [references/web-exports.md](references/web-exports.md) |
+| Tests and the integration harness | "Tests"; `tests/Integration/Support/DriveServerTestCase.php` |
+| Upgrade of a host from 0.9 | "Upgrade from 0.9 for a host" |
 
 ## Host duties (installation in short)
 
-1. `composer require mgamadeus/ddd-clouddrive`, config files under `config/app/CloudDrive/` (`settings.php`,
-   `spaceKinds.php`, `typePolicies.php`), the store in `Common.ObjectStorage`, the Messenger transports (README "Install").
-2. **Rights for spaces:** a `DriveSpaceRightsExtension` service (tag `clouddrive.space_rights_extension`) that answers
-   which spaces the running account reads and writes; without one only admins see anything.
-3. **Personal folders:** name the root folders that hold people's own data in `CloudDrive.settings.personalFolders`
-   (default none), e.g. `['customer-files']`.
-4. **Routes:** one admin controller with `CloudDriveControllerTrait` (`#[Route('/common/cloudDrive')]`, access hook
-   `throwForbiddenUnlessCloudDriveAccessAllowed()`, `getDriveAudience()` INTERNAL; a second controller with SHARED
-   mounts the same actions for partners: reads, writes where the space is not write-locked, no manage actions), and
-   one public controller with `CloudDriveContentControllerTrait` (`#[Route('/drive/content')]`, streams bytes for
-   short-lived signed content tokens). The file route of Core (`FileSourcesControllerTrait`) serves `drive/<id>` too.
-   With AgentConnections, a third admin controller with `CloudDriveExternalControllerTrait`
-   (`#[Route('/common/cloudDrive/external')]`) shows connected drives as places
-   ([references/external-drives-and-search.md](references/external-drives-and-search.md)).
-5. **Transports and the cron:** route `DriveIngestVersionMessage` to `drive_ingest` and give it a consumer (also with
-   `asyncIngest: false`, the maintenance always dispatches); `drive_ingest_bulk` with its own consumer before
-   `bulkIngestTransport` goes on; `drive_render` for Office renditions; `app:drive:maintain` every 15 minutes or hourly
-   ([references/ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md)).
-6. **Malware scanner:** `malwareScanner` `clamscan` (default) or `clamd` with its block; fails closed
-   ([references/scan-and-malware-scanners.md](references/scan-and-malware-scanners.md)).
-7. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; needs `@mgamadeus/ddd-admin-ui` 0.11 and for `./canvas` `@mgamadeus/ddd-agents` 0.14): `.` the RTK
-   Query client (`createCloudDriveApi({ …, externalApiPrefix })`), `./screen` the drive screen (`CloudDriveScreen` with
-   `placeNavigator`, `buildReconnectHref`, `connectDriveHref`; `CloudDriveSpacePicker`; on the file manager of
-   `@mgamadeus/ddd-admin-ui/files`), `./canvas` the viewer beside the agent chat (`registerCloudDriveCanvases()` once
-   before the first chat: canvas kinds `cloudDriveFile` and `cloudDriveFolder`, the `DriveFolder` block, the canvas
-   opener for `DriveFiles` rows; `fileHeaderVariant: 'title'` for the file viewer's card head with the file's place
-   above its name; both canvases name themselves through `useCanvasLabel()`), `./agents` the source of the `DriveFiles` cards (`createCloudDriveCardsSource` for
-   `registerDriveFileCardsSource` of ddd-agents). Details: [references/web-screen-and-places.md](references/web-screen-and-places.md).
-8. Nothing else of the files concept: the source `drive` and the import register themselves.
+1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.53.0). The drive service
+   runs and knows the host (credential, host id, context public key).
+2. **Environment:** `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL` (base64url, 43 characters),
+   `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID` (`[A-Za-z0-9._-]{1,64}`), `CLOUDDRIVE_CONTEXT_SIGNING_KEY` (Ed25519
+   seed, 32 bytes standard base64, 44 characters), `CLOUDDRIVE_DELIVERY_MODE` (`stream` | `x-accel`),
+   `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX`, `CLOUDDRIVE_CONTENT_TOKEN_SECRET` (the host's content URLs; no `APP_SECRET`
+   fallback). Optional: `CLOUDDRIVE_RUNNER_BASE_URL` (the sandbox runner's base URL of the service, default the
+   service URL; `DriveServiceClient::buildRunnerUrl()`), `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object of headers for a
+   gateway in front of the service; values never logged), `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY`
+   (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
+   `CloudDrive.settings.content.*` (the contract calls the latter `CloudDrive.content`).
+3. **Rights:** the default `DriveCallContextProviderService` (admin: READ, WRITE, MANAGE everywhere; other accounts
+   their own drive `agentDrive:account:<id>`), or a same-path override proven by a subclass of
+   `DriveCallContextProviderContractTestCase`.
+4. **Host tables** `DriveOutboxEntries`, `DriveFeedConsumerCursors` (+ the three `DriveExternal*` mirror tables with
+   AgentConnections), schema diff; **two crons** every minute: `app:clouddrive:outbox:send`,
+   `app:clouddrive:feed:consume` (or `--loopSeconds` workers; both refresh their lock per page / entry). No drive
+   worker, transport or cron in the host. `app:clouddrive:feed:reset-cursor` is the operator's way out of a halt.
+5. **Routes:** admin controller with `CloudDriveControllerTrait` (`#[Route('/common/cloudDrive')]`, access hook
+   `throwForbiddenUnlessCloudDriveAccessAllowed()`, `getDriveAudience()` INTERNAL; a partner controller with SHARED);
+   the public content controller with `CloudDriveContentControllerTrait` (`#[Route('/drive/content')]`, no
+   authentication, `transfer.contentUrlPrefix`); with AgentConnections `CloudDriveExternalControllerTrait`
+   (`#[Route('/common/cloudDrive/external')]`).
+6. **x-accel only:** the internal nginx location described in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet: it proxies
+   to the service's `/drive-content/`, sets the credential, redacts the token in its log.
+7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
+8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.11, for `./canvas`
+   `@mgamadeus/ddd-agents` 0.14): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
+   `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource`
+   ([references/web-screen-and-places.md](references/web-screen-and-places.md)).
+9. **With ddd-agents:** `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in
+   `config/app/AI/skillPackages.php`; `app:agent:check-installation` reports `driveRenditions` (service status) and the
+   mirror tables.
 
-Admin endpoints of `CloudDriveControllerTrait` (prefix of the host's controller): spaces (`/spaces/list`,
-`/spaces/{id}`, children, folders, search, trash, resolve), `GET /search` over every space of ours
-(`searchDriveNodesAcrossSpaces`), uploads (`/spaces/{id}/uploads`, `/uploads/{blobId}/parts`, `/content`,
-`/complete`), nodes (`/nodes/{id}` with `copyOrigin`, content, rendition, move, metadata, trash, restore, versions and
-their restore, events), bulk (`/spaces/{id}/nodes/move|trash|restore|purge`, transfer preview and transfer) and `/cards`.
+## Call contexts: SYSTEM vs USER
 
-### Schema (0.8)
+| Situation | Context |
+|---|---|
+| a request or tool call of a signed-in account | USER from the provider, audience of the mount, `onBehalfOfPrincipalKey` of the operator |
+| inside `DriveCallContextsService::runAsSystem('<job>', fn)` | SYSTEM `system:<job>` |
+| entity rights switched off (`deactivateEntityRightsRestrictions()`) | SYSTEM `system:host` |
+| inside `runWithContext($context, fn)` | exactly that context (the innermost of nested calls wins) |
 
-New columns; apply the schema diff BEFORE the new code runs: `DriveBlobs` `stateReasonCode`, `scanLimitBytes`,
-`ingestDispatchedAt`, `ingestHandledAt`; `DriveFileVersions` `importSourceName`, `importSourceReference`,
-`importAgentConnectionId`, `importProvider`; `DriveExternalItems` `modifiedByName`. Old BLOCKED rows get their code
-only from the host's own data update (the package ships none; the code never parses `stateReason`). Version floors:
-mgamadeus/ddd 3.49.3, ddd-agents 0.13, ddd-agent-browser 0.7 (conflicts below).
-
-### Settings (`config/app/CloudDrive/settings.php`)
-
-The host's file replaces the module's; copy the keys you keep. Keys of the module file: `objectStorageName`,
-`transfer.*`, `uploadUrlLifetimeSeconds`, `multipartThresholdBytes`, `unfinishedUploadExpiryHours`, `asyncIngest`,
-`asyncTransfer`, `accessEventDedupSeconds`, `accessEventRetentionDays`, `adminLinkTemplate`, `staleIngestMinutes`,
-`ingestDispatchLockMinutes`, `ingestLostMessageHours`, `bulkIngestTransport`, `malwareScanner`, `clamscan.*`,
-`clamd.*`, `officeRenditions.*`, `systemFolders`, `personalFolders`, `maxImportBytes`, `workingCopyExcludedNames`.
-Read but not in the module file: `ingest.localScratchBytes`.
+SYSTEM-only on the service: create or find a space by `spaceKey`, set scope keys and limits, the feed, connected
+drives, queries over all spaces, purge without trash, erase a space, the status. A USER call answers 403
+`SYSTEM_ONLY`. A worker calls `DriveCallContextsService::reset()` between jobs.
 
 ## Rules that bite
 
-- **Never subclass `DriveSpace`, `DBDriveSpace` or `DBDriveSpaceModel`.** A second model on the spaces table breaks
-  the module's relations. Rights go into a `DriveSpaceRightsExtension` service (tag
-  `clouddrive.space_rights_extension`); labels, quota, mount names into a same-path subclass of `DriveSpacesService`;
-  a host's link from a space to its records into a table of the host holding `driveSpaceId`.
-- **Rights are decided in one place**, `DBDriveSpace::applyRightsToSpaceQuery()`. Default: admins everything, everyone
-  else nothing. One extension answering `isCallerUnrestricted() === false` wins; a throwing extension grants nothing.
-  Run `DriveSpaceRightsContractTestCase` against the host's rules.
-- **No URL of the store ever reaches a browser.** Bytes go through the backend under short-lived signed URLs of the
-  application; the bucket needs no CORS and no lifecycle rule.
-- **People read only released content.** A blob waiting for its scan, refused by it, or in the trash has no content
+- **Rights are the service's.** 404 = the context cannot read it, 403 = it reads but lacks WRITE or MANAGE. A host
+  grants through its provider (unrestricted rights, scope grants on scope keys) and the spaces' scope keys
+  (`DriveSpacesService::replaceScopeKeys()`), never by checking rights in its own code around the client.
+- **Never build a SYSTEM context for a person's action.** SYSTEM ignores the space rights; send it only where 0.9
+  switched the rights off or for a named job.
+- **No URL or token of the service ever reaches a browser.** Downloads use the host's content URL and ask for a fresh
+  delivery on every request; uploads stream through the host's routes. In `x-accel` mode the host answer sets no
+  `Cache-Control`, `Referrer-Policy` or cookie (the service's headers arrive).
+- **No drive tables in the host.** Drive entities bind `DriveRemoteRepo::TYPE`; a host table keeps `driveSpaceId` /
+  `driveNodeId` without a foreign key, and learns of purges through the feed (`DriveNodeLifecycleListener`, idempotent).
+- **A host change the service must learn of goes into the outbox** in the host's transaction
+  (`DriveOutboxService::enqueue*()`), never as a call after the commit. Entries of one path keep their order.
+- **No listener failure is swallowed.** Transfer re-links run in one host transaction: a throw means no H4, the
+  transfer stays PREPARED. Feed events and purge listeners run in savepoints; a failing event is retried and after 5
+  attempts reported to the issue log and passed over.
+- **No URL or query in an error** (exceptions, issue log, outbox `lastError`): token URLs hold the token there.
+- **People read only released content.** A file waiting for its scan, refused by it, or in the trash has no content
   for anyone (download, preview, the file source, the agent).
-- **A write never overwrites a newer version** it did not read: working-copy commits, the agent's save and the browser
-  sink write with compare and swap; a conflict is a refused line or a kept conflict, never a silent overwrite.
+- **A write never overwrites a newer version** it did not read: commits, the agent's save and the browser sink write
+  with compare and swap; a conflict is a refused line or a kept conflict.
 
-## The file source `drive`
+## The file source `drive` and imports
 
-`CloudDriveFileSourceService` implements Core's `FileSource` (skill `ddd-files-specialist`): reference
-`drive/<nodeId>`, facts and bytes of a file node under the reader's rights, only its released current version, read
-with the checks of a download. It reads node → version → blob, never a key, so objects of the bucket that belong to
-no drive file are out of reach. At most 200 ids per facts call.
-
-`CloudDriveFileSourceService::findAudienceOfPath(DriveSpace $driveSpace, string $path): string` decides the audience
-per file, by the FIRST segment of its path in the space (`getPersonalFolders()` reads the setting):
-
-| Where | Audience |
-|---|---|
-| below a root folder named in `CloudDrive.settings.personalFolders` | PERSONAL |
-| in a shared space | SHARED |
-| anywhere else | INTERNAL |
-
-`personalFolders` is empty by default. A host that keeps people's own data (customer files, applicants' documents)
-in root folders names them: `'personalFolders' => ['customer-files']`. Files there are never copied into another store
-by Core's flow rule and never kept durably for a model.
-
-## Imports from other sources
+`CloudDriveFileSourceService` implements Core's file source (skill `ddd-files-specialist`): reference `drive/<nodeId>`,
+facts and bytes under the reader's context, only the released current version, at most 200 ids per facts call.
+`findAudienceOfPath(DriveSpace $driveSpace, string $path): string` by the first path segment: below a root folder of
+`personalFolders` PERSONAL, in a shared space SHARED, else INTERNAL.
 
 `DriveImportsService::importFiles(FileReferences $fileReferences, DriveSpace $driveSpace, string $folderPath,
-?DriveImportOptions $driveImportOptions = null): DriveImportResult` copies files of any registered source into a
-folder (created when missing). 1–50 files (`MAX_FILES_PER_IMPORT`). Per file:
-
-1. write right on the space (403 for the whole call), the path stays inside the space (400);
-2. the source's facts under the caller's rights (unreadable = a refused line);
-3. the flow rule with `FileFlowTarget::forStore('drive', <audience of the target folder>, …)`: a refusal is a refused
-   line; `requiresOwnerConsent` without `$hasOwnerConsent` stops the file and sets `needsOwnerConsent`;
-4. the bytes within `CloudDrive.settings.maxImportBytes` (default 50 MB) and the space's largest file;
-5. image metadata removed when the decision says `stripsMetadata`;
-6. the drive's own write: a version of the file of the same name (same bytes = no new version, `isUnchanged`),
-   origin `IMPORT`, comment `imported from <container> (<reference>)`, the typed origin (`importSourceName`,
-   `importSourceReference`), history event `IMPORTED`, ingest and scan; the
-   call waits up to `scanWaitSeconds` (default 20) for the scan; `expiresAfterDays` of the decision sets the expiry.
-
-`findImportRefusals()` (same arguments) runs only the checks before the bytes — write right, facts, flow rule,
-consent — and answers the refused files without writing anything.
-
-`importFileContentOfOrigin(FileContent $fileContent, DriveSpace $driveSpace, string $folderPath, ?DriveImportOptions
-$driveImportOptions = null)` imports bytes the caller already holds (the copy from a connected drive uses it) with the
-same checks and the same result.
-
-| Type | Fields |
-|---|---|
-| `DriveImportOptions` | `hasOwnerConsent`, `isOwnDrive`, `workingCopyKey` (the caller's own working copy: it is marked for a pull together with the space's newest one, so it sees the files at its next call), `scanWaitSeconds`, `importAgentConnectionId` / `importProvider` (the typed origin of a copy from a connected drive, [copy-origin.md](references/copy-origin.md)) |
-| `DriveImportResult` | `importedFiles` (`DriveImportedFiles`), `refusedLines` (one sentence per file not copied), `refusedFileReferences`, `needsOwnerConsent`; `hasImportedFiles()` |
-| `DriveImportedFile` | `sourceFileReference`, `driveNode`, `path`, `isUnchanged`, `isMetadataRemoved`, `contentState` |
-
-The chain per file: `FileSourcesService::requireFileFacts()` → `FileFlowPolicyService::decideFileFlow(facts,
-FileFlowTarget::forStore('drive', findAudienceOfPath(space, folder), <space label>, isOwnDrive, folder))` →
-`FileSourcesService::readFileContent(ref, min(getMaxImportBytes(), space limit))` → metadata removed if the decision
-says so (the strip may write another format: a HEIC picture becomes a JPEG, and name extension and content type
-follow the bytes, `adaptNameAndTypeToBytes()`) → `importFileContent()` (name `buildFileName()`: the source's name made safe for a node, else
-`<source>-<id>`; comment from `buildSourceLabel()`: `Media library (media/901)`) → ingest and scan wait →
-`applyExpiry()` → a `DriveImportedFile`.
-
-Answers (examples):
+?DriveImportOptions $driveImportOptions = null): DriveImportResult`, 1–50 files (`MAX_FILES_PER_IMPORT`): write right
+(403 for the call), path inside the space (400); facts under the caller's rights; the flow rule with the target
+folder's audience (`requiresOwnerConsent` without `hasOwnerConsent` → `needsOwnerConsent`); bytes within
+`maxImportBytes` (50 MB) and the space's largest file; metadata stripped when the rule says so
+(`adaptNameAndTypeToBytes()`); then an upload into the service with the import fields (`DriveFileWriteFields`), origin
+`IMPORT`, event `IMPORTED`, the service's scan inside the call for at most `scanWaitSeconds` (20). Same bytes =
+`isUnchanged`. One refused file never stops the others. `findImportRefusals()` runs only the checks before the bytes;
+`importFileContentOfOrigin()` takes bytes the caller holds.
 
 | Case | Result |
 |---|---|
-| allowed, copied | `importedFiles` has the file (its own reference `drive/<nodeId>`), `refusedLines` empty |
-| same bytes already there | `isUnchanged = true`, no new version |
-| a PERSONAL file into a shared space | a refused line with the rule's `refusalReason`; nothing copied |
-| the rule asks for consent, `hasOwnerConsent` false | `needsOwnerConsent = true`, a refused line; a caller that holds the owner's yes calls again with `hasOwnerConsent` (the agent cannot: its consent comes only from a `WRITE_WITH_CONSENT` mount) |
+| allowed, copied | `importedFiles` has the file (`drive/<nodeId>`), `refusedLines` empty |
+| a PERSONAL file into a shared space | a refused line with the rule's reason |
+| the rule asks for consent, no `hasOwnerConsent` | `needsOwnerConsent = true`, a refused line |
 | the space is read-only for the caller | `ForbiddenException` for the whole call |
-| over the size cap | a refused line ("larger than …") |
+| the scan blocks the copy | a refused line ("copied to …, but the drive did not release its content") |
 
-A file whose scan blocks it is a refused line ("copied to …, but the drive did not release its content"). One refused
-file never stops the others; the space's working copies are asked to pull afterwards.
+## Connected drives (with AgentConnections) — short
 
-## The switch for derived objects
-
-`DriveBlobsService::isDerivedObjectWriteAllowed()` decides whether reading a file may write objects derived from it
-(office renditions, sanitised SVG copies). Where it answers false (a read-only environment, a replica), the rendition
-route serves a stored PDF or `FAILED`, an SVG stays an attachment unless its copy exists. A host overrides it in a
-same-path subclass of `DriveBlobsService`. Renditions also need their message routed to a worker; the
-installation check `driveRenditions` of ddd-agents reports it.
-
-## The agent part (with mgamadeus/ddd-agents) — short
-
-- `CloudDriveAgentDriveStoreService` is the drive store behind `Agent.Files` (`agent.files`); `importFilesOfOtherSources()`
-  (protected) builds the agent's imports; `CloudDriveAgentDriveSavePrecheckService` runs `findImportRefusals()` before
-  `copyFiles` asks the owner; mounts by `DriveSpaceMountResolverService` (own drive per agent space).
-- `CloudDriveAgentDriveFileFinderService` answers `findFiles` in our spaces (with stem search, `DriveNameQuery`) and in
-  external mounts; `CloudDriveAgentFileChangesService` records the file changes of a call.
-- External spaces are read-only mounts `external/<space id>` (`ExternalDriveAgentStoreService`); create, rename, move,
-  trash go through `Agent.Connections.Files`; the mirror follows those writes (`ExternalDriveMirrorFollowService`).
-- Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`) manages
-  our drive only and refuses `external/<id>`.
-
-Details, override points and traps: [references/agent-part.md](references/agent-part.md).
-
-## External drives (with AgentConnections of ddd-agents) — short
-
-A released root of a drive connection is a space of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`) bound by
-`DriveExternalSpace`; who sees and changes it is the connection's answer alone, never the drive's space rights. The
-admin routes are `CloudDriveExternalControllerTrait`; an unusable place answers 403
-`DriveExternalSpaceUnavailableException` with a `reasonCode`. Details:
+A released root of a drive connection is a space of kind `externalDrive` (`DriveSpace::EXTERNAL_SPACE_KIND`) in the
+service under `external:<agentConnectionId>:<rootProviderItemId>`, reached only as SYSTEM after the host checked the
+connection's reach (`ExternalDriveBlobsService`, the one seam). The host keeps binding, mirror and renditions
+(`Repo\DB\External\`); a revoke deletes the mirror rows and puts the space's erase into the outbox. Unusable places
+answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
 [references/external-drives-and-search.md](references/external-drives-and-search.md).
+
+## The agent part — short
+
+- `CloudDriveAgentDriveStoreService` is the drive store behind `agent.files`; the own drive is the space
+  `agentSpace:<agentSpaceId>` with the provider's own-drive scope key (`DriveSpaceMountResolverService`, created as
+  SYSTEM on first use; library spaces mounted read-only). No link table and no rights extension any more.
+- `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces), `CloudDriveAgentFileChangesService`
+  records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
+- External spaces are read-only mounts `external/<space id>`; writes go through `Agent.Connections.Files`.
+- Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
+
+Details: [references/agent-part.md](references/agent-part.md).
 
 ## Troubleshooting
 
 | Symptom | Check / read |
 |---|---|
-| a space or file is invisible for a caller | the rights extensions (`isCallerUnrestricted()`, `buildSpaceRightsCondition()`); the caller's audience |
-| a file has no content / "not found" for the source `drive` | not released yet (scan), blocked, trashed, or no read right |
-| why is a file BLOCKED / INFECTED / FAILED | `DriveBlob::$stateReasonCode`: [scan-and-malware-scanners.md](references/scan-and-malware-scanners.md) |
-| a file stays in its scan (PENDING, SCAN_FAILED) | the ingest worker, the scanner (clamd reachable, signatures), the maintenance cron: [ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md) |
-| every file above 25 MB is BLOCKED with clamd | the clamd limits (smallest of three): [scan-and-malware-scanners.md](references/scan-and-malware-scanners.md) |
-| ingest messages pile up, uploads wait behind rescans | `bulkIngestTransport` and `drive_ingest_bulk` with its consumer: [ingest-and-bulk-transport.md](references/ingest-and-bulk-transport.md) |
-| a dispatch fails after switching `bulkIngestTransport` on | the transport `drive_ingest_bulk` is not defined |
-| `SCAN_NO_LOCAL_ROOM` | worker disk vs `ingest.localScratchBytes`; clamd needs no local room |
-| a connected drive answers 403 with `reasonCode` | `CONNECTION_EXPIRED` / `PAUSED` / `ERROR`, `ROOT_GONE`: [external-drives-and-search.md](references/external-drives-and-search.md) |
-| a connected drive is not listed in the screen | `externalApiPrefix` not set, the external controller not mounted, the account does not reach the connection |
-| a search over every place misses a connected drive | `GET …/search` covers our spaces only; the screen asks each usable connected drive itself |
-| where did this file come from | `copyOrigin` / `copySourceName`: [copy-origin.md](references/copy-origin.md) (no origin for copies older than 0.8) |
-| a browser download stays `scanPending` / `locked` | the scan; `locked` = above the scan limit: [browser-file-sink.md](references/browser-file-sink.md) |
-| an import is refused | the refused line names the cause: flow rule (audience, PERSONAL), cap, scan, conflict |
+| every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
+| a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |
+| 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
+| 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
+| content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
+| the content URL answers 403 `TOKEN_INVALID` for every file | the secret differs between the pods that mint and serve it |
+| a download works but seeking a video fails | `x-accel`: the nginx location does not pass `Range`; `stream`: buffering on the content route |
+| 401 at the service in `x-accel` mode | the nginx location does not set `Authorization` from `CLOUDDRIVE_SERVER_CREDENTIAL` |
+| two `Cache-Control` lines in the browser | the host's `X-Accel-Redirect` answer carries its own header |
+| a file has no content / stays in its scan / is BLOCKED | the service's scan: server skill, [scan pointer](references/scan-and-malware-scanners.md) |
+| renditions answer FAILED | the service's rendition worker; `driveRenditions` of `app:agent:check-installation` |
+| purged files stay linked in the host | `app:clouddrive:feed:consume` not running; `DriveNodeLifecycleListener` registered? A listener failing 5 times: issue log ("passed over") |
+| the feed consumer ends with failure, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service was restored (`app:drive:feed:new-epoch`): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start` |
+| `DriveServiceProtocolException` `ROUTE_NOT_FOUND` / `METHOD_NOT_ALLOWED` | host and service of different releases (compare `serviceRelease`, `X-App-Release`) or a wrong `CLOUDDRIVE_SERVER_BASE_URL`; not a missing node |
+| 409 `FOLDER_TRASHED` / `BLOB_PURGED` / `NODE_LOCKED_BY_TRANSFER` | `DriveServiceConflictException::REASON_*`: target folder in the trash; reserve the upload again; wait for the transfer's finalize |
+| the feed stays at one cursor and throws each run | an event fails (`failingEventCursor`, `failedAttempts` on the cursor row); after 5 attempts it is passed over |
+| staged uploads or restore URLs carry the service base path twice / the runner cannot reach them | `runnerBaseUrl` (`CLOUDDRIVE_RUNNER_BASE_URL`); URLs sent back resolve through `resolveServicePath()` |
+| a gateway in front of the service answers 401/403 | `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object) or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT`/`_KEY`) |
+| a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
+| a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
-| renditions answer FAILED | `isDerivedObjectWriteAllowed()` false here, or the message is routed to no worker |
+| integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 
 ## Cross-reference
 
-File sources, references, the flow rule: Core skill `ddd-files-specialist` · foreign bytes: `ddd-untrusted-input-specialist`
-· transports and workers: `ddd-message-handler-specialist` · agent tools, connected-drive tools: `ddd-module-agents-tools-specialist`
-· web downloads: `ddd-module-agent-browser-specialist` · the sandbox's drive store: `ddd-module-agent-sandbox-specialist`.
+The drive service: `ddd-module-clouddrive-server-specialist` · file sources, the flow rule: Core skill
+`ddd-files-specialist` · foreign bytes: `ddd-untrusted-input-specialist` · agent tools, connected-drive tools:
+`ddd-module-agents-tools-specialist` · web downloads: `ddd-module-agent-browser-specialist` · the sandbox's drive store:
+`ddd-module-agent-sandbox-specialist`.

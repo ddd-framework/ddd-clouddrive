@@ -72,7 +72,7 @@ class DriveOfficeRenditionSettings extends ValueObject
         $driveOfficeRenditionSettings->binary = $binary !== '' ? $binary : self::DEFAULT_BINARY;
         $commandPrefix = $renditionsConfig['commandPrefix'] ?? [];
         $driveOfficeRenditionSettings->commandPrefix = is_array($commandPrefix)
-            ? array_values(array_filter(array_map(static fn(mixed $word): string => trim((string)$word), $commandPrefix), static fn(string $word): bool => $word !== ''))
+            ? array_values(array_diff(array_map(static fn(mixed $word): string => trim((string)$word), $commandPrefix), ['']))
             : [];
         if (array_key_exists('addressSpaceBytes', $renditionsConfig)) {
             $addressSpaceBytes = $renditionsConfig['addressSpaceBytes'];

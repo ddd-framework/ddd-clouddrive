@@ -6,7 +6,10 @@ skill · traps.
 
 Classes below `Services\AI\` register only beside ddd-agents (`CloudDriveModule::getNamespacesRequiringClasses()`);
 `…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Browser\` the
-browser's sink port.
+browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
+the call acts for (the operator as `onBehalfOfPrincipalKey`); own drives and scratch drives are found and created by
+their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls no general client service takes are in
+`AgentDriveServiceCallsService`.
 
 ## Drive store and mounts
 
@@ -14,17 +17,23 @@ browser's sink port.
   `readDocument`, `readDocuments`, `viewDocumentPages`, `showFiles`, `copyFiles`) and the content reader of the
   document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
   `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow rule's consent.
-- Mounts: `DriveSpaceMountResolverService` (a host overrides it); by default one own drive per agent space, created on
-  first use, linked in `AgentSpaceDriveSpaces`, readable through `AgentOwnDriveSpaceRightsExtensionService`; every library space
+- Mounts: `DriveSpaceMountResolverService` (a host overrides it at the same path); by default one own drive per agent
+  space at `spaceKey` `agentSpace:<agentSpaceId>` (`buildOwnDriveSpaceKey()`, kind `agentSpace`, owner `account:<id>`
+  of the agent space), created on first use (`findOrCreateOwnDriveSpace()`, the service's unique key decides between
+  concurrent creations) with the scope key of `DriveCallContextProvider::buildOwnDriveScopeKey()` for that account
+  (default `agentDrive:account:<id>`, which the default provider grants READ and WRITE). Every library space
   (`spaceKind` `library`) the caller may read is mounted read-only (`findMountsOfAgentSpace()`). Further spaces appear
-  below `drivespaces/<name>/`.
+  below `drivespaces/<name>/`. `AgentSpaceDriveSpacesService` reads the agent space of a drive from its key (the 0.9
+  link table and the own-drive rights extension are gone). Override points: `findOrCreateOwnDriveSpace()`,
+  `buildOwnDriveScopeKeys()` (e.g. a team's drive under `agentDrive:team:<id>`), `findAgentAudienceOfCall()`,
+  `findWorkingCopyKeyOfCall()`.
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
 
 ## `findFiles` in the drive
 
 `CloudDriveAgentDriveFileFinderService` (port `AgentDriveFileFinder`) answers `findFiles` for our spaces through the
-node search (`DriveNodesService::findNodesByListQuery()`: name, family, kinds, change date, size, below a folder,
-offset pages) and, for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name
+service's node search (`AgentDriveServiceCallsService::searchSpace()`: name, family, change date, size, below a folder,
+the service's continuation; kinds and tags filtered in the client) and, for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name
 and content search inside the space's root).
 
 **Stem search in our spaces:** when the first page has fewer hits than the limit and a query word is long enough,
@@ -83,7 +92,7 @@ it never fails the tool.
 `ExternalDriveStepContentSourceService` (port `AgentConnectionStepContentSource`) opens a step's `contentReference`
 `driveBlob/<id>` for an upload or content replacement at the provider: only a RELEASED blob of an external space bound
 to the operation's connection; a blob of our own spaces, of another connection, or one that waits for or failed its
-scan is refused. The bytes stream from the store into a temporary stream (memory up to `SPOOL_MEMORY_BYTES`, then a
+scan is refused. The bytes stream from the drive service into a temporary stream (memory up to `SPOOL_MEMORY_BYTES`, then a
 temp file).
 
 ## The skill `CloudDrive.Management`

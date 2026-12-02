@@ -12,19 +12,16 @@ use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\AI\Services\Connections\Adapters\Fake\FakeAgentConnectionAdapter;
 use DDD\Domain\AI\Services\Connections\AgentConnectionAccess;
 use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
-use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalFolderNames;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Repo\DB\Spaces\DBDriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Modules\CloudDrive\CloudDriveModule;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\NamingExternalDriveContentService;
-use Doctrine\ORM\EntityManagerInterface;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\NamingExternalDriveContentService;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -52,14 +49,6 @@ class ExternalDriveSpacesTest extends TestCase
     public function testASpaceOfOurOwnHasNoProviderRoot(): void
     {
         self::assertNull($this->getSpacesService()->findRootItemIdOfSpace($this->buildSpace(4, DriveSpace::DEFAULT_SPACE_KIND)));
-    }
-
-    public function testTheDrivesOwnRightsLeaveExternalSpacesOut(): void
-    {
-        $queryBuilder = new DoctrineQueryBuilder($this->createMock(EntityManagerInterface::class));
-        DBDriveSpace::applyExternalSpaceExclusion($queryBuilder, 'space');
-        self::assertSame('space.spaceKind <> :space_externalSpaceKind', (string)$queryBuilder->getDQLPart('where'));
-        self::assertSame(DriveSpace::EXTERNAL_SPACE_KIND, $queryBuilder->getParameter('space_externalSpaceKind')?->getValue());
     }
 
     public function testFilesystemNamesStayUniqueInAFolderAndNativeDocumentsGetTheirViewSuffix(): void

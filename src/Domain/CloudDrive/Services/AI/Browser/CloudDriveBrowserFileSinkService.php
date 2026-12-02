@@ -14,28 +14,28 @@ use DDD\Domain\AI\Entities\Browser\Files\BrowserStoredFiles;
 use DDD\Domain\AI\Services\AgentSpaces\AgentSpacesService;
 use DDD\Domain\AI\Services\Browser\BrowserFileSink;
 use DDD\Domain\AI\Services\Browser\BrowserFileSinksService;
+use DDD\Domain\CloudDrive\Entities\AI\Browser\DriveSinkWriteResult;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
-use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWrite;
-use DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
+use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
-use DDD\Domain\CloudDrive\Services\DriveBlobsService;
-use DDD\Domain\CloudDrive\Services\DriveChangesService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
-use DDD\Domain\CloudDrive\Services\DriveSpacesService;
-use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
+use DDD\Domain\Common\Entities\Accounts\Account;
+use DDD\Domain\Common\Services\AccountsService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 use ReflectionClass;
+use stdClass;
 use Throwable;
 
 /**
@@ -49,9 +49,10 @@ use Throwable;
  * files only through the backend as a download (attachment, nosniff), never inline, and nothing parses them with a
  * script engine. What stays:
  * 1. a safe path in the own drive (plain segments, no `..`); a folder that is not one falls back to `web/<domain>`;
- * 2. the bytes go to the drive as a person's upload does (reserve, store, complete, write with origin UPLOAD); a file
- *    on the disk is sent from the disk, in parts above the drive's single-part size, never whole into memory; equal
- *    bytes share the blob the space holds already;
+ * 2. the bytes go to the drive service as a person's upload does (F1 reserve, F3/F4 bytes, F5 complete with origin
+ *    UPLOAD, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when the reservation
+ *    asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
+ *    released already is not fetched again (F6);
  * 3. the drive's ingest runs: hash, the space's type policy and quota, the malware scan; a file whose scan has not
  *    decided is `scanPending` (locked until released; {@see findFileStates()} answers the later state), a virus find
  *    is a quarantined file nobody can read (`quarantined` with the reason), a refusal of the drive is the reason;
@@ -62,8 +63,10 @@ use Throwable;
  * 6. the working copy of the call's sandbox is marked for a pull ({@see DriveWorkingCopiesService::requestPull()}), so
  *    the shell sees the file in the same turn.
  *
- * The write runs as the signed-in account of the tool call (its rights on the own drive). A host with its own sink
- * overrides this class at the same path; the first sink of the tag wins.
+ * Rights (decision 13): every call runs USER as the operator of the context (`BrowserFileSinkContext::$accountId`, the
+ * context the host's provider builds for that account, e.g. the own-drive grant `agentDrive:account:<id>`); only the
+ * scratch drive of an eval case runs SYSTEM `system:browser-sink`. The own drive is found or created by the mount
+ * resolver (K2/K1). A host with its own sink overrides this class at the same path; the first sink of the tag wins.
  */
 class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSink
 {
@@ -130,6 +133,9 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
 
     public const int SCAN_POLL_MICROSECONDS = 500000;
 
+    /** @var string The system job of the scratch drive's calls */
+    public const string SYSTEM_JOB = 'browser-sink';
+
     /** @var string[] Blob states of a write the ingest has not decided yet */
     public const array UNDECIDED_BLOB_STATES = [DriveBlob::STATE_UPLOADING, DriveBlob::STATE_STAGED, DriveBlob::STATE_PENDING];
 
@@ -147,14 +153,19 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         if ($driveSpace === null) {
             return $browserStoredFiles;
         }
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
+        $this->runInSinkContext($browserFileSinkContext, $this->collectStoredFiles(...), $browserFilesToStore, $browserStoredFiles, $driveSpace);
+        return $browserStoredFiles;
+    }
+
+    /** The released files of the hashes into `$browserStoredFiles` (runs in the sink's context) */
+    protected function collectStoredFiles(BrowserFilesToStore $browserFilesToStore, BrowserStoredFiles $browserStoredFiles, DriveSpace $driveSpace): void
+    {
         foreach ($browserFilesToStore->getElements() as $browserFileToStore) {
             $sha256 = (string)$browserFileToStore->sha256;
             if (preg_match('/^[0-9a-f]{64}$/', $sha256) !== 1 || $browserStoredFiles->findBySha256($sha256) !== null) {
                 continue;
             }
-            $drivePath = $this->findPathOfReleasedContent($driveBlobsService, $driveSpace, $sha256);
+            $drivePath = $this->findPathOfReleasedContent($driveSpace, $sha256);
             if ($drivePath === null) {
                 continue;
             }
@@ -164,32 +175,28 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
             $browserStoredFile->state = BrowserStoredFile::STATE_STORED;
             $browserStoredFiles->add($browserStoredFile);
         }
-        return $browserStoredFiles;
     }
 
-    /** The path of the newest live file of the space whose version holds the released blob of the hash */
-    public function findPathOfReleasedContent(DriveBlobsService $driveBlobsService, DriveSpace $driveSpace, string $sha256): ?string
+    /**
+     * The path of a live file of the space whose current version holds the released blob of the hash (F6, then C7 for
+     * the path of the newest such file); null when the space holds no such content
+     */
+    public function findPathOfReleasedContent(DriveSpace $driveSpace, string $sha256): ?string
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $releasedBlob = $driveBlobsService->findReleasedBlobBySha256((int)$driveSpace->id, $sha256);
-            if ($releasedBlob === null) {
-                return null;
-            }
-            /** @var DriveVersionsService $driveVersionsService */
-            $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-            $driveNodesService = $this->getDriveNodesService();
-            $driveFileVersions = array_reverse($driveVersionsService->findVersionsOfBlob($releasedBlob)->getElements());
-            foreach ($driveFileVersions as $driveFileVersion) {
-                $driveNode = $driveNodesService->findNodeOfSpace($driveSpace, (int)$driveFileVersion->driveNodeId);
-                if ($driveNode instanceof DriveNode && !$driveNode->isTrashed()) {
-                    return $driveNodesService->buildPath($driveNode);
-                }
-            }
+        $releasedBlob = $this->getAgentDriveServiceCallsService()->findReleasedBlob((int)$driveSpace->id, $sha256);
+        if ($releasedBlob === null) {
             return null;
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
         }
+        $fileItems = $releasedBlob->fileItems;
+        usort($fileItems, static fn(stdClass $firstItem, stdClass $secondItem): int => (int)($secondItem->id ?? 0) <=> (int)($firstItem->id ?? 0));
+        $driveNodesService = $this->getDriveNodesService();
+        foreach ($fileItems as $fileItem) {
+            $driveNode = $driveNodesService->findNodeDetails((int)($fileItem->id ?? 0))?->driveNode;
+            if ($driveNode instanceof DriveNode && !$driveNode->isTrashed()) {
+                return ltrim($driveNodesService->buildPath($driveNode), '/');
+            }
+        }
+        return null;
     }
 
     /**
@@ -209,17 +216,28 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         if ($driveSpace === null) {
             return BrowserStoredFile::refused('the agent space has no drive to store files in');
         }
+        return $this->runInSinkContext($browserFileSinkContext, $this->storeFileInSpace(...), $driveSpace, $drivePath, $contentType, $browserFileToStore, $browserFileSinkContext);
+    }
+
+    /**
+     * Stores the file at the path of the space under the sink's context: the write, the tag, the wait for the scan
+     * of the kinds the agent uses at once, the pull of the sandbox's working copy
+     *
+     * @throws InternalErrorException
+     */
+    protected function storeFileInSpace(DriveSpace $driveSpace, string $drivePath, string $contentType, BrowserFileToStore $browserFileToStore, BrowserFileSinkContext $browserFileSinkContext): BrowserStoredFile
+    {
         try {
-            $driveFileWriteResult = $this->writeUntrustedFile($driveSpace, $drivePath, $browserFileToStore, $contentType, $this->buildVersionComment($browserFileToStore));
+            $sinkWriteResult = $this->writeUntrustedFile($driveSpace, $drivePath, $browserFileToStore, $contentType, $this->buildVersionComment($browserFileToStore));
         } catch (BadRequestException|ForbiddenException $driveRefusal) {
             return BrowserStoredFile::refused('the drive refused the file: ' . mb_substr($driveRefusal->getMessage(), 0, 300), BrowserStoredFile::STATE_FAILED);
         }
-        if ($driveFileWriteResult->isConflict) {
-            return BrowserStoredFile::refused('the drive kept another version (' . ($driveFileWriteResult->conflictReason ?? 'conflict') . ')', BrowserStoredFile::STATE_FAILED);
+        if ($sinkWriteResult->isConflict) {
+            return BrowserStoredFile::refused('the drive kept another version (' . ($sinkWriteResult->conflictReason ?? 'conflict') . ')', BrowserStoredFile::STATE_FAILED);
         }
-        $this->tagNode($driveFileWriteResult->driveNode, $browserFileToStore);
+        $this->tagNode($sinkWriteResult->driveNode, $browserFileToStore);
         $scanWaitEndsAt = in_array($browserFileToStore->kind, self::KINDS_WAITING_FOR_SCAN, true) ? $this->findScanWaitEndsAt($browserFileSinkContext) : microtime(true);
-        $writtenBlob = $this->findBlobOfWrite($driveFileWriteResult, $scanWaitEndsAt);
+        $writtenBlob = $this->findBlobOfWrite($driveSpace, $sinkWriteResult->writtenVersionId, $scanWaitEndsAt);
         $browserStoredFile = $this->buildStateOfBlob($drivePath, $writtenBlob);
         if ($browserStoredFile->getState() !== BrowserStoredFile::STATE_STORED && $browserStoredFile->getState() !== BrowserStoredFile::STATE_SCAN_PENDING) {
             return $browserStoredFile;
@@ -242,27 +260,28 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         if ($driveSpace === null) {
             return $currentStates;
         }
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            foreach ($browserStoredFiles->getElements() as $browserStoredFile) {
-                $drivePath = (string)$browserStoredFile->path;
-                if ($drivePath === '' || $currentStates->findByPath($drivePath) !== null) {
-                    continue;
-                }
-                $driveNode = $this->findNodeOfPath($driveSpace, $drivePath);
-                if (!$driveNode instanceof DriveNode || $driveNode->isTrashed()) {
-                    $goneFile = BrowserStoredFile::refused('the drive no longer holds the file', BrowserStoredFile::STATE_FAILED);
-                    $goneFile->path = $drivePath;
-                    $currentStates->add($goneFile);
-                    continue;
-                }
-                $currentState = $this->buildStateOfBlob($drivePath, $this->findLatestBlobOfNode($driveNode));
-                $currentStates->add($currentState);
-            }
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        $this->runInSinkContext($browserFileSinkContext, $this->collectFileStates(...), $browserStoredFiles, $currentStates, $driveSpace);
         return $currentStates;
+    }
+
+    /** The current state of each stored file into `$currentStates` (runs in the sink's context) */
+    protected function collectFileStates(BrowserStoredFiles $browserStoredFiles, BrowserStoredFiles $currentStates, DriveSpace $driveSpace): void
+    {
+        foreach ($browserStoredFiles->getElements() as $browserStoredFile) {
+            $drivePath = (string)$browserStoredFile->path;
+            if ($drivePath === '' || $currentStates->findByPath($drivePath) !== null) {
+                continue;
+            }
+            $driveNode = $this->findNodeOfPath($driveSpace, $drivePath);
+            if (!$driveNode instanceof DriveNode || $driveNode->isTrashed()) {
+                $goneFile = BrowserStoredFile::refused('the drive no longer holds the file', BrowserStoredFile::STATE_FAILED);
+                $goneFile->path = $drivePath;
+                $currentStates->add($goneFile);
+                continue;
+            }
+            $currentState = $this->buildStateOfBlob($drivePath, $this->findLatestBlobOfNode($driveNode));
+            $currentStates->add($currentState);
+        }
     }
 
     /** The node at a path of the space, trashed ones included (the caller tells them apart) */
@@ -271,22 +290,34 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return $this->getDriveNodesService()->findNodeByPath($driveSpace, $drivePath);
     }
 
-    /** The blob of the node's write head (pending versions included); null when the node has no version */
+    /**
+     * The blob facts of the node's write head (pending versions included, D5): a blob with state and reason code (no
+     * storage facts); null when the node has no version
+     */
     public function findLatestBlobOfNode(DriveNode $driveNode): ?DriveBlob
     {
         if ($driveNode->latestVersionId === null) {
             return null;
         }
-        /** @var DriveVersionsService $driveVersionsService */
-        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-        $driveFileVersion = $driveVersionsService->find((int)$driveNode->latestVersionId, false);
-        if (!$driveFileVersion instanceof DriveFileVersion) {
-            return null;
-        }
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        $driveBlob = $driveBlobsService->find((int)$driveFileVersion->driveBlobId, false);
-        return $driveBlob instanceof DriveBlob ? $driveBlob : null;
+        return $this->findBlobOfVersion((int)$driveNode->driveSpaceId, (int)$driveNode->latestVersionId);
+    }
+
+    /** The blob facts of a version as D5 answers them (state, reason code, created at); null when it is gone */
+    public function findBlobOfVersion(int $driveSpaceId, int $driveFileVersionId): ?DriveBlob
+    {
+        $versionState = $this->getAgentDriveServiceCallsService()->findVersionStates([$driveFileVersionId], $driveSpaceId)[$driveFileVersionId] ?? null;
+        return $versionState !== null ? static::buildBlobOfVersionState($versionState) : null;
+    }
+
+    /** A blob with the facts of a D5 version state */
+    public static function buildBlobOfVersionState(stdClass $versionState): DriveBlob
+    {
+        $driveBlob = new DriveBlob();
+        $driveBlob->id = (int)($versionState->driveFileVersion->driveBlobId ?? 0);
+        $driveBlob->state = isset($versionState->blobState) ? (string)$versionState->blobState : null;
+        $driveBlob->stateReasonCode = isset($versionState->blobStateReasonCode) ? (string)$versionState->blobStateReasonCode : null;
+        $driveBlob->sizeBytes = isset($versionState->driveFileVersion->sizeBytes) ? (int)$versionState->driveFileVersion->sizeBytes : null;
+        return $driveBlob;
     }
 
     /** The browser's state of a file from its blob; no blob (the content did not change) is stored */
@@ -308,13 +339,13 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         }
         if ($blobState === DriveBlob::STATE_BLOCKED) {
             $browserStoredFile = $driveBlob->findScanStatus() === DriveBlob::SCAN_STATUS_INFECTED
-                ? BrowserStoredFile::refused('quarantined: the malware scan found ' . mb_substr((string)($driveBlob->stateReason ?? 'a threat'), 0, 200) . '; nobody can read the file', BrowserStoredFile::STATE_QUARANTINED)
-                : BrowserStoredFile::refused('the drive blocked the file: ' . mb_substr((string)$driveBlob->stateReason, 0, 300), BrowserStoredFile::STATE_FAILED);
+                ? BrowserStoredFile::refused('quarantined: the malware scan found ' . mb_substr(static::describeBlobReason($driveBlob, 'a threat'), 0, 200) . '; nobody can read the file', BrowserStoredFile::STATE_QUARANTINED)
+                : BrowserStoredFile::refused('the drive blocked the file: ' . mb_substr(static::describeBlobReason($driveBlob, 'blocked'), 0, 300), BrowserStoredFile::STATE_FAILED);
             $browserStoredFile->path = $drivePath;
             return $browserStoredFile;
         }
         if (in_array($blobState, [DriveBlob::STATE_FAILED, DriveBlob::STATE_PURGING], true)) {
-            $browserStoredFile = BrowserStoredFile::refused('the drive could not keep the file: ' . mb_substr((string)$driveBlob?->stateReason, 0, 300), BrowserStoredFile::STATE_FAILED);
+            $browserStoredFile = BrowserStoredFile::refused('the drive could not keep the file: ' . mb_substr(static::describeBlobReason($driveBlob, 'failed'), 0, 300), BrowserStoredFile::STATE_FAILED);
             $browserStoredFile->path = $drivePath;
             return $browserStoredFile;
         }
@@ -323,6 +354,17 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         // undecided, or a scan that failed and is repeated by the drive's maintenance: locked until released
         $browserStoredFile->state = $blobState === DriveBlob::STATE_RELEASED ? BrowserStoredFile::STATE_STORED : BrowserStoredFile::STATE_SCAN_PENDING;
         return $browserStoredFile;
+    }
+
+    /** The reason of a blob's state: its text where the answer carried one, else its reason code, else the fallback */
+    public static function describeBlobReason(?DriveBlob $driveBlob, string $fallback): string
+    {
+        $stateReason = $driveBlob?->stateReason ?? null;
+        if (is_string($stateReason) && $stateReason !== '') {
+            return $stateReason;
+        }
+        $stateReasonCode = $driveBlob?->stateReasonCode ?? null;
+        return is_string($stateReasonCode) && $stateReasonCode !== '' ? strtolower(str_replace('_', ' ', $stateReasonCode)) : $fallback;
     }
 
     /** A size for a reason text as the drive's file lines show it (binary units: 256 MB, 1 GB) */
@@ -408,17 +450,17 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return mb_substr(sprintf('Browser (%s) from %s; written by a third-party web page, untrusted', (string)$browserFileToStore->kind, $source), 0, self::MAX_COMMENT_CHARACTERS);
     }
 
-    /** The scratch drive of an eval case's workspace, else the own drive of the agent space (found or created) */
+    /** The scratch drive of an eval case's workspace (K2), else the own drive of the agent space (K2/K1, found or created) */
     public function findDriveSpaceOfContext(BrowserFileSinkContext $browserFileSinkContext): ?DriveSpace
     {
-        $workspaceKey = (string)($browserFileSinkContext->workspaceKey ?? '');
+        $scratchDriveSpace = $this->findScratchDriveSpaceOfContext($browserFileSinkContext);
         $agentSpaceId = (int)($browserFileSinkContext->agentSpaceId ?? 0);
+        if ($scratchDriveSpace !== null || $agentSpaceId <= 0) {
+            return $scratchDriveSpace;
+        }
+        // the agent space is read as the job's record (the browser's download worker runs without row rights)
         DDDService::instance()->deactivateEntityRightsRestrictions();
         try {
-            $scratchDriveSpace = $workspaceKey !== '' ? $this->getDriveSpacesService()->findSpaceByScratchKey($workspaceKey) : null;
-            if ($scratchDriveSpace !== null || $agentSpaceId <= 0) {
-                return $scratchDriveSpace;
-            }
             /** @var AgentSpacesService $agentSpacesService */
             $agentSpacesService = DDDService::instance()->getService(AgentSpacesService::class);
             $agentSpace = $agentSpacesService->find($agentSpaceId, false);
@@ -433,80 +475,154 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return $driveSpaceMountResolverService->findOrCreateOwnDriveSpace($agentSpace);
     }
 
+    /** The scratch drive of the context's eval workspace (`evalScratch:<workspaceKey>`); null outside an eval case */
+    public function findScratchDriveSpaceOfContext(BrowserFileSinkContext $browserFileSinkContext): ?DriveSpace
+    {
+        $workspaceKey = (string)($browserFileSinkContext->workspaceKey ?? '');
+        if ($workspaceKey === '') {
+            return null;
+        }
+        return $this->getAgentDriveServiceCallsService()->findSpaceByKey(DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey), static::SYSTEM_JOB);
+    }
+
     /**
-     * A person's upload from content the server holds (bytes or a file on the disk): reserve, store (from the disk, in
-     * parts above the drive's single-part size), complete, write (origin UPLOAD, a new version over an existing file,
-     * marked untrusted), ingest (hash, type policy, malware scan; in the drive_ingest worker when
-     * `CloudDrive.settings.asyncIngest` is on). Content the space holds released already is not sent again. Needs the
-     * caller's write right on the space.
+     * Runs the drive calls of `$callback` in the sink's context (decision 13): SYSTEM `system:browser-sink` for the
+     * scratch drive of an eval case, else USER as the operator of the context (the host provider's context of
+     * `BrowserFileSinkContext::$accountId`); without an operator the drive refuses what needs a right.
+     *
+     * `$arguments` go to the callback.
+     *
+     * @template T
+     * @param callable(mixed ...): T $callback
+     * @return T
+     */
+    public function runInSinkContext(BrowserFileSinkContext $browserFileSinkContext, callable $callback, mixed ...$arguments): mixed
+    {
+        $driveCallContextsService = $this->getDriveCallContextsService();
+        if ($this->findScratchDriveSpaceOfContext($browserFileSinkContext) !== null) {
+            return $driveCallContextsService->runWithContext(DriveCallContext::forSystem(static::SYSTEM_JOB), $callback, ...$arguments);
+        }
+        return $driveCallContextsService->runWithContext($this->buildOperatorContext($browserFileSinkContext), $callback, ...$arguments);
+    }
+
+    /**
+     * The USER context of the context's operator, as the host's call context provider builds it. An operator that does
+     * not resolve (no account, the account gone) is refused: the sink never writes as nobody.
+     *
+     * @throws ForbiddenException
+     */
+    public function buildOperatorContext(BrowserFileSinkContext $browserFileSinkContext): DriveCallContext
+    {
+        $operatorAccount = $this->findOperatorAccount((int)($browserFileSinkContext->accountId ?? 0));
+        if (!$operatorAccount instanceof Account) {
+            throw new ForbiddenException(sprintf('The operator of this download (account %d) no longer exists.', (int)($browserFileSinkContext->accountId ?? 0)));
+        }
+        $driveCallContextsService = $this->getDriveCallContextsService();
+        $driveCallContext = $driveCallContextsService->getDriveCallContextProvider()->buildCallContext($operatorAccount);
+        $driveCallContext->mode = DriveCallContext::MODE_USER;
+        // in the operator's own request: whom it acts for (an agent's operator, an impersonated partner) is kept
+        $authAccount = AuthService::instance()->getAccount();
+        if ($operatorAccount !== null && $authAccount !== null && isset($authAccount->id) && (int)$authAccount->id === (int)$operatorAccount->id) {
+            $driveCallContext->onBehalfOfPrincipalKey ??= $driveCallContextsService->findOnBehalfOfPrincipalKey();
+        }
+        return $driveCallContext;
+    }
+
+    /** The operator's account: the signed-in one when it is the operator, else read as the job's record */
+    protected function findOperatorAccount(int $accountId): ?Account
+    {
+        if ($accountId <= 0) {
+            return null;
+        }
+        $authAccount = AuthService::instance()->getAccount();
+        if ($authAccount !== null && isset($authAccount->id) && (int)$authAccount->id === $accountId) {
+            return $authAccount;
+        }
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            /** @var AccountsService $accountsService */
+            $accountsService = DDDService::instance()->getService(AccountsService::class);
+            $operatorAccount = $accountsService->find($accountId, false);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        return $operatorAccount instanceof Account ? $operatorAccount : null;
+    }
+
+    /**
+     * A person's upload from content the server holds (bytes or a file on the disk), under the current context:
+     * F1 reserve (content the space holds released already is not sent again), F3 or F4 per part (from the disk, the
+     * parts the reservation names), F5 complete into the path (folders created, origin UPLOAD, marked untrusted,
+     * `isBulk` for the bulk ingest of the service, compare and set on the newest version read here). A failed send
+     * gives the upload up at once (F8). Needs the context's write right on the space.
      *
      * @throws BadRequestException
      * @throws ForbiddenException
      * @throws InternalErrorException
      */
-    public function writeUntrustedFile(DriveSpace $driveSpace, string $drivePath, BrowserFileToStore $browserFileToStore, string $contentType, string $comment): DriveFileWriteResult
+    public function writeUntrustedFile(DriveSpace $driveSpace, string $drivePath, BrowserFileToStore $browserFileToStore, string $contentType, string $comment): DriveSinkWriteResult
     {
-        $driveNodesService = $this->getDriveNodesService();
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
-        /** @var DriveVersionsService $driveVersionsService */
-        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-        /** @var DriveChangesService $driveChangesService */
-        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
-
-        $pathSegments = DriveNodesService::splitPath($drivePath);
+        $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
+        $pathSegments = preg_split('#/+#', trim($drivePath, '/'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $fileName = (string)array_pop($pathSegments);
-        $folderNode = $driveNodesService->findOrCreateFolderPath($driveSpace, implode('/', $pathSegments));
-        $driveUploadRequest = new DriveUploadRequest();
-        $driveUploadRequest->sizeBytes = $browserFileToStore->getSizeBytes();
-        $driveUploadRequest->contentType = $contentType;
-        $driveUploadRequest->sha256 = $browserFileToStore->getOrComputeSha256();
-        $driveUploadRequest->fileName = $fileName;
-        $driveUploadReservation = $driveBlobsService->reserveUpload($driveSpace, $driveUploadRequest);
-        $driveBlob = $driveBlobsService->find($driveUploadReservation->driveBlobId, false);
-        if (!$driveBlob instanceof DriveBlob) {
-            throw new InternalErrorException(sprintf('The reserved blob of %s is missing.', $drivePath));
+        $folderPath = implode('/', $pathSegments);
+        $existingNode = $this->findNodeOfPath($driveSpace, $drivePath);
+        $existingNode = $existingNode instanceof DriveNode && !$existingNode->isTrashed() ? $existingNode : null;
+        $reservation = $agentDriveServiceCallsService->reserveUpload((int)$driveSpace->id, [
+            'sizeBytes' => $browserFileToStore->getSizeBytes(),
+            'contentType' => $contentType,
+            'sha256' => $browserFileToStore->getOrComputeSha256(),
+            'fileName' => $fileName,
+        ]);
+        $driveBlobId = (int)($reservation->driveBlobId ?? 0);
+        if ($driveBlobId <= 0) {
+            throw new InternalErrorException(sprintf('The drive reserved no upload for %s.', $drivePath));
         }
-        if ($driveBlob->state === DriveBlob::STATE_UPLOADING) {
-            $this->sendContent($driveBlobsService, $driveBlob, $browserFileToStore);
-            $driveBlob = $driveBlobsService->completeUpload($driveBlob);
+        if (!($reservation->isContentKnown ?? false)) {
+            $this->sendContent($reservation, $browserFileToStore);
         }
-        $existingNode = $driveNodesService->findChildByName($folderNode, $fileName);
-        $driveFileWrite = new DriveFileWrite();
-        $driveFileWrite->driveBlobId = (int)$driveBlob->id;
-        $driveFileWrite->comment = $comment;
-        $driveFileWrite->origin = DriveNode::ORIGIN_UPLOAD;
-        $driveFileWrite->isContentUntrusted = true;
         // the base is the newest version read here: a version written between this read and the write is a conflict
-        $driveFileWrite->expectedLatestVersionId = $existingNode?->latestVersionId;
-        $driveFileWrite->authorAccountId = $driveChangesService->findActingAccountIdOfCurrentCaller();
-        $driveFileWrite->onBehalfOfAccountId = $driveChangesService->findOnBehalfOfAccountIdOfCurrentCaller();
-        $driveFileWriteResult = $driveVersionsService->writeFile($driveSpace, $folderNode, $fileName, $driveFileWrite);
-        if ($driveFileWriteResult->driveFileVersion !== null) {
-            $driveVersionsService->ingestVersion($driveFileWriteResult->driveFileVersion, !(bool)$folderNode->isSystem, isBulk: true);
-        }
-        return $driveFileWriteResult;
+        $previousVersionId = $existingNode?->latestVersionId !== null ? (int)$existingNode->latestVersionId : null;
+        $driveNodeWriteAnswer = $agentDriveServiceCallsService->completeUpload(
+            $driveBlobId,
+            $folderPath,
+            $fileName,
+            $comment,
+            $previousVersionId,
+            ['origin' => DriveNode::ORIGIN_UPLOAD, 'isContentUntrusted' => true, 'isBulk' => true]
+        );
+        $writtenNode = $driveNodeWriteAnswer->driveNode;
+        $isConflict = $driveNodeWriteAnswer->isConflict;
+        $conflictReason = $driveNodeWriteAnswer->conflictReason;
+        $sinkWriteResult = new DriveSinkWriteResult();
+        $sinkWriteResult->driveNode = $writtenNode;
+        $sinkWriteResult->isConflict = $isConflict;
+        $sinkWriteResult->conflictReason = $conflictReason;
+        $writtenVersionId = $writtenNode?->latestVersionId !== null ? (int)$writtenNode->latestVersionId : null;
+        $sinkWriteResult->writtenVersionId = !$isConflict && $writtenVersionId !== $previousVersionId ? $writtenVersionId : null;
+        return $sinkWriteResult;
     }
 
     /**
-     * Sends the content of a reserved upload: in one stream, or part by part (each part copied from the source into a
-     * temporary stream that spills to the disk above `PART_MEMORY_BYTES`). A failed send marks the blob failed (the drive's
-     * sweep gives its reserved bytes back) and the failure goes on to the caller.
+     * Sends the content of a reserved upload: in one PUT (F3), or part by part (F4; each part copied from the source
+     * into a temporary stream that spills to the disk above `PART_MEMORY_BYTES`). A failed send gives the upload up on
+     * the service (F8: FAILED, its reserved bytes back at once) and the failure goes on to the caller.
      *
      * @throws BadRequestException
      * @throws InternalErrorException
      */
-    public function sendContent(DriveBlobsService $driveBlobsService, DriveBlob $driveBlob, BrowserFileToStore $browserFileToStore): void
+    public function sendContent(stdClass $reservation, BrowserFileToStore $browserFileToStore): void
     {
         $sourceStream = $this->openSourceStream($browserFileToStore);
         try {
-            $sizeBytes = (int)$driveBlob->sizeBytes;
-            if ($driveBlob->multipartUploadId === null) {
-                $driveBlobsService->writeUploadContent($driveBlob, $sourceStream, $sizeBytes);
+            $sizeBytes = (int)($reservation->sizeBytes ?? $browserFileToStore->getSizeBytes());
+            $partCount = (int)($reservation->partCount ?? 0);
+            if ($partCount <= 0 || !isset($reservation->partUploadUrlPrefix)) {
+                $this->sendWithRetries($reservation, null, $sourceStream, $sizeBytes);
                 return;
             }
-            $partSizeBytes = $driveBlobsService->findPartSizeBytes($sizeBytes);
-            $partCount = max(1, (int)ceil($sizeBytes / $partSizeBytes));
+            $partSizeBytes = max(1, (int)($reservation->partSizeBytes ?? $sizeBytes));
+            $uploadedPartNumbers = array_map('intval', is_array($reservation->uploadedPartNumbers ?? null) ? $reservation->uploadedPartNumbers : []);
             for ($partNumber = 1; $partNumber <= $partCount; $partNumber++) {
                 $partLength = $partNumber < $partCount ? $partSizeBytes : $sizeBytes - ($partCount - 1) * $partSizeBytes;
                 $partStream = fopen('php://temp/maxmemory:' . self::PART_MEMORY_BYTES, 'w+b');
@@ -515,13 +631,15 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
                 }
                 stream_copy_to_stream($sourceStream, $partStream, $partLength);
                 try {
-                    $this->writePartWithRetries($driveBlobsService, $driveBlob, $partNumber, $partStream, $partLength);
+                    if (!in_array($partNumber, $uploadedPartNumbers, true)) {
+                        $this->sendWithRetries($reservation, $partNumber, $partStream, $partLength);
+                    }
                 } finally {
                     fclose($partStream);
                 }
             }
         } catch (Throwable $throwable) {
-            $driveBlobsService->markFailed($driveBlob, 'the browser sink could not send the content: ' . mb_substr(static::describeThrowableChain($throwable), 0, 900));
+            $this->cancelFailedUpload((int)($reservation->driveBlobId ?? 0), $throwable);
             throw $throwable;
         } finally {
             fclose($sourceStream);
@@ -529,33 +647,61 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     }
 
     /**
-     * One upload part, sent again after a failure (a dropped connection to the object store mid-way through a large
-     * file): a part number written twice is replaced, so a repeat is safe. The last failure is rethrown.
+     * Gives up an upload whose send failed (F8); a cancel that fails too is logged beside the send's failure, which
+     * the caller gets
+     */
+    protected function cancelFailedUpload(int $driveBlobId, Throwable $sendFailure): void
+    {
+        if ($driveBlobId <= 0) {
+            return;
+        }
+        try {
+            $this->getAgentDriveServiceCallsService()->cancelUpload($driveBlobId);
+        } catch (Throwable $cancelFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] browser sink: a failed upload could not be cancelled (the service sweeps it later)', [
+                'driveBlobId' => $driveBlobId,
+                'sendFailure' => static::describeThrowableChain($sendFailure),
+                'cancelFailure' => static::describeThrowableChain($cancelFailure),
+            ]);
+        }
+    }
+
+    /**
+     * The whole content (`$partNumber` null, F3) or one part (F4), sent again after a failure (a dropped connection
+     * mid-way through a large file): a second PUT replaces the first, so a repeat is safe. The last failure is
+     * rethrown.
      *
-     * @param resource $partStream
+     * @param resource $contentStream
      * @throws Throwable
      */
-    protected function writePartWithRetries(DriveBlobsService $driveBlobsService, DriveBlob $driveBlob, int $partNumber, mixed $partStream, int $partLength): void
+    protected function sendWithRetries(stdClass $reservation, ?int $partNumber, mixed $contentStream, int $contentLength): void
     {
         $retryDelaysSeconds = static::PART_RETRY_DELAYS_SECONDS;
         while (true) {
-            rewind($partStream);
+            rewind($contentStream);
             try {
-                $driveBlobsService->writeUploadPart($driveBlob, $partNumber, $partStream, $partLength);
+                $this->getAgentDriveServiceCallsService()->sendUploadBytes($reservation, $contentStream, $contentLength, $partNumber);
                 return;
             } catch (Throwable $throwable) {
-                DDDService::instance()->getLogger()->warning('[CloudDrive] browser sink: upload part failed', [
-                    'driveBlobId' => $driveBlob->id,
+                DDDService::instance()->getLogger()->warning('[CloudDrive] browser sink: upload bytes failed', [
+                    'driveBlobId' => $reservation->driveBlobId ?? null,
                     'partNumber' => $partNumber,
                     'retriesLeft' => count($retryDelaysSeconds),
                     'causes' => static::describeThrowableChain($throwable),
                 ]);
-                if ($retryDelaysSeconds === []) {
+                if ($retryDelaysSeconds === [] || !static::isRetryableSendFailure($throwable)) {
                     throw $throwable;
                 }
                 $this->waitBeforePartRetry((int)array_shift($retryDelaysSeconds));
             }
         }
+    }
+
+    /** Whether a failed send may succeed when sent again: not when the service refused the bytes or the token (4xx) */
+    public static function isRetryableSendFailure(Throwable $throwable): bool
+    {
+        $serviceStatus = property_exists($throwable, 'serviceStatus') ? (int)($throwable->serviceStatus ?? 0) : 0;
+        return $serviceStatus === 0 || $serviceStatus >= 500;
     }
 
     /**
@@ -608,22 +754,16 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     }
 
     /**
-     * The blob of the written version, once the ingest decided it or when the time is up (then still undecided); null
-     * when the write made no version (the content did not change)
+     * The blob facts of the written version (D5), once the ingest decided it or when the time is up (then still
+     * undecided); null when the write made no version (the content did not change)
      */
-    protected function findBlobOfWrite(DriveFileWriteResult $driveFileWriteResult, float $scanWaitEndsAt): ?DriveBlob
+    protected function findBlobOfWrite(DriveSpace $driveSpace, ?int $writtenVersionId, float $scanWaitEndsAt): ?DriveBlob
     {
-        $driveFileVersionId = (int)($driveFileWriteResult->driveFileVersion?->id ?? 0);
-        if ($driveFileVersionId <= 0) {
+        if ($writtenVersionId === null || $writtenVersionId <= 0) {
             return null;
         }
-        /** @var DriveVersionsService $driveVersionsService */
-        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
-        /** @var DriveBlobsService $driveBlobsService */
-        $driveBlobsService = DDDService::instance()->getService(DriveBlobsService::class);
         while (true) {
-            $driveFileVersion = $driveVersionsService->find($driveFileVersionId, false);
-            $driveBlob = $driveFileVersion instanceof DriveFileVersion ? $driveBlobsService->find((int)$driveFileVersion->driveBlobId, false) : null;
+            $driveBlob = $this->findBlobOfVersion((int)$driveSpace->id, $writtenVersionId);
             if (!$driveBlob instanceof DriveBlob) {
                 return null;
             }
@@ -647,31 +787,34 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return $scanWaitEndsAt;
     }
 
-    /** Marks the working copy of the call's sandbox (its workspace key, else the space's newest) for a pull */
+    /** Marks the working copy of the call's sandbox (its workspace key, else the space's newest) for a pull (I15) */
     protected function requestPullOfWorkingCopy(DriveSpace $driveSpace, BrowserFileSinkContext $browserFileSinkContext): void
     {
         /** @var DriveWorkingCopiesService $driveWorkingCopiesService */
         $driveWorkingCopiesService = DDDService::instance()->getService(DriveWorkingCopiesService::class);
         $workspaceKey = (string)($browserFileSinkContext->workspaceKey ?? '');
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $driveWorkingCopy = $workspaceKey !== ''
-                ? $driveWorkingCopiesService->findWorkingCopy($driveSpace, $workspaceKey)
-                : null;
-            $driveWorkingCopy ??= $driveWorkingCopiesService->findNewestWorkingCopy($driveSpace);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
+        // I2 / I3 under the sink's context
+        $driveWorkingCopy = $workspaceKey !== ''
+            ? $driveWorkingCopiesService->findWorkingCopy($driveSpace, $workspaceKey)
+            : null;
+        $driveWorkingCopy ??= $driveWorkingCopiesService->findNewestWorkingCopy($driveSpace);
         if ($driveWorkingCopy instanceof DriveWorkingCopy) {
             $driveWorkingCopiesService->requestPull($driveWorkingCopy);
         }
     }
 
-    protected function getDriveSpacesService(): DriveSpacesService
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
     {
-        /** @var DriveSpacesService $driveSpacesService */
-        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return $driveSpacesService;
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
+    }
+
+    protected function getDriveCallContextsService(): DriveCallContextsService
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
     }
 
     protected function getDriveNodesService(): DriveNodesService

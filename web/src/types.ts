@@ -24,6 +24,12 @@ export interface DriveSpace {
   quotaBytes?: number | null;
   fileCount?: number | null;
   folderCount?: number | null;
+  /** The space's unique key (`agentSpace:12`, `area:3`, `evalScratch:<key>`; ddd-clouddrive ≥ 0.10.0, replaces `scratchKey`). */
+  spaceKey?: string | null;
+  /** The owner as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `accountId`). */
+  ownerPrincipalKey?: string | null;
+  /** The space's change sequence (ddd-clouddrive ≥ 0.10.0). */
+  changeSeq?: number | null;
 }
 
 export interface DriveNode {
@@ -44,6 +50,12 @@ export interface DriveNode {
   isContentUntrusted?: boolean | null;
   childCount?: number | null;
   trashedAt?: string | null;
+  /** Who created the node, as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `createdByAccountId`). */
+  createdByPrincipalKey?: string | null;
+  /** Who trashed the node, as a principal key (ddd-clouddrive ≥ 0.10.0, replaces `trashedByAccountId`). */
+  trashedByPrincipalKey?: string | null;
+  /** The transfer that holds the node while it is prepared (ddd-clouddrive ≥ 0.10.0); null otherwise. */
+  lockedByDriveTransferId?: number | null;
   changeHistory?: { createdTime?: string | null; modifiedTime?: string | null } | null;
 }
 
@@ -53,13 +65,18 @@ export interface DriveFileVersion {
   sizeBytes?: number | null;
   comment?: string | null;
   origin?: string | null;
+  /** The author as a principal key (ddd-clouddrive ≥ 0.10.0, replaces `authorAccountId`). */
+  authorPrincipalKey?: string | null;
+  /** The principal the author acted for (ddd-clouddrive ≥ 0.10.0, replaces `onBehalfOfAccountId`). */
+  onBehalfOfPrincipalKey?: string | null;
   changeHistory?: { createdTime?: string | null } | null;
 }
 
 /**
  * A reserved upload: the bytes go to the backend — in one request (`PUT …/uploads/{driveBlobId}/content`) or in
  * parts of `partSizeBytes` (`PUT …/uploads/{driveBlobId}/parts/{partNumber}`); a resumed upload skips
- * `uploadedPartNumbers`. No URL of the object store ever reaches the browser.
+ * `uploadedPartNumbers`. No URL of the object store or the drive service, and no upload token, ever reaches the
+ * browser: the host streams the bytes on to the drive service (ddd-clouddrive ≥ 0.10.0).
  */
 export interface DriveUploadReservation {
   driveBlobId: number;
@@ -169,7 +186,8 @@ export interface DriveFileCopyOrigin {
   driveFileVersionId: number;
   versionNumber?: number | null;
   copiedAt?: string | null;
-  copiedByAccountId?: number | null;
+  /** Who copied it, as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `copiedByAccountId`). */
+  copiedByPrincipalKey?: string | null;
   isConnectionReachable: boolean;
   agentConnectionId?: number | null;
   connectionName?: string | null;
@@ -314,10 +332,12 @@ export interface DriveNodeListItem {
    * an attachment (`isInline` false) when no copy could be made (ddd-clouddrive ≥ 0.4.1).
    */
   hasSanitizedImage?: boolean;
-  createdByAccountId?: number | null;
+  /** The creator as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `createdByAccountId`). */
+  createdByPrincipalKey?: string | null;
+  /** The creator's name, filled by the host. */
   createdByName?: string | null;
-  /** ddd-clouddrive ≥ rc.20: the account the creator acted for (impersonation); null otherwise. */
-  createdOnBehalfOfAccountId?: number | null;
+  /** The principal the creator acted for (impersonation); null otherwise (ddd-clouddrive ≥ 0.10.0, replaces `createdOnBehalfOfAccountId`). */
+  createdOnBehalfOfPrincipalKey?: string | null;
   createdOnBehalfOfName?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -325,7 +345,8 @@ export interface DriveNodeListItem {
   /** A copy (ddd-clouddrive ≥ 0.7.1): its file source (`external` = a connected drive) and provider; else absent. */
   copySourceName?: string | null;
   copyProvider?: string | null;
-  trashedByAccountId?: number | null;
+  /** Who trashed it, as a principal key (ddd-clouddrive ≥ 0.10.0, replaces `trashedByAccountId`). */
+  trashedByPrincipalKey?: string | null;
   trashedByName?: string | null;
   purgeAfter?: string | null;
 }
@@ -380,10 +401,12 @@ export interface DriveFileVersionListItem {
   commentCode?: string | null;
   commentParameters?: DriveFileVersionCommentParameters | null;
   origin?: string | null;
-  authorAccountId?: number | null;
+  /** The author as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `authorAccountId`). */
+  authorPrincipalKey?: string | null;
+  /** The author's name, filled by the host. */
   authorName?: string | null;
-  /** ddd-clouddrive ≥ rc.20: the account the author acted for (impersonation); null otherwise. */
-  onBehalfOfAccountId?: number | null;
+  /** The principal the author acted for (impersonation); null otherwise (ddd-clouddrive ≥ 0.10.0, replaces `onBehalfOfAccountId`). */
+  onBehalfOfPrincipalKey?: string | null;
   onBehalfOfName?: string | null;
   createdAt?: string | null;
   scanStatus?: DriveScanStatus | null;
@@ -405,7 +428,9 @@ export interface DriveChangeEventListItem {
   id: number;
   eventType: string;
   occurredAt?: string | null;
-  actorAccountId?: number | null;
+  /** Who acted, as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `actorAccountId`). */
+  actorPrincipalKey?: string | null;
+  /** The actor's name, filled by the host. */
   actorName?: string | null;
   path?: string | null;
   previousPath?: string | null;
@@ -413,7 +438,8 @@ export interface DriveChangeEventListItem {
   isFromWorkingCopy?: boolean;
   /** `CHANGE` (a change of the node) or `ACTIVITY` (an access or a host event; ddd-clouddrive ≥ rc.11). */
   eventSource?: string | null;
-  onBehalfOfAccountId?: number | null;
+  /** The principal the actor acted for (ddd-clouddrive ≥ 0.10.0, replaces `onBehalfOfAccountId`). */
+  onBehalfOfPrincipalKey?: string | null;
   onBehalfOfName?: string | null;
   /** `INTERNAL` or `SHARED` (who acted). */
   audience?: string | null;
@@ -491,6 +517,7 @@ export interface DriveListFilters {
   createdFrom?: string;
   /** `Y-m-d`. */
   createdTo?: string;
+  /** Only what the caller created: the drive service compares the creator's principal key with the caller's (ddd-clouddrive ≥ 0.10.0). */
   createdByMe?: boolean;
   orderBy?: DriveListOrder;
   orderDirection?: 'asc' | 'desc';

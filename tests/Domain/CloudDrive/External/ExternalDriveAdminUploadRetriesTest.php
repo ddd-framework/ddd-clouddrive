@@ -12,7 +12,7 @@ use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadReservation;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
-use DDD\Tests\CloudDrive\Domain\CloudDrive\Fakes\InMemoryExternalDriveBlobsService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveService;
 use ReflectionProperty;
 
 /**
@@ -36,7 +36,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
         self::assertSame('/New.txt', $again->path);
         self::assertSame($stepsAfterTheFirst, $this->countProviderSteps(), 'nothing was written at the provider again');
         self::assertSame(1, $this->countProviderItemsNamed('New.txt'));
-        self::assertSame([], $this->driveBlobsService->purgedBlobIds);
+        self::assertSame([], $this->driveService->purgedBlobIds);
         self::assertSame([], $this->externalDriveAdminService->heldCompletionLocks, 'the completion lock is given back');
     }
 
@@ -68,7 +68,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
             $conflict = $this->complete($otherBlobId, 'New.txt');
             self::assertTrue($conflict->isConflict, 'a different upload is asked about, also one with the same bytes');
             self::assertSame('a file of this name exists in the folder', $conflict->conflictReason);
-            self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveBlobsService->blobsById[$otherBlobId]->state);
+            self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveService->blobsById[$otherBlobId]->state);
         }
         self::assertSame($stepsAfterTheFirst, $this->countProviderSteps());
     }
@@ -102,7 +102,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
         $driveBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Second.txt', 'same bytes');
         $first = $this->complete($driveBlobId, 'Second.txt');
         self::assertSame('same bytes', $this->findProviderItemByName('Second.txt', 'root-a')['content']);
-        $uploadedBlob = $this->driveBlobsService->blobsById[$driveBlobId];
+        $uploadedBlob = $this->driveService->blobsById[$driveBlobId];
         self::assertSame(DriveBlob::STATE_PURGING, $uploadedBlob->state, 'the intake kept the equal blob of the space and marked this one');
         self::assertSame(hash('sha256', 'same bytes'), $uploadedBlob->sha256, 'it keeps the hash the intake computed');
         $stepsAfterTheFirst = $this->countProviderSteps();
@@ -123,7 +123,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
         self::assertNull($this->findProviderItemByName('Third.txt', 'root-a'));
 
         // not recognisable any more once the sweep removed the row: the answer says where to look
-        $this->driveBlobsService->purgeBlob($uploadedBlob);
+        $this->driveService->purgeBlob((int)$uploadedBlob->id);
         try {
             $this->externalDriveAdminService->requireUpload($driveBlobId, self::MEMBER_ACCOUNT_ID);
             self::fail('a removed upload was found');
@@ -145,7 +145,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
             self::assertStringContainsString('Reload the folder', $refusal->getMessage());
         }
         self::assertSame(0, $this->countProviderSteps());
-        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveBlobsService->blobsById[$driveBlobId]->state);
+        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveService->blobsById[$driveBlobId]->state);
         self::assertSame('lock-of-another-request', $this->externalDriveAdminService->heldCompletionLocks[$driveBlobId], 'the other request keeps its lock');
 
         // the other request ended (here: without a result); this one completes
@@ -153,7 +153,7 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
         self::assertSame('New.txt', $this->complete($driveBlobId, 'New.txt')->item->name);
 
         // a refused completion gives its lock back too
-        $blockedBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Bad.txt', InMemoryExternalDriveBlobsService::MALWARE_MARKER);
+        $blockedBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Bad.txt', InMemoryDriveService::MALWARE_MARKER);
         try {
             $this->complete($blockedBlobId, 'Bad.txt');
             self::fail('blocked bytes were uploaded');
@@ -165,26 +165,26 @@ class ExternalDriveAdminUploadRetriesTest extends ExternalDriveAdminTestCase
     public function testAReserveWithTheKeyOfAnUploadThatIsGoneAnswersAFreshUpload(): void
     {
         $idempotencyKey = 'space-101/root/Invoice.txt/14/1764400000';
-        $blockedContent = 'x ' . InMemoryExternalDriveBlobsService::MALWARE_MARKER . ' y';
+        $blockedContent = 'x ' . InMemoryDriveService::MALWARE_MARKER . ' y';
         $blockedBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Invoice.txt', $blockedContent, 'text/plain', $idempotencyKey);
         try {
             $this->complete($blockedBlobId, 'Invoice.txt');
             self::fail('blocked bytes were uploaded');
         } catch (BadRequestException) {
         }
-        self::assertSame([$blockedBlobId], $this->driveBlobsService->purgedBlobIds);
+        self::assertSame([$blockedBlobId], $this->driveService->purgedBlobIds);
 
         $driveUploadReservation = $this->reserve('Invoice.txt', strlen($blockedContent), $idempotencyKey);
         self::assertNotSame($blockedBlobId, $driveUploadReservation->driveBlobId, 'never the purged upload');
         self::assertFalse($driveUploadReservation->isContentKnown, 'the bytes are sent again');
-        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveBlobsService->blobsById[$driveUploadReservation->driveBlobId]->state);
+        self::assertSame(DriveBlob::STATE_UPLOADING, $this->driveService->blobsById[$driveUploadReservation->driveBlobId]->state);
 
         // an upload the intake marked for the sweep (equal content of the space won) is not handed out again either
         $this->complete($this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'First.txt', 'same bytes'), 'First.txt');
         $otherKey = 'space-101/root/Second.txt/10/1764400001';
         $markedBlobId = $this->uploadBytes(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID, 'Second.txt', 'same bytes', 'text/plain', $otherKey);
         $this->complete($markedBlobId, 'Second.txt');
-        self::assertSame(DriveBlob::STATE_PURGING, $this->driveBlobsService->blobsById[$markedBlobId]->state);
+        self::assertSame(DriveBlob::STATE_PURGING, $this->driveService->blobsById[$markedBlobId]->state);
         $reservationAfterTheMark = $this->reserve('Second.txt', 10, $otherKey);
         self::assertNotSame($markedBlobId, $reservationAfterTheMark->driveBlobId);
         self::assertFalse($reservationAfterTheMark->isContentKnown);
