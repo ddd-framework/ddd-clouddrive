@@ -7,7 +7,12 @@ It owns no drive tables, workers, object store or scanner any more; every drive 
 Needs `mgamadeus/ddd` 3.53.0 (`LazyLoadRepo::REMOTE`; until the host pins it the client keeps
 `DriveRemoteRepo::TYPE = 'REMOTE'`), `ext-sodium` and `symfony/http-client`. A host drops the drive's tables, message
 transports, workers and drive crons and adds the two host tables `DriveOutboxEntries`, `DriveFeedConsumerCursors` with
-the crons `app:clouddrive:feed:consume` and `app:clouddrive:outbox:send`. Upgrade notes: README, scope:
+the crons `app:clouddrive:feed:consume` and `app:clouddrive:outbox:send`. A host that had connected drives with 0.9
+runs one destructive schema step with the schema-diff tools right after the code deploy, before a connected drive is
+used and before it removes rows from or drops its old DriveSpaces table: DriveExternalSpaces, DriveExternalItems and
+DriveExternalRenditions lose their foreign key to DriveSpaces, and DriveExternalRenditions drops the column and index
+`storageKey`. The package ships no SQL. Until then, a mirror row with a space id of the service fails on the old
+foreign key. Upgrade notes: README, scope:
 `docs/client-scope-ledger.md`.
 
 - feat(remote): `DriveServiceClient` (credential, EdDSA-signed call context per call with `cb`, context registration
@@ -95,6 +100,13 @@ the crons `app:clouddrive:feed:consume` and `app:clouddrive:outbox:send`. Upgrad
 - test: unit suite without a server; integration suite against the real server (`DDD_CLOUDDRIVE_SERVER_TEST_DB=1`).
 - feat(remote): `DriveServiceConflictException::REASON_UPLOAD_COMPLETED` (`UPLOAD_COMPLETED`): a single PUT (F3, I16)
   on a blob that is no longer UPLOADING is refused with 409; read the blob instead of sending again.
+- fix(content): a PUT on an upload that is already completed answers 409 `UPLOAD_COMPLETED` with its `reasonCode`
+  (was 400 "not open for bytes"): the host reads the completed state from F2 (`isContentKnown`, no token).
+- fix(content): the `x-accel` answer carries `Content-Type: application/octet-stream`
+  (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`) instead of the kernel's default `text/html; charset=UTF-8`.
+  nginx kept that charset on the internal redirect, so a binary delivery went out as `image/png; charset=UTF-8`.
+- test: the suite removes `CLOUDDRIVE_*` from the process environment in its bootstrap. A host's pod with real values
+  no longer overrides the suite's own settings.
 - refactor(working copies): `DriveWorkingCopiesService::completeStagedBlob()` takes Core's
   `ObjectStorageUploadedParts` instead of `array{partNumber, etag}` rows (`buildPartsBody()` sends them sorted by part
   number). Callers pass the typed set.

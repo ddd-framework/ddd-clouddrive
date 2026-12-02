@@ -12,7 +12,6 @@ use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Repo\Remote\Activities\RemoteDriveActivityEvent;
-use DDD\Domain\CloudDrive\Services\DriveActivityEventsService;
 use Symfony\Component\Validator\Constraints\Length;
 use Symfony\Component\Validator\Constraints\NotNull;
 
@@ -33,8 +32,6 @@ use Symfony\Component\Validator\Constraints\NotNull;
 class DriveActivityEvent extends Entity
 {
     use ChangeHistoryTrait, QueryOptionsTrait;
-
-    public const string SERVICE_NAME = DriveActivityEventsService::class;
 
     #[NotNull]
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]

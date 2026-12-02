@@ -26,6 +26,14 @@ if (is_file(__DIR__ . '/../vendor/autoload.php')) {
         ARRAY_FILTER_USE_KEY
     ));
 }
+// the suite brings its own drive settings: real CLOUDDRIVE_* of the process (a host's pod) would override them, so they
+// are removed before any test runs (a test that needs one sets it itself)
+foreach (array_keys($_ENV + $_SERVER + getenv()) as $environmentVariableName) {
+    if (str_starts_with((string)$environmentVariableName, 'CLOUDDRIVE_')) {
+        unset($_ENV[$environmentVariableName], $_SERVER[$environmentVariableName]);
+        putenv((string)$environmentVariableName);
+    }
+}
 // entities read the default repository type from the environment, which the package's suite does not set
 if (!getenv('LAZYLOAD_DEFAULT_REPO_TYPE')) {
     DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::setDafaultRepoType(DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::DB);

@@ -454,6 +454,13 @@ DDD_CLOUDDRIVE_SERVER_TEST_DB=1 php -d memory_limit=2G vendor/bin/phpunit tests/
 5. **New host tables** `DriveOutboxEntries` and `DriveFeedConsumerCursors` (schema diff), and **two crons**
    `app:clouddrive:outbox:send` and `app:clouddrive:feed:consume`. The mirror tables of connected drives stay, without
    foreign keys; `DriveExternalRenditions` lost `storageKey` and keeps `driveBlobId`.
+   **A host that had connected drives with 0.9:** DriveExternalSpaces, DriveExternalItems and DriveExternalRenditions
+   lose their foreign key to DriveSpaces, and DriveExternalRenditions also drops the column and index `storageKey`. Run
+   this destructive step in the host with the schema-diff tools right after the code deploy, before a connected drive
+   is used, and before the host removes rows from or drops its old DriveSpaces table. The package ships no SQL. Until
+   the step has run, a mirror row with a space id of the service that the old table lacks fails on the old foreign
+   key, and a delete in the old table cascades away the mirror rows whose space id it happens to hold. A missing
+   `storageKey` does no harm: the 0.9 column allows NULL.
 6. **Config:** keep only the client keys in `config/app/CloudDrive/settings.php` (above); `spaceKinds.php` and
    `typePolicies.php` move to the service. `CLOUDDRIVE_CONTENT_TOKEN_SECRET` must be set (no `APP_SECRET` fallback).
 7. **Frontend:** `@mgamadeus/ddd-clouddrive` of the same version (answers carry principal keys, `DriveSpace` gains

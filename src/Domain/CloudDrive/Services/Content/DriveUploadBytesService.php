@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Services\Content;
 
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadReservation;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadTarget;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -38,8 +39,10 @@ class DriveUploadBytesService extends Service
 
     /**
      * The byte route and upload token of an own-drive upload, asked again from F2 under the current context (a blob
-     * the caller may not write answers 404 / 403 there)
+     * the caller may not write answers 404 / 403 there). A completed or given-up upload (F2 answers `isContentKnown`
+     * without a token) is 409 `UPLOAD_COMPLETED`, the answer F3 gives to a PUT after the completion.
      *
+     * @throws DriveServiceConflictException the upload is no longer open
      * @throws Exception
      */
     public function findUploadTarget(int $driveBlobId, ?int $partNumber = null): DriveUploadTarget
@@ -51,7 +54,15 @@ class DriveUploadBytesService extends Service
             ['partNumbers' => $partNumber !== null ? [$partNumber] : []]
         );
         $reservation = $driveServiceResponse->get('reservation');
-        return static::buildUploadTarget($reservation instanceof stdClass ? $reservation : new stdClass(), $partNumber);
+        $reservation = $reservation instanceof stdClass ? $reservation : new stdClass();
+        if (($reservation->isContentKnown ?? false) === true) {
+            throw DriveServiceConflictException::fromServiceAnswer(
+                409,
+                'This upload is complete or gone; reserve a new one.',
+                DriveServiceConflictException::REASON_UPLOAD_COMPLETED
+            );
+        }
+        return static::buildUploadTarget($reservation, $partNumber);
     }
 
     /**

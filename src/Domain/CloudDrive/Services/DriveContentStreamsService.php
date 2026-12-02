@@ -116,7 +116,10 @@ class DriveContentStreamsService extends Service
                 . ($deliveryQueryString !== '' ? '?' . $deliveryQueryString : '');
             // the host sets no Cache-Control, Referrer-Policy or nosniff here — nginx keeps those of the
             // original answer, and the service sets them on its delivery
-            $accelResponse = new Response('', 200, ['X-Accel-Redirect' => $accelPath]);
+            // a binary type without charset: nginx copies this answer's Content-Type on the internal redirect and keeps
+            // its charset while the service's answer replaces only the type (a kernel default `text/html;
+            // charset=UTF-8` turned `image/png` into `image/png; charset=UTF-8`)
+            $accelResponse = new Response('', 200, ['X-Accel-Redirect' => $accelPath, 'Content-Type' => self::ACCEL_CONTENT_TYPE]);
             $accelResponse->headers->remove('Cache-Control');
             return $accelResponse;
         }
@@ -264,6 +267,9 @@ class DriveContentStreamsService extends Service
         }
         return $account;
     }
+
+    /** @var string The type of the host's `x-accel` answer: no `text/` type, no charset (nginx would keep it) */
+    public const string ACCEL_CONTENT_TYPE = 'application/octet-stream';
 
     /** @var string Overrides `CloudDrive.settings.content.deliveryMode` */
     public const string DELIVERY_MODE_ENVIRONMENT_VARIABLE = 'CLOUDDRIVE_DELIVERY_MODE';
