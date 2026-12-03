@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.2
 
+- **Requires:** npm peer `@mgamadeus/ddd-admin-ui` 0.13.2 or newer (`FileAreaGroupView.areaKey` for `parentAreaRoleKeys`).
 - **Added:** space offers — spaces listed before they exist and created on their first open. Host hooks
   `DriveSpaceAnchorsService::findSpaceOffers(string $audience): DriveSpaceOffers` (default none) and
   `createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace` (idempotent; default 404). New value objects

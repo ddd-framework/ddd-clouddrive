@@ -3,7 +3,7 @@ name: ddd-module-clouddrive-specialist
 description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts (USER vs SYSTEM, runAsSystem), REMOTE repositories, bytes through the host (stream, x-accel), imports and personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters, ZIP downloads, copy to, connected drives as places, search over every space, change feed, outbox, the npm screen and canvas, the agent part. Use when adding the drive to a host, granting a team or partner access to a space, a drive call answers 400, 401, 403, 404 or 409, a download fails, x-accel, a space shows a raw title, zipping or copying files, personal folders, a file lists under the wrong family, an uploader shows as account:<id>, a connected Google Drive, the feed halts after a restore, a space should show before anything is stored in it, a file stays BLOCKED, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
-  version: 0.11.1
+  version: 0.11.2
   framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
