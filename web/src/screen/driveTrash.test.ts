@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { buildCloudDriveRequests } from '../api.ts';
+import type { DriveNodeBulkResult, DriveTrashEntry } from '../types.ts';
+import { driveVersionViewOf } from './driveFileMapping.ts';
+import { type DriveTrashEntryTriggers, driveTrashAreaViewOf, driveTrashEntryViewOf, purgeDriveTrashEntries, restoreDriveTrashEntries } from './driveTrash.ts';
+
+const entryOf = (overrides: Partial<DriveTrashEntry>): DriveTrashEntry => ({
+  kind: 'NODE',
+  id: 31,
+  driveSpaceId: 7,
+  spaceDisplayName: 'Bibliothek',
+  driveNodeId: 31,
+  name: 'plan.pdf',
+  nodeType: 'FILE',
+  extension: 'pdf',
+  originPath: 'Reports',
+  isOriginFolderGone: false,
+  canRestore: true,
+  canPurge: false,
+  ...overrides,
+});
+
+const done = (processedCount: number): DriveNodeBulkResult => ({ processedCount, fileCount: processedCount, folderCount: 0, hasMore: false });
+
+describe('drive trash over every space', () => {
+  it('maps files, folders and versions with their original place', () => {
+    const file = driveTrashEntryViewOf(entryOf({ trashedByName: 'Example Org', trashedAt: '2026-12-03T10:00:00+00:00' }));
+    assert.equal(file.key, 'file-31');
+    assert.equal(file.family, 'PDF');
+    assert.equal(file.areaKey, 7);
+    assert.equal(file.deletedBy, 'Example Org');
+    const folder = driveTrashEntryViewOf(entryOf({ id: 14, driveNodeId: 14, nodeType: 'FOLDER', name: 'Alt', extension: '', isOriginFolderGone: true, originPath: '', sizeBytes: 0 }));
+    assert.equal(folder.kind, 'folder');
+    assert.equal(folder.isOriginFolderGone, true);
+    assert.equal(folder.sizeBytes, null);
+    const version = driveTrashEntryViewOf(entryOf({ kind: 'VERSION', id: 901, versionNumber: 2, originPath: 'Reports/plan.pdf' }));
+    assert.equal(version.key, 'version-901');
+    assert.equal(version.fileId, 31);
+    assert.equal(version.versionNumber, 2);
+    const area = driveTrashAreaViewOf({ driveSpaceId: 7, displayName: 'Bibliothek', entryCount: 2, isCut: false, canRestore: true, canEmpty: false, trashRetentionDays: 30 });
+    assert.deepEqual([area.areaKey, area.canEmpty, area.retentionDays], [7, false, 30]);
+  });
+
+  it('restores and purges per space: nodes in one call, versions by their routes', async () => {
+    const calls: string[] = [];
+    const triggers: DriveTrashEntryTriggers = {
+      restoreNodes: async (spaceId, nodeIds) => (calls.push(`restoreNodes ${spaceId} ${nodeIds.join(',')}`), done(nodeIds.length)),
+      purgeNodes: async (spaceId, nodeIds) => (calls.push(`purgeNodes ${spaceId} ${nodeIds.join(',')}`), done(nodeIds.length)),
+      restoreVersion: async (fileId, versionId) => calls.push(`restoreVersion ${fileId} ${versionId}`),
+      purgeVersions: async (spaceId, versionIds) => (calls.push(`purgeVersions ${spaceId} ${versionIds.join(',')}`), { ...done(0), versionCount: versionIds.length }),
+    };
+    const entries = [
+      driveTrashEntryViewOf(entryOf({})),
+      driveTrashEntryViewOf(entryOf({ kind: 'VERSION', id: 901 })),
+      driveTrashEntryViewOf(entryOf({ id: 40, driveNodeId: 40, driveSpaceId: 8 })),
+    ];
+    assert.equal((await restoreDriveTrashEntries(triggers, entries)).doneCount, 3);
+    assert.equal((await purgeDriveTrashEntries(triggers, entries)).doneCount, 3);
+    assert.deepEqual(calls, [
+      'restoreNodes 7 31',
+      'restoreVersion 31 901',
+      'restoreNodes 8 40',
+      'purgeNodes 7 31',
+      'purgeVersions 7 901',
+      'purgeNodes 8 40',
+    ]);
+  });
+
+  it('marks a version trashable only when the drive says so', () => {
+    const base = { id: 7, driveNodeId: 41, versionNumber: 1, isCurrent: false, isLatest: false, isRestorable: true };
+    assert.equal(driveVersionViewOf({ ...base, isTrashable: true }).canTrash, true);
+    assert.equal(driveVersionViewOf(base).canTrash, null, 'an older drive service: no "Delete version"');
+    assert.equal(driveVersionViewOf({ ...base, isCurrent: true, isTrashable: false, trashRefusalCode: 'VERSION_IS_CURRENT' }).trashRefusal, 'current');
+    assert.equal(driveVersionViewOf({ ...base, isTrashable: false, trashRefusalCode: 'NO_WRITE_RIGHT' }).trashRefusal, 'noRight');
+  });
+
+  it('asks one page of the trash over every space, filtered on the server', () => {
+    const requests = buildCloudDriveRequests('/api/admin/common/cloudDrive');
+    assert.equal(requests.trashOverview({ driveSpaceId: 7, limit: 200 }).url, '/api/admin/common/cloudDrive/trash?driveSpaceId=7&limit=200');
+    assert.equal(requests.trashOverview({ driveSpaceId: null, limit: 100 }).url, '/api/admin/common/cloudDrive/trash?limit=100');
+  });
+});

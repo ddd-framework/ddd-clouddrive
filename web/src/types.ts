@@ -287,6 +287,33 @@ export interface DriveUploadReserveArg {
   idempotencyKey?: string | null;
 }
 
+/** `POST /spaces/{id}/uploads/nameCheck`: the names of a batch of uploads into one folder (1 to 100). */
+export interface DriveUploadNameCheckArg {
+  driveSpaceId: number;
+  /** The target folder; null = the space's root. */
+  folderNodeId?: number | null;
+  names: string[];
+}
+
+/** What an upload under one name meets in its folder (`DriveUploadNameCheck`), before any byte is sent. */
+export interface DriveUploadNameCheck {
+  name: string;
+  isTaken: boolean;
+  /** The name "keep both" gives the upload (the service's free name, `Notes (2).md`); the asked name while it is free. */
+  keepBothName: string;
+  isFolder?: boolean;
+  /** The upload may become the existing file's next version (a file of a space the caller writes, no system file). */
+  canAddVersion: boolean;
+  versionRefusalReason?: string | null;
+  /** The base of the new version's compare and swap (`expectedLatestVersionId` of the completion). */
+  existingLatestVersionId?: number | null;
+  existingItem?: DriveNodeListItem | null;
+}
+
+export interface DriveUploadNameChecksResponse {
+  items: { elements?: DriveUploadNameCheck[] };
+}
+
 export interface DriveUploadCompleteArg {
   driveBlobId: number;
   folderNodeId?: number | null;
@@ -473,6 +500,13 @@ export interface DriveFileVersionListItem {
   isCurrent: boolean;
   isLatest: boolean;
   isRestorable: boolean;
+  /**
+   * May go to the trash on its own (an older version; the right that trashes the file); null from a drive service
+   * without the version trash (then no "Delete version" is offered).
+   */
+  isTrashable?: boolean | null;
+  /** Why not: VERSION_IS_CURRENT, VERSION_IS_LATEST, VERSION_IS_PENDING, NO_WRITE_RIGHT, NODE_LOCKED_BY_TRANSFER; null when trashable. */
+  trashRefusalCode?: string | null;
 }
 
 /** The values of a version's system note (`DriveFileVersionCommentParameters`); staff-only values are null for partners. */
@@ -542,6 +576,8 @@ export interface DriveNodeBulkResult {
   /** `true`: an empty-trash call stopped at its batch; call again. */
   hasMore: boolean;
   skipped?: { elements?: DriveNodeBulkSkip[] } | null;
+  /** Versions deleted for good by the call (empty trash, version purge; drive service ≥ 0.3.0). */
+  versionCount?: number;
 }
 
 /**
@@ -1123,4 +1159,84 @@ export interface DriveExternalItemsCopyArg {
 export interface DriveExternalItemsCopyResponse extends DriveExternalItemsBulkResponse {
   copiedFileCount: number;
   refusedLines?: string[] | null;
+}
+
+/** What an entry of the trash over every space is: a trashed file or folder, or an older version trashed on its own. */
+export type DriveTrashEntryKind = 'NODE' | 'VERSION';
+
+/** One entry of the trash over every space (`DriveTrashEntry`, `GET /trash`), newest first. */
+export interface DriveTrashEntry {
+  kind: DriveTrashEntryKind;
+  /** The node's id, or the version's. */
+  id: number;
+  driveSpaceId: number;
+  /** The space's name as the host labels it. */
+  spaceDisplayName: string;
+  /** The node, or the file a version belongs to. */
+  driveNodeId: number;
+  /** The name, or the file's name for a version. */
+  name: string;
+  nodeType: DriveNodeType;
+  extension: string;
+  family?: DriveFileFamily | null;
+  contentType?: string | null;
+  sizeBytes?: number | null;
+  versionNumber?: number | null;
+  versionCreatedAt?: string | null;
+  /** The folder the node was in (`null` = the root). */
+  originFolderNodeId?: number | null;
+  /** The original folder's path (`` = the root); a version: its file's path. No leading slash. */
+  originPath: string;
+  /** The original folder is gone or in the trash itself: a restore puts the node into the space's root. */
+  isOriginFolderGone: boolean;
+  trashedAt?: string | null;
+  trashedByPrincipalKey?: string | null;
+  /** Filled by the host; a partner sees staff under the host's name. */
+  trashedByName?: string | null;
+  purgeAfter?: string | null;
+  canRestore: boolean;
+  /** Delete for good (the manage right). */
+  canPurge: boolean;
+}
+
+/** One space of the trash over every space (`DriveTrashArea`): its count and what the viewer may do there. */
+export interface DriveTrashArea {
+  driveSpaceId: number;
+  displayName: string;
+  displayGroup?: string | null;
+  entryCount: number;
+  /** The space holds more in its trash than the overview lists. */
+  isCut: boolean;
+  canRestore: boolean;
+  /** Delete for good and empty (the manage right). */
+  canEmpty: boolean;
+  trashRetentionDays: number;
+}
+
+/** `GET /trash`: the trash over every space the viewer reads (connected drives stay out). */
+export interface DriveTrashOverviewResponse {
+  entries: { elements?: DriveTrashEntry[] } | null;
+  areas: { elements?: DriveTrashArea[] } | null;
+  /** The drive service trashes single versions (`versionTrashEnabled`); false: files and folders only. */
+  includesVersions: boolean;
+  /** The next page (`cursor`); null = the last one (always null from a drive service without the trash over spaces). */
+  nextCursor?: string | null;
+  /** More readable spaces than one answer of the service covers (500): the areas and entries are those of the first. */
+  isCut?: boolean;
+}
+
+export interface DriveTrashOverviewArg {
+  /** The area filter: only this space's entries (the areas and their counts stay every space's). */
+  driveSpaceId?: number | null;
+  /** Entries of the page (default 100, at most 1000). */
+  limit?: number;
+  cursor?: string | null;
+  /** Entries per space when the drive service has no trash over spaces (default 100, at most 500). */
+  limitPerSpace?: number;
+}
+
+/** `POST /spaces/{id}/versions/purge` (manage right): trashed versions of the space, for good. */
+export interface DriveVersionsPurgeArg {
+  driveSpaceId: number;
+  driveFileVersionIds: number[];
 }

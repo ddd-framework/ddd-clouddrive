@@ -47,6 +47,8 @@ import {
 } from './driveFileMapping.ts';
 import type { DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
 import { isExternalDriveSpace } from './externalDriveMapping.ts';
+import { driveTrashAreaViewOf, driveTrashEntryViewOf } from './driveTrash.ts';
+import type { FileTrashOverviewQuery, FileTrashOverviewState } from '@mgamadeus/ddd-admin-ui/files';
 
 /** How many changes the drawer shows. */
 export const DRIVE_ACTIVITY_LIMIT = 20;
@@ -218,6 +220,30 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     };
   };
 
+  /** The trash over every space: one call, the area filter on the server, a page that grows by "more". */
+  const useTrashOverview = (query: FileTrashOverviewQuery | null): FileTrashOverviewState => {
+    const driveSpaceId = query?.areaKey === null || query?.areaKey === undefined ? null : toSpaceId(query.areaKey) || null;
+    const [limit, setLimit] = useGrowingLimit(`trash-overview|${driveSpaceId ?? ''}`);
+    const overviewQuery = api.useDriveTrashOverviewQuery({ driveSpaceId, limit }, { skip: query === null });
+    const data = overviewQuery.data;
+    const nextLimit = nextDriveListLimit(limit);
+    const entries = useMemo(() => (data?.entries?.elements ?? []).map(driveTrashEntryViewOf), [data]);
+    const areas = useMemo(() => (data?.areas?.elements ?? []).map(driveTrashAreaViewOf), [data]);
+    return {
+      entries,
+      areas,
+      includesVersions: data?.includesVersions ?? false,
+      isLoading: query !== null && overviewQuery.isLoading,
+      isRefetching: overviewQuery.isFetching && overviewQuery.currentData !== undefined,
+      error: overviewQuery.isError ? translateText('The trash could not be loaded.') : null,
+      hasMore: Boolean(data?.nextCursor) && nextLimit !== null,
+      isFetchingMore: overviewQuery.isFetching && overviewQuery.data !== undefined && overviewQuery.currentData === undefined,
+      loadMore: () => {
+        if (nextLimit !== null) setLimit(nextLimit);
+      },
+    };
+  };
+
   const useFile = (fileId: FileItemId | null, options?: FileQueryOptions): FileQueryState<FileDetailView> => {
     const driveNodeId = fileId === null ? 0 : Number(fileId);
     const skip = !Number.isInteger(driveNodeId) || driveNodeId <= 0;
@@ -275,6 +301,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const [resolve] = api.useResolveDriveLocationMutation();
     resolveTrigger = resolve;
     const [reserveUpload] = api.useReserveDriveUploadMutation();
+    const [checkUploadNames] = api.useCheckDriveUploadNamesMutation();
     const [putUploadContent] = api.usePutDriveUploadContentMutation();
     const [putUploadPart] = api.usePutDriveUploadPartMutation();
     const [completeUpload] = api.useCompleteDriveUploadMutation();
@@ -290,17 +317,20 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const [purgeNodes] = api.usePurgeDriveNodesMutation();
     const [emptyTrash] = api.useEmptyDriveTrashMutation();
     const [restoreVersion] = api.useRestoreDriveVersionMutation();
+    const [trashVersion] = api.useTrashDriveVersionMutation();
+    const [restoreTrashedVersion] = api.useRestoreTrashedDriveVersionMutation();
+    const [purgeVersions] = api.usePurgeDriveVersionsMutation();
     const [createArchive] = api.useCreateDriveArchiveMutation();
     const rootNodeId = space.item?.rootNodeId ?? null;
     const canManage = space.item?.canManage === true;
 
     const triggers: CloudDriveFileActionTriggers = {
-      reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes,
-      purgeNodes, emptyTrash, restoreVersion, createArchive,
+      reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes,
+      purgeNodes, emptyTrash, restoreVersion, createArchive, trashVersion, restoreTrashedVersion, purgeVersions,
     };
     return useMemo(
       () => buildCloudDriveFileActions(triggers, { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId: adapterContext.getAgentConversationId }),
-      [canManage, rootNodeId, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive]
+      [canManage, rootNodeId, reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive, trashVersion, restoreTrashedVersion, purgeVersions]
     );
   };
 
@@ -362,7 +392,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
         api.audience === 'shared'
           ? { ...CLOUD_DRIVE_FILE_CAPABILITIES.filters, useTypeCounts }
           : { ...CLOUD_DRIVE_FILE_CAPABILITIES.filters, uploadedBy: true, useUploaders, useTypeCounts },
-      trash: { useTrash },
+      trash: { useTrash, useTrashOverview },
       activity: { limit: DRIVE_ACTIVITY_LIMIT, useAccessEvents },
       location: { resolveLocation },
       ...(api.audience === 'shared' ? { audience: 'partner' as const } : {}),

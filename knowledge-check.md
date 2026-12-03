@@ -15,7 +15,7 @@ Since: v0.11.1
 - `DriveSpaceOffer`, `DriveSpaceOffers`, `DriveSpaceOfferListItem`, `DriveSpaceOfferListItems`
 - `DriveSpaceAnchorsService::findSpaceOffers()`, `createOfferedSpace()`, `findSpaceOfferOfKey()`, `findScopeKeysOfAnchoredSpace()`, `findAudienceWriteLockOfAnchoredSpace()`
 - `DriveSpacesService::findSpaceOffers()`, `openOfferedSpace()`, `applySpaceOfferToItem()`, `buildOfferedSpaceListItems()`
-- `DriveSpaceTitlesService::alignAccessOfSpaces()`
+- `DriveSpaceTitlesService::alignAccessOfSpaces()`, `alignAccessOfAnchor()`
 - `DriveSpaceListItem::$offerKey`, `DriveSpacesGetResponseDto::$offeredSpaces`
 - `useOpenDriveSpaceOfferMutation`, `useDriveSpaceOfferOfUrl`, `driveSpaceItemsWithOffers`, `driveSpaceAreaKeyOf`, `parentAreaRoleKeys`, `UseDriveSpaceOfferOfUrlOptions`, `DriveSpaceOfferUrlAction`, `driveSpaceItemOfOffer`, `driveSpaceOfferAreaKeyOf`, `driveSpaceOfferKeyOfAreaKey`, `driveSpaceOfferUrlActionOf`
 

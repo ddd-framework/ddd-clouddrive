@@ -82,9 +82,10 @@ class DriveSpaceAnchorsService extends Service
     }
 
     /**
-     * The scope keys a space of a record must carry now (e.g. a campaign's space: its own key and its current World's),
-     * asked after the record changed ({@see DriveSpaceTitlesService::refreshTitlesOfAnchor()}, with rights off): the
-     * space takes them when they differ. Null = leave the space's keys as they are (the default).
+     * The scope keys a space of a record must carry now (e.g. the space of a child record: its own key and the key of
+     * its current parent record), asked after the record changed (in its save:
+     * {@see DriveSpaceTitlesService::alignAccessOfAnchor()}; again in
+     * {@see DriveSpaceTitlesService::refreshTitlesOfAnchor()}; with rights off): the space takes them when they differ. Null = leave the space's keys as they are (the default).
      *
      * @return string[]|null
      */
@@ -94,8 +95,9 @@ class DriveSpaceAnchorsService extends Service
     }
 
     /**
-     * Whether the audience's writes into a space of a record must be locked now (e.g. a campaign's space follows the
-     * switch of its World's area), asked with {@see self::findScopeKeysOfAnchoredSpace()}; null = leave it (default).
+     * Whether the audience's writes into a space of a record must be locked now (e.g. the space of a child record
+     * follows a switch of its parent record's space), asked with {@see self::findScopeKeysOfAnchoredSpace()}; null =
+     * leave it (default).
      */
     public function findAudienceWriteLockOfAnchoredSpace(DriveSpace $driveSpace): ?bool
     {

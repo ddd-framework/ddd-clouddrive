@@ -42,6 +42,15 @@ class DriveChangeEvent extends Entity
     public const string EVENT_COPIED_IN = 'COPIED_IN';
     public const string EVENT_READ_BY_AGENT = 'READ_BY_AGENT';
 
+    /** An older version was put in the trash on its own (`driveFileVersionId`; the file itself stays) */
+    public const string EVENT_VERSION_TRASHED = 'VERSION_TRASHED';
+
+    /** A trashed version was put back into the file's history (not as its current version) */
+    public const string EVENT_VERSION_RESTORED = 'VERSION_RESTORED';
+
+    /** A trashed version was deleted for good (by a person, emptying the trash, or after the trash retention) */
+    public const string EVENT_VERSION_PURGED = 'VERSION_PURGED';
+
     /** An asynchronous transfer finished its first step (feed only; payload: the transfer and its id mapping) */
     public const string EVENT_TRANSFER_PREPARED = 'TRANSFER_PREPARED';
 
@@ -59,6 +68,7 @@ class DriveChangeEvent extends Entity
         self::EVENT_CREATED, self::EVENT_VERSIONED, self::EVENT_RELEASED, self::EVENT_BLOCKED, self::EVENT_MOVED,
         self::EVENT_RENAMED, self::EVENT_METADATA, self::EVENT_TRASHED, self::EVENT_RESTORED, self::EVENT_PURGED,
         self::EVENT_COPIED_IN, self::EVENT_READ_BY_AGENT, self::EVENT_VIEWED, self::EVENT_DOWNLOADED,
+        self::EVENT_VERSION_TRASHED, self::EVENT_VERSION_RESTORED, self::EVENT_VERSION_PURGED,
     ];
 
     /** @var string[] The types of the history's group `accesses` (every other type is a change) */

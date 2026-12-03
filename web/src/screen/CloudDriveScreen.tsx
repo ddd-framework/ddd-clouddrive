@@ -325,6 +325,14 @@ export const CloudDriveScreen = ({
     onPlaceUnusable: () => void externalSpacesQuery.refetch?.(),
   });
   const adapter = externalSpace ? externalAdapter : driveAdapter;
+  // a connected drive keeps its provider's trash: its navigator still offers our trash over every space (no space open)
+  const driveTrashOverview = driveAdapter.capabilities?.trash?.useTrashOverview !== undefined;
+  const managerAreas = useMemo(
+    () => (driveTrashOverview ? areas.map(area => (isExternalSpaceId(Number(area.key)) ? { ...area, trashExcluded: true } : area)) : areas),
+    [areas, driveTrashOverview, isExternalSpaceId]
+  );
+  // `tab=trash` without a space is the trash over every space: no start space is opened for it
+  const trashWithoutSpace = driveTrashOverview && urlSpaceId === null && listUrl.get(CLOUD_DRIVE_URL_KEYS.tab) === 'trash';
   const isPartner = api.audience === 'shared';
   // the manager's own delete confirmation, worded for the provider's trash while a connected drive is open
   const hostConfirm = useConfirm();
@@ -367,11 +375,12 @@ export const CloudDriveScreen = ({
   // drives are listed: an address naming one of them would else be replaced by the start space.
   const spaceListsComplete = !(listsExternalDrives && externalSpacesQuery.isLoading);
   const startSpaceId =
-    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && !isOpeningOffer && deepLinkNodeId === undefined && recentAtStart !== null
+    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && !trashWithoutSpace && !isOpeningOffer && deepLinkNodeId === undefined && recentAtStart !== null
       ? (initialSpace ??
         startDriveSpaceIdOf(spaceItems, recentAtStart, { startDisplayGroup: placeNavigator.startDisplayGroup, pinnedDisplayGroups: placeNavigator.pinnedDisplayGroups }))
       : null;
-  const awaitsStartSpace = Boolean(placeNavigator) && spaceItems !== undefined && urlSpaceId === null && deepLinkNodeId === undefined && (recentAtStart === null || startSpaceId !== null);
+  const awaitsStartSpace =
+    Boolean(placeNavigator) && spaceItems !== undefined && urlSpaceId === null && !trashWithoutSpace && deepLinkNodeId === undefined && (recentAtStart === null || startSpaceId !== null);
   useEffect(() => {
     if (startSpaceId !== null) listUrl.replace({ [CLOUD_DRIVE_URL_KEYS.area]: String(startSpaceId) });
   }, [startSpaceId, listUrl]);
@@ -511,7 +520,7 @@ export const CloudDriveScreen = ({
         key={externalSpace ? `external-drive-${externalSpace.id}` : 'drive'}
         adapter={adapter}
         variant={variant}
-        areas={areas}
+        areas={managerAreas}
         urlKeys={CLOUD_DRIVE_URL_KEYS}
         preferencesStorageKey={listPreferencesKey}
         title={heading}

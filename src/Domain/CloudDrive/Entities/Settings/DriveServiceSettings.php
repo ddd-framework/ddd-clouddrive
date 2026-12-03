@@ -32,6 +32,12 @@ class DriveServiceSettings extends ValueObject
 
     public DriveSpaceKindSettingsList $spaceKinds;
 
+    /** @var bool The service puts single versions in the trash (D6–D9); false from a service before it (the field is missing) */
+    public bool $versionTrashEnabled = false;
+
+    /** @var bool The service answers the trash over spaces in one call (C20 `GET /trash`); false from a service before it */
+    public bool $trashAcrossSpacesEnabled = false;
+
     public function __construct()
     {
         $this->systemFolders = new DriveSystemFolderSettingsList();

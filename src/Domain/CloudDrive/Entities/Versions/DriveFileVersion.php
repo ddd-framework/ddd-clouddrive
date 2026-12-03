@@ -17,6 +17,7 @@ use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Repo\Remote\Versions\RemoteDriveFileVersion;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
+use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Services\DDDService;
 use ReflectionClass;
 use Symfony\Component\Validator\Constraints\Length;
@@ -26,10 +27,13 @@ use Symfony\Component\Validator\Constraints\Regex;
 /**
  * One version of a file: its blob, the comment (a commit message), author and origin. A version is never changed
  * after it was written; its blob's state decides whether people can read it (RELEASED) or only its working copy.
+ * An older version can be put in the trash on its own (`trashedAt`): it leaves the version history, keeps its blob
+ * (and its bytes in the quota) and is restored into the history or deleted for good, like a trashed file.
  */
 #[LazyLoadRepo(DriveRemoteRepo::TYPE, RemoteDriveFileVersion::class, isDefault: true)]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE, indexColumns: ['driveNodeId', 'versionNumber'])]
 #[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'driveBlobId'])]
+#[DatabaseIndex(indexType: DatabaseIndex::TYPE_INDEX, indexColumns: ['driveSpaceId', 'trashedAt'])]
 class DriveFileVersion extends Entity
 {
     /** @var string The source name of a copy from a connected drive (the item id at the provider is the reference) */
@@ -126,6 +130,14 @@ class DriveFileVersion extends Entity
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
     public ?int $importAgentConnectionId = null;
 
+    /** @var DateTime|null When the version was put in the trash on its own (null: in the file's history) */
+    public ?DateTime $trashedAt = null;
+
+    /** @var string|null Who put the version in the trash (principal key) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    #[Length(max: 191)]
+    public ?string $trashedByPrincipalKey = null;
+
     /** @var string|null Import from a connected drive: its provider (`AgentConnection::PROVIDER_*`), outlives the connection */
     #[Regex(pattern: self::IMPORT_NAME_PATTERN)]
     #[Length(max: 32)]
@@ -164,6 +176,12 @@ class DriveFileVersion extends Entity
             }
         }
         return $providers;
+    }
+
+    /** True while the version is in the trash on its own (a version of a trashed file is not: the file is) */
+    public function isTrashed(): bool
+    {
+        return isset($this->trashedAt);
     }
 
     /** True for a version written by an import with a typed origin (versions before the typed origin have none) */

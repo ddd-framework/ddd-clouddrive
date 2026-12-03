@@ -1,13 +1,32 @@
 // The writes of the drive's file manager adapter, built from the mutation triggers of `createCloudDriveApi`. Pure: no
 // React; `useCloudDriveFileAdapter` binds the triggers, the tests pass fakes.
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { FileArchiveView, FileDownloadOptions, FileEntriesResult, FileManagerActions, FileSkippedEntry, FileTextSaveResult } from '@mgamadeus/ddd-admin-ui/files';
+import type {
+  FileArchiveView,
+  FileDownloadOptions,
+  FileEntriesResult,
+  FileManagerActions,
+  FileSkippedEntry,
+  FileTextSaveResult,
+  FileUploadNameCheck,
+  FileUploadResolution,
+} from '@mgamadeus/ddd-admin-ui/files';
 import type { FileAreaKey, FileItemId, FileView } from '@mgamadeus/ddd-admin-ui/files';
 import type { UploadProgressCallbacks } from '@mgamadeus/ddd-admin-ui/files';
 import type { CloudDriveApi } from '../api.ts';
 import { driveFileViewOf, driveFolderIdOf, emptyDriveTrashFully } from './driveFileMapping.ts';
-import type { DriveArchive, DriveContentGrant, DriveContentPurpose, DriveNodeBulkResult, DriveNodeCopyResult, DriveNodeListItem, DriveNodeResponse } from '../types.ts';
+import type {
+  DriveArchive,
+  DriveContentGrant,
+  DriveContentPurpose,
+  DriveNodeBulkResult,
+  DriveNodeCopyResult,
+  DriveNodeListItem,
+  DriveNodeResponse,
+  DriveUploadNameCheck,
+} from '../types.ts';
 import { driveReasonTextOf } from './driveReasonTexts.ts';
+import { type DriveTrashEntryTriggers, purgeDriveTrashEntries, restoreDriveTrashEntries } from './driveTrash.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
 type TriggerOf<THook> = THook extends () => readonly [infer TTrigger, unknown] ? TTrigger : never;
@@ -15,6 +34,8 @@ type TriggerOf<THook> = THook extends () => readonly [infer TTrigger, unknown] ?
 /** The mutation triggers the writes call (the first element of each mutation hook). */
 export interface CloudDriveFileActionTriggers {
   reserveUpload: TriggerOf<CloudDriveApi['useReserveDriveUploadMutation']>;
+  /** The name check before an upload (the conflict question); absent = no question, a taken name is refused. */
+  checkUploadNames?: TriggerOf<CloudDriveApi['useCheckDriveUploadNamesMutation']>;
   putUploadContent: TriggerOf<CloudDriveApi['usePutDriveUploadContentMutation']>;
   putUploadPart: TriggerOf<CloudDriveApi['usePutDriveUploadPartMutation']>;
   completeUpload: TriggerOf<CloudDriveApi['useCompleteDriveUploadMutation']>;
@@ -33,6 +54,10 @@ export interface CloudDriveFileActionTriggers {
   restoreVersion: TriggerOf<CloudDriveApi['useRestoreDriveVersionMutation']>;
   /** A ZIP of a selection (ddd-clouddrive ≥ 0.11). */
   createArchive: TriggerOf<CloudDriveApi['useCreateDriveArchiveMutation']>;
+  /** The version trash and the trash over every space; absent = neither is offered. */
+  trashVersion?: TriggerOf<CloudDriveApi['useTrashDriveVersionMutation']>;
+  restoreTrashedVersion?: TriggerOf<CloudDriveApi['useRestoreTrashedDriveVersionMutation']>;
+  purgeVersions?: TriggerOf<CloudDriveApi['usePurgeDriveVersionsMutation']>;
 }
 
 /** The folder and name of a node the writes need and the views do not carry (a new version of a file). */
@@ -96,6 +121,43 @@ export const driveEntriesResultOf = (result: DriveNodeBulkResult): FileEntriesRe
   doneCount: result.processedCount,
   skipped: (result.skipped?.elements ?? []).map(skipped => ({ id: String(skipped.driveNodeId), reason: driveReasonTextOf(skipped.reasonCode, skipped.reason) })),
 });
+
+/**
+ * A name check of the drive as the file manager reads it: taken or free, the "keep both" name, and the existing file
+ * with its newest version when the viewer may write the upload as its next version.
+ */
+export const fileUploadNameCheckOf = (check: DriveUploadNameCheck): FileUploadNameCheck => ({
+  name: check.name,
+  isTaken: check.isTaken,
+  keepBothName: check.keepBothName || check.name,
+  isFolder: check.isFolder ?? false,
+  existingFileId: check.existingItem && !check.isFolder ? check.existingItem.id : null,
+  existingVersionId: check.existingLatestVersionId ?? null,
+  canAddVersion: check.canAddVersion && !check.isFolder && Boolean(check.existingItem),
+});
+
+/**
+ * The completion of an upload after the conflict question: a new version on top of the version the check named (a
+ * newer one meanwhile answers a conflict; without a known base on top of whatever is newest), or the "keep both" name.
+ */
+export const driveUploadCompletionOf = (
+  fileName: string,
+  resolution: FileUploadResolution | undefined
+): { name: string; replaceExisting: boolean; expectedLatestVersionId?: number | null } => {
+  if (resolution?.kind === 'version') {
+    return resolution.baseVersionId === null
+      ? { name: fileName, replaceExisting: true }
+      : { name: fileName, replaceExisting: false, expectedLatestVersionId: Number(resolution.baseVersionId) };
+  }
+  if (resolution?.kind === 'keepBoth') return { name: resolution.name, replaceExisting: false };
+  return { name: fileName, replaceExisting: false };
+};
+
+/** Why an upload with an answer to the conflict question was still refused (the folder changed after the question). */
+export const driveUploadConflictMessageOf = (resolution: FileUploadResolution): string =>
+  resolution.kind === 'version'
+    ? translateText('The file got a newer version meanwhile, so the upload did not become its next one. Retry to choose again.')
+    : translateText('“%name%” was taken meanwhile. Retry to choose again.', { replacements: { name: resolution.name } });
 
 /** The most nodes one copy call takes (`DriveNodeCopyResult::MAX_COPY_NODES`). */
 export const DRIVE_COPY_LIMIT = 500;
@@ -196,7 +258,7 @@ const unwrapAbortable = <TResult>(request: { unwrap: () => Promise<TResult>; abo
 };
 
 export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTriggers, context: CloudDriveFileActionContext): FileManagerActions => {
-  const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive } = triggers;
+  const { reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive } = triggers;
   const { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId } = context;
   const rememberNodes = (items: readonly DriveNodeListItem[]) => rememberDriveNodes(nodeFacts, items);
   const folderNodeIdOf = (folderId: FileItemId | null): number | null => (folderId === null ? rootNodeId : Number(folderId));
@@ -219,7 +281,14 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
     folderNodeId: number | null,
     file: File,
     callbacks: UploadProgressCallbacks,
-    options: { comment?: string | null; replaceExisting?: boolean; expectedLatestVersionId?: number | null; agentConversationId?: number | null }
+    options: {
+      comment?: string | null;
+      replaceExisting?: boolean;
+      expectedLatestVersionId?: number | null;
+      agentConversationId?: number | null;
+      /** The name the file is written under (keep both); default its own. */
+      name?: string;
+    }
   ): Promise<DriveNodeResponse> => {
     // the file's name lets the space refuse a type before any byte is sent; the key resumes an upload cut off before
     const { reservation } = await reserveUpload({
@@ -233,7 +302,7 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
     return completeUpload({
       driveBlobId: reservation.driveBlobId,
       folderNodeId,
-      name: file.name,
+      name: options.name ?? file.name,
       comment: options.comment ?? null,
       replaceExisting: options.replaceExisting ?? false,
       ...(options.expectedLatestVersionId === undefined ? {} : { expectedLatestVersionId: options.expectedLatestVersionId }),
@@ -245,14 +314,22 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
     folderNodeId: number | null,
     file: File,
     callbacks: UploadProgressCallbacks,
-    options: { comment?: string | null; replaceExisting?: boolean }
+    options: { comment?: string | null; replaceExisting?: boolean; expectedLatestVersionId?: number | null; name?: string }
   ): Promise<FileView> => fileViewOfResponse(await sendInto(driveSpaceId, folderNodeId, file, callbacks, options));
   const textFileOf = (text: string, name: string, storedContentType: string | null | undefined): File =>
     new File([text], name, { type: driveTextContentTypeOf(name, storedContentType), lastModified: Date.now() });
 
   const actions: FileManagerActions = {
-    upload: (input, callbacks) =>
-      uploadInto(toSpaceId(input.areaKey), folderNodeIdOf(input.folderId), input.file, callbacks, { comment: input.description }),
+    // after the conflict question: a new version of the existing file, or the "keep both" name
+    upload: async (input, callbacks) => {
+      const response = await sendInto(toSpaceId(input.areaKey), folderNodeIdOf(input.folderId), input.file, callbacks, {
+        comment: input.description,
+        ...driveUploadCompletionOf(input.file.name, input.resolution),
+      });
+      // taken (or a newer version written) after the question: Retry checks the name again and asks again
+      if (response.isConflict && input.resolution) throw new Error(driveUploadConflictMessageOf(input.resolution));
+      return fileViewOfResponse(response);
+    },
     uploadVersion: async (fileId, file, callbacks) => {
       const fact = nodeFacts.get(Number(fileId));
       if (!fact) throw new Error(translateText('Open the file again and retry.'));
@@ -383,13 +460,36 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
       throw new Error(translateText('No free name was found for the copy. Rename a copy in this folder and retry.'));
     },
   };
-  if (canManage) {
-    actions.purgeFiles = async fileIds => driveEntriesResultOf((await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result);
-    // every call's skipped nodes (a folder that still holds something live) are named after the last call
+  if (checkUploadNames) {
+    // one call per batch of at most 100 names (the manager chunks); the root folder goes as `null`
+    actions.checkUploadNames = async ({ areaKey, folderId, names }) => {
+      const response = await checkUploadNames({ driveSpaceId: toSpaceId(areaKey), folderNodeId: folderNodeIdOf(folderId), names: [...names] }).unwrap();
+      return (response.items?.elements ?? []).map(fileUploadNameCheckOf);
+    };
+  }
+  const { trashVersion, restoreTrashedVersion, purgeVersions } = triggers;
+  if (trashVersion && restoreTrashedVersion && purgeVersions) {
+    // offered on a version the drive marks trashable (older than the newest; the right that trashes the file)
+    actions.trashVersion = async (fileId, versionId) => trashVersion({ driveNodeId: Number(fileId), driveFileVersionId: Number(versionId) }).unwrap();
+    // the trash over every space: each entry in its own space; the drive refuses what the viewer may not (canPurge, canEmpty)
+    const trashEntryTriggers: DriveTrashEntryTriggers = {
+      restoreNodes: async (driveSpaceId, driveNodeIds) => (await restoreNodes({ driveSpaceId, driveNodeIds }).unwrap()).result,
+      purgeNodes: async (driveSpaceId, driveNodeIds) => (await purgeNodes({ driveSpaceId, driveNodeIds }).unwrap()).result,
+      restoreVersion: (driveNodeId, driveFileVersionId) => restoreTrashedVersion({ driveNodeId, driveFileVersionId }).unwrap(),
+      purgeVersions: async (driveSpaceId, driveFileVersionIds) => (await purgeVersions({ driveSpaceId, driveFileVersionIds }).unwrap()).result,
+    };
+    actions.restoreTrashEntries = entries => restoreDriveTrashEntries(trashEntryTriggers, entries);
+    actions.purgeTrashEntries = entries => purgeDriveTrashEntries(trashEntryTriggers, entries);
+  }
+  if (canManage || actions.purgeTrashEntries) {
+    // with the trash over every space "Empty" acts per space (offered where the space says `canEmpty`)
     actions.emptyTrash = async areaKey => {
       const outcome = await emptyDriveTrashFully(async () => (await emptyTrash({ driveSpaceId: toSpaceId(areaKey) }).unwrap()).result);
       return { ...outcome, ...driveEntriesResultOf({ processedCount: outcome.processedCount, fileCount: outcome.fileCount, folderCount: outcome.folderCount, hasMore: outcome.hasMore, skipped: { elements: outcome.skipped } }) };
     };
+  }
+  if (canManage) {
+    actions.purgeFiles = async fileIds => driveEntriesResultOf((await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result);
   }
   return actions;
 };

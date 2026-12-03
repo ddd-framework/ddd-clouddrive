@@ -191,7 +191,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a gateway in front of the service answers 401/403 | `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object) or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT`/`_KEY`) |
 | a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
 | a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |
-| partners still see a moved record's space | the host's save does not dispatch the title refresh for the column that moves the record (list it in the title-refresh columns), or `findScopeKeysOfAnchoredSpace()` answers null |
+| partners still see a moved record's space | the host's save does not call `DriveSpaceTitlesService::alignAccessOfAnchor()` for the column that moves the record (the asynchronous title refresh aligns only later), or `findScopeKeysOfAnchoredSpace()` answers null |
 | an offered space never opens (404) | the host's `createOfferedSpace()` throws, or the key is not in `findSpaceOffers()` for that audience (and `findSpaceOfferOfKey()` answers null) |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |

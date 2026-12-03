@@ -120,18 +120,10 @@ class DriveSpaceTitlesService extends Service
      */
     public function refreshTitlesOfAnchor(string $anchorKind, int $anchorId, bool $isDryRun = false): DriveSpaceTitleChanges
     {
-        DDDService::instance()->deactivateEntityRightsRestrictions();
-        try {
-            $spaceKeys = $this->getDriveSpaceAnchorsService()->findSpaceKeysOfAnchor($anchorKind, $anchorId);
-        } finally {
-            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
-        }
-        if ($spaceKeys === []) {
+        $driveSpaces = $this->findSpacesOfAnchor($anchorKind, $anchorId);
+        if ($driveSpaces->count() === 0) {
             return new DriveSpaceTitleChanges();
         }
-        $driveSpacesService = $this->getDriveSpacesService();
-        /** @var DriveSpaces $driveSpaces */
-        $driveSpaces = $driveSpacesService->runAsSystem(static::SYSTEM_JOB, $driveSpacesService->findSpacesByKeys(...), $spaceKeys);
         if (!$isDryRun) {
             $this->alignAccessOfSpaces($driveSpaces);
         }
@@ -139,8 +131,41 @@ class DriveSpaceTitlesService extends Service
     }
 
     /**
-     * The record of a space moved (e.g. a campaign into another World): each space takes the scope keys and the
-     * audience's write lock its record now asks for ({@see DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace()},
+     * Aligns the access of the spaces a record names at once, in the save of the record (the titles may follow
+     * asynchronously; access must not wait for them): a record that moved between scopes (e.g. under another parent
+     * record) takes its spaces along before the save returns, so nobody who lost the scope reads them meanwhile.
+     * Errors of the drive service reach the caller.
+     */
+    public function alignAccessOfAnchor(string $anchorKind, int $anchorId): void
+    {
+        $driveSpaces = $this->findSpacesOfAnchor($anchorKind, $anchorId);
+        if ($driveSpaces->count() > 0) {
+            $this->alignAccessOfSpaces($driveSpaces);
+        }
+    }
+
+    /** The spaces a record names ({@see DriveSpaceAnchorsService::findSpaceKeysOfAnchor()}, read with rights off), read as SYSTEM */
+    protected function findSpacesOfAnchor(string $anchorKind, int $anchorId): DriveSpaces
+    {
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            $spaceKeys = $this->getDriveSpaceAnchorsService()->findSpaceKeysOfAnchor($anchorKind, $anchorId);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        if ($spaceKeys === []) {
+            return new DriveSpaces();
+        }
+        $driveSpacesService = $this->getDriveSpacesService();
+        /** @var DriveSpaces $driveSpaces */
+        $driveSpaces = $driveSpacesService->runAsSystem(static::SYSTEM_JOB, $driveSpacesService->findSpacesByKeys(...), $spaceKeys);
+        return $driveSpaces;
+    }
+
+    /**
+     * The record of a space moved (e.g. a child record under another parent record): each space takes the scope keys
+     * and the audience's write lock its record now asks for
+     * ({@see DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace()},
      * {@see DriveSpaceAnchorsService::findAudienceWriteLockOfAnchoredSpace()}; null = leave it), so whoever lost the
      * record's scope loses the space and whoever gained it reads it. Keys compared as sets; written as SYSTEM, only
      * what differs.

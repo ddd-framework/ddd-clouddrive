@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** the upload's name question before any byte is sent. `POST …/spaces/{id}/uploads/nameCheck`
+  (`DriveUploadNameChecksService`, `DriveUploadNameCheck(s)`, at most 100 names per call, a read: nothing is written)
+  answers per name whether it is taken in the folder, the "keep both" name (`name (2).ext`), a folder of that name, and
+  the existing file with its newest version where the caller may write the upload as its next version. The npm screen
+  asks per conflict "New version" / "Keep both" / "Skip" (with "apply to all"), also for drag and drop and many files;
+  "New version" only where the viewer may change the file (same for the partner view). The existing entry carries
+  names as the audience sees them (`DriveActorNamesService::fillNames()`; a partner gets no principal keys).
+- **Added:** older versions into the trash on their own (needs ddd-clouddrive-server with the version trash, see its
+  CHANGELOG; schema: two additive columns on the versions table). `DriveFileVersion::$trashedAt`,
+  `$trashedByPrincipalKey`, `isTrashed()`; `DriveFileVersionListItem::$isTrashable` (null from an older service) and
+  `$trashRefusalCode` (`VERSION_IS_CURRENT`, `VERSION_IS_LATEST`, `VERSION_IS_PENDING` — newer than the shown
+  version, still to be released —, `NO_WRITE_RIGHT`, `NODE_LOCKED_BY_TRANSFER`);
+  `DriveChangeEvent::EVENT_VERSION_TRASHED`, `EVENT_VERSION_RESTORED`, `EVENT_VERSION_PURGED`;
+  `DriveNodeBulkResult::$versionCount`; `DriveServiceSettings::$versionTrashEnabled` (false from an older service).
+  Forwarding routes `POST …/nodes/{id}/versions/{versionId}/trash`, `…/trash/restore` (the write right, like trashing
+  the file) and `POST …/spaces/{id}/versions/purge` (the manage right, like the final delete of files). The current and
+  the newest version are never trashable on their own.
+- **Added:** one trash over every space: `GET …/trash` (`DriveTrashOverviewService`, `DriveTrashEntry/Entries`,
+  `DriveTrashArea/Areas`, `DriveTrashedVersion(s)`) lists what was trashed on its own in every space the caller reads
+  (connected drives excepted): files, folders and, with a service that trashes versions, older versions, each with its
+  original place (folder path, `isOriginFolderGone` when the folder is gone: a restore goes to the space's root), who
+  and when, `purgeAfter`, and per space `canRestore` / `canEmpty`. Trashed-by names as the audience sees them (staff
+  under the host's name for SHARED). Query `driveSpaceId` (one space; the areas stay all), `limit` (default 100,
+  at most `DriveTrashOverviewService::MAX_PAGE_LIMIT` 1000), `cursor` → `nextCursor`, `isCut` (more readable spaces than the service's 500). With a service that says
+  `DriveServiceSettings::$trashAcrossSpacesEnabled` (C20 `GET /trash` of ddd-clouddrive-server) it is one call over
+  the listed spaces (`spaceIds`), newest first, paged on the service (`mergeServiceAreas()`, `labelServiceEntries()`);
+  an older service is asked per space (the flag is false there). The npm screen shows it as the Trash of the
+  navigator, always there (also without an open space and in a connected drive: then filter "All areas", no start
+  space for `tab=trash`), with an area filter and "more" pages; the admin-ui `FileTrashOverview` draws it.
+- **Changed (npm):** `actions.emptyTrash` is also offered without the manage right of the open space when the trash
+  over every space is wired: "Empty" acts per space where that space says `canEmpty` (the drive refuses the rest).
+- **Added:** `DriveSpaceTitlesService::alignAccessOfAnchor(string $anchorKind, int $anchorId)`: aligns the access of
+  the spaces a record names at once, for a host to call in the save of a record that moved between scopes (the title
+  refresh stays asynchronous; until now access followed only with it). Errors of the drive service reach the caller.
+- **Changed (docs):** the docblocks of the space offers and the access hooks name neutral examples (a child record
+  under a parent record) instead of host terms.
+
 ## 0.11.2
 
 - **Requires:** npm peer `@mgamadeus/ddd-admin-ui` 0.13.2 or newer (`FileAreaGroupView.areaKey` for `parentAreaRoleKeys`).

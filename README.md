@@ -289,6 +289,19 @@ forwards to the service route of the same shape under the caller's context and a
   `LABEL_COPY_NAME_NUMBERED` (`%name% (copy %number%)`) through `translate()`; whatever the browser sends there is
   replaced. In the same space the copy shares the released blob; into another space the service copies it in the store
   within the target's quota and scans it (`isPending`).
+- Upload name question: `POST /spaces/{id}/uploads/nameCheck` (≤ 100 names, a read): per name taken or free, the
+  "keep both" name, a folder of that name, the existing file and its newest version where the caller may write the
+  upload as its next version (`DriveUploadNameChecksService`).
+- Trash over every space: `GET /trash` (`DriveTrashOverviewService`): the trashed files, folders and (with a service
+  that trashes versions, `DriveServiceSettings::$versionTrashEnabled`) older versions of every space the caller reads,
+  each with its original place (`originPath`, `isOriginFolderGone`), who and when, and per space `canRestore` /
+  `canEmpty`; newest first, `driveSpaceId` (one space, the areas stay all), `limit` (≤ 1000) and `cursor` →
+  `nextCursor`. One call to the service's `GET /trash` (C20) when it says `$trashAcrossSpacesEnabled`, else one call
+  per space.
+- Version trash: `POST /nodes/{id}/versions/{versionId}/trash` and `…/trash/restore` (the write right, like trashing
+  the file; never the current or newest version: `DriveFileVersionListItem::$isTrashable`, `$trashRefusalCode`),
+  `POST /spaces/{id}/versions/purge` (MANAGE, like the final delete of files). A trashed version leaves the history,
+  keeps counting in the quota until it is purged (by hand, by emptying the trash, or after the space's trash retention).
 - Bulk: `POST /spaces/{id}/nodes/move|trash|restore`, `…/nodes/purge` and `…/trash/empty` (MANAGE),
   `…/nodes/transfer/preview` and `…/nodes/transfer` (two steps in the service, `DriveSpaceTransfersService`; the
   synchronous transfer runs every `DriveSpaceTransferListener::onNodesTransferred()` in one host transaction: a
@@ -328,7 +341,7 @@ beside them in one batch per answer.
 | `DriveSpaceAnchorsService` (`Services/Anchors/`): `resolveAnchor()`, `findSpaceKeysOfAnchor()`, `mayAnchorNameSpaces()`, `getRenamableAnchorKinds()`, `getAnchoredSpaceKinds()`, `getSpaceKindsWithSystemTitle()`, `getStoredTitleLanguageCode()`, `getAnchorKindLabel()`, `getDeletedLabelTemplate()` | no anchor: every space keeps the package's labels; [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up) |
 | `DriveSpaceAnchorsService::findSpaceOffers(string $audience): DriveSpaceOffers`, `createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace` | none offered. Spaces offered before they exist (e.g. a club's own space before anything is stored in it): the list answers them as `offeredSpaces`, `POST …/spaceOffers/{offerKey}/open` creates the space on its first open (`createOfferedSpace()` is idempotent; the default answers 404). Listing never creates |
 | `DriveSpaceAnchorsService::findSpaceOfferOfKey(string $audience, string $offerKey): ?DriveSpaceOffer` | null. An offer outside the list (e.g. the space of an ended record opened from its own page), opened by its key |
-| `DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace(DriveSpace $driveSpace): ?array`, `findAudienceWriteLockOfAnchoredSpace(DriveSpace $driveSpace): ?bool` | null (leave the space as it is). Applied by `DriveSpaceTitlesService::alignAccessOfSpaces()` after a record's save reported a label-column change, so a moved record's spaces follow its new access; a host lists the column that moves a record in its title-refresh columns |
+| `DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace(DriveSpace $driveSpace): ?array`, `findAudienceWriteLockOfAnchoredSpace(DriveSpace $driveSpace): ?bool` | null (leave the space as it is). Applied by `DriveSpaceTitlesService::alignAccessOfSpaces()`: at once when the host calls `alignAccessOfAnchor(kind, id)` in the save of a record that moved, and again with the asynchronous title refresh after a label-column change; a host that keeps access private calls `alignAccessOfAnchor()` in the save |
 | `DriveSpacesService::translate()` | the English label text with its `%placeholders%` filled (a host plugs in its translations) |
 | `DriveSpacesService::getGroupLabels()`, `getSpaceDisplayGroupRank()`, `compareSpaceListItems()`, `buildUnanchoredSpaceLabel()` | package groups `UNASSIGNED`, `TESTS`, `PERSON`, `SHARED_AUDIENCE` labelled, other codes take the kind's label from the service's settings; ordered by kind (then `UNASSIGNED`, `TESTS`), the nesting entry, its rank, the name |
 | `DriveSpacesService::isSpaceHiddenInList()`, `mayListHiddenSpaces()` | eval scratch spaces hidden; nobody may list them |

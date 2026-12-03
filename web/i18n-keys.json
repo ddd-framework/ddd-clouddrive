@@ -1272,6 +1272,14 @@
       "hint": "Drive screen, connected drive: error when an action was started before the drive's root folder was loaded. German: \"Das Laufwerk lädt noch. Gleich erneut versuchen.\""
     },
     {
+      "key": "The file got a newer version meanwhile, so the upload did not become its next one. Retry to choose again.",
+      "text": "The file got a newer version meanwhile, so the upload did not become its next one. Retry to choose again.",
+      "files": [
+        "screen/driveFileActions.ts"
+      ],
+      "hint": "Drive screen, upload tray: error of an upload the person chose to write as a new version, refused because someone saved a newer version after the question. German: „Die Datei hat inzwischen eine neuere Version, deshalb wurde der Upload nicht ihre nächste. Wiederhole ihn, um neu zu wählen.“"
+    },
+    {
       "key": "The file was changed in the meantime. Nothing was replaced. Upload it again.",
       "text": "The file was changed in the meantime. Nothing was replaced. Upload it again.",
       "files": [
@@ -1470,6 +1478,14 @@
         "screen/driveReasonTexts.ts"
       ],
       "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: the root folder of a space cannot be moved or trashed. German: „Der oberste Ordner eines Bereichs bleibt, wo er ist.“"
+    },
+    {
+      "key": "The trash could not be loaded.",
+      "text": "The trash could not be loaded.",
+      "files": [
+        "screen/useCloudDriveFileAdapter.ts"
+      ],
+      "hint": "Drive file manager: the trash over every area (all spaces) could not be loaded."
     },
     {
       "key": "There is no space of the drive you may write to.",
@@ -1798,6 +1814,14 @@
         "screen/externalDriveActions.ts"
       ],
       "hint": "Drive screen, connected drive: text of the question \"Replace the file?\"; %name% is the file name, %provider% the product name (Google Drive). German: \"„%name%“ gibt es in diesem Ordner bereits. Beim Ersetzen wird die Datei direkt in %provider% geändert.\""
+    },
+    {
+      "key": "“%name%” was taken meanwhile. Retry to choose again.",
+      "text": "“%name%” was taken meanwhile. Retry to choose again.",
+      "files": [
+        "screen/driveFileActions.ts"
+      ],
+      "hint": "Drive screen, upload tray: error of an upload with „keep both“, refused because the proposed name %name% was taken after the question. German: „„%name%“ wurde inzwischen belegt. Wiederhole den Upload, um neu zu wählen.“"
     }
   ]
 }

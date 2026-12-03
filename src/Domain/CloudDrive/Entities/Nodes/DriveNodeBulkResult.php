@@ -23,6 +23,9 @@ class DriveNodeBulkResult extends ValueObject
     /** @var int Folders affected, subtrees included */
     public int $folderCount = 0;
 
+    /** @var int Trashed versions deleted for good along (emptying the trash); 0 for every other action */
+    public int $versionCount = 0;
+
     public DriveNodeBulkSkips $skipped;
 
     /** @var bool More was left to do than one request handles (emptying a large trash): call again */

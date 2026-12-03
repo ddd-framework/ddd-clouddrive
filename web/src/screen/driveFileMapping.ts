@@ -2,6 +2,7 @@
 // no request; the adapter hook (`useCloudDriveFileAdapter`) and the tests use them.
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { FileListOrder, FileListQuery, FileLocationMiss, FileLocationResolution, FileUploaderView } from '@mgamadeus/ddd-admin-ui/files';
+import type { FileVersionTrashRefusal } from '@mgamadeus/ddd-admin-ui/files';
 import {
   type FileAreaRefView,
   type FileAreaUsagePart,
@@ -168,7 +169,19 @@ export const driveVersionViewOf = (item: DriveFileVersionListItem): FileVersionV
   createdAt: item.createdAt ?? null,
   comment: item.comment ?? null,
   systemNote: driveVersionNoteOf(item),
+  canTrash: item.isTrashable ?? null,
+  trashRefusal: item.trashRefusalCode ? (DRIVE_VERSION_TRASH_REFUSALS[item.trashRefusalCode] ?? null) : null,
 });
+
+/** The drive's codes why a version cannot go to the trash on its own, as the file manager names them. */
+const DRIVE_VERSION_TRASH_REFUSALS: Readonly<Record<string, FileVersionTrashRefusal>> = {
+  VERSION_IS_CURRENT: 'current',
+  VERSION_IS_LATEST: 'latest',
+  // newer than the shown version, still in its scan: it becomes the current one next, like the newest
+  VERSION_IS_PENDING: 'latest',
+  NO_WRITE_RIGHT: 'noRight',
+  NODE_LOCKED_BY_TRANSFER: 'locked',
+};
 
 /** A change of a node as the drawer's activity lists it; a move or rename shows `old path → new path`. */
 export const driveEventViewOf = (item: DriveChangeEventListItem): FileEventView => ({

@@ -31,6 +31,9 @@ import type {
   DriveSpaceResponse,
   DriveTrashArg,
   DriveVersionRestoreArg,
+  DriveTrashOverviewArg,
+  DriveTrashOverviewResponse,
+  DriveVersionsPurgeArg,
   DriveContentGrantResponse,
   DriveRenditionArg,
   DriveRenditionResponse,
@@ -51,6 +54,8 @@ import type {
   DriveUploadBytesResponse,
   DriveUploadCompleteArg,
   DriveUploadContentArg,
+  DriveUploadNameCheckArg,
+  DriveUploadNameChecksResponse,
   DriveUploadPartArg,
   DriveUploadStateArg,
   DriveUploadReservationResponse,
@@ -114,6 +119,11 @@ export interface CloudDriveApi {
   useCreateDriveFolderMutation: ApiMutationHook<DriveFolderCreateArg, DriveNodeResponse>;
   /** `POST /spaces/{id}/uploads`: the bytes go in one request or in parts (see `sendDriveUpload`). */
   useReserveDriveUploadMutation: ApiMutationHook<DriveUploadReserveArg, DriveUploadReservationResponse>;
+  /**
+   * `POST /spaces/{id}/uploads/nameCheck`: the names of a batch checked in their folder before any byte is sent (taken,
+   * the "keep both" name, whether a new version may be written). A read, never cached.
+   */
+  useCheckDriveUploadNamesMutation: ApiMutationHook<DriveUploadNameCheckArg, DriveUploadNameChecksResponse>;
   /** `PUT /uploads/{blobId}/content`: the whole content of a single-part upload (streamed by the backend). */
   usePutDriveUploadContentMutation: ApiMutationHook<DriveUploadContentArg, DriveUploadBytesResponse>;
   /** `PUT /uploads/{blobId}/parts/{partNumber}`: one part of a multipart upload; sending it again replaces it. */
@@ -163,6 +173,14 @@ export interface CloudDriveApi {
   usePurgeDriveNodesMutation: ApiMutationHook<DriveNodesBulkArg, DriveNodeBulkResponse>;
   /** `POST /spaces/{id}/trash/empty` (manage right): one batch; `hasMore` asks for another call. */
   useEmptyDriveTrashMutation: ApiMutationHook<DriveSpaceIdArg, DriveNodeBulkResponse>;
+  /** `GET /trash`: the trash over every space (one page, the area filter), each entry with its original place, the counts and rights per space. */
+  useDriveTrashOverviewQuery: ApiQueryHook<DriveTrashOverviewArg | void, DriveTrashOverviewResponse>;
+  /** `POST /nodes/{id}/versions/{versionId}/trash`: an older version into the trash; answers the versions without it. */
+  useTrashDriveVersionMutation: ApiMutationHook<DriveVersionRestoreArg, DriveListItemsResponse<DriveFileVersionListItem>>;
+  /** `POST /nodes/{id}/versions/{versionId}/trash/restore`: a trashed version back into the versions (not as the current one). */
+  useRestoreTrashedDriveVersionMutation: ApiMutationHook<DriveVersionRestoreArg, DriveListItemsResponse<DriveFileVersionListItem>>;
+  /** `POST /spaces/{id}/versions/purge` (manage right): trashed versions for good; their bytes leave the quota at once. */
+  usePurgeDriveVersionsMutation: ApiMutationHook<DriveVersionsPurgeArg, DriveNodeBulkResponse>;
   /** `GET /spaces/{id}/resolve?path=`: where a path, `drive/<id>` or a workspace path leads (not cached; 404 = a miss). */
   useResolveDriveLocationMutation: ApiMutationHook<DriveLocationResolveArg, DriveLocationResolveResponse>;
   /** `GET {external}/spaces/list`: the connected drives the viewer reaches, by display name. */
@@ -308,12 +326,25 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     bulkRestore: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/restore`, method: 'POST', body }),
     bulkPurge: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/purge`, method: 'POST', body }),
     emptyTrash: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/trash/empty`, method: 'POST' }),
+    trashOverview: (arg?: DriveTrashOverviewArg | void): InjectedRequest => ({
+      url: `${prefix}/trash${toQueryString(arg ? { driveSpaceId: arg.driveSpaceId ?? undefined, limit: arg.limit, cursor: arg.cursor ?? undefined, limitPerSpace: arg.limitPerSpace } : {})}`,
+    }),
+    trashVersion: ({ driveNodeId, driveFileVersionId }: DriveVersionRestoreArg): InjectedRequest => ({
+      url: `${prefix}/nodes/${idOf(driveNodeId)}/versions/${idOf(driveFileVersionId)}/trash`, method: 'POST',
+    }),
+    restoreTrashedVersion: ({ driveNodeId, driveFileVersionId }: DriveVersionRestoreArg): InjectedRequest => ({
+      url: `${prefix}/nodes/${idOf(driveNodeId)}/versions/${idOf(driveFileVersionId)}/trash/restore`, method: 'POST',
+    }),
+    purgeVersions: ({ driveSpaceId, ...body }: DriveVersionsPurgeArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/versions/purge`, method: 'POST', body }),
     node: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}` }),
     createFolder: ({ driveSpaceId, ...body }: DriveFolderCreateArg): InjectedRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/folders`, method: 'POST', body,
     }),
     reserveUpload: ({ driveSpaceId, ...body }: DriveUploadReserveArg): InjectedRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploads`, method: 'POST', body,
+    }),
+    checkUploadNames: ({ driveSpaceId, ...body }: DriveUploadNameCheckArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploads/nameCheck`, method: 'POST', body,
     }),
     putUploadContent: ({ driveBlobId, body }: DriveUploadContentArg): InjectedRequest => ({
       url: `${prefix}/uploads/${idOf(driveBlobId)}/content`, method: 'PUT', body,
@@ -418,6 +449,7 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveFileCards: { kind: 'query', request: requests.cards, providesTags: [NODES] },
     adminUiDriveFolderCreate: { kind: 'mutation', request: requests.createFolder, invalidatesTags: [NODES, SPACES] },
     adminUiDriveUploadReserve: { kind: 'mutation', request: requests.reserveUpload },
+    adminUiDriveUploadNameCheck: { kind: 'mutation', request: requests.checkUploadNames },
     adminUiDriveUploadContent: { kind: 'mutation', request: requests.putUploadContent },
     adminUiDriveUploadPart: { kind: 'mutation', request: requests.putUploadPart },
     adminUiDriveUploadState: { kind: 'mutation', request: requests.uploadState },
@@ -441,6 +473,10 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveNodesRestore: { kind: 'mutation', request: requests.bulkRestore, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodesPurge: { kind: 'mutation', request: requests.bulkPurge, invalidatesTags: [NODES, SPACES] },
     adminUiDriveTrashEmpty: { kind: 'mutation', request: requests.emptyTrash, invalidatesTags: [NODES, SPACES] },
+    adminUiDriveTrashOverview: { kind: 'query', request: requests.trashOverview, providesTags: [NODES] },
+    adminUiDriveVersionTrash: { kind: 'mutation', request: requests.trashVersion, invalidatesTags: [NODES, SPACES] },
+    adminUiDriveVersionTrashRestore: { kind: 'mutation', request: requests.restoreTrashedVersion, invalidatesTags: [NODES, SPACES] },
+    adminUiDriveVersionsPurge: { kind: 'mutation', request: requests.purgeVersions, invalidatesTags: [NODES, SPACES] },
     adminUiDriveResolve: { kind: 'mutation', request: requests.resolve },
     adminUiDriveExternalSpaces: { kind: 'query', request: requests.externalSpaces, providesTags: [SPACES] },
     adminUiDriveExternalSpace: { kind: 'query', request: requests.externalSpace, providesTags: [SPACES] },
@@ -499,6 +535,7 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useDriveFileCardsQuery: hookOf('adminUiDriveFileCards') as CloudDriveApi['useDriveFileCardsQuery'],
     useCreateDriveFolderMutation: hookOf('adminUiDriveFolderCreate') as CloudDriveApi['useCreateDriveFolderMutation'],
     useReserveDriveUploadMutation: hookOf('adminUiDriveUploadReserve') as CloudDriveApi['useReserveDriveUploadMutation'],
+    useCheckDriveUploadNamesMutation: hookOf('adminUiDriveUploadNameCheck') as CloudDriveApi['useCheckDriveUploadNamesMutation'],
     usePutDriveUploadContentMutation: hookOf('adminUiDriveUploadContent') as CloudDriveApi['usePutDriveUploadContentMutation'],
     usePutDriveUploadPartMutation: hookOf('adminUiDriveUploadPart') as CloudDriveApi['usePutDriveUploadPartMutation'],
     useDriveUploadStateMutation: hookOf('adminUiDriveUploadState') as CloudDriveApi['useDriveUploadStateMutation'],
@@ -522,6 +559,10 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useRestoreDriveNodesMutation: hookOf('adminUiDriveNodesRestore') as CloudDriveApi['useRestoreDriveNodesMutation'],
     usePurgeDriveNodesMutation: hookOf('adminUiDriveNodesPurge') as CloudDriveApi['usePurgeDriveNodesMutation'],
     useEmptyDriveTrashMutation: hookOf('adminUiDriveTrashEmpty') as CloudDriveApi['useEmptyDriveTrashMutation'],
+    useDriveTrashOverviewQuery: hookOf('adminUiDriveTrashOverview') as CloudDriveApi['useDriveTrashOverviewQuery'],
+    useTrashDriveVersionMutation: hookOf('adminUiDriveVersionTrash') as CloudDriveApi['useTrashDriveVersionMutation'],
+    useRestoreTrashedDriveVersionMutation: hookOf('adminUiDriveVersionTrashRestore') as CloudDriveApi['useRestoreTrashedDriveVersionMutation'],
+    usePurgeDriveVersionsMutation: hookOf('adminUiDriveVersionsPurge') as CloudDriveApi['usePurgeDriveVersionsMutation'],
     useResolveDriveLocationMutation: hookOf('adminUiDriveResolve') as CloudDriveApi['useResolveDriveLocationMutation'],
     useExternalDriveSpacesQuery: hookOf('adminUiDriveExternalSpaces') as CloudDriveApi['useExternalDriveSpacesQuery'],
     useExternalDriveSpaceQuery: hookOf('adminUiDriveExternalSpace') as CloudDriveApi['useExternalDriveSpaceQuery'],
@@ -560,6 +601,8 @@ export interface StaticCloudDriveData {
   cards?: (arg: DriveFileCardsArg) => DriveFileCardsResponse | StaticQueryFailure | undefined;
   space?: (arg: DriveSpaceIdArg) => DriveSpaceResponse | StaticQueryFailure | undefined;
   trash?: (arg: DriveTrashArg) => DriveNodesResponse | StaticQueryFailure | undefined;
+  /** The trash over every space; absent = stays loading. */
+  trashOverview?: DriveTrashOverviewResponse | StaticQueryFailure;
   folders?: (arg: DriveFoldersArg) => DriveFoldersResponse | StaticQueryFailure | undefined;
   versions?: (arg: DriveNodeIdArg) => DriveListItemsResponse<DriveFileVersionListItem> | StaticQueryFailure | undefined;
   events?: (arg: DriveEventsArg) => DriveListItemsResponse<DriveChangeEventListItem> | StaticQueryFailure | undefined;
@@ -595,6 +638,7 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useDriveFileCardsQuery: staticQueryHook(arg => data.cards?.(arg)),
   useCreateDriveFolderMutation: staticMutationHook(NOT_AVAILABLE),
   useReserveDriveUploadMutation: staticMutationHook(NOT_AVAILABLE),
+  useCheckDriveUploadNamesMutation: staticMutationHook(NOT_AVAILABLE),
   usePutDriveUploadContentMutation: staticMutationHook(NOT_AVAILABLE),
   usePutDriveUploadPartMutation: staticMutationHook(NOT_AVAILABLE),
   useDriveUploadStateMutation: staticMutationHook(NOT_AVAILABLE),
@@ -618,6 +662,10 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useRestoreDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
   usePurgeDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
   useEmptyDriveTrashMutation: staticMutationHook(NOT_AVAILABLE),
+  useDriveTrashOverviewQuery: staticQueryHook(() => data.trashOverview),
+  useTrashDriveVersionMutation: staticMutationHook(NOT_AVAILABLE),
+  useRestoreTrashedDriveVersionMutation: staticMutationHook(NOT_AVAILABLE),
+  usePurgeDriveVersionsMutation: staticMutationHook(NOT_AVAILABLE),
   useResolveDriveLocationMutation: staticMutationHook((arg: DriveLocationResolveArg) => {
     const answer = data.resolve?.(arg);
     if (!answer) throw { status: 404, data: { error: 'Not found', missingSegment: arg.path } };

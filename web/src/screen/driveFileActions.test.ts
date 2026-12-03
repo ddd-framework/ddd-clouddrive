@@ -9,10 +9,20 @@ import {
   driveEntriesResultOf,
   drivePurposeOf,
   driveTextContentTypeOf,
+  driveUploadCompletionOf,
+  fileUploadNameCheckOf,
   isSanitizedImageGrant,
   nextDriveCopyName,
 } from './driveFileActions.ts';
-import type { DriveContentGrant, DriveNodeListItem, DriveNodeResponse, DriveRenditionResponse, DriveUploadCompleteArg } from '../types.ts';
+import type {
+  DriveContentGrant,
+  DriveNodeListItem,
+  DriveNodeResponse,
+  DriveRenditionResponse,
+  DriveUploadCompleteArg,
+  DriveUploadNameCheckArg,
+  DriveUploadNameChecksResponse,
+} from '../types.ts';
 
 const item = (overrides: Partial<DriveNodeListItem> = {}): DriveNodeListItem => ({
   id: 812,
@@ -255,5 +265,85 @@ describe('selections of the drive', () => {
     };
     assert.deepEqual(driveArchiveViewOf(archive), { fileName: 'Plan.zip', downloadUrl: '/drive/content/zip', fileCount: 2, folderCount: 1, skipped: [{ name: 'Plan/scan.pdf', reason: 'Its check is still running.' }] });
     assert.throws(() => driveArchiveViewOf({ ...archive, downloadUrl: null }));
+  });
+});
+
+describe('uploads whose name is taken (the conflict question)', () => {
+  const file = () => new File(['hello'], 'Notes.md', { type: 'text/markdown', lastModified: 1 });
+  const uploadInput = (resolution?: Parameters<typeof driveUploadCompletionOf>[1]) => ({ areaKey: 3, folderId: 40, file: file(), links: [], ...(resolution ? { resolution } : {}) });
+  const noProgress = { onProgress: () => undefined };
+
+  it('reads the check: taken file with its newest version, a folder never a version', () => {
+    const fileCheck = fileUploadNameCheckOf({
+      name: 'Notes.md', isTaken: true, keepBothName: 'Notes (2).md', canAddVersion: true, existingLatestVersionId: 77, existingItem: item(),
+    });
+    assert.deepEqual(fileCheck, {
+      name: 'Notes.md', isTaken: true, keepBothName: 'Notes (2).md', isFolder: false, existingFileId: 812, existingVersionId: 77, canAddVersion: true,
+    });
+    const folderCheck = fileUploadNameCheckOf({
+      name: 'Reports', isTaken: true, isFolder: true, keepBothName: 'Reports (2)', canAddVersion: true, existingItem: item({ nodeType: 'FOLDER', name: 'Reports' }),
+    });
+    assert.equal(folderCheck.canAddVersion, false);
+    assert.equal(folderCheck.existingFileId, null);
+    const readOnly = fileUploadNameCheckOf({ name: 'Notes.md', isTaken: true, keepBothName: 'Notes (2).md', canAddVersion: false, existingItem: item() });
+    assert.equal(readOnly.canAddVersion, false);
+    const free = fileUploadNameCheckOf({ name: 'new.txt', isTaken: false, keepBothName: '', canAddVersion: false });
+    assert.equal(free.keepBothName, 'new.txt');
+  });
+
+  it('checks the names of a batch in the folder (the root as its node)', async () => {
+    const { triggers } = fakeTriggers(() => response());
+    const sent: DriveUploadNameCheckArg[] = [];
+    const checked: DriveUploadNameChecksResponse = { items: { elements: [{ name: 'Notes.md', isTaken: true, keepBothName: 'Notes (2).md', canAddVersion: true, existingLatestVersionId: 77, existingItem: item() }] } };
+    const withCheck = { ...triggers, checkUploadNames: (arg: DriveUploadNameCheckArg) => { sent.push(arg); return answer(checked); } } as unknown as CloudDriveFileActionTriggers;
+    const actions = buildCloudDriveFileActions(withCheck, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    const checks = await actions.checkUploadNames?.({ areaKey: 3, folderId: null, names: ['Notes.md'] });
+    assert.deepEqual(sent, [{ driveSpaceId: 3, folderNodeId: 1, names: ['Notes.md'] }]);
+    assert.equal(checks?.[0]?.existingFileId, 812);
+  });
+
+  it('offers no check without the trigger (an older api): uploads go plain', () => {
+    const { triggers } = fakeTriggers(() => response());
+    const actions = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    assert.equal(actions.checkUploadNames, undefined);
+  });
+
+  it('a new version completes on top of the checked version, under the same name', async () => {
+    const { triggers, recorded } = fakeTriggers(() => response({ item: item({ versionNumber: 6 }) }));
+    const actions = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    const uploaded = await actions.upload(uploadInput({ kind: 'version', fileId: 812, baseVersionId: 77 }), noProgress);
+    assert.equal(uploaded.id, 812);
+    assert.equal(recorded.completed[0]?.name, 'Notes.md');
+    assert.equal(recorded.completed[0]?.folderNodeId, 40);
+    assert.equal(recorded.completed[0]?.expectedLatestVersionId, 77);
+    assert.equal(recorded.completed[0]?.replaceExisting, false);
+  });
+
+  it('a new version without a known base goes on top of the newest', () => {
+    assert.deepEqual(driveUploadCompletionOf('Notes.md', { kind: 'version', fileId: 812, baseVersionId: null }), { name: 'Notes.md', replaceExisting: true });
+  });
+
+  it('keep both completes under the proposed name, never replacing', async () => {
+    const { triggers, recorded } = fakeTriggers(() => response({ item: item({ id: 813, name: 'Notes (2).md' }) }));
+    const actions = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    const uploaded = await actions.upload(uploadInput({ kind: 'keepBoth', name: 'Notes (2).md' }), noProgress);
+    assert.equal(uploaded.name, 'Notes (2).md');
+    assert.equal(recorded.completed[0]?.name, 'Notes (2).md');
+    assert.equal(recorded.completed[0]?.replaceExisting, false);
+    assert.equal('expectedLatestVersionId' in (recorded.completed[0] ?? {}), false);
+  });
+
+  it('a version written after the question is refused with a reason that invites a retry', async () => {
+    const { triggers } = fakeTriggers(() => response({ isConflict: true, conflictReason: 'the file has a newer version' }));
+    const actions = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    await assert.rejects(actions.upload(uploadInput({ kind: 'version', fileId: 812, baseVersionId: 77 }), noProgress), /newer version meanwhile/);
+    await assert.rejects(actions.upload(uploadInput({ kind: 'keepBoth', name: 'Notes (2).md' }), noProgress), /was taken meanwhile/);
+  });
+
+  it('a plain upload of a taken name keeps its refusal', async () => {
+    const { triggers, recorded } = fakeTriggers(() => response({ isConflict: true }));
+    const actions = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    await assert.rejects(actions.upload(uploadInput(), noProgress), /exists already in this folder/);
+    assert.equal(recorded.completed[0]?.replaceExisting, false);
   });
 });

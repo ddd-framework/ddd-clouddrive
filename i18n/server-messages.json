@@ -145,6 +145,14 @@
             ]
         },
         {
+            "key": "Name at least one file to check.",
+            "text": "Name at least one file to check.",
+            "hint": "Error message from the server when the upload name check of the drive screen is sent without any file name (an empty list); shown as a toast before the upload.",
+            "origins": [
+                "DriveUploadNameChecksService::checkNames"
+            ]
+        },
+        {
             "key": "Name the files and folders to move (driveNodeIds).",
             "text": "Name the files and folders to move (driveNodeIds).",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when a move is sent without any selected file or folder. driveNodeIds is a technical field name; keep it unchanged.",
@@ -511,6 +519,14 @@
             ]
         },
         {
+            "key": "a folder has no versions",
+            "text": "a folder has no versions",
+            "hint": "Upload dialog of the drive screen, the question when a file name is already taken: reason shown beside the choice \"New version\" when it is not offered, because the existing entry of that name is a folder (a folder has no versions).",
+            "origins": [
+                "DriveUploadNameChecksService::findVersionRefusalReason"
+            ]
+        },
+        {
             "key": "a folder is copied by its files",
             "text": "a folder is copied by its files",
             "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when a whole folder was asked for; the agent then copies the files one by one.",
@@ -533,6 +549,14 @@
             "hint": "Reason why a file or folder name was refused in a drive's file manager; starts lowercase because it follows other text. \"/\" stays as it is.",
             "origins": [
                 "DriveNode::findInvalidNameReason"
+            ]
+        },
+        {
+            "key": "a system file is not changed by an upload",
+            "text": "a system file is not changed by an upload",
+            "hint": "Upload dialog of the drive screen, the question when a file name is already taken: reason shown beside the choice \"New version\" when it is not offered, because the existing file is a system file that an upload never changes.",
+            "origins": [
+                "DriveUploadNameChecksService::findVersionRefusalReason"
             ]
         },
         {
@@ -572,7 +596,24 @@
             "text": "spaceIds are space ids separated by commas.",
             "hint": "Error message from the server in the search over every place of the file manager, shown when the list of places to search is not a comma-separated list of space numbers. spaceIds is a technical parameter name; keep it unchanged.",
             "origins": [
-                "DriveCrossSpaceSearchGetRequestDto::getSpaceIds"
+                "DriveCrossSpaceSearchGetRequestDto::getSpaceIds",
+                "DriveTrashOverviewGetRequestDto::getSpaceIds"
+            ]
+        },
+        {
+            "key": "the caller may not change files of this space",
+            "text": "the caller may not change files of this space",
+            "hint": "Upload dialog of the drive screen, the question when a file name is already taken: reason shown beside the choice \"New version\" when it is not offered, because the reader may not change files in this space (no write right).",
+            "origins": [
+                "DriveUploadNameChecksService::findVersionRefusalReason"
+            ]
+        },
+        {
+            "key": "the file is being moved to another space",
+            "text": "the file is being moved to another space",
+            "hint": "Upload dialog of the drive screen, the question when a file name is already taken: reason shown beside the choice \"New version\" when it is not offered, because the existing file is being moved to another space right now.",
+            "origins": [
+                "DriveUploadNameChecksService::findVersionRefusalReason"
             ]
         },
         {

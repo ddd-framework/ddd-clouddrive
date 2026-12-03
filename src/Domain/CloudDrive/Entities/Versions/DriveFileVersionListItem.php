@@ -10,7 +10,8 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
 /**
  * One version of a file as a version history draws it: number, size, comment, author, scan status of its blob, and
  * whether it is the one the file shows (`isCurrent`) or its newest (`isLatest`). `isRestorable`: its content is
- * released and can become the newest version again.
+ * released and can become the newest version again. `isTrashable`: the caller may put it in the trash on its own (null
+ * from a drive service that cannot trash versions; false with `trashRefusalCode` for why not).
  */
 class DriveFileVersionListItem extends ValueObject
 {
@@ -22,6 +23,33 @@ class DriveFileVersionListItem extends ValueObject
 
     /** A file the agent copied here from a workspace path (parameter sourcePath, staff only) */
     public const string COMMENT_CODE_COPIED_FROM_PATH = 'COPIED_FROM_PATH';
+
+    /** The version the file shows: restore an older one first, or trash the file */
+    public const string TRASH_REFUSAL_IS_CURRENT = 'VERSION_IS_CURRENT';
+
+    /** The newest version (written, maybe still in its scan): it becomes current next */
+    public const string TRASH_REFUSAL_IS_LATEST = 'VERSION_IS_LATEST';
+
+    /**
+     * Newer than the version the file shows but not its newest (written, still in its scan, an upload after it): it
+     * becomes the current one when its scan releases it, so it never goes to the trash on its own
+     */
+    public const string TRASH_REFUSAL_IS_PENDING = 'VERSION_IS_PENDING';
+
+    /** The caller may not change the file (no write right, the space is write-locked for the audience) */
+    public const string TRASH_REFUSAL_NO_RIGHT = 'NO_WRITE_RIGHT';
+
+    /** A transfer holds the file until it is finalized */
+    public const string TRASH_REFUSAL_LOCKED = 'NODE_LOCKED_BY_TRANSFER';
+
+    /** @var string[] Why a version cannot be put in the trash */
+    public const array TRASH_REFUSAL_CODES = [
+        self::TRASH_REFUSAL_IS_CURRENT,
+        self::TRASH_REFUSAL_IS_LATEST,
+        self::TRASH_REFUSAL_IS_PENDING,
+        self::TRASH_REFUSAL_NO_RIGHT,
+        self::TRASH_REFUSAL_LOCKED,
+    ];
 
     /** @var string[] Every system note a version can carry */
     public const array COMMENT_CODES = [
@@ -76,6 +104,12 @@ class DriveFileVersionListItem extends ValueObject
     public bool $isLatest = false;
 
     public bool $isRestorable = false;
+
+    /** @var bool|null The caller may put this version in the trash; null when the drive service cannot trash versions */
+    public ?bool $isTrashable = null;
+
+    /** @var string|null Why not ({@see TRASH_REFUSAL_CODES}); null when it is trashable or the service cannot tell */
+    public ?string $trashRefusalCode = null;
 
     public function uniqueKey(): string
     {

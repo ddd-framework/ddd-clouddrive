@@ -82,4 +82,70 @@ class DriveSpaceAccessAlignmentTest extends TestCase
         $this->assertSame(['moved' => true], $writes->locks);
         $this->assertSame(['own:1', 'parent:9'], $driveSpaces->getElements()[0]->scopeKeys);
     }
+
+    public function testAlignAccessOfAnchorAlignsTheSpacesTheRecordNamesAtOnce(): void
+    {
+        $writes = (object)['scopeKeys' => [], 'askedKeys' => []];
+        $anchors = new class extends DriveSpaceAnchorsService {
+            public function findSpaceKeysOfAnchor(string $anchorKind, int $anchorId): array
+            {
+                return $anchorKind === 'RECORD' && $anchorId === 7 ? ['record:7:files'] : [];
+            }
+
+            public function findScopeKeysOfAnchoredSpace(DriveSpace $driveSpace): ?array
+            {
+                return ['record:7', 'parent:9'];
+            }
+        };
+        $drive = new class($writes) extends DriveSpacesService {
+            public function __construct(protected object $writes)
+            {
+            }
+
+            public function runAsSystem(string $job, callable $callback, mixed ...$arguments): mixed
+            {
+                return $callback(...$arguments);
+            }
+
+            public function findSpacesByKeys(array $spaceKeys, bool $withUsage = false): DriveSpaces
+            {
+                $this->writes->askedKeys[] = $spaceKeys;
+                $driveSpaces = new DriveSpaces();
+                foreach ($spaceKeys as $spaceKey) {
+                    $driveSpace = DriveSpace::newInstance();
+                    $driveSpace->spaceKey = $spaceKey;
+                    $driveSpace->scopeKeys = ['record:7', 'parent:5'];
+                    $driveSpaces->add($driveSpace);
+                }
+                return $driveSpaces;
+            }
+
+            public function replaceScopeKeys(DriveSpace $driveSpace, array $scopeKeys): DriveSpace
+            {
+                $this->writes->scopeKeys[$driveSpace->spaceKey] = $scopeKeys;
+                return $driveSpace;
+            }
+        };
+        $titles = new class($anchors, $drive) extends DriveSpaceTitlesService {
+            public function __construct(protected DriveSpaceAnchorsService $anchorsStandIn, protected DriveSpacesService $driveStandIn)
+            {
+            }
+
+            protected function getDriveSpaceAnchorsService(): DriveSpaceAnchorsService
+            {
+                return $this->anchorsStandIn;
+            }
+
+            protected function getDriveSpacesService(): DriveSpacesService
+            {
+                return $this->driveStandIn;
+            }
+        };
+
+        $titles->alignAccessOfAnchor('RECORD', 7);
+        $titles->alignAccessOfAnchor('RECORD', 8);
+
+        $this->assertSame([['record:7:files']], $writes->askedKeys, 'a record that names no space asks the drive nothing');
+        $this->assertSame(['record:7:files' => ['parent:9', 'record:7']], $writes->scopeKeys);
+    }
 }

@@ -27,6 +27,7 @@ use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
+use DDD\Domain\CloudDrive\Services\DriveUploadNameChecksService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -73,9 +74,21 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpacesGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTransferPreviewResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTransferResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveTrashGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveTrashOverviewGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveTrashOverviewGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveTrashedVersionsGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveVersionsBulkRequestDto;
+use DDD\Domain\CloudDrive\Entities\Trash\DriveTrashArea;
+use DDD\Domain\CloudDrive\Entities\Trash\DriveTrashAreas;
+use DDD\Domain\CloudDrive\Entities\Trash\DriveTrashEntries;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
+use DDD\Domain\CloudDrive\Services\DriveTrashOverviewService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadBytesResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadCompleteRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadContentPutRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadNameCheckRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadNameChecksResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartPutRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartsRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReservationResponseDto;
@@ -390,6 +403,26 @@ trait CloudDriveControllerTrait
         /** @var DriveUploadReservationResponseDto $responseDto */
         $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/uploads', $requestDto, DriveUploadReservationResponseDto::class, true);
         DriveUploadBytesService::stripHostOnlyFields($responseDto->reservation);
+        return $responseDto;
+    }
+
+    /**
+     * Checks the names of a batch of uploads into one folder before any byte is sent (1 to 100 names): for each name
+     * whether a live file or folder of exactly that name is there, the name "keep both" gives the upload (`Notes
+     * (2).md`, the service's free name) and whether the upload may become the existing file's next version
+     * (`canAddVersion`, with `existingLatestVersionId` as the base of the completion's compare and swap). Reads only.
+     *
+     * @throws Exception
+     */
+    #[Post('/spaces/{driveSpaceId}/uploads/nameCheck')]
+    #[Summary('DriveUpload Name Check')]
+    public function checkDriveUploadNames(DriveUploadNameCheckRequestDto $requestDto): DriveUploadNameChecksResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveUploadNameChecksService $driveUploadNameChecksService */
+        $driveUploadNameChecksService = DDDService::instance()->getService(DriveUploadNameChecksService::class);
+        $responseDto = new DriveUploadNameChecksResponseDto();
+        $responseDto->items = $driveUploadNameChecksService->checkNames($requestDto->driveSpaceId, $requestDto->folderNodeId, $requestDto->names);
         return $responseDto;
     }
 
@@ -831,6 +864,137 @@ trait CloudDriveControllerTrait
         $this->prepareCloudDriveAction();
         /** @var DriveNodesBulkResponseDto $responseDto */
         $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/trash/empty', $requestDto, DriveNodesBulkResponseDto::class, true);
+        return $responseDto;
+    }
+
+    /**
+     * The trash over every space the caller can read (connected drives excepted), or over the named ones: files and
+     * folders trashed on their own and, with a drive service that trashes single versions (`includesVersions`), older
+     * versions of live files; each with its original place (space and folder path, `isOriginFolderGone` when a
+     * restore goes to the space's root), who trashed it, when it is deleted for good and the caller's rights; per
+     * space its count and whether the caller may empty it. One call per space to the service.
+     *
+     * @throws Exception
+     */
+    #[Get('/trash')]
+    #[Summary('DriveTrash Overview')]
+    public function listDriveTrashOverview(DriveTrashOverviewGetRequestDto $requestDto, DriveSpacesService $driveSpacesService, DriveTrashOverviewService $driveTrashOverviewService, DriveServiceSettingsService $driveServiceSettingsService): DriveTrashOverviewGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveSpacesGetResponseDto $spacesResponseDto */
+        $spacesResponseDto = $this->forwardToDriveService('GET', '/spaces/list', null, DriveSpacesGetResponseDto::class);
+        $this->removeHiddenDriveSpaces($spacesResponseDto, $driveSpacesService);
+        $this->applyDriveSpaceLabels($spacesResponseDto->items, $spacesResponseDto->driveSpaces->getElements(), $driveSpacesService);
+        $requestedSpaceIds = array_fill_keys($requestDto->getSpaceIds(), true);
+        $driveServiceSettings = $driveServiceSettingsService->getSettings();
+        $responseDto = new DriveTrashOverviewGetResponseDto();
+        $responseDto->includesVersions = $driveServiceSettings->versionTrashEnabled;
+        $responseDto->areas = new DriveTrashAreas();
+        $listedSpaceItems = [];
+        foreach (($spacesResponseDto->items ?? new DriveSpaceListItems())->getElements() as $driveSpaceListItem) {
+            if (!DriveTrashOverviewService::isSpaceInOverview($driveSpaceListItem) || ($requestedSpaceIds !== [] && !isset($requestedSpaceIds[$driveSpaceListItem->id]))) {
+                continue;
+            }
+            $listedSpaceItems[] = $driveSpaceListItem;
+            $driveTrashArea = $driveTrashOverviewService->buildArea($driveSpaceListItem);
+            $responseDto->areas->add($driveTrashArea);
+        }
+        $entries = new DriveTrashEntries();
+        if ($driveServiceSettings->trashAcrossSpacesEnabled) {
+            // one call (C20) over exactly the spaces this host lists (hidden ones never reach the answer)
+            if ($listedSpaceItems !== []) {
+                $serviceQuery = ['spaceIds' => implode(',', array_map(static fn(DriveSpaceListItem $driveSpaceListItem): int => $driveSpaceListItem->id, $listedSpaceItems)), 'limit' => DriveTrashOverviewService::normalizePageLimit($requestDto->limit)];
+                if ($requestDto->driveSpaceId !== null) {
+                    $serviceQuery['driveSpaceId'] = $requestDto->driveSpaceId;
+                }
+                if ($requestDto->cursor !== null && $requestDto->cursor !== '') {
+                    $serviceQuery['cursor'] = $requestDto->cursor;
+                }
+                /** @var DriveTrashOverviewGetResponseDto $serviceResponseDto */
+                $serviceResponseDto = $this->forwardToDriveService('GET', '/trash', null, DriveTrashOverviewGetResponseDto::class, false, [], $serviceQuery);
+                $driveTrashOverviewService->mergeServiceAreas($responseDto->areas, $serviceResponseDto->areas);
+                $entries = $driveTrashOverviewService->labelServiceEntries($serviceResponseDto->entries, $responseDto->areas);
+                $responseDto->nextCursor = $serviceResponseDto->nextCursor;
+                $responseDto->isCut = $serviceResponseDto->isCut;
+            }
+        } else {
+            // a drive service without C20: space by space (C5, the folders for the origin, D8), one page per space
+            $limitPerSpace = DriveTrashOverviewService::normalizeLimitPerSpace($requestDto->limitPerSpace);
+            foreach ($listedSpaceItems as $driveSpaceListItem) {
+                $driveTrashArea = $responseDto->areas->getByUniqueKey(DriveTrashArea::uniqueKeyStatic((string)$driveSpaceListItem->id));
+                // the area filter: the other spaces are counted, their entries are not listed
+                $entriesOfSpace = $requestDto->driveSpaceId === null || $requestDto->driveSpaceId === $driveSpaceListItem->id ? $entries : new DriveTrashEntries();
+                /** @var DriveNodesGetResponseDto $trashResponseDto */
+                $trashResponseDto = $this->forwardToDriveService('GET', '/spaces/' . $driveSpaceListItem->id . '/trash', null, DriveNodesGetResponseDto::class, false, [], ['limit' => $limitPerSpace]);
+                $trashedItems = $trashResponseDto->items ?? new DriveNodeListItems();
+                $driveTrashArea->isCut = $trashResponseDto->nextCursor !== null;
+                if ($trashedItems->count() > 0) {
+                    /** @var DriveFoldersGetResponseDto $foldersResponseDto */
+                    $foldersResponseDto = $this->forwardToDriveService('GET', '/spaces/' . $driveSpaceListItem->id . '/folders', null, DriveFoldersGetResponseDto::class);
+                    $driveTrashOverviewService->addNodeEntries($entriesOfSpace, $driveTrashArea, $trashedItems, $driveTrashOverviewService->buildFolderPaths($foldersResponseDto->items));
+                }
+                if ($responseDto->includesVersions) {
+                    /** @var DriveTrashedVersionsGetResponseDto $versionsResponseDto */
+                    $versionsResponseDto = $this->forwardToDriveService('GET', '/spaces/' . $driveSpaceListItem->id . '/trash/versions', null, DriveTrashedVersionsGetResponseDto::class, false, [], ['limit' => $limitPerSpace]);
+                    $driveTrashOverviewService->addVersionEntries($entriesOfSpace, $driveTrashArea, $versionsResponseDto->items);
+                    $driveTrashArea->isCut = $driveTrashArea->isCut || $versionsResponseDto->nextCursor !== null;
+                }
+            }
+            $entries = $driveTrashOverviewService->sortEntries($entries);
+        }
+        // names as the audience sees them; SHARED: staff under the host's name, the principal keys removed
+        $this->getDriveActorNamesService()->fillNames([$entries]);
+        $responseDto->entries = $entries;
+        return $responseDto;
+    }
+
+    /**
+     * Puts an older version of a file in the trash on its own (the right that trashes the file; never the version the
+     * file shows nor its newest); answers the file's history without it. Restorable during the space's trash
+     * retention, then deleted for good.
+     *
+     * @throws Exception
+     */
+    #[Post('/nodes/{driveNodeId}/versions/{driveFileVersionId}/trash')]
+    #[Summary('DriveFileVersion Trash')]
+    public function trashDriveFileVersion(DriveVersionRestoreRequestDto $requestDto): DriveFileVersionsGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveFileVersionsGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/nodes/' . $requestDto->driveNodeId . '/versions/' . $requestDto->driveFileVersionId . '/trash', $requestDto, DriveFileVersionsGetResponseDto::class, true);
+        $this->getDriveActorNamesService()->fillNames([$responseDto->items]);
+        return $responseDto;
+    }
+
+    /**
+     * Puts a trashed version back into its file's history (not as the current version); answers the history.
+     *
+     * @throws Exception
+     */
+    #[Post('/nodes/{driveNodeId}/versions/{driveFileVersionId}/trash/restore')]
+    #[Summary('DriveFileVersion Restore From Trash')]
+    public function restoreTrashedDriveFileVersion(DriveVersionRestoreRequestDto $requestDto): DriveFileVersionsGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveFileVersionsGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/nodes/' . $requestDto->driveNodeId . '/versions/' . $requestDto->driveFileVersionId . '/trash/restore', $requestDto, DriveFileVersionsGetResponseDto::class, true);
+        $this->getDriveActorNamesService()->fillNames([$responseDto->items]);
+        return $responseDto;
+    }
+
+    /**
+     * Deletes trashed versions of a space for good, now (at most 200; the manage right, like files); their bytes leave
+     * the quota at once.
+     *
+     * @throws Exception
+     */
+    #[Post('/spaces/{driveSpaceId}/versions/purge')]
+    #[Summary('DriveFileVersions Purge')]
+    public function purgeTrashedDriveFileVersions(DriveVersionsBulkRequestDto $requestDto): DriveNodesBulkResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveNodesBulkResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/versions/purge', $requestDto, DriveNodesBulkResponseDto::class, true);
         return $responseDto;
     }
 

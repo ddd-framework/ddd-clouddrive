@@ -61,8 +61,8 @@ export interface CloudDriveNavigatorOptions {
   /**
    * The roles (`roleKey`) whose space is its parent entry's own area: the entry's row opens that space (it is not
    * listed again below), the role's icon follows the entry's name with the role's label as its tooltip, and the
-   * entry has a chevron only when other spaces stand under it (e.g. `['SHARED']`: a World's row opens its shared
-   * area, its campaigns below). Default none: every entry only expands.
+   * entry has a chevron only when other spaces stand under it (e.g. `['SHARED']`: a parent record's row opens its
+   * shared space, the spaces of its child records below). Default none: every entry only expands.
    */
   parentAreaRoleKeys?: readonly string[];
   /** Translates the package texts (labels of states and root kinds). */
@@ -351,7 +351,7 @@ export const cloudDriveNavigatorOf = (
       for (const parent of orderCloudDriveParents(parents, options.recentSpaceIds)) {
         const groupKey = `parent-${parent.key}`;
         const parentHidden = parent.spaces.every(isHidden);
-        // the entry's own space (a World's shared area): the entry's row opens it
+        // the entry's own space (e.g. a parent record's shared space): the entry's row opens it
         const parentAreaSpace = parent.spaces.find(space => space.roleKey && parentAreaRoleKeys.includes(space.roleKey)) ?? null;
         const parentAreaRole = parentAreaSpace?.roleKey ?? null;
         groups.push({

@@ -37,13 +37,13 @@ class DriveSpaceOffer extends ValueObject
     /** @var string|null The group code the entry is listed under (as `DriveSpaceListItem::$displayGroup`); null = no group */
     public ?string $displayGroup = null;
 
-    /** @var string|null The entry the offered space nests under inside its group (e.g. `world:12`, as {@see \DDD\Domain\CloudDrive\Entities\Spaces\Anchors\DriveSpaceAnchor::nestUnder()}); null = on its own */
+    /** @var string|null The entry the offered space nests under inside its group (e.g. `parent:12`, as {@see \DDD\Domain\CloudDrive\Entities\Spaces\Anchors\DriveSpaceAnchor::nestUnder()}); null = on its own */
     public ?string $parentGroupKey = null;
 
     /** @var string|null The name of that entry (a plain name, not translated) */
     public ?string $parentLabel = null;
 
-    /** @var string|null A code of the space's role under the entry (for icons, e.g. CAMPAIGN) */
+    /** @var string|null A code of the space's role under the entry (for icons, e.g. SHARED) */
     public ?string $roleKey = null;
 
     /** @var string|null The name of the space under the entry as an English template (e.g. `%name%`) */
@@ -70,7 +70,7 @@ class DriveSpaceOffer extends ValueObject
         return $driveSpaceOffer;
     }
 
-    /** Nests the offered space under an entry of its group (e.g. a campaign's space under its World) */
+    /** Nests the offered space under an entry of its group (e.g. a child record's space under its parent record) */
     public function nestUnder(string $parentGroupKey, string $parentLabel, string $roleKey, string $roleLabelTemplate, array $roleLabelPlaceholders = [], int $sortRank = 0): static
     {
         $this->parentGroupKey = $parentGroupKey;
