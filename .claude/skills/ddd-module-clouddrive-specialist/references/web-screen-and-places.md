@@ -73,6 +73,16 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
 - **Parents and roles:** a group whose spaces name a parent (`parentGroupKey`) gets its own section with one collapsed
   node per parent, its spaces named by their role; the parent is the first crumb (`cloudDriveParentsOf()`,
   `orderCloudDriveParents()`: recently opened first). The groups after it follow without a heading.
+- **Offered spaces:** a space the host offers before it exists (`offeredSpaces` of the list) is a navigator entry with
+  the area key `offer:<key>` (`DRIVE_SPACE_OFFER_AREA_KEY_PREFIX`, `driveSpaceItemsWithOffers()`,
+  `driveSpaceAreaKeyOf()`); its first selection calls `useOpenDriveSpaceOfferMutation` (`POST …/spaceOffers/{offerKey}/open`,
+  creates it) and then shows the real space. `useDriveSpaceOfferOfUrl` does the same for an address that names an offer
+  and a host screen can reuse it (`UseDriveSpaceOfferOfUrlOptions`; pure helpers `driveSpaceItemOfOffer()`,
+  `driveSpaceOfferAreaKeyOf()`, `driveSpaceOfferKeyOfAreaKey()`, `driveSpaceOfferUrlActionOf()` answering a
+  `DriveSpaceOfferUrlAction`). A failed open shows "The space could not be opened."
+- **`parentAreaRoleKeys`** (option of `placeNavigator` and of `CloudDriveNavigatorOptions`): the space of such a role is
+  its parent entry's own area: the row opens it, the role's icon follows the name, a chevron shows only when other
+  spaces stand under the parent. Needs `@mgamadeus/ddd-admin-ui` 0.13.2 (`FileAreaGroupView.areaKey`).
 - **Connected drives per account:** a connection's node is named by its account; a place by its `rootName` with an
   icon of its kind (`DriveExternalRootKind`: `MY_DRIVE`, `SHARED_DRIVE`, `SHARED_FOLDER`, `FOLDER`;
   `externalDriveRootIconKindOf()`), the account as the first crumb. The head of a connected place

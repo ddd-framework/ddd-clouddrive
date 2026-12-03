@@ -253,7 +253,9 @@ forwards to the service route of the same shape under the caller's context and a
   over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`), `…/uploaders` (who created the
   files, by name: the choice list of `uploadedBy`; SHARED gets names only; an account whose name no longer resolves
   is `isDeletedAccount`, named by `DriveNodesService::buildDeletedUploaderLabel()` ("Deleted account") and listed after
-  the named creators, never by its `account:<id>`).
+  the named creators, never by its `account:<id>`). `GET /spaces/list` also answers `offeredSpaces` (`DriveSpaceOfferListItems` of `DriveSpaceOfferListItem`: spaces offered
+  before they exist, see "Hooks of the host"); `POST /spaceOffers/{offerKey}/open` creates one on its first open
+  (idempotent) and answers it like `GET /spaces/{id}`; 404 for a key the caller is not offered.
 - Lists (`…/children`, `…/search`): `orderBy` `name` (natural, case and accents ignored), `created`, `updated`, `size`,
   `kind`, `extension`, `status`, `uploader` (the host sends the service the creators in the order of their names);
   `families` (comma list of `DriveFileFamily::FAMILIES`: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE,
@@ -324,6 +326,9 @@ beside them in one batch per answer.
 | `DriveNodesService::findAccountDisplayNames()` | none (the host names its accounts) |
 | `DriveNodesService::buildDeletedUploaderLabel(DriveUploader $driveUploader): string` | `LABEL_DELETED_UPLOADER` ("Deleted account", translated by the npm screen) for an uploader whose account no longer resolves; a host returns its own label (an empty one keeps the default) |
 | `DriveSpaceAnchorsService` (`Services/Anchors/`): `resolveAnchor()`, `findSpaceKeysOfAnchor()`, `mayAnchorNameSpaces()`, `getRenamableAnchorKinds()`, `getAnchoredSpaceKinds()`, `getSpaceKindsWithSystemTitle()`, `getStoredTitleLanguageCode()`, `getAnchorKindLabel()`, `getDeletedLabelTemplate()` | no anchor: every space keeps the package's labels; [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up) |
+| `DriveSpaceAnchorsService::findSpaceOffers(string $audience): DriveSpaceOffers`, `createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace` | none offered. Spaces offered before they exist (e.g. a club's own space before anything is stored in it): the list answers them as `offeredSpaces`, `POST …/spaceOffers/{offerKey}/open` creates the space on its first open (`createOfferedSpace()` is idempotent; the default answers 404). Listing never creates |
+| `DriveSpaceAnchorsService::findSpaceOfferOfKey(string $audience, string $offerKey): ?DriveSpaceOffer` | null. An offer outside the list (e.g. the space of an ended record opened from its own page), opened by its key |
+| `DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace(DriveSpace $driveSpace): ?array`, `findAudienceWriteLockOfAnchoredSpace(DriveSpace $driveSpace): ?bool` | null (leave the space as it is). Applied by `DriveSpaceTitlesService::alignAccessOfSpaces()` after a record's save reported a label-column change, so a moved record's spaces follow its new access; a host lists the column that moves a record in its title-refresh columns |
 | `DriveSpacesService::translate()` | the English label text with its `%placeholders%` filled (a host plugs in its translations) |
 | `DriveSpacesService::getGroupLabels()`, `getSpaceDisplayGroupRank()`, `compareSpaceListItems()`, `buildUnanchoredSpaceLabel()` | package groups `UNASSIGNED`, `TESTS`, `PERSON`, `SHARED_AUDIENCE` labelled, other codes take the kind's label from the service's settings; ordered by kind (then `UNASSIGNED`, `TESTS`), the nesting entry, its rank, the name |
 | `DriveSpacesService::isSpaceHiddenInList()`, `mayListHiddenSpaces()` | eval scratch spaces hidden; nobody may list them |
