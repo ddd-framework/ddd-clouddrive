@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - **Requires (raised floors):** the drive service `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (C18 list
   parameters, C19 family counts, E5–E7 and K18 archives, G6 copy); its lists need its `drive_natural` collation.

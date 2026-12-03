@@ -1,8 +1,17 @@
 {
   "package": "@mgamadeus/ddd-clouddrive",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
+    {
+      "key": "%count% more %group%__drive-places",
+      "text": "%count% more %group%",
+      "context": "drive-places",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin, places navigator on the left: row below the first few Worlds that shows the others; %count% is the number of hidden entries, %group% the group's name (e.g. Welten). German: „%count% weitere %group%“ (e.g. „16 weitere Welten“)."
+    },
     {
       "key": "%date% by %name%",
       "text": "%date% by %name%",
@@ -10,6 +19,14 @@
         "screen/externalDriveMapping.ts"
       ],
       "hint": "File details of a connected drive, fact 'Changed': %date% the last change, %name% who made it at the provider. German: „%date% von %name%“."
+    },
+    {
+      "key": "%name% cannot be reached right now",
+      "text": "%name% cannot be reached right now",
+      "files": [
+        "screen/CloudDriveOverview.tsx"
+      ],
+      "hint": "Drive screen, a connected drive (e.g. Google Drive) whose connection expired: headline where the file list stands; %name% is the drive or folder name. German: „%name% ist gerade nicht erreichbar“."
     },
     {
       "key": "%path% in %space% already holds this file.",
@@ -61,6 +78,30 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place of an expired connection: when the provider ended the access. German: „%provider% hat den Zugang am %date% beendet.“"
     },
     {
+      "key": "%provider% is not answering right now",
+      "text": "%provider% is not answering right now",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, list state of a connected drive when the provider (Google Drive …) does not answer (HTTP 502); %provider% is the provider name. German: „%provider% antwortet gerade nicht“."
+    },
+    {
+      "key": "%used% of %quota%",
+      "text": "%used% of %quota%",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space: how much of the space is used; %used% and %quota% are sizes like “6 MB” and “100 GB”. German: „%used% von %quota%“."
+    },
+    {
+      "key": "A connected drive copies only into its own folders.",
+      "text": "A connected drive copies only into its own folders.",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected Google drive, \"Copy to …\": error when another place was picked as target; a connected drive copies only into folders of the same drive. German: „Ein verbundenes Laufwerk kopiert nur in seine eigenen Ordner.“"
+    },
+    {
       "key": "A copy from %provider%. The connection it came from is no longer available to you.",
       "text": "A copy from %provider%. The connection it came from is no longer available to you.",
       "files": [
@@ -101,6 +142,32 @@
       "hint": "Drive screen (cloud drive of the admin): error after an upload: a file with the same name is already in the target folder."
     },
     {
+      "key": "A link has no content of its own.__drive-reason",
+      "text": "A link has no content of its own.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: a link points to another file and has no content to put into a ZIP. German: „Eine Verknüpfung hat keinen eigenen Inhalt.“"
+    },
+    {
+      "key": "A transfer is running on it right now.__drive-reason",
+      "text": "A transfer is running on it right now.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: a running move into another area locks it. German: „Gerade läuft eine Übertragung damit.“"
+    },
+    {
+      "key": "Access ended on %date%",
+      "text": "Access ended on %date%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a connected drive whose connection expired: facts line saying when the provider ended the access; %date% is date and time. German: „Zugang am %date% beendet“."
+    },
+    {
       "key": "Account__file-origin",
       "text": "Account",
       "context": "file-origin",
@@ -120,6 +187,14 @@
       "hint": "Scope switch of the search over all places: every place (own spaces and connected drives). German: „Alle Orte“."
     },
     {
+      "key": "Area of %name%",
+      "text": "Area of %name%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a World space: screen-reader name of the switch between the World's spaces (Internal / Shared with partners); %name% is the World. German: „Bereich von %name%“."
+    },
+    {
       "key": "Being checked__drive-card-state",
       "text": "Being checked",
       "context": "drive-card-state",
@@ -127,6 +202,24 @@
         "agents/cloudDriveCardsSource.ts"
       ],
       "hint": "Agent chat, file card of the drive: state line of a file whose malware check is still running (not yet downloadable)."
+    },
+    {
+      "key": "Belongs to__drive-space",
+      "text": "Belongs to",
+      "context": "drive-space",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space: label of the fact what the space belongs to (a World, a campaign). German: „Gehört zu“."
+    },
+    {
+      "key": "Blocked by the malware check or the type rules.__drive-reason",
+      "text": "Blocked by the malware check or the type rules.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the malware check or the file type rules of the space blocked the file. German: „Vom Virenscan oder den Typregeln gesperrt.“"
     },
     {
       "key": "Blocked__drive-card-state",
@@ -190,6 +283,14 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): empty state when no drive is connected yet. German: „Verbinde ein Laufwerk, dann stehen deine freigegebenen Ordner hier neben unseren Bereichen.“"
     },
     {
+      "key": "Connected drive · %kind%",
+      "text": "Connected drive · %kind%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, small capital line (eyebrow) over the title of a connected drive; %kind% is the kind of its root (Shared drive, My Drive, Shared folder). German: „Verbundenes Laufwerk · %kind%“."
+    },
+    {
       "key": "Connected drives",
       "text": "Connected drives",
       "files": [
@@ -214,6 +315,41 @@
         "screen/CloudDriveOverview.tsx"
       ],
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): state chip of a usable connection. German: „Verbunden“."
+    },
+    {
+      "key": "Connection expired__external-drive-status",
+      "text": "Connection expired",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveHeadTexts.ts"
+      ],
+      "hint": "Drive screen, badge after the title of a connected drive whose connection expired. German: „Verbindung abgelaufen“."
+    },
+    {
+      "key": "Connection failed__external-drive-status",
+      "text": "Connection failed",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveHeadTexts.ts"
+      ],
+      "hint": "Drive screen, badge after the title of a connected drive whose connection has an error. German: „Verbindung gestört“."
+    },
+    {
+      "key": "Connection paused__external-drive-status",
+      "text": "Connection paused",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveHeadTexts.ts"
+      ],
+      "hint": "Drive screen, badge after the title of a connected drive whose connection is paused. German: „Verbindung pausiert“."
+    },
+    {
+      "key": "Connection “%name%”",
+      "text": "Connection “%name%”",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a connected drive: facts line naming the connection it belongs to; %name% is the connection's name. German: „Verbindung „%name%““."
     },
     {
       "key": "Connection__file-origin",
@@ -268,11 +404,20 @@
       "hint": "Drive screen, connected drive: file action (row menu, bulk bar) and title of the dialog that copies files of the provider into a space of the application's own drive. German: \"In Drive kopieren\"."
     },
     {
+      "key": "Copy “%name%”?",
+      "text": "Copy “%name%”?",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the confirmation before one file or folder is copied at the provider; %name% is its name. German: „„%name%“ kopieren?“"
+    },
+    {
       "key": "Copy__action",
       "text": "Copy",
       "context": "action",
       "files": [
-        "screen/ExternalDriveDialogs.tsx"
+        "screen/ExternalDriveDialogs.tsx",
+        "screen/externalDriveActions.ts"
       ],
       "hint": "Button: copies the selected files (verb). German: \"Kopieren\"."
     },
@@ -322,7 +467,8 @@
       "key": "Drive",
       "text": "Drive",
       "files": [
-        "screen/CloudDriveScreen.tsx"
+        "screen/CloudDriveScreen.tsx",
+        "screen/cloudDriveAreaHead.tsx"
       ],
       "hint": "Drive screen (cloud drive of the admin): page title of the file storage screen."
     },
@@ -387,6 +533,101 @@
       "hint": "Drive screen, banner above a connected drive: who sees this connection: every member of the agent space (workspace). German: \"Für alle im Space\"."
     },
     {
+      "key": "It came with its folder: restore or delete the folder.__drive-reason",
+      "text": "It came with its folder: restore or delete the folder.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: the file went to the trash together with its folder, so only the whole folder can be restored or deleted. German: „Kam mit seinem Ordner in den Papierkorb – stell den Ordner wieder her oder lösch ihn.“"
+    },
+    {
+      "key": "It is in the trash.__drive-reason",
+      "text": "It is in the trash.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: it lies in the trash. German: „Liegt im Papierkorb.“"
+    },
+    {
+      "key": "It is not in the trash.__drive-reason",
+      "text": "It is not in the trash.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: restore or final delete of something that is not in the trash. German: „Liegt nicht im Papierkorb.“"
+    },
+    {
+      "key": "It was deleted, moved or taken away from the account.",
+      "text": "It was deleted, moved or taken away from the account.",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, text under \"This folder no longer exists at %provider%\". German: „Er wurde gelöscht, verschoben oder dem Konto entzogen.“"
+    },
+    {
+      "key": "Its check failed.__drive-reason",
+      "text": "Its check failed.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the malware check of the file failed. German: „Die Prüfung ist fehlgeschlagen.“"
+    },
+    {
+      "key": "Its check is still running.__drive-reason",
+      "text": "Its check is still running.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: its upload or malware check is not finished yet. German: „Wird noch geprüft.“"
+    },
+    {
+      "key": "Its content is missing.__drive-reason",
+      "text": "Its content is missing.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the file has no stored content. German: „Der Inhalt fehlt.“"
+    },
+    {
+      "key": "Larger than the target takes.__drive-reason",
+      "text": "Larger than the target takes.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the file is larger than the target space accepts. German: „Größer, als das Ziel annimmt.“"
+    },
+    {
+      "key": "Live from %provider%",
+      "text": "Live from %provider%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a connected drive, right of the path: the list is read live from the provider (%provider% e.g. Google Drive). German: „Live aus %provider%“."
+    },
+    {
+      "key": "Live from %provider% · as of %time%",
+      "text": "Live from %provider% · as of %time%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a connected drive, right of the path: read live from the provider, %time% when it was read last (e.g. 09:41). German: „Live aus %provider% · Stand %time%“."
+    },
+    {
+      "key": "Load again from %provider%",
+      "text": "Load again from %provider%",
+      "files": [
+        "screen/cloudDriveAreaHead.tsx"
+      ],
+      "hint": "Drive screen, head of a connected drive: tooltip of the refresh button that reads the folder again from the provider (%provider% e.g. Google Drive). German: „Neu aus %provider% laden“."
+    },
+    {
       "key": "Loading the spaces…",
       "text": "Loading the spaces…",
       "files": [
@@ -395,11 +636,21 @@
       "hint": "Drive screen, dialog \"Copy to the drive\": shown while the list of target spaces loads. German: \"Spaces werden geladen …\""
     },
     {
+      "key": "Malware was found in it.__drive-reason",
+      "text": "Malware was found in it.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the malware check found malware. German: „Schadsoftware gefunden.“"
+    },
+    {
       "key": "Manage connection",
       "text": "Manage connection",
       "files": [
         "screen/CloudDriveOverview.tsx",
-        "screen/ExternalDriveSpaceBanner.tsx"
+        "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/cloudDriveAreaHead.tsx"
       ],
       "hint": "Drive screen, banner above a connected drive: link to the settings of the connection (account, released folders, rights). German: \"Verbindung verwalten\"."
     },
@@ -427,6 +678,31 @@
         "screen/externalDriveActions.ts"
       ],
       "hint": "Button: confirms a move into another folder (verb). German: \"Verschieben\"."
+    },
+    {
+      "key": "My Drive “%name%”",
+      "text": "My Drive “%name%”",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, a connected Google drive: the place is the personal \"My Drive\" of the account; %name% is its name. Shown as the place name where the root kind matters. German: „Meine Ablage „%name%““."
+    },
+    {
+      "key": "My Drive__external-drive-root",
+      "text": "My Drive",
+      "context": "external-drive-root",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen, connected Google drives: the kind of a place's root, the personal \"My Drive\" of the account (Google calls it \"Meine Ablage\" in German). Shown in the place's tooltip and second line. German: „Meine Ablage“."
+    },
+    {
+      "key": "No access at %provider% any more",
+      "text": "No access at %provider% any more",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, list state of a connected drive: the provider refuses the connected account access to the folder; %provider% is the provider name. German: „Kein Zugriff mehr bei %provider%“."
     },
     {
       "key": "No drive connected yet",
@@ -475,6 +751,33 @@
         "screen/cloudDriveAreaSearch.ts"
       ],
       "hint": "Search over all places, note under a place: the search stopped early (a limit). German: „Nicht alles durchsucht: grenze die Suche ein, um mehr zu sehen.“"
+    },
+    {
+      "key": "Not found, or you may not read it.__drive-reason",
+      "text": "Not found, or you may not read it.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: it no longer exists or the reader may not read it. German: „Nicht gefunden oder nicht lesbar.“"
+    },
+    {
+      "key": "Not into itself or one of its own folders.__drive-reason",
+      "text": "Not into itself or one of its own folders.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: a folder was to be copied or moved into itself or into one of its subfolders. German: „Nicht in sich selbst oder einen eigenen Unterordner.“"
+    },
+    {
+      "key": "Not possible here (a link, the name or a conflict).__drive-reason",
+      "text": "Not possible here (a link, the name or a conflict).",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: any other refusal: a link, a name the target refuses or a conflict. German: „Hier nicht möglich (Verknüpfung, Name oder Konflikt).“"
     },
     {
       "key": "Not uploaded: a file with this name exists already in this folder.",
@@ -541,6 +844,7 @@
         "screen/CloudDriveOverview.tsx",
         "screen/ExternalDriveDialogs.tsx",
         "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/cloudDriveAreaHead.tsx",
         "screen/driveCopyOrigin.ts",
         "screen/externalDriveMapping.ts",
         "screen/useExternalDriveFileAdapter.tsx"
@@ -581,6 +885,15 @@
         "screen/cloudDriveAreaSearch.ts"
       ],
       "hint": "Scope switch of the search over all places: only the own spaces. German: „Unsere Bereiche“."
+    },
+    {
+      "key": "Over the limit of the archive.__drive-reason",
+      "text": "Over the limit of the archive.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the ZIP reached its limit of files or bytes before this entry. German: „Über der Grenze des Archivs.“"
     },
     {
       "key": "Path__file-origin",
@@ -643,6 +956,7 @@
       "files": [
         "screen/CloudDriveOverview.tsx",
         "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/cloudDriveAreaHead.tsx",
         "screen/cloudDriveAreaSearch.ts"
       ],
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): button that starts the consent flow again for an expired connection. German: „Neu verbinden“."
@@ -731,6 +1045,23 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): second line of a connected place that is a shared drive. German: „Geteilte Ablage“."
     },
     {
+      "key": "Shared folder “%name%”",
+      "text": "Shared folder “%name%”",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, a connected Google drive: the place is a folder someone shared with the account; %name% is its name. German: „Freigegebener Ordner „%name%““."
+    },
+    {
+      "key": "Shared folder__external-drive-root",
+      "text": "Shared folder",
+      "context": "external-drive-root",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen, connected Google drives: the kind of a place's root, a folder another person shared with the account (\"Für mich freigegeben\"). Shown in the place's tooltip and second line. German: „Freigegebener Ordner“."
+    },
+    {
       "key": "Show in the drive",
       "text": "Show in the drive",
       "files": [
@@ -739,6 +1070,15 @@
         "screen/ExternalDriveDialogs.tsx"
       ],
       "hint": "File canvas beside the agent chat (one drive file opened from a file list of the agent): link to the file's place in the drive screen."
+    },
+    {
+      "key": "Show test spaces__drive-places",
+      "text": "Show test spaces",
+      "context": "drive-places",
+      "files": [
+        "screen/CloudDriveScreen.tsx"
+      ],
+      "hint": "Drive screen of the admin, foot of the places navigator on the left (superadmins only): switch that also lists the test spaces (test accounts, evaluation Worlds), drawn dimmed. German: „Testbereiche zeigen“."
     },
     {
       "key": "Shown and downloaded as PDF",
@@ -758,6 +1098,15 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): after the notice of an expired or paused connection: since when. German: „Seit %date%.“"
     },
     {
+      "key": "Something in this folder is still in use.__drive-reason",
+      "text": "Something in this folder is still in use.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: a folder in the trash still holds something that is not deleted, so it cannot be deleted for good. German: „In diesem Ordner liegt noch etwas, das gebraucht wird.“"
+    },
+    {
       "key": "Space__drive-copy-target",
       "text": "Space",
       "context": "drive-copy-target",
@@ -775,6 +1124,15 @@
       "hint": "Drive screen of a connected Google Drive, confirmation before moving files: names the target folder; %path% is the folder path, %place% the account or connection with the drive root (e.g. \"owner@firma.de · Vertrieb\"). German: \"Ziel: „%path%“ in %place%.\""
     },
     {
+      "key": "Test__drive-places",
+      "text": "Test",
+      "context": "drive-places",
+      "files": [
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin, places navigator: small badge after a test space (only listed while „Show test spaces“ is on). German: „Test“."
+    },
+    {
       "key": "The agent cannot read this place either until it is connected again.",
       "text": "The agent cannot read this place either until it is connected again.",
       "files": [
@@ -783,12 +1141,29 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): locked place, list of what follows. German: „Auch der Agent kann diesen Ort erst nach dem Neu-Verbinden wieder lesen.“ (a host may name its agent)."
     },
     {
+      "key": "The archive has no download link.__file-archive",
+      "text": "The archive has no download link.",
+      "context": "file-archive",
+      "files": [
+        "screen/driveFileActions.ts"
+      ],
+      "hint": "Drive screen (admin file storage): error after \"Download as ZIP\" of a selection: the server prepared the ZIP archive but sent no link to download it. German: „Das Archiv hat keinen Download-Link.“"
+    },
+    {
       "key": "The change is made directly in %provider%.",
       "text": "The change is made directly in %provider%.",
       "files": [
         "screen/externalDriveActions.ts"
       ],
       "hint": "Drive screen, connected drive: sentence in the confirmation before a rename or a move; %provider% is the product name (Google Drive). German: \"Die Änderung erfolgt direkt in %provider%.\""
+    },
+    {
+      "key": "The connected account may no longer open this folder. Nothing was deleted here.",
+      "text": "The connected account may no longer open this folder. Nothing was deleted here.",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, text under \"No access at %provider% any more\". German: „Das verbundene Konto darf diesen Ordner nicht mehr öffnen. Hier ist nichts gelöscht.“"
     },
     {
       "key": "The connected drives could not be loaded",
@@ -802,7 +1177,8 @@
       "key": "The connection cannot be used right now.",
       "text": "The connection cannot be used right now.",
       "files": [
-        "screen/CloudDriveSpacePicker.tsx"
+        "screen/CloudDriveSpacePicker.tsx",
+        "screen/cloudDriveAreaHead.tsx"
       ],
       "hint": "Drive screen, space picker: accessible label of the warning icon beside a connected drive whose connection is expired or paused. German: \"Verbindung derzeit nicht nutzbar.\""
     },
@@ -853,6 +1229,14 @@
         "screen/cloudDriveAreaSearch.ts"
       ],
       "hint": "Search over all places, a place that was not searched because its connection is paused. German: „Die Verbindung ist pausiert: dieser Ort wurde nicht durchsucht.“"
+    },
+    {
+      "key": "The copies are checked in the target first and open once they are released.",
+      "text": "The copies are checked in the target first and open once they are released.",
+      "files": [
+        "screen/driveFileActions.ts"
+      ],
+      "hint": "Drive screen, notice after \"Copy to …\" into another space: the copied files are scanned for malware in the target space first and can be opened only once they are released. German: „Die Kopien werden im Ziel erst geprüft und lassen sich öffnen, sobald sie freigegeben sind.“"
     },
     {
       "key": "The drive answered without the file.",
@@ -952,12 +1336,80 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): error text when the list of connected drives fails. German: „Die Liste konnte nicht geladen werden. Unsere eigenen Bereiche sind nicht betroffen.“"
     },
     {
+      "key": "The list could not be loaded. Spaces of our own are not affected.",
+      "text": "The list could not be loaded. Spaces of our own are not affected.",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, text under \"%provider% is not answering right now\". German: „Die Liste konnte nicht geladen werden. Eigene Bereiche sind nicht betroffen.“"
+    },
+    {
       "key": "The location could not be opened.",
       "text": "The location could not be opened.",
       "files": [
         "screen/useCloudDriveFileAdapter.ts"
       ],
       "hint": "Error under the path field when looking up the typed path failed for another reason than 'not found' (for example a network error)."
+    },
+    {
+      "key": "The name comes from “%name%” and changes with it.",
+      "text": "The name comes from “%name%” and changes with it.",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space whose name belongs to something else: hint under the locked title field; %name% is the World or campaign. German: „Der Name kommt aus „%name%“ und ändert sich mit ihm.“"
+    },
+    {
+      "key": "The name is already taken there.__drive-reason",
+      "text": "The name is already taken there.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: an entry of that name already exists in the target folder. German: „Den Namen gibt es dort schon.“"
+    },
+    {
+      "key": "The provider could not export it.__drive-reason",
+      "text": "The provider could not export it.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: a connected drive could not export a native document (e.g. a Google Doc) for the ZIP. German: „Der Anbieter konnte es nicht exportieren.“"
+    },
+    {
+      "key": "The provider did not answer.__drive-reason",
+      "text": "The provider did not answer.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: a connected drive (e.g. Google Drive) did not answer for this item. German: „Der Anbieter hat nicht geantwortet.“"
+    },
+    {
+      "key": "The provider does not allow it.__drive-reason",
+      "text": "The provider does not allow it.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: a connected drive (e.g. Google Drive) does not allow the change for this item. German: „Der Anbieter erlaubt es nicht.“"
+    },
+    {
+      "key": "The provider is not answering right now: this place was not searched.",
+      "text": "The provider is not answering right now: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Drive screen, search over all places: why a place of a connected drive was not searched (the provider did not answer). German: „Der Anbieter antwortet gerade nicht: Dieser Ort wurde nicht durchsucht.“"
+    },
+    {
+      "key": "The provider refuses access: this place was not searched.",
+      "text": "The provider refuses access: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Drive screen, search over all places: why a place of a connected drive was not searched (the provider refused access). German: „Der Anbieter verweigert den Zugriff: Dieser Ort wurde nicht durchsucht.“"
     },
     {
       "key": "The released folder no longer exists at the provider.",
@@ -976,6 +1428,33 @@
       "hint": "Drive screen: error message when the list of storage spaces failed to load."
     },
     {
+      "key": "The target does not take this file type.__drive-reason",
+      "text": "The target does not take this file type.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the file type rules of the target space refuse the file. German: „Das Ziel nimmt diesen Dateityp nicht an.“"
+    },
+    {
+      "key": "The target is full.__drive-reason",
+      "text": "The target is full.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the storage of the target space is used up. German: „Das Ziel ist voll.“"
+    },
+    {
+      "key": "The top folder of a space stays where it is.__drive-reason",
+      "text": "The top folder of a space stays where it is.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: the root folder of a space cannot be moved or trashed. German: „Der oberste Ordner eines Bereichs bleibt, wo er ist.“"
+    },
+    {
       "key": "There is no space of the drive you may write to.",
       "text": "There is no space of the drive you may write to.",
       "files": [
@@ -992,12 +1471,12 @@
       "hint": "Drive screen: empty state: the signed-in user may read no storage space."
     },
     {
-      "key": "This drive cannot be reached right now",
-      "text": "This drive cannot be reached right now",
+      "key": "This connection may only read.",
+      "text": "This connection may only read.",
       "files": [
-        "screen/CloudDriveOverview.tsx"
+        "screen/cloudDriveAreaHead.tsx"
       ],
-      "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): heading of the locked content of an expired connection. German: „Dieses Laufwerk ist gerade nicht erreichbar“."
+      "hint": "Drive screen, connected drive with read rights only: tooltip of the disabled New folder / Upload buttons. German: „Diese Verbindung darf nur lesen.“"
     },
     {
       "key": "This drive needs mgamadeus/ddd-clouddrive 0.1.0-rc.10 or newer on the server.",
@@ -1024,12 +1503,29 @@
       "hint": "Drive folder opened beside the agent chat: shown instead of the file list when the folder was deleted or the user has no right to read it."
     },
     {
+      "key": "This folder no longer exists at %provider%",
+      "text": "This folder no longer exists at %provider%",
+      "files": [
+        "screen/externalDriveFailures.ts"
+      ],
+      "hint": "Drive screen, list state of a connected drive: the open folder was deleted or moved at the provider; %provider% is the provider name. German: „Diesen Ordner gibt es bei %provider% nicht mehr“."
+    },
+    {
       "key": "This place could not be searched.",
       "text": "This place could not be searched.",
       "files": [
         "screen/cloudDriveAreaSearch.ts"
       ],
       "hint": "Search over all places, a place whose search failed without a reason. German: „Dieser Ort konnte nicht durchsucht werden.“"
+    },
+    {
+      "key": "Too many files for one transfer.__drive-reason",
+      "text": "Too many files for one transfer.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: a move into another area takes fewer files at once. German: „Zu viele Dateien für eine Übertragung.“"
     },
     {
       "key": "Trash__drive-usage",
@@ -1066,6 +1562,15 @@
       "hint": "Drive screen, tooltip of the storage pill: part of the used storage taken by uploads still in the malware check."
     },
     {
+      "key": "Used__drive-space",
+      "text": "Used",
+      "context": "drive-space",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space: label of the fact how much storage the space uses. German: „Belegt“."
+    },
+    {
       "key": "Versions and history of this file are kept by %provider%. Copies in our spaces have their own versions.",
       "text": "Versions and history of this file are kept by %provider%. Copies in our spaces have their own versions.",
       "files": [
@@ -1083,6 +1588,15 @@
       "hint": "File manager details drawer, history: event type: someone opened the file's preview."
     },
     {
+      "key": "Visible to__drive-space",
+      "text": "Visible to",
+      "context": "drive-space",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space: label of the fact who can see the space. German: „Sichtbar für“."
+    },
+    {
       "key": "What is deleted here moves to the trash of %provider% and can be restored there. The change is made directly in %provider%.",
       "text": "What is deleted here moves to the trash of %provider% and can be restored there. The change is made directly in %provider%.",
       "files": [
@@ -1094,7 +1608,8 @@
       "key": "What you may do in this connected drive.",
       "text": "What you may do in this connected drive.",
       "files": [
-        "screen/ExternalDriveSpaceBanner.tsx"
+        "screen/ExternalDriveSpaceBanner.tsx",
+        "screen/cloudDriveAreaHead.tsx"
       ],
       "hint": "Drive screen, banner above a connected drive: tooltip of the rights chip (Read only / Write / Write and delete). German: \"Was in diesem verbundenen Laufwerk erlaubt ist.\""
     },
@@ -1124,6 +1639,14 @@
         "agents/cloudDriveCardsSource.ts"
       ],
       "hint": "Agent chat, file card of the drive: state line of a file whose content came from outside (e.g. a mail attachment or a web page), not from the owner."
+    },
+    {
+      "key": "You may not change the name of this space.",
+      "text": "You may not change the name of this space.",
+      "files": [
+        "screen/CloudDriveSpaceSettingsDialog.tsx"
+      ],
+      "hint": "Drive screen, settings dialog of a space: hint under the locked title field when the reader may not rename the space. German: „Den Namen dieses Bereichs darfst du nicht ändern.“"
     },
     {
       "key": "You may read this space, but not change it.",
@@ -1196,7 +1719,8 @@
       "key": "{count, plural, one {# file} other {# files}}",
       "text": "{count, plural, one {# file} other {# files}}",
       "files": [
-        "screen/CloudDriveSpacePicker.tsx"
+        "screen/CloudDriveSpacePicker.tsx",
+        "screen/cloudDriveAreaHead.tsx"
       ],
       "hint": "File manager (the admin's file area: folder tree, file list as grid or table, uploads, trash). ICU plural; # is the number."
     },
@@ -1225,6 +1749,14 @@
         "screen/CloudDriveOverview.tsx"
       ],
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): line next to the heading of the own spaces. German: „{count, plural, one {# Bereich, den du lesen darfst} other {# Bereiche, die du lesen darfst}}“."
+    },
+    {
+      "key": "{count, plural, one {Copy # item?} other {Copy # items?}}",
+      "text": "{count, plural, one {Copy # item?} other {Copy # items?}}",
+      "files": [
+        "screen/externalDriveActions.ts"
+      ],
+      "hint": "Drive screen, connected drive: title of the confirmation before several files and folders are copied at the provider. ICU plural; # is the number. German: „# Element kopieren?“ / „# Elemente kopieren?“"
     },
     {
       "key": "{count, plural, one {Copy this file to a space that people outside can see too?} other {Copy # files to a space that people outside can see too?}}",
