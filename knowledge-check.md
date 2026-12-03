@@ -1,30 +1,32 @@
-# Knowledge check 0.11.2
+# Knowledge check 0.11.3
 
-Version: 0.11.2
-Since: v0.11.1
+Version: 0.11.3
+Since: v0.11.2
 
 ## Changelog entries
 
-- **Added:** space offers — spaces listed before they exist and created on their first open. Host hooks `DriveSpaceAnchorsService::findSpaceOffers(string $audience): DriveSpaceOffers` (default none) and `createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace` (idempotent; default 404). New value objects `DriveSpaceOffer` (`create()`, `nestUnder()`), `DriveSpaceOffers`, `DriveSpaceOfferListItem`, `DriveSpaceOfferListItems`. `GET …/spaces/list` answers `DriveSpacesGetResponseDto::$offeredSpaces` and names an existing space of an offer by the offer (`DriveSpaceListItem::$offerKey`); route `POST …/spaceOffers/{offerKey}/open` (`DriveSpacesService::openOfferedSpace()`, 404 for a key the caller is not offered); `DriveSpacesService::findSpaceOffers()`, `applySpaceOfferToItem()`, `buildOfferedSpaceListItems()`. Listing never creates. — skill `ddd-module-clouddrive-specialist` (Map row "Anchored spaces", troubleshooting), README "Routes" and "Hooks of the host"
-- **Added:** `DriveSpaceAnchorsService::findSpaceOfferOfKey(string $audience, string $offerKey): ?DriveSpaceOffer` (default null): one offer the list leaves out, opened by its key. — README "Hooks of the host", skill troubleshooting
-- **Added:** access of a moved record's spaces follows the record: `DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace()` and `findAudienceWriteLockOfAnchoredSpace()` (default null = leave as is), applied by `DriveSpaceTitlesService::alignAccessOfSpaces()` after a title refresh. — README "Hooks of the host", skill troubleshooting
-- **Added (npm):** `useOpenDriveSpaceOfferMutation`; the navigator lists offers (area key `offer:<key>`), `useDriveSpaceOfferOfUrl`, `driveSpaceItemsWithOffers`, `driveSpaceAreaKeyOf`, and the option `parentAreaRoleKeys` (needs @mgamadeus/ddd-admin-ui 0.13.2). — references/web-screen-and-places.md "What the places show"
+- **Added:** the upload's name question before any byte is sent. `POST …/spaces/{id}/uploads/nameCheck` (`DriveUploadNameChecksService`, `DriveUploadNameCheck`, `DriveUploadNameChecks`, at most 100 names, a read) answers per name whether it is taken, the "keep both" name, a folder of that name and the existing file with its newest version where the caller may write the upload as its next version; the npm screen asks "New version" / "Keep both" / "Skip". — README "Routes", skill Map row "Upload name question", references/web-screen-and-places.md
+- **Added:** older versions into the trash on their own: `DriveFileVersion::$trashedAt`, `$trashedByPrincipalKey`, `DriveTrashedVersion`, `DriveTrashedVersions`, `DriveFileVersionListItem::$isTrashable` and `$trashRefusalCode`, `DriveServiceSettings::$versionTrashEnabled`, the change events `EVENT_VERSION_TRASHED`, `EVENT_VERSION_RESTORED`, `EVENT_VERSION_PURGED`, `DriveNodeBulkResult::$versionCount`; routes `POST …/nodes/{id}/versions/{versionId}/trash`, `…/trash/restore`, `POST …/spaces/{id}/versions/purge`. — README "Routes", skill Map row, references/web-screen-and-places.md
+- **Added:** one trash over every space, `GET …/trash` (`DriveTrashOverviewService`, `compareEntries()`, `DriveTrashEntry`, `DriveTrashEntries`, `DriveTrashArea`, `DriveTrashAreas`), paging `driveSpaceId` / `limit` / `cursor`, one service call when `DriveServiceSettings::$trashAcrossSpacesEnabled` (C20), else one call per space. — README "Routes", skill Map row, references/web-screen-and-places.md
+- **Added:** `DriveSpaceTitlesService::alignAccessOfAnchor()` for a host's save of a record that moved between scopes. — README "Hooks of the host", skill troubleshooting
+- **Added (npm):** `useCheckDriveUploadNamesMutation`, `useDriveTrashOverviewQuery`, `useTrashDriveVersionMutation`, `useRestoreTrashedDriveVersionMutation`, `usePurgeDriveVersionsMutation`, `screen/driveTrash.ts`; needs @mgamadeus/ddd-admin-ui 0.14.0. — references/web-screen-and-places.md
 
 ## New symbols
 
-- `DriveSpaceOffer`, `DriveSpaceOffers`, `DriveSpaceOfferListItem`, `DriveSpaceOfferListItems`
-- `DriveSpaceAnchorsService::findSpaceOffers()`, `createOfferedSpace()`, `findSpaceOfferOfKey()`, `findScopeKeysOfAnchoredSpace()`, `findAudienceWriteLockOfAnchoredSpace()`
-- `DriveSpacesService::findSpaceOffers()`, `openOfferedSpace()`, `applySpaceOfferToItem()`, `buildOfferedSpaceListItems()`
-- `DriveSpaceTitlesService::alignAccessOfSpaces()`, `alignAccessOfAnchor()`
-- `DriveSpaceListItem::$offerKey`, `DriveSpacesGetResponseDto::$offeredSpaces`
-- `useOpenDriveSpaceOfferMutation`, `useDriveSpaceOfferOfUrl`, `driveSpaceItemsWithOffers`, `driveSpaceAreaKeyOf`, `parentAreaRoleKeys`, `UseDriveSpaceOfferOfUrlOptions`, `DriveSpaceOfferUrlAction`, `driveSpaceItemOfOffer`, `driveSpaceOfferAreaKeyOf`, `driveSpaceOfferKeyOfAreaKey`, `driveSpaceOfferUrlActionOf`
+- `DriveUploadNameChecksService`, `DriveUploadNameCheck`, `DriveUploadNameChecks`
+- `DriveTrashOverviewService`, `DriveTrashOverviewService::compareEntries()`, `DriveTrashEntry`, `DriveTrashEntries`, `DriveTrashArea`, `DriveTrashAreas`
+- `DriveTrashedVersion`, `DriveTrashedVersions`, `DriveFileVersion::$trashedAt`, `DriveFileVersion::$trashedByPrincipalKey`
+- `DriveFileVersionListItem::$isTrashable`, `DriveFileVersionListItem::$trashRefusalCode`
+- `DriveServiceSettings::$trashAcrossSpacesEnabled`, `DriveServiceSettings::$versionTrashEnabled`
+- `DriveSpaceTitlesService::alignAccessOfAnchor()`
+- `useCheckDriveUploadNamesMutation`, `useDriveTrashOverviewQuery`, `useTrashDriveVersionMutation`, `useRestoreTrashedDriveVersionMutation`, `usePurgeDriveVersionsMutation`, `useTrashOverview`, `trashVersion`, `driveTrashEntryViewOf`, `driveTrashAreaViewOf`, `restoreDriveTrashEntries`, `purgeDriveTrashEntries`, `DriveTrashEntryTriggers`
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist`: description gains "a space should show before anything is stored in it" and "offered spaces"; Map row "Anchored spaces" names the offer symbols; two troubleshooting rows (a moved record's space still seen by partners, an offered space that never opens)
-- References and READMEs updated: README "Routes" and "Hooks of the host" (three rows); references/web-screen-and-places.md (offered spaces, `parentAreaRoleKeys`); web/README.md makes no statement on the navigator, no change
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist`: description gains "name check before an upload", "trash over every space", "version trash", "an upload asks when a name is taken", "delete an old version"; new Map row for the three features; troubleshooting row for a moved record's space names `alignAccessOfAnchor()`
+- References and READMEs updated: README "Routes" (name check, `GET /trash`, version trash) and "Hooks of the host"; references/web-screen-and-places.md (trash over every space and version trash, name question before an upload); web/README.md makes no statement on these hooks, no change
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found; docblocks and comments of the change carry neutral examples only
 - Trigger questions (1-2 per feature, a fresh session picks the right skill):
-  - "A club's own space should show in the file list before any file is stored; how do we offer it and create it on first open?" picks `ddd-module-clouddrive-specialist`
-  - "Clicking an offered space answers 404 and never opens; what do we check?" picks `ddd-module-clouddrive-specialist`
-  - "A project moved to another team but partners still see its space" picks `ddd-module-clouddrive-specialist`
+  - "An upload should ask what to do when the name is taken: new version, keep both or skip; which route and which hook?" picks `ddd-module-clouddrive-specialist`
+  - "Show the trash of every space in one list, with paging; how does the host route behave on an older service?" picks `ddd-module-clouddrive-specialist`
+  - "How do we delete an old version of a file without touching the current one, and why is the action missing?" picks `ddd-module-clouddrive-specialist`

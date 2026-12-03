@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changed:** the npm package needs `@mgamadeus/ddd-admin-ui` 0.14.0 or newer (peer `>=0.14.0 <1`): the upload
+  name question, the trash overview and the version trash draw with its file manager.
 - **Added:** the upload's name question before any byte is sent. `POST …/spaces/{id}/uploads/nameCheck`
   (`DriveUploadNameChecksService`, `DriveUploadNameCheck(s)`, at most 100 names per call, a read: nothing is written)
   answers per name whether it is taken in the folder, the "keep both" name (`name (2).ext`), a folder of that name, and

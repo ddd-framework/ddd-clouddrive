@@ -96,6 +96,21 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `driveChildrenArgOf()` / `driveFamilyCountsArgOf()` send `folderNodeId` with `recursive=true`). The list remembers
   view, sort and columns under `storageKey('file-manager', 'cloud-drive')`.
 - **ZIP:** both adapters implement `downloadEntries` (`driveArchiveViewOf()`).
+- **Trash over every space (`useTrashOverview`, `driveTrash.ts`) and version trash (`trashVersion`):** the adapter's
+  `trash.useTrashOverview` reads `useDriveTrashOverviewQuery` (`GET …/trash`: `driveSpaceId` from the area filter, a
+  `limit` that grows by "more", `nextCursor`) and maps it with `driveTrashEntryViewOf()` / `driveTrashAreaViewOf()`
+  (`screen/driveTrash.ts`) into the state the admin-ui file manager expects for its trash overview; `restoreDriveTrashEntries()` and
+  `purgeDriveTrashEntries()` act per entry kind through `DriveTrashEntryTriggers` (files, folders, versions). The
+  navigator's Trash is always there, also without an open space and in a connected drive (filter "All areas").
+  Older versions go to the trash on their own: the file actions offer `trashVersion`, `restoreTrashedVersion` and
+  `purgeVersions` (`useTrashDriveVersionMutation`, `useRestoreTrashedDriveVersionMutation`,
+  `usePurgeDriveVersionsMutation`) only when all three triggers exist; a version's `canTrash` / `trashRefusal` come
+  from `DriveFileVersionListItem::$isTrashable` / `$trashRefusalCode` (`VERSION_IS_CURRENT`, `VERSION_IS_LATEST`,
+  `VERSION_IS_PENDING` → latest, `NO_WRITE_RIGHT`, `NODE_LOCKED_BY_TRANSFER`). A service without the version trash
+  leaves `isTrashable` null: no action. Needs `@mgamadeus/ddd-admin-ui` 0.14.0.
+- **Name question before an upload:** `useCheckDriveUploadNamesMutation` (`POST …/spaces/{id}/uploads/nameCheck`) feeds
+  `actions.checkUploadNames`; per conflict the screen asks "New version" (only where the viewer may change the file),
+  "Keep both" or "Skip", with "apply to all"; without the trigger a taken name is refused as before.
 - **Move and trash of several entries:** one bulk call (`moveEntries` / `trashEntries`; connected drives at most
   `EXTERNAL_DRIVE_BULK_LIMIT` 200), answered with what was skipped (`driveEntriesResultOf()`,
   `externalDriveEntriesResultOf()`); `emptyDriveTrashFully()` keeps the skipped nodes of every call.
