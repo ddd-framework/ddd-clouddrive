@@ -52,6 +52,29 @@ class DriveCallContextsService extends Service
         return $providerContext;
     }
 
+    /**
+     * Whether an error answer of this request may name the drive service's internals (its release, the service's
+     * status, node ids in its sentences): only for an administrator of the host in the INTERNAL audience, and for a
+     * run without a signed-in person (a command or worker, whose output goes to the logs). A partner (SHARED), a
+     * person of a client API and anyone else get the cleaned sentence; the logs keep everything (the exception's message).
+     */
+    public function mayExposeServiceInternals(): bool
+    {
+        $authAccount = AuthService::instance()->getAccount();
+        if ($authAccount === null) {
+            return PHP_SAPI === 'cli';
+        }
+        $providerContext = $this->buildProviderContextOfSignedInAccount();
+        if ($this->resolveAudience($providerContext) !== DriveCallContext::AUDIENCE_INTERNAL) {
+            return false;
+        }
+        $driveCallContextProvider = $this->getDriveCallContextProvider();
+        if ($driveCallContextProvider instanceof DriveCallContextProviderService) {
+            return $driveCallContextProvider->maySeeServiceInternals($authAccount);
+        }
+        return $providerContext->unrestrictedRights !== [];
+    }
+
     /** The provider's USER context of the signed-in account (null account: nobody, no grants) */
     public function buildProviderContextOfSignedInAccount(): DriveCallContext
     {

@@ -63,6 +63,14 @@
             ]
         },
         {
+            "key": "A space needs a name.",
+            "text": "A space needs a name.",
+            "hint": "Error message from the server in the drive (the admin's file storage) when an admin saves an empty name for a space (a storage area such as the library).",
+            "origins": [
+                "DriveSpacesService::renameSpace"
+            ]
+        },
+        {
             "key": "A staged blob is completed with the working-copy token of its staged upload.",
             "text": "A staged blob is completed with the working-copy token of its staged upload.",
             "hint": "Error message from the server when an agent or sandbox saves files into the drive and the upload is completed without its upload token: an integration error, not of the user. Technical terms (staged blob, working-copy token) may stay as they are.",
@@ -281,6 +289,22 @@
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown when a download or preview link is opened for a file or version that was deleted meanwhile.",
             "origins": [
                 "ExternalDriveAdminService::resolveContentDelivery"
+            ]
+        },
+        {
+            "key": "The name of a space has at most 120 characters.",
+            "text": "The name of a space has at most 120 characters.",
+            "hint": "Error message from the server in the drive (the admin's file storage) when an admin saves a name of a space (a storage area such as the library) that is longer than 120 characters.",
+            "origins": [
+                "DriveSpacesService::renameSpace"
+            ]
+        },
+        {
+            "key": "The name of this space follows its record and cannot be changed here.",
+            "text": "The name of this space follows its record and cannot be changed here.",
+            "hint": "Error message from the server in the drive (the admin's file storage) when an admin tries to rename a space whose name comes from the record it belongs to (a person, a team, a location); the name changes with that record.",
+            "origins": [
+                "DriveSpacesService::renameSpace"
             ]
         },
         {

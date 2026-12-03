@@ -67,6 +67,7 @@ interface Recorded {
   contentRequests: unknown[];
   renditionRequests: unknown[];
   confirmations: ConfirmOptions[];
+  bulk: { kind: 'move' | 'copy' | 'trash' | 'archive'; arg: { driveSpaceId: number; driveExternalItemIds: number[]; targetParentItemId?: number | null } }[];
 }
 
 interface Setup {
@@ -86,7 +87,7 @@ interface Setup {
 }
 
 const setup = (options: Setup = {}) => {
-  const recorded: Recorded = { reserved: [], sentBodies: [], completed: [], moved: [], trashed: [], createdFolders: [], contentRequests: [], renditionRequests: [], confirmations: [] };
+  const recorded: Recorded = { reserved: [], sentBodies: [], completed: [], moved: [], trashed: [], createdFolders: [], contentRequests: [], renditionRequests: [], confirmations: [], bulk: [] };
   const completions = options.completions ?? [itemResponse()];
   const confirmAnswers = [...(options.confirmAnswers ?? [])];
   let changes = 0;
@@ -129,6 +130,27 @@ const setup = (options: Setup = {}) => {
       recorded.trashed.push(arg.driveExternalItemId);
       return answer({ trashedItemId: arg.driveExternalItemId, parentNodeId: 640 });
     },
+    moveItems: (arg: { driveSpaceId: number; driveExternalItemIds: number[]; targetParentItemId?: number | null }) => {
+      recorded.bulk.push({ kind: 'move', arg });
+      return answer(bulkAnswer(arg.driveExternalItemIds, options.failingMoveIds ?? []));
+    },
+    copyItems: (arg: { driveSpaceId: number; driveExternalItemIds: number[]; targetParentItemId: number }) => {
+      recorded.bulk.push({ kind: 'copy', arg });
+      return answer({ ...bulkAnswer(arg.driveExternalItemIds, options.failingMoveIds ?? []), copiedFileCount: 4, refusedLines: ['Reports/Big.zip: larger than 500 files'] });
+    },
+    trashItemsBulk: (arg: { driveSpaceId: number; driveExternalItemIds: number[] }) => {
+      recorded.bulk.push({ kind: 'trash', arg });
+      return answer(bulkAnswer(arg.driveExternalItemIds, options.failingMoveIds ?? []));
+    },
+    createArchive: (arg: { driveSpaceId: number; driveExternalItemIds: number[] }) => {
+      recorded.bulk.push({ kind: 'archive', arg });
+      return answer({
+        archive: {
+          driveArchiveId: 5, fileName: 'Reports.zip', fileCount: 3, folderCount: 1, totalBytes: 900, expiresAt: null, downloadUrl: '/drive/content/zip',
+          skippedItems: { elements: [{ path: 'Reports/Sheet', reasonCode: 'EXPORT_FAILED', reason: 'Google could not export it.' }] },
+        },
+      });
+    },
     createFolder: (arg: unknown) => {
       recorded.createdFolders.push(arg);
       return answer(itemResponse({ item: item({ id: 650, name: 'Drafts', nodeType: 'FOLDER', externalKind: 'FOLDER', parentNodeId: ROOT_ID }) }));
@@ -152,6 +174,12 @@ const setup = (options: Setup = {}) => {
   });
   return { actions, recorded, itemFacts, changeCount: () => changes };
 };
+
+const bulkAnswer = (ids: readonly number[], failing: readonly number[]) => ({
+  results: { elements: ids.map(id => ({ driveExternalItemId: id, isOk: !failing.includes(id), reasonCode: failing.includes(id) ? 'FORBIDDEN' : null, reason: failing.includes(id) ? 'Not allowed.' : null })) },
+  okCount: ids.filter(id => !failing.includes(id)).length,
+  skippedCount: ids.filter(id => failing.includes(id)).length,
+});
 
 const upload = (name = 'Plan.pdf'): File => new File(['plan'], name, { type: 'application/pdf', lastModified: 1 });
 
@@ -237,15 +265,13 @@ describe('rename and move in a connected drive', () => {
     assert.equal(changeCount(), 0);
   });
 
-  it('asks once for several files and moves each into the folder (the root by its item id)', async () => {
+  it('asks once for several files and moves them in one bulk call into the folder (the root by its item id)', async () => {
     const { actions, recorded } = setup({ facts: [[812, fact()], [813, fact({ name: 'Notes.md' })]] });
     await actions.moveFiles([812, 813], null);
     assert.equal(recorded.confirmations.length, 1);
     assert.equal(recorded.confirmations[0]?.title, 'Move 2 items?');
-    assert.deepEqual(recorded.moved, [
-      { driveExternalItemId: 812, targetParentItemId: ROOT_ID },
-      { driveExternalItemId: 813, targetParentItemId: ROOT_ID },
-    ]);
+    assert.deepEqual(recorded.moved, []);
+    assert.deepEqual(recorded.bulk, [{ kind: 'move', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 813], targetParentItemId: ROOT_ID } }]);
   });
 
   it('names the target folder, the account and the root in the move question', async () => {
@@ -258,8 +284,8 @@ describe('rename and move in a connected drive', () => {
 
   it('moves the others when one item fails and reports the failure', async () => {
     const { actions, recorded, changeCount } = setup({ facts: [[812, fact()], [813, fact({ name: 'Notes.md' })]], failingMoveIds: [812] });
-    await assert.rejects(actions.moveFiles([812, 813], 640), /1 item could not be changed\. The provider does not allow it for this item\./);
-    assert.deepEqual(recorded.moved.map(move => move.driveExternalItemId), [812, 813]);
+    await assert.rejects(actions.moveFiles([812, 813], 640), /1 item could not be changed\. The provider does not allow it\./);
+    assert.deepEqual(recorded.bulk.map(call => call.arg.driveExternalItemIds), [[812, 813]]);
     assert.equal(changeCount(), 1);
   });
 
@@ -396,5 +422,64 @@ describe('content of a connected drive', () => {
 
     const failed = setup({ rendition: { state: 'FAILED', reason: 'No PDF rendition for this file.' } });
     assert.deepEqual(await failed.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'failed', message: 'No PDF rendition for this file.' });
+  });
+});
+
+describe('selections of a connected drive', () => {
+  it('moves files and folders in one bulk call after one question and names the skipped ones', async () => {
+    const { actions, recorded, changeCount } = setup({ failingMoveIds: [640] });
+    const facts = recorded;
+    const result = await actions.moveEntries?.({ fileIds: [812], folderIds: [640], folderId: null });
+    assert.equal(facts.confirmations.length, 1);
+    assert.deepEqual(recorded.bulk, [{ kind: 'move', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 640], targetParentItemId: ROOT_ID } }]);
+    assert.deepEqual(result, { doneCount: 1, skipped: [{ id: '640', reason: 'The provider does not allow it.' }] });
+    assert.equal(changeCount(), 1);
+  });
+
+  it('copies a selection into a folder of the same drive after one question, naming skipped items and refused lines', async () => {
+    const { actions, recorded, changeCount } = setup({ failingMoveIds: [640] });
+    const result = await actions.copyEntries?.({ fileIds: [812], folderIds: [640], folderId: null });
+    assert.equal(recorded.confirmations.length, 1);
+    assert.deepEqual(recorded.bulk, [{ kind: 'copy', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 640], targetParentItemId: ROOT_ID } }]);
+    assert.deepEqual(result, {
+      doneCount: 1,
+      skipped: [{ id: '640', reason: 'The provider does not allow it.' }, { id: null, name: 'Reports/Big.zip: larger than 500 files', reason: '' }],
+    });
+    assert.equal(changeCount(), 1);
+  });
+
+  it('refuses a copy into another area and one without the write right before any request', async () => {
+    const other = setup();
+    await assert.rejects(other.actions.copyEntries?.({ fileIds: [812], folderIds: [], folderId: null, targetAreaKey: SPACE_ID + 1 }) ?? Promise.resolve(), /copies only into its own folders/);
+    const readOnly = setup({ rights: { canWrite: false, canTrash: false } });
+    await assert.rejects(readOnly.actions.copyEntries?.({ fileIds: [812], folderIds: [], folderId: null }) ?? Promise.resolve(), /does not include changes/);
+    assert.equal(other.recorded.bulk.length + readOnly.recorded.bulk.length, 0);
+  });
+
+  it('trashes a selection in one bulk call and forgets the trashed items', async () => {
+    const { actions, recorded, itemFacts } = setup();
+    const result = await actions.trashEntries?.({ fileIds: [812], folderIds: [640] });
+    assert.deepEqual(recorded.bulk.map(call => call.kind), ['trash']);
+    assert.deepEqual(result, { doneCount: 2, skipped: [] });
+    assert.equal(itemFacts.has(812), false);
+  });
+
+  it('moves several files (no folder) in one bulk call too, and a skipped one fails the call', async () => {
+    const { actions, recorded } = setup({ failingMoveIds: [640] });
+    await assert.rejects(actions.moveFiles([812, 640], null), /could not be changed\. The provider does not allow it\./);
+    assert.deepEqual(recorded.bulk, [{ kind: 'move', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 640], targetParentItemId: ROOT_ID } }]);
+  });
+
+  it('trashes several files in one bulk call', async () => {
+    const { actions, recorded } = setup();
+    await actions.trashFiles([812, 640]);
+    assert.deepEqual(recorded.bulk.map(call => call.kind), ['trash']);
+  });
+
+  it('downloads a selection as one ZIP and hands on what it left out', async () => {
+    const { actions, recorded } = setup();
+    const archive = await actions.downloadEntries?.({ fileIds: [812], folderIds: [640] });
+    assert.deepEqual(recorded.bulk, [{ kind: 'archive', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 640] } }]);
+    assert.deepEqual(archive, { fileName: 'Reports.zip', downloadUrl: '/drive/content/zip', fileCount: 3, folderCount: 1, skipped: [{ name: 'Reports/Sheet', reason: 'The provider could not export it.' }] });
   });
 });

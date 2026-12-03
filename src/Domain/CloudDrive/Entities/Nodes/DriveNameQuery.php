@@ -57,6 +57,47 @@ class DriveNameQuery extends ValueObject
         return count($this->words) * static::SCORE_EXACT_WORD;
     }
 
+    /** @var string A word of a query that names an extension (`*.json`, `*.JSON`): the files ending in it */
+    public const string EXTENSION_WORD_PATTERN = '/^\*\.([A-Za-z0-9]{1,10})$/';
+
+    /**
+     * The extensions a query names as `*.<extension>` (lower case, without the dot) and the query without those words:
+     * `"angebot *.pdf *.docx"` → name query `angebot`, extensions `pdf`, `docx`. A word like `bericht.pdf` stays a name word.
+     */
+    public static function extractExtensions(string $query): DriveExtensionQuery
+    {
+        $remainingWords = [];
+        $extensions = [];
+        foreach (preg_split('/\s+/u', trim($query)) ?: [] as $queryWord) {
+            if ($queryWord === '') {
+                continue;
+            }
+            if (preg_match(static::EXTENSION_WORD_PATTERN, $queryWord, $matches) === 1) {
+                $extensions[] = strtolower($matches[1]);
+                continue;
+            }
+            $remainingWords[] = $queryWord;
+        }
+        return DriveExtensionQuery::create(implode(' ', $remainingWords), array_values(array_unique($extensions)));
+    }
+
+    /**
+     * Whether a file name ends in one of the extensions (none given: every name); compared case-insensitively
+     *
+     * @param string[] $extensions lower case, without the dot
+     */
+    public static function hasOneOfExtensions(string $name, array $extensions): bool
+    {
+        if ($extensions === []) {
+            return true;
+        }
+        $lastDot = strrpos($name, '.');
+        if ($lastDot === false || $lastDot === 0) {
+            return false;
+        }
+        return in_array(strtolower(substr($name, $lastDot + 1)), $extensions, true);
+    }
+
     /** Whether one word is long enough to match by stem (else the exact search is all there is) */
     public function hasStemWord(): bool
     {

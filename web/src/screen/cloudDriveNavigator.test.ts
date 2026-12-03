@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cloudDriveNavigatorOf, cloudDrivePlacesOf, externalDriveConnectionStatusOf } from './cloudDriveNavigator.ts';
+import { cloudDriveNavigatorOf, cloudDrivePlacesOf, externalDriveConnectionStatusOf, orderCloudDriveParents } from './cloudDriveNavigator.ts';
 import type { DriveExternalConnectionListItem, DriveExternalSpaceListItem, DriveSpaceListItem } from '../types.ts';
 
 const QUOTA = { usedBytes: 0, quotaBytes: 0, maxFileSizeBytes: 0, fileCount: 0, folderCount: 0, trashRetentionDays: 30, keptVersionCount: 0, versionRetentionDays: 0 };
@@ -79,11 +79,20 @@ describe('drive navigator', () => {
     assert.equal(library?.pinned, true);
     assert.equal(library?.iconKind, 'library');
     const sharedDrive = view.areas.find(area => area.key === 10);
-    assert.equal(sharedDrive?.iconKind, 'sharedDrive');
+    assert.equal(sharedDrive?.iconKind, 'teamDrive');
     assert.equal(sharedDrive?.groupKey, 'connection-7');
     assert.equal(sharedDrive?.detail, 'Shared drive · Connection 7 · person7@example.org');
+    // the account's dot names the state; a root of it shows none of its own
     const expired = view.areas.find(area => area.key === 11);
-    assert.deepEqual([expired?.status, expired?.statusLabel], ['warning', 'Expired']);
+    assert.deepEqual([expired?.status, expired?.statusLabel], [undefined, undefined]);
+    assert.equal(view.groups.find(group => group.key === 'connection-9')?.statusLabel, 'Expired');
+    assert.deepEqual(view.providerByGroupKey, { 'connection-7': 'GOOGLE', 'connection-9': 'GOOGLE' });
+    assert.equal(view.sections[0]?.label, '', 'our section has no heading');
+  });
+
+  it('shows a root with a state of its own that differs from its connection', () => {
+    const view = cloudDriveNavigatorOf([place(11, 9, 'ERROR')], [connection(9, 'CONNECTED')], OPTIONS);
+    assert.deepEqual([view.areas[0]?.status, view.areas[0]?.statusLabel], ['error', 'Error']);
   });
 
   it('has no connected section without connections', () => {
@@ -93,5 +102,95 @@ describe('drive navigator', () => {
 
   it('names the state of a connection', () => {
     assert.deepEqual(['CONNECTED', 'EXPIRED', 'PAUSED', 'ERROR', 'SOMETHING'].map(externalDriveConnectionStatusOf), ['ok', 'warning', 'warning', 'error', 'error']);
+  });
+});
+
+describe('cloudDriveNavigatorOf with parent entries (Worlds)', () => {
+  const inWorld = (id: number, worldId: number, roleKey: string, roleLabel: string, sortRank: number): DriveSpaceListItem => ({
+    ...own(id, 'WORLD', 'Worlds'),
+    parentGroupKey: `world:${worldId}`,
+    parentLabel: `World ${worldId}`,
+    roleKey,
+    roleLabel,
+    sortRank,
+  });
+  const options = { ownSectionLabel: 'Ours', connectedSectionLabel: 'Connected drives', translate: (text: string) => text, pinnedDisplayGroups: ['LIBRARY'], displayGroupIcons: { WORLD: 'world' as const } };
+
+  it('puts each World into a collapsed group of a Worlds section, its spaces named by their role, the groups after it in a section without a heading', () => {
+    const view = cloudDriveNavigatorOf(
+      [own(1, 'LIBRARY'), inWorld(10, 7, 'SHARED', 'Shared with partners', 1), inWorld(11, 7, 'INTERNAL', 'Internal', 0), inWorld(12, 7, 'CAMPAIGN', 'Summer ride', 2), inWorld(20, 8, 'SHARED', 'Shared with partners', 1), own(30, 'UNASSIGNED', 'Unassigned'), own(31, 'UNASSIGNED', 'Unassigned')],
+      [],
+      options
+    );
+    assert.deepEqual(view.sections.map(section => [section.key, section.label]), [['own', ''], ['group-WORLD', 'Worlds'], ['own-after', '']]);
+    const worlds = view.sections[1];
+    assert.deepEqual([worlds?.showCount, worlds?.visibleLimit, worlds?.moreLabel], [true, 4, '%count% more Worlds']);
+    const world7 = view.groups.find(group => group.key === 'parent-world:7');
+    assert.equal(world7?.label, 'World 7');
+    assert.equal(world7?.startsCollapsed, true);
+    assert.equal(world7?.sectionKey, 'group-WORLD');
+    assert.deepEqual([world7?.mark, world7?.showCount], ['W7', false]);
+    const inWorld7 = view.areas.filter(area => area.groupKey === 'parent-world:7');
+    assert.deepEqual(inWorld7.map(area => [area.key, area.name, area.iconKind]), [[11, 'Internal', 'internal'], [10, 'Shared with partners', 'shared'], [12, 'Summer ride', 'campaign']]);
+    assert.deepEqual(inWorld7[0]?.leadingCrumbs, ['World 7']);
+    const unassigned = view.groups.find(group => group.key === 'group-UNASSIGNED');
+    assert.deepEqual([unassigned?.sectionKey, unassigned?.iconKind], ['own-after', 'inbox']);
+  });
+
+  it('orders the Worlds: recently opened first, then alphabetically', () => {
+    const spaces = [inWorld(10, 7, 'SHARED', 'Shared', 1), inWorld(20, 8, 'SHARED', 'Shared', 1), inWorld(30, 9, 'SHARED', 'Shared', 1)].map(space => ({
+      ...space,
+      parentLabel: { 10: 'Walfer', 20: 'Bertrange', 30: 'Nordstad' }[space.id] ?? '',
+    }));
+    const order = (recentSpaceIds: number[]) =>
+      cloudDriveNavigatorOf(spaces, [], { ...options, recentSpaceIds })
+        .groups.map(group => group.label);
+    assert.deepEqual(order([]), ['Bertrange', 'Nordstad', 'Walfer']);
+    assert.deepEqual(order([30, 99, 10]), ['Nordstad', 'Walfer', 'Bertrange']);
+    assert.deepEqual(
+      orderCloudDriveParents([{ key: 'b', label: 'beta 10', spaces: [] }, { key: 'a', label: 'Beta 9', spaces: [] }]).map(parent => parent.key),
+      ['a', 'b'],
+      'numbers compare by value, case is ignored'
+    );
+  });
+
+  it('marks the spaces the server lists only on request: dimmed with a badge, a pinned group stays pinned', () => {
+    const hiddenSpaceIds = new Set([41, 42, 50, 51]);
+    const personal = (id: number, name: string): DriveSpaceListItem => ({ ...own(id, 'PERSONAL', 'Personal spaces'), displayName: `Personal · ${name}` });
+    const view = cloudDriveNavigatorOf(
+      [
+        own(1, 'LIBRARY'),
+        personal(40, 'Alex'),
+        personal(41, 'API Test Admin'),
+        personal(42, 'Rights Test'),
+        inWorld(50, 7, 'INTERNAL', 'Internal', 0),
+        inWorld(51, 7, 'SHARED', 'Shared with partners', 1),
+        inWorld(60, 8, 'SHARED', 'Shared with partners', 1),
+      ],
+      [],
+      { ...options, pinnedDisplayGroups: ['LIBRARY', 'PERSONAL'], hiddenSpaceIds, translate: (text: string) => (text === 'Test' ? 'Test!' : text) }
+    );
+    const pinned = view.areas.filter(area => area.pinned);
+    assert.deepEqual(pinned.map(area => [area.key, area.name, area.depth ?? 0, area.dimmed ?? false, area.badge ?? null]), [
+      [1, 'Space 1', 0, false, null],
+      [40, 'Personal · Alex', 0, false, null],
+      [41, 'API Test Admin', 1, true, 'Test!'],
+      [42, 'Rights Test', 1, true, 'Test!'],
+    ]);
+    const testWorld = view.groups.find(group => group.key === 'parent-world:7');
+    assert.deepEqual([testWorld?.dimmed, testWorld?.badge], [true, 'Test!']);
+    assert.ok(view.areas.filter(area => area.groupKey === 'parent-world:7').every(area => area.dimmed === true && !area.badge));
+    assert.equal(view.groups.find(group => group.key === 'parent-world:8')?.dimmed, undefined);
+  });
+
+  it('shows every World without a limit', () => {
+    const view = cloudDriveNavigatorOf([inWorld(10, 7, 'SHARED', 'Shared', 1)], [], { ...options, parentVisibleLimit: null });
+    assert.equal(view.sections.find(section => section.key === 'group-WORLD')?.visibleLimit, undefined);
+  });
+
+  it('keeps a group without parent entries as it was', () => {
+    const view = cloudDriveNavigatorOf([own(1, 'LIBRARY'), own(2, 'TEAM', 'Teams'), own(3, 'TEAM', 'Teams')], [], options);
+    assert.deepEqual(view.sections.map(section => section.key), ['own']);
+    assert.equal(view.groups[0]?.key, 'group-TEAM');
   });
 });

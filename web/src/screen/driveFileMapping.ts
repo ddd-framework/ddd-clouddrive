@@ -19,11 +19,13 @@ import {
 import type {
   DriveChangeEventListItem,
   DriveChildrenArg,
+  DriveFamilyCountsArg,
   DriveFileFamily,
   DriveFileVersionListItem,
   DriveLocationNotFoundBody,
   DriveLocationResolveResponse,
   DriveNodeBulkResult,
+  DriveNodeBulkSkip,
   DriveNodeListItem,
   DriveScanStatus,
   DriveSpaceListItem,
@@ -39,7 +41,8 @@ export const DRIVE_LIST_MAX_LIMIT = 1000;
 /** The most calls one "empty trash" makes (each removes one batch of the server). */
 export const DRIVE_EMPTY_TRASH_MAX_CALLS = 200;
 
-const DRIVE_FAMILIES: readonly DriveFileFamily[] = ['PDF', 'SPREADSHEET', 'DOCUMENT', 'PRESENTATION', 'TEXT', 'IMAGE', 'VECTOR', 'VIDEO', 'ARCHIVE'];
+const DRIVE_FAMILIES: readonly DriveFileFamily[] = ['PDF', 'SPREADSHEET', 'DOCUMENT', 'PRESENTATION', 'CODE', 'TEXT', 'IMAGE', 'VECTOR', 'VIDEO', 'AUDIO', 'ARCHIVE', 'OTHER'];
+const isDriveFamily = (value: string): value is DriveFileFamily => (DRIVE_FAMILIES as readonly string[]).includes(value);
 
 /** The labels of the drive's own event types the file manager does not know. */
 export const DRIVE_EVENT_LABELS: Readonly<Record<string, string>> = {
@@ -255,7 +258,8 @@ export const driveAreaRefOf = (item: DriveSpaceListItem): FileAreaRefView => ({
   groupLabel: item.groupLabel ?? item.displayGroup ?? null,
 });
 
-const DRIVE_ORDERS: readonly FileListOrder[] = ['name', 'created', 'size'];
+/** Every order the drive sorts by (folders first). */
+export const DRIVE_ORDERS: readonly FileListOrder[] = ['name', 'created', 'updated', 'size', 'kind', 'extension', 'status', 'uploader'];
 
 /**
  * The `children` request of a file manager query. A folder (or `'root'`) lists that folder; no folder, a name search
@@ -263,22 +267,47 @@ const DRIVE_ORDERS: readonly FileListOrder[] = ['name', 'created', 'size'];
  */
 export const driveChildrenArgOf = (query: FileListQuery, rootNodeId: number | null | undefined, limit: number): DriveChildrenArg => {
   const q = query.q?.trim() ?? '';
-  const isFolderView = query.folderId !== undefined && q === '';
-  const folderNodeId = !isFolderView ? null : query.folderId === 'root' ? (rootNodeId ?? null) : Number(query.folderId);
+  // one folder; or (search, filters) the folder and below it (`recursive` with the folder), or the whole space
+  const isFolderView = query.folderId !== undefined && q === '' && query.recursive !== true;
+  const isSubtree = query.folderId !== undefined && query.recursive === true;
+  const folderNodeId = query.folderId === undefined ? null : query.folderId === 'root' ? (rootNodeId ?? null) : Number(query.folderId);
   return {
     driveSpaceId: Number(query.areaKey),
-    folderNodeId: folderNodeId ?? undefined,
+    folderNodeId: isFolderView || isSubtree ? (folderNodeId ?? undefined) : undefined,
     recursive: isFolderView ? undefined : true,
     query: q === '' ? undefined : q,
-    family: query.family && (DRIVE_FAMILIES as readonly string[]).includes(query.family) ? (query.family as DriveFileFamily) : undefined,
+    family: query.family && isDriveFamily(query.family) ? query.family : undefined,
+    families: driveFamiliesOf(query.families),
     createdFrom: query.createdFrom || undefined,
     createdTo: query.createdTo || undefined,
     createdByMe: query.uploadedByMe ? true : undefined,
+    updatedFrom: query.updatedFrom || undefined,
+    updatedTo: query.updatedTo || undefined,
+    uploadedBy: query.uploadedBy || undefined,
     orderBy: query.orderBy && DRIVE_ORDERS.includes(query.orderBy) ? query.orderBy : undefined,
     orderDirection: query.orderDirection,
     limit,
     includeSystem: false,
   };
+};
+
+/**
+ * `familyCounts` of a list query: the list's folder, search, dates and people as `children` reads them,
+ * without the families, the order and the paging (the counts are those a type choice would list).
+ */
+export const driveFamilyCountsArgOf = (query: FileListQuery, rootNodeId: number | null | undefined): DriveFamilyCountsArg => {
+  const { family: _family, families: _families, orderBy: _orderBy, orderDirection: _orderDirection, limit: _limit, cursor: _cursor, ...arg } = driveChildrenArgOf(
+    query,
+    rootNodeId,
+    0
+  );
+  return arg;
+};
+
+/** The drive's families of a type filter (those it knows; each once). */
+export const driveFamiliesOf = (families: readonly string[] | undefined): DriveFileFamily[] | undefined => {
+  const known = [...new Set((families ?? []).filter(isDriveFamily))];
+  return known.length > 0 ? known : undefined;
 };
 
 /** The files of a list answer (folders, links and system nodes are left out). */
@@ -296,6 +325,8 @@ export interface DriveEmptyTrashOutcome {
   folderCount: number;
   /** The call limit was reached with more left (rare; the user empties again). */
   hasMore: boolean;
+  /** What the calls left in the trash (e.g. `HOLDS_LIVE_NODE`), each node once. */
+  skipped: DriveNodeBulkSkip[];
 }
 
 /** Empties a trash batch by batch: calls `emptyOnce` while the server answers `hasMore`, at most `maxCalls` times. */
@@ -303,7 +334,7 @@ export const emptyDriveTrashFully = async (
   emptyOnce: () => Promise<DriveNodeBulkResult>,
   maxCalls: number = DRIVE_EMPTY_TRASH_MAX_CALLS
 ): Promise<DriveEmptyTrashOutcome> => {
-  const outcome: DriveEmptyTrashOutcome = { calls: 0, processedCount: 0, fileCount: 0, folderCount: 0, hasMore: false };
+  const outcome: DriveEmptyTrashOutcome = { calls: 0, processedCount: 0, fileCount: 0, folderCount: 0, hasMore: false, skipped: [] };
   for (;;) {
     const result = await emptyOnce();
     outcome.calls += 1;
@@ -311,6 +342,9 @@ export const emptyDriveTrashFully = async (
     outcome.fileCount += result.fileCount;
     outcome.folderCount += result.folderCount;
     outcome.hasMore = result.hasMore;
+    for (const skip of result.skipped?.elements ?? []) {
+      if (!outcome.skipped.some(known => known.driveNodeId === skip.driveNodeId)) outcome.skipped.push(skip);
+    }
     if (!result.hasMore || result.processedCount === 0 || outcome.calls >= maxCalls) return outcome;
   }
 };

@@ -4,6 +4,19 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI\External;
 
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchive;
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveBlobEntries;
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveBlobEntry;
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveSkippedItem;
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveSkippedItems;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalBulkItemResult;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalBulkItemResults;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalArchiveFiles;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalCopyPlan;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalCopyRun;
+use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveExternalCopyPart;
+use DDD\Domain\CloudDrive\Services\DriveArchivesService;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItem;
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItems;
@@ -16,6 +29,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnectionProviderCall;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionStepArguments;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionsConfiguration;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionExpiredException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionProviderException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
@@ -54,6 +68,9 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
+use DDD\Domain\CloudDrive\Exceptions\DriveExternalAccessDeniedAtProviderException;
+use DDD\Domain\CloudDrive\Exceptions\DriveExternalNotFoundAtProviderException;
+use DDD\Domain\CloudDrive\Exceptions\DriveExternalProviderUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
@@ -65,6 +82,7 @@ use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Domain\CloudDrive\Services\DriveImportsService;
 use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
 use DDD\Domain\Common\Entities\Files\Sources\FileContent;
@@ -298,12 +316,10 @@ class ExternalDriveAdminService extends Service
         $driveExternalSpaceFacts->canWrite = $isUsable && static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE);
         $driveExternalSpaceFacts->canTrash = $isUsable && static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_DELETE);
         $rootItem = $this->getContentService()->findOrCreateRootItem($driveSpace);
-        if ($isUsable && $level !== AgentConnectionPermission::LEVEL_OFF && ($rootItem->mimeType ?? null) === null) {
+        if ($isUsable && $level !== AgentConnectionPermission::LEVEL_OFF && !ExternalDriveContentService::hasCurrentRootFacts($rootItem)) {
             $rootItem = $this->readRootFacts($driveSpace, $rootItem, $accountId);
         }
-        $driveExternalSpaceFacts->rootKind = ($rootItem->mimeType ?? null) === ExternalDriveContentService::SHARED_DRIVE_ROOT_MIME_TYPE
-            ? DriveExternalSpaceFacts::ROOT_KIND_SHARED_DRIVE
-            : DriveExternalSpaceFacts::ROOT_KIND_FOLDER;
+        $driveExternalSpaceFacts->rootKind = ExternalDriveContentService::findRootKindOfRootItem($rootItem);
         $driveExternalSpaceFacts->webViewLink = $rootItem->webViewLink ?? null;
         $rootName = trim((string)($agentConnectionDriveRoot->itemName ?? ''));
         $driveExternalSpaceFacts->rootName = $rootName !== '' ? $rootName : (string)($rootItem->displayName ?? $driveSpace->title);
@@ -312,9 +328,10 @@ class ExternalDriveAdminService extends Service
         $driveExternalSpaceFacts->statusSince = $this->findStatusSince($agentConnection);
         $driveExternalSpaceFacts->canReconnect = $this->mayAccountManageConnection($agentConnection, $accountId, $managesSystemConnections);
         $driveExternalSpaceFacts->agentMountName = $this->findAgentMountName($driveSpace, $accountId);
-        // the folders above a released folder are the owner's: only the owner or a manager of the connection sees their names
+        // the folders above a released folder are the owner's: only the owner or a manager of the connection sees their
+        // names (a shared folder: the names of the folders above it the account may read)
         if ($isUsable && $level !== AgentConnectionPermission::LEVEL_OFF
-            && $driveExternalSpaceFacts->rootKind === DriveExternalSpaceFacts::ROOT_KIND_FOLDER
+            && in_array($driveExternalSpaceFacts->rootKind, [DriveExternalSpaceFacts::ROOT_KIND_FOLDER, DriveExternalSpaceFacts::ROOT_KIND_SHARED_FOLDER], true)
             && ($rootItem->mimeType ?? null) !== null
             && $this->mayAccountSeeRootPath($agentConnection, $accountId, $managesSystemConnections)
         ) {
@@ -579,6 +596,121 @@ class ExternalDriveAdminService extends Service
         return rtrim(AgentDriveMount::MOUNTED_SPACES_FOLDER . '/' . $agentMountName . '/' . trim((string)$driveExternalItem->path, '/'), '/');
     }
 
+    // ── refusals of a place's reads ─────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Runs a read of a place (a folder page, the folder tree, a search, an item) and answers every refusal in the one
+     * shape of {@see DriveExternalRefusalTrait} with a machine-readable `reasonCode`:
+     *
+     * | case | exception | status | reasonCode |
+     * |---|---|---|---|
+     * | connection expired, paused, in error, root gone (before the call, or the call expired it) | {@see DriveExternalSpaceUnavailableException} | 403 | CONNECTION_EXPIRED, CONNECTION_PAUSED, CONNECTION_ERROR, ROOT_GONE |
+     * | the folder / file is gone at the provider (status 404 / 410) or unknown to the mirror | {@see DriveExternalNotFoundAtProviderException} | 404 | FOLDER_NOT_FOUND_AT_PROVIDER, ITEM_NOT_FOUND_AT_PROVIDER |
+     * | the provider refuses the connected account (status 401 / 403) | {@see DriveExternalAccessDeniedAtProviderException} | 403 | ACCESS_DENIED_AT_PROVIDER |
+     * | the provider failed or did not answer (any other status, none) | {@see DriveExternalProviderUnavailableException} | 502 | PROVIDER_UNAVAILABLE |
+     *
+     * The status is the typed `providerStatus` of ddd-agents' connection exceptions ({@see findProviderStatus()}).
+     *
+     * Any other refusal (a guard: level, limits) passes unchanged.
+     *
+     * @template T
+     * @param callable(mixed ...): T $read a method of this service, called with `$arguments`
+     * @return T
+     */
+    protected function runPlaceRead(DriveSpace $driveSpace, int $accountId, ?int $driveExternalItemId, string $notFoundReasonCode, callable $read, mixed ...$arguments): mixed
+    {
+        try {
+            return $read(...$arguments);
+        } catch (DriveExternalSpaceUnavailableException|DriveExternalNotFoundAtProviderException|DriveExternalAccessDeniedAtProviderException|DriveExternalProviderUnavailableException $refusal) {
+            throw $this->completeRefusal($refusal, $driveSpace, $driveExternalItemId);
+        } catch (AgentConnectionExpiredException|AgentConnectionRefusedException|AgentConnectionProviderException $providerFailure) {
+            throw $this->translateProviderFailure($providerFailure, $driveSpace, $accountId, $driveExternalItemId, $notFoundReasonCode);
+        }
+    }
+
+    /**
+     * The refusal of the place for a provider call's failure ({@see runPlaceRead()}): the connection's state first (the
+     * gate marks an expired connection during the call), then the provider's status; a guard's refusal stays itself.
+     */
+    public function translateProviderFailure(Throwable $providerFailure, DriveSpace $driveSpace, int $accountId, ?int $driveExternalItemId, string $notFoundReasonCode): Throwable
+    {
+        try {
+            $this->throwIfSpaceUnavailable($driveSpace, $accountId);
+        } catch (DriveExternalSpaceUnavailableException $unavailable) {
+            return $this->completeRefusal($unavailable, $driveSpace, $driveExternalItemId);
+        }
+        $message = static::removeProviderDetails($providerFailure->getMessage());
+        if ($providerFailure instanceof AgentConnectionExpiredException) {
+            return $this->completeRefusal(
+                DriveExternalSpaceUnavailableException::forReason(DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED, 'The connection has expired: it must be connected again before its files can be read.', null, null),
+                $driveSpace,
+                $driveExternalItemId
+            );
+        }
+        $providerStatus = static::findProviderStatus($providerFailure);
+        if ($providerStatus === 404 || $providerStatus === 410) {
+            return $this->completeRefusal(
+                DriveExternalNotFoundAtProviderException::forReason($notFoundReasonCode, $notFoundReasonCode === DriveExternalNotFoundAtProviderException::REASON_ITEM_NOT_FOUND_AT_PROVIDER
+                    ? 'The file no longer exists at the provider.' : 'The folder no longer exists at the provider.', null, null),
+                $driveSpace,
+                $driveExternalItemId
+            );
+        }
+        if ($providerStatus === 401 || $providerStatus === 403) {
+            return $this->completeRefusal(
+                DriveExternalAccessDeniedAtProviderException::forReason(DriveExternalAccessDeniedAtProviderException::REASON_ACCESS_DENIED_AT_PROVIDER, 'The provider refuses the connected account access here.' . ($message !== '' ? ' ' . $message : ''), null, null),
+                $driveSpace,
+                $driveExternalItemId
+            );
+        }
+        if ($providerFailure instanceof AgentConnectionProviderException) {
+            return $this->completeRefusal(
+                DriveExternalProviderUnavailableException::forReason(DriveExternalProviderUnavailableException::REASON_PROVIDER_UNAVAILABLE, 'The drive provider did not answer or failed; try again later.', null, null),
+                $driveSpace,
+                $driveExternalItemId
+            );
+        }
+        return $providerFailure;
+    }
+
+    /**
+     * The provider's HTTP status of a refusal or failure: the typed field the adapters set (`getProviderStatus()` of
+     * ddd-agents' connection exceptions, also behind the gate's wrapping); null when no provider answer stands behind it
+     * (a guard, the network). The sentence is never read for it.
+     */
+    public static function findProviderStatus(Throwable $providerFailure): ?int
+    {
+        return AgentConnectionRefusedException::findProviderStatusOf($providerFailure);
+    }
+
+    /** The part of a provider's sentence after its status, without the status (for the person's message) */
+    public static function removeProviderDetails(string $message): string
+    {
+        $message = (string)preg_replace('/^The drive provider (?:refused|failed)\s*\(\d{3}\):\s*/i', '', trim($message));
+        return mb_substr($message, 0, 200);
+    }
+
+    /**
+     * Fills the connection, space and item of a place's refusal where its thrower did not know them
+     *
+     * @template T of DriveExternalSpaceUnavailableException|DriveExternalNotFoundAtProviderException|DriveExternalAccessDeniedAtProviderException|DriveExternalProviderUnavailableException
+     * @param T $refusal
+     * @return T
+     */
+    protected function completeRefusal(
+        DriveExternalSpaceUnavailableException|DriveExternalNotFoundAtProviderException|DriveExternalAccessDeniedAtProviderException|DriveExternalProviderUnavailableException $refusal,
+        DriveSpace $driveSpace,
+        ?int $driveExternalItemId
+    ): DriveExternalSpaceUnavailableException|DriveExternalNotFoundAtProviderException|DriveExternalAccessDeniedAtProviderException|DriveExternalProviderUnavailableException {
+        $refusal->driveSpaceId ??= (int)$driveSpace->id;
+        $refusal->driveExternalItemId ??= $driveExternalItemId;
+        if ($refusal->agentConnectionId === null) {
+            $driveExternalSpace = $this->getSpacesService()->findBindingOfSpace((int)$driveSpace->id);
+            $refusal->agentConnectionId = $driveExternalSpace !== null ? (int)$driveExternalSpace->agentConnectionId : null;
+        }
+        return $refusal;
+    }
+
     // ── unusable connections ────────────────────────────────────────────────────────────────────────────────────────
 
     /**
@@ -738,6 +870,23 @@ class ExternalDriveAdminService extends Service
      */
     public function listChildren(DriveSpace $driveSpace, int $accountId, ?int $parentItemId = null, ?string $cursor = null, ?int $limit = null): DriveExternalItemsPage
     {
+        return $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            $parentItemId,
+            DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER,
+            $this->readChildrenPage(...),
+            $driveSpace,
+            $accountId,
+            $parentItemId,
+            $cursor,
+            $limit
+        );
+    }
+
+    /** {@see listChildren()} without the translation of the provider's refusals */
+    protected function readChildrenPage(DriveSpace $driveSpace, int $accountId, ?int $parentItemId, ?string $cursor, ?int $limit): DriveExternalItemsPage
+    {
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
         $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
@@ -761,6 +910,20 @@ class ExternalDriveAdminService extends Service
      */
     public function listKnownFolders(DriveSpace $driveSpace, int $accountId): DriveExternalItemsPage
     {
+        return $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            null,
+            DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER,
+            $this->readKnownFolders(...),
+            $driveSpace,
+            $accountId
+        );
+    }
+
+    /** {@see listKnownFolders()} without the translation of the provider's refusals */
+    protected function readKnownFolders(DriveSpace $driveSpace, int $accountId): DriveExternalItemsPage
+    {
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $contentService = $this->getContentService();
         $this->findRootItemWithFacts($driveSpace, $driveReach, $accountId);
@@ -779,11 +942,34 @@ class ExternalDriveAdminService extends Service
      */
     public function getItemDetails(int $driveExternalItemId, int $accountId): DriveExternalItemDetails
     {
-        $driveExternalItem = $this->requireItem($driveExternalItemId);
+        try {
+            $driveExternalItem = $this->requireItem($driveExternalItemId);
+        } catch (NotFoundException $notFoundException) {
+            throw DriveExternalNotFoundAtProviderException::forReason(DriveExternalNotFoundAtProviderException::REASON_ITEM_NOT_FOUND_AT_PROVIDER, $notFoundException->getMessage(), null, null, $driveExternalItemId);
+        }
         $driveSpace = $this->requireSpace((int)$driveExternalItem->driveSpaceId);
+        return $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            $driveExternalItemId,
+            DriveExternalNotFoundAtProviderException::REASON_ITEM_NOT_FOUND_AT_PROVIDER,
+            $this->readItemDetails(...),
+            $driveSpace,
+            $driveExternalItem,
+            $accountId
+        );
+    }
+
+    /** {@see getItemDetails()} without the translation of the provider's refusals */
+    protected function readItemDetails(DriveSpace $driveSpace, DriveExternalItem $driveExternalItem, int $accountId): DriveExternalItemDetails
+    {
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $driveExternalItem = $this->getContentService()->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $accountId);
-        return $this->buildItemDetails($driveSpace, $driveExternalItem, $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
+        try {
+            $insideItem = $this->getContentService()->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $accountId);
+        } catch (NotFoundException $notFoundException) {
+            throw DriveExternalNotFoundAtProviderException::forReason(DriveExternalNotFoundAtProviderException::REASON_ITEM_NOT_FOUND_AT_PROVIDER, $notFoundException->getMessage(), null, null);
+        }
+        return $this->buildItemDetails($driveSpace, $insideItem, $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
     }
 
     /**
@@ -843,6 +1029,24 @@ class ExternalDriveAdminService extends Service
      * @throws ForbiddenException
      */
     public function search(DriveSpace $driveSpace, int $accountId, string $query, ?string $continuation = null, ?int $limit = null, ?AgentConnectionDriveSearchFilters $searchFilters = null): DriveExternalItemsPage
+    {
+        return $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            null,
+            DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER,
+            $this->readSearchPage(...),
+            $driveSpace,
+            $accountId,
+            $query,
+            $continuation,
+            $limit,
+            $searchFilters
+        );
+    }
+
+    /** {@see search()} without the translation of the provider's refusals */
+    protected function readSearchPage(DriveSpace $driveSpace, int $accountId, string $query, ?string $continuation, ?int $limit, ?AgentConnectionDriveSearchFilters $searchFilters): DriveExternalItemsPage
     {
         $query = trim($query);
         $searchFilters = $searchFilters !== null && !$searchFilters->isEmpty() ? $searchFilters : null;
@@ -1362,6 +1566,433 @@ class ExternalDriveAdminService extends Service
         $this->runPersonStep($driveReach, $accountId, AgentConnectionAction::OPERATION_DELETE, 'drive.trash', $stepArguments);
         $contentService->forgetItem($driveSpace, $driveExternalItem);
         return isset($parentItem->id) ? (int)$parentItem->id : null;
+    }
+
+    // ── bulk and ZIP ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** @var int The most items of one bulk move or bulk trash */
+    public const int MAX_BULK_ITEMS = 200;
+
+    /** @var int Default of `CloudDrive.settings.archives.externalMaxFiles`: the most files of a connected drive's ZIP */
+    public const int DEFAULT_ARCHIVE_MAX_FILES = 500;
+
+    /** @var int Default of `CloudDrive.settings.archives.externalMaxBytes`: their bytes together (as the provider lists them) */
+    public const int DEFAULT_ARCHIVE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+
+    /** @var int The deepest folder a connected drive's ZIP walks into */
+    public const int MAX_ARCHIVE_DEPTH = 30;
+
+    /**
+     * Moves several items of one space into one of its folders, item by item ({@see moveItem()}): every item answers
+     * done or skipped with its reason; one item never stops the others.
+     *
+     * @param int[] $driveExternalItemIds
+     * @throws BadRequestException no items or too many
+     */
+    public function moveItems(array $driveExternalItemIds, int $accountId, int $targetParentItemId): DriveExternalBulkItemResults
+    {
+        $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
+        foreach (static::requireBulkItemIds($driveExternalItemIds) as $driveExternalItemId) {
+            $driveExternalBulkItemResult = $this->runBulkItem($driveExternalItemId, $this->moveBulkItem(...), $driveExternalItemId, $accountId, $targetParentItemId);
+            $driveExternalBulkItemResults->add($driveExternalBulkItemResult);
+        }
+        return $driveExternalBulkItemResults;
+    }
+
+    /** One item of {@see moveItems()}: moved, with the item as it lies now */
+    protected function moveBulkItem(int $driveExternalItemId, int $accountId, int $targetParentItemId): DriveExternalBulkItemResult
+    {
+        $driveExternalItemDetails = $this->moveItem($driveExternalItemId, $accountId, $targetParentItemId, null);
+        $driveExternalBulkItemResult = DriveExternalBulkItemResult::ok($driveExternalItemId);
+        $driveExternalBulkItemResult->item = $driveExternalItemDetails->item ?? null;
+        return $driveExternalBulkItemResult;
+    }
+
+    /** @var int The most files one copy of a connected drive copies (folders walked) */
+    public const int MAX_COPY_FILES = 500;
+
+    /**
+     * Copies items of one connected drive into one of its folders, at the provider (Google `files.copy`, native
+     * documents too): a folder with the files below it (folder paths made as needed, empty folders below it as folder
+     * parts of the same batch, a selected empty folder by its own step). One batch step of ddd-agents per 50 files
+     * ({@see AgentConnectionDriveStepsService::STEP_COPY_BATCH}); level CREATE of the connection, like a new folder or
+     * an upload. A name taken in the target folder gets the host's copy name
+     * ({@see \DDD\Domain\CloudDrive\Services\DriveSpacesService::buildCopyNameTemplates()}). Every item answers done
+     * (with the copy and the files copied) or skipped with its reason; refusals of the whole call (the target folder,
+     * the connection) answer the place's codes ({@see runPlaceRead()}).
+     *
+     * @param int[] $driveExternalItemIds
+     * @throws BadRequestException no items, too many
+     * @throws ForbiddenException the level
+     */
+    public function copyItems(int $driveSpaceId, array $driveExternalItemIds, int $accountId, int $targetParentItemId, string $copyNameTemplate, string $copyNameTemplateNumbered): DriveExternalBulkItemResults
+    {
+        $driveSpace = $this->requireSpace($driveSpaceId);
+        $driveExternalItemIds = static::requireBulkItemIds($driveExternalItemIds);
+        $driveReach = $this->requireReach($driveSpace, $accountId);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $mountName = $this->findAgentMountName($driveSpace, $accountId);
+        /** @var DriveExternalCopyRun $driveExternalCopyRun */
+        $driveExternalCopyRun = $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            $targetParentItemId,
+            DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER,
+            $this->readCopyTarget(...),
+            $driveSpace,
+            $driveReach,
+            $accountId,
+            $targetParentItemId
+        );
+        $driveExternalCopyRun->copyNameTemplate = $copyNameTemplate;
+        $driveExternalCopyRun->copyNameTemplateNumbered = $copyNameTemplateNumbered;
+        $this->requireProviderAllowsEdit($driveExternalCopyRun->targetFolderItem);
+        $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
+        foreach ($driveExternalItemIds as $driveExternalItemId) {
+            $driveExternalBulkItemResult = $this->runBulkItem(
+                $driveExternalItemId,
+                $this->copyBulkItem(...),
+                $driveExternalItemId,
+                $driveSpace,
+                $driveReach,
+                $accountId,
+                $driveExternalCopyRun,
+                $level,
+                $mountName
+            );
+            $driveExternalBulkItemResults->add($driveExternalBulkItemResult);
+        }
+        return $driveExternalBulkItemResults;
+    }
+
+    /** The target folder of {@see copyItems()} with the names taken there (its children read fresh) */
+    protected function readCopyTarget(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, int $accountId, int $targetParentItemId): DriveExternalCopyRun
+    {
+        $targetFolderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $targetParentItemId);
+        return DriveExternalCopyRun::intoFolder($targetFolderItem, $this->findFreshChildren($driveSpace, $driveReach, $targetFolderItem, $accountId));
+    }
+
+    /**
+     * One item of {@see copyItems()}: the folder made (with the files below it) or the file copied under a free name;
+     * the run takes its name and counts its files only once it is copied
+     */
+    protected function copyBulkItem(
+        int $driveExternalItemId,
+        DriveSpace $driveSpace,
+        AgentConnectionDriveReach $driveReach,
+        int $accountId,
+        DriveExternalCopyRun $driveExternalCopyRun,
+        string $level,
+        string $mountName
+    ): DriveExternalBulkItemResult {
+        $targetFolderItem = $driveExternalCopyRun->targetFolderItem;
+        $driveExternalItem = $this->requireItem($driveExternalItemId);
+        if ((int)$driveExternalItem->driveSpaceId !== (int)$driveSpace->id) {
+            throw new BadRequestException('The item belongs to another drive: a copy stays inside its own drive.');
+        }
+        if ($driveExternalItem->isFolder() && $this->isItemInsideFolder($driveSpace, $targetFolderItem, $driveExternalItem)) {
+            throw new BadRequestException('A folder is not copied into itself or into one of its own folders.');
+        }
+        $copyName = DriveSpacesService::findFreeCopyName(
+            (string)$driveExternalItem->displayName,
+            !$driveExternalItem->isFolder(),
+            $driveExternalCopyRun->takenNames,
+            $driveExternalCopyRun->copyNameTemplate,
+            $driveExternalCopyRun->copyNameTemplateNumbered
+        );
+        if ($driveExternalItem->isFolder()) {
+            $driveExternalCopyPlan = $this->buildCopyPlan($driveSpace, $driveReach, $accountId, $driveExternalItem, $copyName, static::MAX_COPY_FILES - $driveExternalCopyRun->copiedFileTotal);
+        } else {
+            $driveExternalCopyPlan = new DriveExternalCopyPlan();
+            $driveExternalCopyPart = DriveExternalCopyPart::ofSourceItemInFolder($copyName, '', (string)$driveExternalItem->providerItemId);
+            $driveExternalCopyPlan->addCopyPart($driveExternalCopyPart);
+        }
+        if ($driveExternalItem->isFolder()) {
+            // the folder itself, also when it holds no file
+            $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_CREATE_FOLDER);
+            $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
+            $stepArguments->fileName = $copyName;
+            $this->runPersonStep($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, 'drive.copy', $stepArguments);
+        }
+        $refusedLines = $driveExternalCopyPlan->refusedLines;
+        $copiedFileCount = 0;
+        foreach (array_chunk(array_values($driveExternalCopyPlan->copyParts->getElements()), AgentConnectionDriveStepsService::MAXIMUM_COPY_PARTS) as $copyPartsBatch) {
+            $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_COPY_BATCH);
+            $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
+            $stepArguments->copyPartsJson = (string)json_encode(
+                array_map(static fn(DriveExternalCopyPart $driveExternalCopyPart): array => $driveExternalCopyPart->toStepPart(), $copyPartsBatch),
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            );
+            $sendResult = $this->runPersonStep($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, 'drive.copy', $stepArguments);
+            $copiedFileCount += count($sendResult->writtenLines);
+            $refusedLines = array_merge($refusedLines, array_values($sendResult->refusedLines));
+        }
+        if (!$driveExternalItem->isFolder() && $copiedFileCount === 0) {
+            throw new BadRequestException($refusedLines !== [] ? (string)$refusedLines[0] : 'The drive did not copy the file.');
+        }
+        $driveExternalCopyRun->recordCopy($copyName, $copiedFileCount);
+        $driveExternalBulkItemResult = DriveExternalBulkItemResult::ok($driveExternalItemId);
+        $driveExternalBulkItemResult->copiedFileCount = $copiedFileCount;
+        $driveExternalBulkItemResult->refusedLines = $refusedLines;
+        $copiedItem = $this->findCopiedItem($driveSpace, $driveReach, $targetFolderItem, $accountId, $copyName);
+        $driveExternalBulkItemResult->item = $copiedItem !== null ? ($this->buildItemDetails($driveSpace, $copiedItem, $level, $mountName)->item ?? null) : null;
+        return $driveExternalBulkItemResult;
+    }
+
+    /**
+     * The copy of a folder of a connected drive as `$folderPath`: the files below it as copy parts (name, folder path
+     * below the target, provider id), depth first, an empty folder below it as a folder part; deeper than
+     * {@see MAX_ARCHIVE_DEPTH} or past `$maxFiles` they are named in its refused lines
+     */
+    protected function buildCopyPlan(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, int $accountId, DriveExternalItem $folderItem, string $folderPath, int $maxFiles): DriveExternalCopyPlan
+    {
+        $driveExternalCopyPlan = new DriveExternalCopyPlan();
+        $this->addFolderToCopyPlan($driveSpace, $driveReach, $accountId, $folderItem, $folderPath, 0, $driveExternalCopyPlan, $maxFiles);
+        return $driveExternalCopyPlan;
+    }
+
+    /** One folder of {@see buildCopyPlan()} at `$depth` (0 = the copied folder itself), its parts added to the plan */
+    protected function addFolderToCopyPlan(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, int $accountId, DriveExternalItem $folderItem, string $folderPath, int $depth, DriveExternalCopyPlan $driveExternalCopyPlan, int $maxFiles): void
+    {
+        if ($depth >= static::MAX_ARCHIVE_DEPTH) {
+            $driveExternalCopyPlan->addRefusedLine($folderPath . ': ' . sprintf('folders deeper than %d levels are not copied', static::MAX_ARCHIVE_DEPTH));
+            return;
+        }
+        try {
+            $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
+        } catch (NotFoundException|ForbiddenException|BadRequestException|AgentConnectionProviderException $refusal) {
+            $driveExternalCopyPlan->addRefusedLine($folderPath . ': ' . $refusal->getMessage());
+            return;
+        }
+        if ($children === [] && $depth > 0) {
+            // an empty folder below the copied one: no file part would make it (the copied folder itself has its step)
+            $driveExternalCopyPart = DriveExternalCopyPart::ofFolder(basename($folderPath), dirname($folderPath));
+            $driveExternalCopyPlan->addCopyPart($driveExternalCopyPart);
+            return;
+        }
+        usort($children, [static::class, 'compareChildItems']);
+        foreach ($children as $childItem) {
+            if ($childItem->isFolder()) {
+                $this->addFolderToCopyPlan($driveSpace, $driveReach, $accountId, $childItem, $folderPath . '/' . (string)$childItem->displayName, $depth + 1, $driveExternalCopyPlan, $maxFiles);
+                continue;
+            }
+            if ($driveExternalCopyPlan->countCopyParts() >= $maxFiles) {
+                $driveExternalCopyPlan->addRefusedLine($folderPath . '/' . (string)$childItem->displayName . ': ' . sprintf('beyond the %d files of one copy', static::MAX_COPY_FILES));
+                continue;
+            }
+            $driveExternalCopyPart = DriveExternalCopyPart::ofSourceItemInFolder((string)$childItem->displayName, $folderPath, (string)$childItem->providerItemId);
+            $driveExternalCopyPlan->addCopyPart($driveExternalCopyPart);
+        }
+    }
+
+    /** The copy just made in the target folder, by its name (the folder listed at the provider again) */
+    protected function findCopiedItem(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $targetFolderItem, int $accountId, string $copyName): ?DriveExternalItem
+    {
+        try {
+            $children = $this->getContentService()->refreshFolder($driveSpace, $driveReach, $targetFolderItem, $accountId);
+        } catch (NotFoundException|ForbiddenException|BadRequestException|AgentConnectionProviderException) {
+            // the copy is made; the list shows it on the next read
+            return null;
+        }
+        foreach ($children->getElements() as $childItem) {
+            if ((string)$childItem->displayName === $copyName) {
+                return $childItem;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Moves several items to the provider's trash, item by item ({@see trashItem()}), each done or skipped with its reason
+     *
+     * @param int[] $driveExternalItemIds
+     * @throws BadRequestException no items or too many
+     */
+    public function trashItems(array $driveExternalItemIds, int $accountId): DriveExternalBulkItemResults
+    {
+        $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
+        foreach (static::requireBulkItemIds($driveExternalItemIds) as $driveExternalItemId) {
+            $driveExternalBulkItemResult = $this->runBulkItem($driveExternalItemId, $this->trashBulkItem(...), $driveExternalItemId, $accountId);
+            $driveExternalBulkItemResults->add($driveExternalBulkItemResult);
+        }
+        return $driveExternalBulkItemResults;
+    }
+
+    /** One item of {@see trashItems()}: in the provider's trash, with the folder it lay in */
+    protected function trashBulkItem(int $driveExternalItemId, int $accountId): DriveExternalBulkItemResult
+    {
+        $parentNodeId = $this->trashItem($driveExternalItemId, $accountId);
+        $driveExternalBulkItemResult = DriveExternalBulkItemResult::ok($driveExternalItemId);
+        $driveExternalBulkItemResult->parentNodeId = $parentNodeId;
+        return $driveExternalBulkItemResult;
+    }
+
+    /**
+     * One item of a bulk call: its result, or skipped with the reason of the refusal (the person reads it per row)
+     *
+     * @param callable(mixed ...): DriveExternalBulkItemResult $work a method of this service, called with `$arguments`
+     */
+    protected function runBulkItem(int $driveExternalItemId, callable $work, mixed ...$arguments): DriveExternalBulkItemResult
+    {
+        try {
+            return $work(...$arguments);
+        } catch (NotFoundException $notFoundException) {
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_NOT_FOUND, $notFoundException->getMessage());
+        } catch (ForbiddenException $forbiddenException) {
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_FORBIDDEN, $forbiddenException->getMessage());
+        } catch (BadRequestException $badRequestException) {
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_INVALID, $badRequestException->getMessage());
+        } catch (AgentConnectionProviderException $providerException) {
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_PROVIDER_ERROR, $providerException->getMessage());
+        }
+    }
+
+    /**
+     * @param int[] $driveExternalItemIds
+     * @return int[]
+     * @throws BadRequestException
+     */
+    public static function requireBulkItemIds(array $driveExternalItemIds): array
+    {
+        $driveExternalItemIds = array_values(array_unique(array_filter(array_map('intval', $driveExternalItemIds), static fn(int $driveExternalItemId): bool => $driveExternalItemId > 0)));
+        if ($driveExternalItemIds === []) {
+            throw new BadRequestException('Name the items (driveExternalItemIds).');
+        }
+        if (count($driveExternalItemIds) > static::MAX_BULK_ITEMS) {
+            throw new BadRequestException(sprintf('One call takes at most %d items; %d were sent.', static::MAX_BULK_ITEMS, count($driveExternalItemIds)));
+        }
+        return $driveExternalItemIds;
+    }
+
+    /**
+     * A ZIP of items of one connected drive (folders with everything below them): each file fetched through the
+     * connection as for a single download (a Google Doc, Sheet or Slides as its PDF export), scanned by the drive's
+     * intake, then the released blobs go to the service's K18 with their paths. A file that cannot be fetched, is not
+     * released or exceeds the limits (`CloudDrive.settings.archives.externalMaxFiles` / `externalMaxBytes`) is left
+     * out and listed in the ZIP; the service applies its own limits on top.
+     *
+     * @param int[] $driveExternalItemIds
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    public function prepareArchive(int $driveSpaceId, int $accountId, array $driveExternalItemIds, ?string $fileName = null): DriveArchive
+    {
+        $driveSpace = $this->requireSpace($driveSpaceId);
+        $driveReach = $this->requireReach($driveSpace, $accountId);
+        $maxFiles = max(1, (int)(Config::get('CloudDrive.settings.archives.externalMaxFiles') ?? static::DEFAULT_ARCHIVE_MAX_FILES));
+        $maxBytes = max(1, (int)(Config::get('CloudDrive.settings.archives.externalMaxBytes') ?? static::DEFAULT_ARCHIVE_MAX_BYTES));
+        $contentService = $this->getContentService();
+        $skippedItems = new DriveArchiveSkippedItems();
+        $driveExternalArchiveFiles = new DriveExternalArchiveFiles();
+        $selectedItems = [];
+        foreach (static::requireBulkItemIds($driveExternalItemIds) as $driveExternalItemId) {
+            $driveExternalItem = $contentService->findItemById($driveSpace, $driveExternalItemId);
+            if ($driveExternalItem === null) {
+                static::addArchiveSkippedItem($skippedItems, '#' . $driveExternalItemId, 'NOT_FOUND', 'not found in this drive');
+                continue;
+            }
+            $selectedItems[] = $driveExternalItem;
+        }
+        foreach ($selectedItems as $driveExternalItem) {
+            if (!$driveExternalItem->isFolder()) {
+                $driveExternalArchiveFiles->addFile($driveExternalItem, '');
+                continue;
+            }
+            $this->collectArchiveFiles($driveSpace, $driveReach, $accountId, $driveExternalItem, (string)$driveExternalItem->displayName, 0, $driveExternalArchiveFiles, $skippedItems, $maxFiles);
+        }
+        $driveArchiveBlobEntries = new DriveArchiveBlobEntries();
+        $fileCount = 0;
+        $totalBytes = 0;
+        foreach ($driveExternalArchiveFiles->getElements() as $driveExternalArchiveFile) {
+            $driveExternalItem = $driveExternalArchiveFile->driveExternalItem;
+            $folderPath = $driveExternalArchiveFile->folderPath;
+            $itemPath = ($folderPath !== '' ? $folderPath . '/' : '') . (string)$driveExternalItem->displayName;
+            if ($fileCount >= $maxFiles || $totalBytes + (int)($driveExternalItem->sizeBytes ?? 0) > $maxBytes) {
+                static::addArchiveSkippedItem($skippedItems, $itemPath, DriveArchiveSkippedItem::REASON_LIMIT, sprintf('beyond the limits of one download (%d files, %s)', $maxFiles, static::formatArchiveBytes($maxBytes)));
+                continue;
+            }
+            try {
+                $format = in_array((string)$driveExternalItem->kind, static::KINDS_WITH_PDF_EXPORT, true)
+                    ? DriveExternalRendition::FORMAT_PDF
+                    : ExternalDriveContentService::findViewFormat($driveExternalItem);
+                $driveExternalRendition = $contentService->materializeAs($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+                $driveContentDelivery = $this->buildContentDelivery($this->requireItem((int)$driveExternalItem->id), $driveExternalRendition, DriveContentGrant::PURPOSE_DOWNLOAD, false);
+            } catch (NotFoundException|ForbiddenException|BadRequestException|AgentConnectionProviderException $refusal) {
+                static::addArchiveSkippedItem($skippedItems, $itemPath, DriveArchiveSkippedItem::REASON_EXPORT_FAILED, $refusal->getMessage());
+                continue;
+            }
+            $storedPath = ($folderPath !== '' ? $folderPath . '/' : '') . (string)($driveContentDelivery->fileName ?: $driveExternalItem->displayName);
+            $driveArchiveBlobEntry = DriveArchiveBlobEntry::create((int)$driveContentDelivery->driveBlobId, $storedPath);
+            $driveArchiveBlobEntries->add($driveArchiveBlobEntry);
+            $fileCount++;
+            $totalBytes += (int)($driveContentDelivery->sizeBytes ?? $driveExternalItem->sizeBytes ?? 0);
+        }
+        $defaultName = count($selectedItems) === 1 ? (string)$selectedItems[0]->displayName : (string)($driveSpace->title ?? 'files');
+        return $this->getDriveArchivesService()->prepareBlobArchive($driveSpaceId, $driveArchiveBlobEntries, $skippedItems, $fileName ?? $defaultName);
+    }
+
+    /**
+     * The files below a folder of a connected drive with their folder path, depth first (the mirror's fresh children,
+     * listed at the provider when older than the refresh time), added to `$driveExternalArchiveFiles` (the files of
+     * every selected item together: the walk stops past four times the limit of files)
+     */
+    protected function collectArchiveFiles(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, int $accountId, DriveExternalItem $folderItem, string $folderPath, int $depth, DriveExternalArchiveFiles $driveExternalArchiveFiles, DriveArchiveSkippedItems $skippedItems, int $maxFiles): void
+    {
+        if ($depth >= static::MAX_ARCHIVE_DEPTH) {
+            static::addArchiveSkippedItem($skippedItems, $folderPath, DriveArchiveSkippedItem::REASON_LIMIT, sprintf('folders deeper than %d levels are left out', static::MAX_ARCHIVE_DEPTH));
+            return;
+        }
+        try {
+            $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
+        } catch (NotFoundException|ForbiddenException|BadRequestException|AgentConnectionProviderException $refusal) {
+            static::addArchiveSkippedItem($skippedItems, $folderPath, DriveArchiveSkippedItem::REASON_EXPORT_FAILED, $refusal->getMessage());
+            return;
+        }
+        usort($children, [static::class, 'compareChildItems']);
+        foreach ($children as $childItem) {
+            if ($childItem->isFolder()) {
+                $this->collectArchiveFiles($driveSpace, $driveReach, $accountId, $childItem, $folderPath . '/' . (string)$childItem->displayName, $depth + 1, $driveExternalArchiveFiles, $skippedItems, $maxFiles);
+                continue;
+            }
+            // the limit is applied when the files are fetched; a walk past it only names them as left out
+            $driveExternalArchiveFiles->addFile($childItem, $folderPath);
+            if ($driveExternalArchiveFiles->count() > $maxFiles * 4) {
+                static::addArchiveSkippedItem($skippedItems, $folderPath, DriveArchiveSkippedItem::REASON_LIMIT, 'the folder holds more files than one download takes');
+                return;
+            }
+        }
+    }
+
+    protected static function addArchiveSkippedItem(DriveArchiveSkippedItems $skippedItems, string $path, string $reasonCode, string $reason): void
+    {
+        $driveArchiveSkippedItem = DriveArchiveSkippedItem::create($path, $reasonCode, $reason);
+        $skippedItems->add($driveArchiveSkippedItem);
+    }
+
+    protected static function formatArchiveBytes(int $bytes): string
+    {
+        return $bytes >= 1024 ** 3 ? round($bytes / 1024 ** 3, 1) . ' GB' : round($bytes / 1024 ** 2, 1) . ' MB';
+    }
+
+    /**
+     * The fetch of a connected drive's ZIP: the account still reaches the drive (its connection, the release, the
+     * root); the files were checked when the archive was prepared
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     */
+    public function requireArchiveReach(int $driveSpaceId, int $accountId): void
+    {
+        $this->requireReach($this->requireSpace($driveSpaceId), $accountId);
+    }
+
+    protected function getDriveArchivesService(): DriveArchivesService
+    {
+        /** @var DriveArchivesService $driveArchivesService */
+        $driveArchivesService = DDDService::instance()->getService(DriveArchivesService::class);
+        return $driveArchivesService;
     }
 
     // ── uploads ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1940,11 +2571,29 @@ class ExternalDriveAdminService extends Service
     /**
      * @throws ForbiddenException
      */
+    /**
+     * The provider lets the connected account change the item (its `canEdit`), else the refusal
+     * `ACCESS_DENIED_AT_PROVIDER` (403) with the connection, the space and the item.
+     *
+     * @throws DriveExternalAccessDeniedAtProviderException
+     */
     protected function requireProviderAllowsEdit(DriveExternalItem $driveExternalItem): void
     {
-        if (!($driveExternalItem->canEdit ?? false)) {
-            throw new ForbiddenException(sprintf('The drive does not let this connection change "%s".', $driveExternalItem->displayName));
+        if ($driveExternalItem->canEdit ?? false) {
+            return;
         }
+        $refusal = DriveExternalAccessDeniedAtProviderException::forReason(
+            DriveExternalAccessDeniedAtProviderException::REASON_ACCESS_DENIED_AT_PROVIDER,
+            sprintf('The drive does not let this connection change "%s".', $driveExternalItem->displayName),
+            null,
+            isset($driveExternalItem->driveSpaceId) ? (int)$driveExternalItem->driveSpaceId : null,
+            isset($driveExternalItem->id) ? (int)$driveExternalItem->id : null
+        );
+        if ($refusal->driveSpaceId !== null) {
+            $driveExternalSpace = $this->getSpacesService()->findBindingOfSpace($refusal->driveSpaceId);
+            $refusal->agentConnectionId = $driveExternalSpace !== null ? (int)$driveExternalSpace->agentConnectionId : null;
+        }
+        throw $refusal;
     }
 
     /**
@@ -2027,7 +2676,7 @@ class ExternalDriveAdminService extends Service
         }
         $folderItem = $contentService->findItemById($driveSpace, $folderItemId);
         if ($folderItem === null) {
-            throw new NotFoundException('Folder not found in this drive.');
+            throw DriveExternalNotFoundAtProviderException::forReason(DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER, 'Folder not found in this drive.', null, (int)$driveSpace->id, $folderItemId);
         }
         if (!$folderItem->isFolder()) {
             throw new BadRequestException(sprintf('"%s" is no folder.', $folderItem->displayName));
@@ -2043,7 +2692,7 @@ class ExternalDriveAdminService extends Service
     {
         $contentService = $this->getContentService();
         $rootItem = $contentService->findOrCreateRootItem($driveSpace);
-        if (($rootItem->mimeType ?? null) !== null) {
+        if (ExternalDriveContentService::hasCurrentRootFacts($rootItem)) {
             return $rootItem;
         }
         return $contentService->refreshItem($driveSpace, $driveReach, $rootItem, $accountId) ?? $rootItem;

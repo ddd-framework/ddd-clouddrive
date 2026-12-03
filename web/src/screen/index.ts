@@ -60,16 +60,41 @@ export type {
 // The places as a navigator, the overview, the locked place and the search over every place (`placeNavigator`).
 export {
   CLOUD_DRIVE_CONNECTED_SECTION_KEY,
+  CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS,
+  CLOUD_DRIVE_DEFAULT_ROLE_ICONS,
+  CLOUD_DRIVE_HIDDEN_SPACE_BADGE,
+  CLOUD_DRIVE_MORE_PARENTS_LABEL,
+  CLOUD_DRIVE_OWN_AFTER_SECTION_KEY,
+  CLOUD_DRIVE_PARENT_VISIBLE_LIMIT,
+  orderCloudDriveParents,
   CLOUD_DRIVE_OWN_SECTION_KEY,
   cloudDriveConnectionGroupKeyOf,
   cloudDriveNavigatorOf,
+  cloudDriveParentSectionKeyOf,
+  cloudDriveParentsOf,
   cloudDrivePlacesOf,
+  externalDriveRootIconKindOf,
   externalDriveConnectionStatusLabelOf,
   externalDriveConnectionStatusOf,
   externalDriveRootKindLabelOf,
   isExternalDrivePlaceUsable,
 } from './cloudDriveNavigator.ts';
-export type { CloudDriveConnectionView, CloudDriveNavigatorOptions, CloudDriveNavigatorView, CloudDriveOwnGroupView, CloudDrivePlacesView } from './cloudDriveNavigator.ts';
+export type {
+  CloudDriveConnectionView,
+  CloudDriveNavigatorOptions,
+  CloudDriveNavigatorView,
+  CloudDriveOwnGroupView,
+  CloudDriveParentView,
+  CloudDrivePlacesView,
+} from './cloudDriveNavigator.ts';
+export {
+  parseRecentDriveSpaceIds,
+  RECENT_DRIVE_SPACES_LIMIT,
+  RECENT_DRIVE_SPACES_STORAGE_ID,
+  startDriveSpaceIdOf,
+  withRecentDriveSpace,
+} from './recentDriveSpaces.ts';
+export type { DriveStartSpaceOptions } from './recentDriveSpaces.ts';
 export { CloudDriveOverview, ExternalDrivePlaceLock } from './CloudDriveOverview.tsx';
 export type { CloudDriveOverviewProps, ExternalDrivePlaceLockProps } from './CloudDriveOverview.tsx';
 export {
@@ -91,6 +116,9 @@ export type { CloudDriveAreaSearchContext } from './useCloudDriveAreaSearch.ts';
 export { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
 export type { ExternalDriveCopyDialogProps, ExternalDriveOpenDialogProps } from './ExternalDriveDialogs.tsx';
 export { copyExternalDriveItems } from './externalDriveCopy.ts';
+export { externalDriveListFailureOf, externalDriveReasonCodeOf, isExternalDriveItemGone, isExternalDrivePlaceReason } from './externalDriveFailures.ts';
+export type { ExternalDriveReadReasonCode } from './externalDriveFailures.ts';
+export { driveReasonTextOf } from './driveReasonTexts.ts';
 export type {
   ExternalDriveCopy,
   ExternalDriveCopyConsentRequest,
@@ -127,3 +155,17 @@ export {
 } from './externalDriveMapping.ts';
 export type { ExternalDriveFileDetailsContext, ExternalDriveItemFact, ExternalDriveRights } from './externalDriveMapping.ts';
 export type { DriveFileExportDialogProps, DriveFileExportTarget, DriveFileTransferCapabilities } from './fileExportsContract.ts';
+// The head of an open space and its settings: the host's texts per group and
+// role (`CloudDriveScreen spaceHead`), the title route and the lock of a bound title (`spaceSettings`).
+export {
+  cloudDriveHeadTextOf,
+  cloudDriveHeadTitleOf,
+  cloudDriveSiblingSpacesOf,
+  externalDriveConnectionChipLabelOf,
+  fillCloudDriveHeadText,
+} from './cloudDriveHeadTexts.ts';
+export type { CloudDriveSpaceHeadOptions, CloudDriveSpaceHeadText } from './cloudDriveHeadTexts.ts';
+export { useCloudDriveAreaHead } from './cloudDriveAreaHead.tsx';
+export type { UseCloudDriveAreaHeadOptions } from './cloudDriveAreaHead.tsx';
+export { CloudDriveSpaceSettingsDialog } from './CloudDriveSpaceSettingsDialog.tsx';
+export type { CloudDriveSpaceSettingsDialogProps, CloudDriveSpaceSettingsOptions } from './CloudDriveSpaceSettingsDialog.tsx';

@@ -34,15 +34,29 @@ class DriveSearchRequest extends ValueObject
         self::KIND_PDF, self::KIND_DOCUMENT, self::KIND_SPREADSHEET, self::KIND_PRESENTATION, self::KIND_IMAGE, self::KIND_TEXT,
     ];
 
-    /** @var array<string, string> A kind that is a file family of our drive → that family */
+    /**
+     * @var array<string, string[]> A kind that stands for file families of our drive → those families. TEXT is every
+     * file read as text: plain text and markdown (TEXT) and code and data files (CODE: JSON, XML, YAML, HTML, scripts),
+     * the same as the agent's `findFiles` (`CloudDriveAgentDriveFileFinderService::FAMILIES_BY_KIND`).
+     */
     public const array FAMILIES_BY_KIND = [
-        self::KIND_PDF => DriveFileFamily::FAMILY_PDF,
-        self::KIND_DOCUMENT => DriveFileFamily::FAMILY_DOCUMENT,
-        self::KIND_SPREADSHEET => DriveFileFamily::FAMILY_SPREADSHEET,
-        self::KIND_PRESENTATION => DriveFileFamily::FAMILY_PRESENTATION,
-        self::KIND_IMAGE => DriveFileFamily::FAMILY_IMAGE,
-        self::KIND_TEXT => DriveFileFamily::FAMILY_TEXT,
+        self::KIND_PDF => [DriveFileFamily::FAMILY_PDF],
+        self::KIND_DOCUMENT => [DriveFileFamily::FAMILY_DOCUMENT],
+        self::KIND_SPREADSHEET => [DriveFileFamily::FAMILY_SPREADSHEET],
+        self::KIND_PRESENTATION => [DriveFileFamily::FAMILY_PRESENTATION],
+        self::KIND_IMAGE => [DriveFileFamily::FAMILY_IMAGE],
+        self::KIND_TEXT => [DriveFileFamily::FAMILY_TEXT, DriveFileFamily::FAMILY_CODE],
     ];
+
+    /**
+     * The file families a kind stands for ({@see FAMILIES_BY_KIND}); none for FILE, FOLDER and a provider's native kind
+     *
+     * @return string[]
+     */
+    public static function findFamiliesOfKind(string $kind): array
+    {
+        return static::FAMILIES_BY_KIND[$kind] ?? [];
+    }
 
     /** @var string[] The native kinds of a provider: no space of ours holds one */
     public const array PROVIDER_ONLY_KINDS = [self::KIND_GOOGLE_DOC, self::KIND_GOOGLE_SHEET, self::KIND_GOOGLE_SLIDES];

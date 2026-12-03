@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services;
 
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\Content\DriveArchiveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
@@ -129,6 +130,43 @@ class DriveContentTokensService extends Service
     {
         $driveExternalContentToken = $this->readExternalTokenIgnoringExpiry($token);
         return $driveExternalContentToken === null || $driveExternalContentToken->isExpired($now) ? null : $driveExternalContentToken;
+    }
+
+    /**
+     * The token of a ZIP download URL ({@see DriveArchiveContentToken}): the same signature, its own payload key `z`
+     * (the archive), so neither {@see readToken()} nor {@see readExternalToken()} reads it.
+     */
+    public function createArchiveToken(DriveArchiveContentToken $driveArchiveContentToken): string
+    {
+        return $this->signPayload([
+            'z' => $driveArchiveContentToken->driveArchiveId,
+            's' => $driveArchiveContentToken->driveSpaceId,
+            'k' => $driveArchiveContentToken->isExternal,
+            'a' => $driveArchiveContentToken->accountId,
+            'u' => $driveArchiveContentToken->audience,
+            'o' => $driveArchiveContentToken->onBehalfOfAccountId,
+            'g' => $driveArchiveContentToken->actingAccountId,
+            'e' => $driveArchiveContentToken->expiresAt,
+        ]);
+    }
+
+    /** The token of a ZIP download URL with a valid signature, expired or not; null for anything else */
+    public function readArchiveTokenIgnoringExpiry(string $token): ?DriveArchiveContentToken
+    {
+        $decodedPayload = $this->verifyAndDecode($token);
+        if ($decodedPayload === null || !is_int($decodedPayload['z'] ?? null) || !is_int($decodedPayload['s'] ?? null) || !is_int($decodedPayload['e'] ?? null)) {
+            return null;
+        }
+        $driveArchiveContentToken = new DriveArchiveContentToken();
+        $driveArchiveContentToken->driveArchiveId = $decodedPayload['z'];
+        $driveArchiveContentToken->driveSpaceId = $decodedPayload['s'];
+        $driveArchiveContentToken->isExternal = ($decodedPayload['k'] ?? false) === true;
+        $driveArchiveContentToken->accountId = is_int($decodedPayload['a'] ?? null) ? $decodedPayload['a'] : null;
+        $driveArchiveContentToken->audience = is_string($decodedPayload['u'] ?? null) ? $decodedPayload['u'] : '';
+        $driveArchiveContentToken->onBehalfOfAccountId = is_int($decodedPayload['o'] ?? null) ? $decodedPayload['o'] : null;
+        $driveArchiveContentToken->actingAccountId = is_int($decodedPayload['g'] ?? null) ? $decodedPayload['g'] : null;
+        $driveArchiveContentToken->expiresAt = $decodedPayload['e'];
+        return $driveArchiveContentToken;
     }
 
     /** The host URL of a token below the host's mount of the content route (`CloudDrive.settings.transfer.contentUrlPrefix`) */

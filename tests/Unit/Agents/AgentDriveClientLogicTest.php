@@ -157,6 +157,10 @@ class AgentDriveClientLogicTest extends TestCase
 
         self::assertTrue(CloudDriveAgentDriveFileFinderService::matchesKinds(self::buildNode(2, 'a.pdf', 'application/pdf'), [AgentDriveFindRequest::KIND_PDF]));
         self::assertFalse(CloudDriveAgentDriveFileFinderService::matchesKinds(self::buildNode(2, 'a.pdf', 'application/pdf'), [AgentDriveFindRequest::KIND_IMAGE]));
+        // TEXT covers the CODE family too: JSON, YAML and scripts stay findable as text
+        self::assertTrue(CloudDriveAgentDriveFileFinderService::matchesKinds(self::buildNode(5, 'config.json', 'application/json'), [AgentDriveFindRequest::KIND_TEXT]));
+        self::assertTrue(CloudDriveAgentDriveFileFinderService::matchesKinds(self::buildNode(6, 'notes.md', 'text/markdown'), [AgentDriveFindRequest::KIND_TEXT]));
+        self::assertFalse(CloudDriveAgentDriveFileFinderService::matchesKinds(self::buildNode(5, 'config.json', 'application/json'), [AgentDriveFindRequest::KIND_PDF]));
         $taggedNode = self::buildNode(4, 'logo.svg', 'image/svg+xml');
         $taggedNode->setTagList(['Logo', '2026']);
         self::assertTrue(CloudDriveAgentDriveFileFinderService::matchesTags($taggedNode, []));

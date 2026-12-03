@@ -1,12 +1,13 @@
 // The writes of the drive's file manager adapter, built from the mutation triggers of `createCloudDriveApi`. Pure: no
 // React; `useCloudDriveFileAdapter` binds the triggers, the tests pass fakes.
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { FileDownloadOptions, FileManagerActions, FileTextSaveResult } from '@mgamadeus/ddd-admin-ui/files';
+import type { FileArchiveView, FileDownloadOptions, FileEntriesResult, FileManagerActions, FileSkippedEntry, FileTextSaveResult } from '@mgamadeus/ddd-admin-ui/files';
 import type { FileAreaKey, FileItemId, FileView } from '@mgamadeus/ddd-admin-ui/files';
 import type { UploadProgressCallbacks } from '@mgamadeus/ddd-admin-ui/files';
 import type { CloudDriveApi } from '../api.ts';
 import { driveFileViewOf, driveFolderIdOf, emptyDriveTrashFully } from './driveFileMapping.ts';
-import type { DriveContentGrant, DriveContentPurpose, DriveNodeListItem, DriveNodeResponse } from '../types.ts';
+import type { DriveArchive, DriveContentGrant, DriveContentPurpose, DriveNodeBulkResult, DriveNodeCopyResult, DriveNodeListItem, DriveNodeResponse } from '../types.ts';
+import { driveReasonTextOf } from './driveReasonTexts.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
 type TriggerOf<THook> = THook extends () => readonly [infer TTrigger, unknown] ? TTrigger : never;
@@ -23,11 +24,15 @@ export interface CloudDriveFileActionTriggers {
   updateMetadata: TriggerOf<CloudDriveApi['useUpdateDriveNodeMetadataMutation']>;
   createFolder: TriggerOf<CloudDriveApi['useCreateDriveFolderMutation']>;
   moveNodes: TriggerOf<CloudDriveApi['useMoveDriveNodesMutation']>;
+  /** "Copy to …": up to 500 nodes into this or another space. */
+  copyNodes: TriggerOf<CloudDriveApi['useCopyDriveNodesMutation']>;
   trashNodes: TriggerOf<CloudDriveApi['useTrashDriveNodesMutation']>;
   restoreNodes: TriggerOf<CloudDriveApi['useRestoreDriveNodesMutation']>;
   purgeNodes: TriggerOf<CloudDriveApi['usePurgeDriveNodesMutation']>;
   emptyTrash: TriggerOf<CloudDriveApi['useEmptyDriveTrashMutation']>;
   restoreVersion: TriggerOf<CloudDriveApi['useRestoreDriveVersionMutation']>;
+  /** A ZIP of a selection (ddd-clouddrive ≥ 0.11). */
+  createArchive: TriggerOf<CloudDriveApi['useCreateDriveArchiveMutation']>;
 }
 
 /** The folder and name of a node the writes need and the views do not carry (a new version of a file). */
@@ -83,6 +88,70 @@ const toSpaceId = (areaKey: FileAreaKey): number => {
   return Number.isInteger(spaceId) && spaceId > 0 ? spaceId : 0;
 };
 
+/**
+ * A bulk answer of the drive (move, trash, restore, purge, empty trash) as the manager reads it: the processed count and
+ * the skipped nodes with their reason, said by its `reasonCode` (the server's sentence only without a known code).
+ */
+export const driveEntriesResultOf = (result: DriveNodeBulkResult): FileEntriesResult => ({
+  doneCount: result.processedCount,
+  skipped: (result.skipped?.elements ?? []).map(skipped => ({ id: String(skipped.driveNodeId), reason: driveReasonTextOf(skipped.reasonCode, skipped.reason) })),
+});
+
+/** The most nodes one copy call takes (`DriveNodeCopyResult::MAX_COPY_NODES`). */
+export const DRIVE_COPY_LIMIT = 500;
+
+/**
+ * A copy answer as the manager reads it: the entries asked for that were copied, every one left out (asked for, or
+ * inside a copied folder, named by its path) with its reason, and a notice when copies wait for their scan in the target.
+ */
+export const driveCopyEntriesResultOf = (results: readonly DriveNodeCopyResult[], intoOtherSpace: boolean): FileEntriesResult => {
+  const skipped: FileSkippedEntry[] = [];
+  const skippedIds = new Set<number>();
+  let doneCount = 0;
+  let hasPending = false;
+  let copiedFolder = false;
+  for (const result of results) {
+    const items = result.items?.elements ?? [];
+    for (const item of items) {
+      if (item.isCopied) {
+        doneCount += 1;
+        hasPending ||= item.isPending;
+        copiedFolder ||= item.nodeType === 'FOLDER';
+      } else if (!skippedIds.has(item.sourceDriveNodeId)) {
+        skippedIds.add(item.sourceDriveNodeId);
+        skipped.push({ id: String(item.sourceDriveNodeId), reason: driveReasonTextOf(item.reasonCode, item.reason) });
+      }
+    }
+    if (items.length === 0) doneCount += result.processedCount;
+    // inside a copied folder: named by the path (the manager does not list those nodes); never twice
+    for (const entry of result.skippedInside?.elements ?? []) {
+      if (skippedIds.has(entry.driveNodeId)) continue;
+      skippedIds.add(entry.driveNodeId);
+      skipped.push({ id: null, name: entry.path, reason: driveReasonTextOf(entry.reasonCode, entry.reason) });
+    }
+    for (const entry of result.skipped?.elements ?? []) {
+      if (skippedIds.has(entry.driveNodeId)) continue;
+      skippedIds.add(entry.driveNodeId);
+      skipped.push({ id: String(entry.driveNodeId), reason: driveReasonTextOf(entry.reasonCode, entry.reason) });
+    }
+  }
+  // a copy into another space is scanned there first (a folder's files too): it opens once it is released
+  const notice = hasPending || (intoOtherSpace && copiedFolder) ? translateText('The copies are checked in the target first and open once they are released.') : null;
+  return { doneCount, skipped, notice };
+};
+
+/** A prepared ZIP of the drive (or of a connected drive) as the manager opens it. */
+export const driveArchiveViewOf = (archive: DriveArchive): FileArchiveView => {
+  if (!archive.downloadUrl) throw new Error(translateText('The archive has no download link.', { context: 'file-archive' }));
+  return {
+    fileName: archive.fileName,
+    downloadUrl: archive.downloadUrl,
+    fileCount: archive.fileCount,
+    folderCount: archive.folderCount,
+    skipped: (archive.skippedItems?.elements ?? []).map(skipped => ({ name: skipped.path, reason: driveReasonTextOf(skipped.reasonCode, skipped.reason) })),
+  };
+};
+
 const toNodeIds = (ids: readonly FileItemId[]): number[] => ids.map(id => Number(id)).filter(id => Number.isInteger(id) && id > 0);
 
 /** Remembers the folder and name of listed nodes (for a new version of a file). */
@@ -127,7 +196,7 @@ const unwrapAbortable = <TResult>(request: { unwrap: () => Promise<TResult>; abo
 };
 
 export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTriggers, context: CloudDriveFileActionContext): FileManagerActions => {
-  const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion } = triggers;
+  const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive } = triggers;
   const { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId } = context;
   const rememberNodes = (items: readonly DriveNodeListItem[]) => rememberDriveNodes(nodeFacts, items);
   const folderNodeIdOf = (folderId: FileItemId | null): number | null => (folderId === null ? rootNodeId : Number(folderId));
@@ -223,10 +292,42 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
         await updateMetadata({ driveNodeId, description: patch.description }).unwrap();
       }
     },
+    // every bulk write answers the manager's result: what was done, and what was skipped with its reason
     moveFiles: async (fileIds, folderId) =>
-      (await moveNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds), targetFolderNodeId: folderNodeIdOf(folderId) }).unwrap()).result,
-    trashFiles: async fileIds => (await trashNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result,
-    restoreFiles: async fileIds => (await restoreNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result,
+      driveEntriesResultOf((await moveNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds), targetFolderNodeId: folderNodeIdOf(folderId) }).unwrap()).result),
+    trashFiles: async fileIds => driveEntriesResultOf((await trashNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result),
+    // a selection of files and folders: one bulk call each (the drive takes both, folders with their subtree)
+    moveEntries: async ({ fileIds, folderIds, folderId }) =>
+      driveEntriesResultOf(
+        (await moveNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds([...fileIds, ...folderIds]), targetFolderNodeId: folderNodeIdOf(folderId) }).unwrap()).result
+      ),
+    // "Copy to …": into a folder of this or another space, a result per node (no transaction over all);
+    // calls of at most 500 nodes. A taken name gets "(copy)" in the person's language: the host's route names it, the
+    // client sends no name
+    copyEntries: async ({ fileIds, folderIds, folderId, targetAreaKey }) => {
+      const driveNodeIds = toNodeIds([...fileIds, ...folderIds]);
+      if (driveNodeIds.length === 0) return;
+      const targetSpaceId = targetAreaKey === undefined ? spaceId : toSpaceId(targetAreaKey);
+      const intoOtherSpace = targetSpaceId !== spaceId;
+      const results: DriveNodeCopyResult[] = [];
+      for (let index = 0; index < driveNodeIds.length; index += DRIVE_COPY_LIMIT) {
+        const response = await copyNodes({
+          driveSpaceId: spaceId,
+          driveNodeIds: driveNodeIds.slice(index, index + DRIVE_COPY_LIMIT),
+          ...(intoOtherSpace ? { targetDriveSpaceId: targetSpaceId } : {}),
+          // the manager's root of the target is the space's root: no folder sent
+          targetFolderNodeId: folderId === null ? null : Number(folderId),
+        }).unwrap();
+        results.push(response.result);
+      }
+      return driveCopyEntriesResultOf(results, intoOtherSpace);
+    },
+    trashEntries: async ({ fileIds, folderIds }) =>
+      driveEntriesResultOf((await trashNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds([...fileIds, ...folderIds]) }).unwrap()).result),
+    // one ZIP of the selection (folders with their subtree); the drive answers 400 ARCHIVE_LIMIT_EXCEEDED / ARCHIVE_EMPTY
+    downloadEntries: async ({ fileIds, folderIds }) =>
+      driveArchiveViewOf((await createArchive({ driveSpaceId: spaceId, driveNodeIds: toNodeIds([...fileIds, ...folderIds]) }).unwrap()).archive),
+    restoreFiles: async fileIds => driveEntriesResultOf((await restoreNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result),
     createFolder: async input => {
       const response = await createFolder({
         driveSpaceId: toSpaceId(input.areaKey),
@@ -283,9 +384,12 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
     },
   };
   if (canManage) {
-    actions.purgeFiles = async fileIds => (await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result;
-    actions.emptyTrash = async areaKey =>
-      emptyDriveTrashFully(async () => (await emptyTrash({ driveSpaceId: toSpaceId(areaKey) }).unwrap()).result);
+    actions.purgeFiles = async fileIds => driveEntriesResultOf((await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result);
+    // every call's skipped nodes (a folder that still holds something live) are named after the last call
+    actions.emptyTrash = async areaKey => {
+      const outcome = await emptyDriveTrashFully(async () => (await emptyTrash({ driveSpaceId: toSpaceId(areaKey) }).unwrap()).result);
+      return { ...outcome, ...driveEntriesResultOf({ processedCount: outcome.processedCount, fileCount: outcome.fileCount, folderCount: outcome.folderCount, hasMore: outcome.hasMore, skipped: { elements: outcome.skipped } }) };
+    };
   }
   return actions;
 };

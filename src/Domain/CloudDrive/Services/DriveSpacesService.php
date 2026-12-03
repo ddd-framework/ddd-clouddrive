@@ -7,15 +7,20 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Services\EntitiesService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveCopyNameTemplates;
+use DDD\Domain\CloudDrive\Entities\Spaces\Anchors\DriveSpaceAnchor;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceAnswer;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceLabel;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceListItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceListItems;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceNesting;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpacesAnswer;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceUsage;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -55,6 +60,57 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
 
     /** @var int B4 takes at most this many ids per call */
     public const int MAX_QUERIED_SPACE_IDS = 5000;
+
+    /** @var string The group of a library space (kind `library`) */
+    public const string GROUP_LIBRARY = 'LIBRARY';
+
+    /** @var string A space whose record is gone or the caller may not read ({@see DriveSpaceAnchorsService}) */
+    public const string GROUP_UNASSIGNED = 'UNASSIGNED';
+
+    /** @var string The scratch spaces of eval runs (hidden in lists, {@see self::isSpaceHiddenInList()}) */
+    public const string GROUP_TESTS = 'TESTS';
+
+    /** @var string The name of a library with the default title (English; {@see self::translate()}) */
+    public const string LABEL_LIBRARY = 'Library';
+
+    /** @var string The name of an eval scratch space; %name% = {@see self::buildEvalScratchName()} */
+    public const string LABEL_EVAL_SCRATCH = 'Eval · %name%';
+
+    /** @var string The name of a space whose record is gone and that has no title; %id% = the space's id */
+    public const string LABEL_FALLBACK = 'Drive space %id%';
+
+    /** @var string The heading of {@see self::GROUP_UNASSIGNED} */
+    public const string LABEL_GROUP_UNASSIGNED = 'Unassigned';
+
+    /** @var string The heading of {@see self::GROUP_TESTS} */
+    public const string LABEL_GROUP_TESTS = 'Tests';
+
+    /** @var string The heading of the personal spaces ({@see DriveSpaceAnchor::KIND_PERSON}) */
+    public const string LABEL_GROUP_PERSONAL = 'Personal spaces';
+
+    /** @var string The heading of the spaces an audience shares ({@see DriveSpaceAnchor::KIND_SHARED_AUDIENCE}) */
+    public const string LABEL_GROUP_SHARED_AUDIENCE = 'Shared spaces';
+
+    /**
+     * @var string The name of a copy whose name is taken in the target folder (`%name%` = the name without its
+     * extension; the service keeps the extension). A host translates it ({@see translate()})
+     */
+    public const string LABEL_COPY_NAME = '%name% (copy)';
+
+    /** @var string The same when that name is taken too (`%number%` = 2, 3 …) */
+    public const string LABEL_COPY_NAME_NUMBERED = '%name% (copy %number%)';
+
+    /** @var int The longest title an operator may give a space */
+    public const int MAX_TITLE_LENGTH = 120;
+
+    /**
+     * @var array<int, DriveSpaceLabel> The label of each space by its id, for the current request
+     * ({@see self::findSpaceLabel()}; a cache of this service, never answered)
+     */
+    protected array $spaceLabelsBySpaceId = [];
+
+    /** @var string|null The language labels are built in; null = the caller's ({@see self::buildStoredTitleOfSpace()}) */
+    protected ?string $labelLanguageCode = null;
 
     /** B2: a space by id the current caller may read (SYSTEM: every one), null when it cannot */
     public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?DriveSpace
@@ -119,12 +175,14 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     public function resetWorkerStateForNewJob(): void
     {
         $this->getDriveCallContextsService()->setCurrentAudience(DriveSpace::AUDIENCE_INTERNAL);
+        $this->spaceLabelsBySpaceId = [];
     }
 
     /** A request of a long-running runtime starts as the staff (kernel.reset) */
     public function reset(): void
     {
         $this->getDriveCallContextsService()->setCurrentAudience(DriveSpace::AUDIENCE_INTERNAL);
+        $this->spaceLabelsBySpaceId = [];
     }
 
     /**
@@ -486,6 +544,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         $driveSpaceListItem->displayName = $this->buildSpaceDisplayName($driveSpace);
         $driveSpaceListItem->groupLabel = $this->buildSpaceGroupLabel($driveSpace);
         $driveSpaceListItem->displayGroup = $this->buildSpaceDisplayGroup($driveSpace);
+        $this->applySpaceNestingToItem($driveSpace, $driveSpaceListItem);
         $driveSpaceListItem->spaceKind = $driveSpace->spaceKind ?? null;
         $driveSpaceListItem->audience = $driveSpace->audience ?? null;
         $driveSpaceListItem->rootNodeId = $driveSpace->rootNodeId ?? null;
@@ -512,49 +571,374 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     }
 
     /**
-     * The name a picker shows for the space. Override in the application (same-path subclass of this service) to show
-     * the name of what the space belongs to (its anchor).
+     * The name a picker shows for the space: the label of its record ({@see self::findSpaceLabel()}; the host's anchors,
+     * {@see DriveSpaceAnchorsService}), else its title. A host overrides the anchors, not this hook.
      */
     public function buildSpaceDisplayName(DriveSpace $driveSpace): string
     {
-        return $driveSpace->buildDisplayTitle();
+        return $this->findSpaceLabel($driveSpace)->displayName;
     }
 
     /**
-     * The group a picker lists the space under: the kind's `label` of the drive service (L2 `spaceKinds`), else null
-     * (no group). Override in the application for its own grouping.
+     * The group a picker lists the space under: the translated label of its group code ({@see self::getGroupLabels()}),
+     * else the kind's `label` of the drive service (L2 `spaceKinds`), else null (no group).
      */
     public function buildSpaceGroupLabel(DriveSpace $driveSpace): ?string
+    {
+        return $this->findSpaceLabel($driveSpace)->groupLabel;
+    }
+
+    /**
+     * A code of the space's group for ordering and icons: the anchor's group, `LIBRARY`, `TESTS` (eval scratch spaces),
+     * `UNASSIGNED` (a space whose record is gone or unreadable), else the kind in upper case (`default` → `DEFAULT`),
+     * null without a kind.
+     */
+    public function buildSpaceDisplayGroup(DriveSpace $driveSpace): ?string
+    {
+        return $this->findSpaceLabel($driveSpace)->displayGroup;
+    }
+
+    /**
+     * The nesting of a space inside its group (fields `parentGroupKey`, `parentLabel`, `roleKey`, `roleLabel`,
+     * `sortRank` of {@see DriveSpaceListItem}): from its anchor ({@see DriveSpaceAnchor::nestUnder()}), none without.
+     */
+    public function applySpaceNestingToItem(DriveSpace $driveSpace, DriveSpaceListItem $driveSpaceListItem): void
+    {
+        $driveSpaceNesting = $this->findSpaceLabel($driveSpace)->nesting;
+        $driveSpaceListItem->parentGroupKey = $driveSpaceNesting?->parentGroupKey;
+        $driveSpaceListItem->parentLabel = $driveSpaceNesting?->parentLabel;
+        $driveSpaceListItem->roleKey = $driveSpaceNesting?->roleKey;
+        $driveSpaceListItem->roleLabel = $driveSpaceNesting?->roleLabel;
+        $driveSpaceListItem->sortRank = $driveSpaceNesting->sortRank ?? 0;
+    }
+
+    /**
+     * Whether a list (`spaces/list`) leaves the space out unless the caller asks for hidden spaces and may see them
+     * ({@see mayListHiddenSpaces()}): the scratch spaces of eval runs.
+     */
+    public function isSpaceHiddenInList(DriveSpace $driveSpace): bool
+    {
+        return ($driveSpace->spaceKind ?? null) === DriveSpace::EVAL_SCRATCH_SPACE_KIND;
+    }
+
+    /** Whether the caller may ask a list for the hidden spaces (`includeHiddenSpaces`). The default: nobody; a host names who. */
+    public function mayListHiddenSpaces(): bool
+    {
+        return false;
+    }
+
+    /**
+     * The group, name, group label and nesting of a space, once per space and request: its anchor read under the
+     * caller's rights ({@see DriveSpaceAnchorsService::resolveAnchor()}), the rule in {@see self::buildSpaceLabel()}.
+     */
+    public function findSpaceLabel(DriveSpace $driveSpace): DriveSpaceLabel
+    {
+        $driveSpaceId = (int)($driveSpace->id ?? 0);
+        if ($driveSpaceId > 0 && isset($this->spaceLabelsBySpaceId[$driveSpaceId])) {
+            return $this->spaceLabelsBySpaceId[$driveSpaceId];
+        }
+        $spaceLabel = $this->buildSpaceLabel($driveSpace, $this->resolveAnchorOfSpace($driveSpace));
+        if ($driveSpaceId > 0) {
+            $this->spaceLabelsBySpaceId[$driveSpaceId] = $spaceLabel;
+        }
+        return $spaceLabel;
+    }
+
+    /**
+     * The rule of a space's label:
+     *
+     * | Space | Group | Name |
+     * |---|---|---|
+     * | kind `library` | `LIBRARY` | its title, "Library" while it has the default title |
+     * | eval scratch (`evalScratch`) | `TESTS` | "Eval · <case> #<repetition> (<run>)" |
+     * | an anchor the caller reads | the anchor's group | the anchor's label |
+     * | an anchor gone | `UNASSIGNED` | "Deleted <kind> · <title>" ({@see DriveSpaceAnchorsService::getDeletedLabelTemplate()}) |
+     * | an anchor the caller may not read | `UNASSIGNED` | its stored title |
+     * | an anchor without readable record and without title | `UNASSIGNED` | "Drive space <id>" |
+     * | no anchor | the kind in upper case | its title ({@see DriveSpace::buildDisplayTitle()}) |
+     */
+    public function buildSpaceLabel(DriveSpace $driveSpace, ?DriveSpaceAnchor $driveSpaceAnchor): DriveSpaceLabel
+    {
+        $storedTitle = trim((string)($driveSpace->title ?? ''));
+        $spaceKind = trim((string)($driveSpace->spaceKind ?? ''));
+        $nesting = null;
+        if ($spaceKind === DriveSpace::LIBRARY_SPACE_KIND) {
+            $isDefaultTitle = $storedTitle === '' || $storedTitle === static::LABEL_LIBRARY;
+            $displayGroup = static::GROUP_LIBRARY;
+            $displayName = $isDefaultTitle ? $this->translate(static::LABEL_LIBRARY) : $storedTitle;
+        } elseif ($spaceKind === DriveSpace::EVAL_SCRATCH_SPACE_KIND) {
+            $displayGroup = static::GROUP_TESTS;
+            $displayName = $this->translate(static::LABEL_EVAL_SCRATCH, ['name' => static::buildEvalScratchName($driveSpace)]);
+        } elseif ($driveSpaceAnchor === null) {
+            return $this->buildUnanchoredSpaceLabel($driveSpace);
+        } elseif ($driveSpaceAnchor->hasLabel()) {
+            $displayGroup = $driveSpaceAnchor->getDisplayGroup();
+            $displayName = $this->translateTemplate((string)$driveSpaceAnchor->labelTemplate, $driveSpaceAnchor->labelPlaceholders);
+            if ($driveSpaceAnchor->parentGroupKey !== null) {
+                $nesting = DriveSpaceNesting::create(
+                    $driveSpaceAnchor->parentGroupKey,
+                    (string)$driveSpaceAnchor->parentLabel,
+                    (string)$driveSpaceAnchor->roleKey,
+                    $this->translateTemplate((string)$driveSpaceAnchor->roleLabelTemplate, $driveSpaceAnchor->roleLabelPlaceholders),
+                    $driveSpaceAnchor->sortRank
+                );
+            }
+        } else {
+            $displayGroup = static::GROUP_UNASSIGNED;
+            if ($storedTitle === '') {
+                $displayName = $this->translate(static::LABEL_FALLBACK, ['id' => (string)($driveSpace->id ?? '')]);
+            } elseif ($driveSpaceAnchor->isGone) {
+                $driveDeletedLabelTemplate = $this->getDriveSpaceAnchorsService()->getDeletedLabelTemplate($driveSpaceAnchor->anchorKind);
+                $deletedLabelPlaceholders = array_map($this->translate(...), $driveDeletedLabelTemplate->placeholders);
+                $displayName = $this->translate($driveDeletedLabelTemplate->template, ['name' => $storedTitle] + $deletedLabelPlaceholders);
+            } else {
+                $displayName = $storedTitle;
+            }
+        }
+        $groupLabelText = $this->getGroupLabels()[$displayGroup] ?? null;
+        return DriveSpaceLabel::create(
+            $displayGroup,
+            $displayName,
+            $groupLabelText !== null ? $this->translate($groupLabelText) : $this->buildKindGroupLabel($driveSpace),
+            $nesting
+        );
+    }
+
+    /**
+     * The English label of each group code ({@see self::translate()}): the package's codes; a host adds its own
+     * (`[...] + parent::getGroupLabels()`). A code without a label here (`LIBRARY`, a kind) takes the kind's `label` of
+     * the drive service (L2 `spaceKinds`).
+     *
+     * @return array<string, string>
+     */
+    public function getGroupLabels(): array
+    {
+        return [
+            static::GROUP_UNASSIGNED => static::LABEL_GROUP_UNASSIGNED,
+            static::GROUP_TESTS => static::LABEL_GROUP_TESTS,
+            DriveSpaceAnchor::KIND_PERSON => static::LABEL_GROUP_PERSONAL,
+            DriveSpaceAnchor::KIND_SHARED_AUDIENCE => static::LABEL_GROUP_SHARED_AUDIENCE,
+        ];
+    }
+
+    /**
+     * The case and run of an eval scratch space: its space key `evalScratch:<workspace key>` (else its title `eval
+     * <key>`) is the eval runner's workspace key `eval-<case>[-r<repetition>]-<run token>` (ddd-agents
+     * AgentEvalRunnerService::buildWorkspaceKeyOfCase()), named `<case> #<repetition> (<run token>)`; another key is
+     * shown as it is, an empty one by the space's id.
+     */
+    public static function buildEvalScratchName(DriveSpace $driveSpace): string
+    {
+        $spaceKey = (string)($driveSpace->spaceKey ?? '');
+        $workspaceKey = str_starts_with($spaceKey, static::EVAL_SCRATCH_SPACE_KEY_PREFIX)
+            ? trim(substr($spaceKey, strlen(static::EVAL_SCRATCH_SPACE_KEY_PREFIX)))
+            : '';
+        if ($workspaceKey === '') {
+            $workspaceKey = trim((string)preg_replace('/^eval\s+/', '', trim((string)($driveSpace->title ?? ''))));
+        }
+        if ($workspaceKey === '') {
+            return '#' . (string)($driveSpace->id ?? '');
+        }
+        if (preg_match('/^eval-(.+?)(?:-r(\d+))?-([a-z0-9]+)$/', $workspaceKey, $workspaceKeyMatches) !== 1) {
+            return $workspaceKey;
+        }
+        $repetition = $workspaceKeyMatches[2] !== '' ? ' #' . $workspaceKeyMatches[2] : '';
+        return $workspaceKeyMatches[1] . $repetition . ' (' . $workspaceKeyMatches[3] . ')';
+    }
+
+    /**
+     * The title stored on an anchored space: its anchor's label in {@see DriveSpaceAnchorsService::getStoredTitleLanguageCode()},
+     * the record read without rights (the title is the same for everyone), so the space stays understandable once the
+     * record is gone. Null when no record names the space (no anchor, gone): its title stays.
+     */
+    public function buildStoredTitleOfSpace(DriveSpace $driveSpace): ?string
+    {
+        $driveSpaceAnchorsService = $this->getDriveSpaceAnchorsService();
+        $labelLanguageCodeBefore = $this->labelLanguageCode;
+        $this->labelLanguageCode = $driveSpaceAnchorsService->getStoredTitleLanguageCode();
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            $driveSpaceAnchor = $driveSpaceAnchorsService->resolveAnchor($driveSpace);
+            if ($driveSpaceAnchor === null || !$driveSpaceAnchor->hasLabel()) {
+                return null;
+            }
+            return $this->translateTemplate((string)$driveSpaceAnchor->labelTemplate, $driveSpaceAnchor->labelPlaceholders);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+            $this->labelLanguageCode = $labelLanguageCodeBefore;
+        }
+    }
+
+    /** {@see self::buildStoredTitleOfSpace()} for a space not created yet, by its kind and key */
+    public function buildStoredTitleOfSpaceKey(string $spaceKind, string $spaceKey): ?string
+    {
+        $driveSpace = DriveSpace::newInstance();
+        $driveSpace->spaceKind = $spaceKind;
+        $driveSpace->spaceKey = $spaceKey;
+        return $this->buildStoredTitleOfSpace($driveSpace);
+    }
+
+    /** Whether an operator may rename the space: only a kind the host or the drive does not title ({@see DriveSpaceAnchorsService::getSpaceKindsWithSystemTitle()}) */
+    public function isSpaceTitleEditable(DriveSpace $driveSpace): bool
+    {
+        return !in_array((string)($driveSpace->spaceKind ?? ''), $this->getDriveSpaceAnchorsService()->getSpaceKindsWithSystemTitle(), true);
+    }
+
+    /**
+     * Renames a space whose title no record sets (a library, a free space) for an operator with the MANAGE right on it
+     * (`POST …/spaces/{driveSpaceId}/title`). Whitespace is collapsed.
+     *
+     * @throws NotFoundException the caller cannot read the space
+     * @throws ForbiddenException the caller does not manage it
+     * @throws BadRequestException a space whose title follows its record, an empty or too long title
+     */
+    public function renameSpace(int $driveSpaceId, string $title): DriveSpace
+    {
+        $driveSpace = $this->requireSpaceWithRight($driveSpaceId, DriveScopeGrant::RIGHT_MANAGE);
+        if (!$this->isSpaceTitleEditable($driveSpace)) {
+            throw new BadRequestException('The name of this space follows its record and cannot be changed here.');
+        }
+        $title = trim((string)preg_replace('/\s+/u', ' ', $title));
+        if ($title === '') {
+            throw new BadRequestException('A space needs a name.');
+        }
+        if (mb_strlen($title) > static::MAX_TITLE_LENGTH) {
+            // a literal (a host's text export reads it): keep the number in step with MAX_TITLE_LENGTH
+            throw new BadRequestException('The name of a space has at most 120 characters.');
+        }
+        return $this->updateStoredTitle($driveSpace, $title);
+    }
+
+    /** Writes a space's title as the host (K4, SYSTEM); the space's label is built again */
+    public function updateStoredTitle(DriveSpace $driveSpace, string $title): DriveSpace
+    {
+        unset($this->spaceLabelsBySpaceId[(int)$driveSpace->id]);
+        return $this->updateSpaceLimits($driveSpace, null, null, null, $title);
+    }
+
+    /** The anchor of a space for its label (the caller's rights); a host's lookup failure leaves the package's label */
+    protected function resolveAnchorOfSpace(DriveSpace $driveSpace): ?DriveSpaceAnchor
+    {
+        return $this->getDriveSpaceAnchorsService()->resolveAnchor($driveSpace);
+    }
+
+    /**
+     * The label of a space without anchor (not a library, not an eval scratch space; {@see DriveSpaceAnchorsService::resolveAnchor()}
+     * answered null): the kind in upper case as its group, its title ({@see DriveSpace::buildDisplayTitle()}), the
+     * kind's label of the drive service. A host that lists such spaces in a group of its own overrides it (e.g.
+     * {@see self::GROUP_UNASSIGNED}).
+     */
+    protected function buildUnanchoredSpaceLabel(DriveSpace $driveSpace): DriveSpaceLabel
+    {
+        $spaceKind = trim((string)($driveSpace->spaceKind ?? ''));
+        return DriveSpaceLabel::create(
+            $spaceKind !== '' ? strtoupper($spaceKind) : null,
+            $driveSpace->buildDisplayTitle(),
+            $this->buildKindGroupLabel($driveSpace)
+        );
+    }
+
+    /**
+     * A template of an anchor ({@see self::translate()}); a template that is one bare placeholder (`%name%`: a record's
+     * own name) is no text and is not translated.
+     *
+     * @param array<string, string> $placeholders
+     */
+    protected function translateTemplate(string $template, array $placeholders = []): string
+    {
+        if (preg_match('/^%([A-Za-z0-9_]+)%$/', $template, $placeholderMatches) === 1) {
+            return (string)($placeholders[$placeholderMatches[1]] ?? '');
+        }
+        return $this->translate($template, $placeholders);
+    }
+
+    /** The kind's `label` of the drive service (L2 `spaceKinds`), else null */
+    protected function buildKindGroupLabel(DriveSpace $driveSpace): ?string
     {
         $groupLabel = $driveSpace->getSpaceKindSetting('label');
         return is_string($groupLabel) && $groupLabel !== '' ? $groupLabel : null;
     }
 
     /**
-     * A code of the space's group for ordering and icons: the kind in upper case by default (`default` → `DEFAULT`),
-     * null without a kind. Override in the application with its own codes.
+     * A label text in the label language ({@see self::$labelLanguageCode}, null = the caller's): the English text with
+     * its placeholders by default. A host overrides it with its translations (e.g. `__('web.' . $englishText)`); the
+     * texts are the `LABEL_*` constants of this service and of {@see DriveSpaceAnchorsService}, and its anchors' templates.
+     *
+     * @param array<string, string> $placeholders %name% values
      */
-    public function buildSpaceDisplayGroup(DriveSpace $driveSpace): ?string
+    protected function translate(string $englishText, array $placeholders = []): string
     {
-        $spaceKind = trim((string)($driveSpace->spaceKind ?? ''));
-        return $spaceKind !== '' ? strtoupper($spaceKind) : null;
+        foreach ($placeholders as $placeholderName => $placeholderValue) {
+            $englishText = str_replace('%' . $placeholderName . '%', (string)$placeholderValue, $englishText);
+        }
+        return $englishText;
+    }
+
+    /**
+     * The copy name templates of a copy (`nodes/copy`, connected drives' `items/copy`) in the label language: the
+     * placeholders stay for the service to fill
+     */
+    public function buildCopyNameTemplates(): DriveCopyNameTemplates
+    {
+        $copyNameTemplate = $this->translate(static::LABEL_COPY_NAME, ['name' => '%name%']);
+        $copyNameTemplateNumbered = $this->translate(static::LABEL_COPY_NAME_NUMBERED, ['name' => '%name%', 'number' => '%number%']);
+        // a translation that lost a placeholder is not used
+        return DriveCopyNameTemplates::create(
+            str_contains($copyNameTemplate, '%name%') ? $copyNameTemplate : static::LABEL_COPY_NAME,
+            str_contains($copyNameTemplateNumbered, '%name%') && str_contains($copyNameTemplateNumbered, '%number%') ? $copyNameTemplateNumbered : static::LABEL_COPY_NAME_NUMBERED
+        );
+    }
+
+    /**
+     * The name a copy takes among `$takenNames`: its own while free, else the copy name, then the numbered one
+     *
+     * @param string[] $takenNames
+     */
+    public static function findFreeCopyName(string $name, bool $isFile, array $takenNames, string $copyNameTemplate, string $copyNameTemplateNumbered): string
+    {
+        $takenNames = array_flip($takenNames);
+        if (!isset($takenNames[$name])) {
+            return $name;
+        }
+        $extensionPosition = $isFile ? strrpos($name, '.') : false;
+        $baseName = $extensionPosition !== false && $extensionPosition > 0 ? substr($name, 0, $extensionPosition) : $name;
+        $extension = $extensionPosition !== false && $extensionPosition > 0 ? substr($name, $extensionPosition) : '';
+        $candidateName = str_replace('%name%', $baseName, $copyNameTemplate) . $extension;
+        for ($number = 2; isset($takenNames[$candidateName]) && $number < 1000; $number++) {
+            $candidateName = str_replace(['%name%', '%number%'], [$baseName, (string)$number], $copyNameTemplateNumbered) . $extension;
+        }
+        return $candidateName;
+    }
+
+    protected function getDriveSpaceAnchorsService(): DriveSpaceAnchorsService
+    {
+        /** @var DriveSpaceAnchorsService $driveSpaceAnchorsService */
+        $driveSpaceAnchorsService = DDDService::instance()->getService(DriveSpaceAnchorsService::class);
+        return $driveSpaceAnchorsService;
     }
 
     /**
      * The order of a space list (`spaces/list`): by {@see getSpaceDisplayGroupRank()} of the group code, then the group
-     * code, then the display name (case-insensitive, natural), then the id. Override the rank for the application's
-     * group order, or this comparison for a different order altogether.
+     * code, then the entry the space is nested under (its label, then its key; spaces on their own first by name), its
+     * rank there, then the display name (case-insensitive), then the id. Override the rank for the application's group
+     * order, or this comparison for a different order altogether.
      */
     public function compareSpaceListItems(DriveSpaceListItem $driveSpaceListItem, DriveSpaceListItem $otherDriveSpaceListItem): int
     {
         return [
                 $this->getSpaceDisplayGroupRank($driveSpaceListItem->displayGroup),
                 (string)$driveSpaceListItem->displayGroup,
+                mb_strtolower((string)($driveSpaceListItem->parentLabel ?? $driveSpaceListItem->displayName)),
+                (string)($driveSpaceListItem->parentGroupKey ?? ''),
+                $driveSpaceListItem->sortRank,
                 mb_strtolower($driveSpaceListItem->displayName),
                 $driveSpaceListItem->id,
             ] <=> [
                 $this->getSpaceDisplayGroupRank($otherDriveSpaceListItem->displayGroup),
                 (string)$otherDriveSpaceListItem->displayGroup,
+                mb_strtolower((string)($otherDriveSpaceListItem->parentLabel ?? $otherDriveSpaceListItem->displayName)),
+                (string)($otherDriveSpaceListItem->parentGroupKey ?? ''),
+                $otherDriveSpaceListItem->sortRank,
                 mb_strtolower($otherDriveSpaceListItem->displayName),
                 $otherDriveSpaceListItem->id,
             ];
@@ -562,12 +946,16 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
 
     /**
      * The rank of a group code in a space list (lower first). Default: the order of the space kinds the drive service
-     * names (L2; a code is the kind in upper case), unknown codes after them, no group last.
+     * names (L2; a code is the kind in upper case, `LIBRARY` included), unknown codes after them, then `UNASSIGNED` and
+     * `TESTS`, no group last. A host with its own group codes overrides it.
      */
     public function getSpaceDisplayGroupRank(?string $displayGroup): int
     {
         if ($displayGroup === null || $displayGroup === '') {
             return PHP_INT_MAX;
+        }
+        if ($displayGroup === static::GROUP_UNASSIGNED || $displayGroup === static::GROUP_TESTS) {
+            return PHP_INT_MAX - ($displayGroup === static::GROUP_UNASSIGNED ? 3 : 2);
         }
         $rank = 0;
         foreach ($this->getDriveServiceSettingsService()->getSettings()->spaceKinds->getElements() as $driveSpaceKindSettings) {
@@ -576,7 +964,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
             }
             $rank++;
         }
-        return PHP_INT_MAX - 1;
+        return PHP_INT_MAX - 4;
     }
 
     /**
@@ -688,6 +1076,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         $driveSpaceListItem->displayName = $this->buildSpaceDisplayName($driveSpace);
         $driveSpaceListItem->groupLabel = $this->buildSpaceGroupLabel($driveSpace);
         $driveSpaceListItem->displayGroup = $this->buildSpaceDisplayGroup($driveSpace);
+        $this->applySpaceNestingToItem($driveSpace, $driveSpaceListItem);
     }
 
     public function getDriveServiceSettingsService(): DriveServiceSettingsService

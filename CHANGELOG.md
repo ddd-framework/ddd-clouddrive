@@ -1,5 +1,166 @@
 # Changelog
 
+## Unreleased
+
+- **Requires (raised floors):** the drive service `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (C18 list
+  parameters, C19 family counts, E5–E7 and K18 archives, G6 copy); its lists need its `drive_natural` collation.
+  `mgamadeus/ddd-agents` ^0.15.0 (`require-dev`, `conflict` `<0.15.0`); npm peers `@mgamadeus/ddd-admin-ui` >=0.13.0
+  and `@mgamadeus/ddd-agents` >=0.15.0. An application updates the service first, then this package and both npm peers
+  together.
+- **BREAKING — `DriveFileFamily`:** `.json`, `.xml` and `.yaml` files are `CODE` now, no longer `TEXT`. An application
+  that filters or counts by the family `TEXT` and means these files adds `CODE` (`families=TEXT,CODE`); the kind
+  `TEXT` of a search and of the agent's `findFiles` already takes both.
+- **BREAKING — host hook `DriveSpaceAnchorsService::getDeletedLabelTemplate(string $anchorKind)`** returns a
+  `DriveDeletedLabelTemplate` (an English `template` with `%name%` and its `placeholders`), not an array: a host
+  override, also one wired from a copy before this release, declares the return type and answers
+  `DriveDeletedLabelTemplate::create($template, $placeholders)`. The other new results of this release are value
+  objects and sets as well (`DriveExternalCopyRun`, `DriveExternalCopyPlan`, `DriveExternalArchiveFiles`,
+  `DriveExtensionQuery`, `DriveUploadersPage`, `DriveCopyNameTemplates`, `DriveSpaceLabel` / `DriveSpaceNesting`,
+  `DriveOrphanSpaceDecision(s)`, `DriveSpaceTitleChange(s)`).
+- **Connected drives, root kinds:** `DriveExternalSpaceFacts::ROOT_KIND_MY_DRIVE` and `ROOT_KIND_SHARED_FOLDER` beside
+  SHARED_DRIVE and FOLDER (synthetic root types on the root's mirror row, no DDL; a root without current facts is read
+  once more; `rootPath` for FOLDER and SHARED_FOLDER). Reads `ownedByMe` of ddd-agents' drive item.
+- **Spaces list: nesting and hidden spaces.** `DriveSpaceListItem` gains `parentGroupKey`, `parentLabel`, `roleKey`,
+  `roleLabel`, `sortRank`; `spaces/list?includeHiddenSpaces=true` (only when `mayListHiddenSpaces()`); one order
+  (`DriveSpacesService::compareSpaceListItems()`).
+- **Anchored spaces:** `DriveSpaceAnchor` and the host hooks `Services/Anchors/DriveSpaceAnchorsService` (labels,
+  groups, nesting, "Deleted … · <name>"); stored titles in the host's language, `POST /spaces/{id}/title` for spaces no
+  record names, `DriveSpaceTitlesService` (refresh on a record's rename via `RefreshDriveSpaceTitlesMessage`, backfill),
+  `DriveOrphanSpacesService`, commands `DriveBackfillSpaceTitles` and `DrivePurgeOrphanSpaces`. Eval scratch spaces
+  are hidden by default.
+- **Fixed:** the last place of a connection with several roots lost its root's name in the title
+  (`ExternalDriveSpacesService::syncSpacesOfConnection()` counted the roots inside the loop).
+- **Lists:** `…/children` and `…/search` take `orderBy` `updated`, `kind`, `extension`, `status`, `uploader` (the
+  client sends the service `uploaderOrder`, the creators in the order of their names), `families` (several; CODE split
+  from TEXT, AUDIO, OTHER), `updatedFrom` / `updatedTo`, `uploadedBy`; `name` sorts naturally. New route
+  `GET /spaces/{id}/uploaders` (`DriveNodesService::findUploaderPage()`). `DriveFileFamily` gains CODE and AUDIO and
+  the rule for weak types (`text/plain` with a family's extension); `.json`, `.xml`, `.yaml` are CODE now, no longer
+  TEXT. Web: `DriveListFilters` (`families`, `updatedFrom`, `updatedTo`, `uploadedBy`), `DriveListOrder` with 8 orders,
+  `useDriveUploadersQuery`. Needs a drive service with C18 and the list parameters.
+- **ZIP downloads:** `POST /spaces/{id}/archives` (`DriveArchivesService`, `DriveArchive` with the host's
+  `downloadUrl`); the content route serves the archive token as its third kind (`DriveArchiveContentToken`, a fresh E6
+  delivery per request, `stream` or `x-accel`). Connected drives: `POST {external}/spaces/{id}/archives`
+  (`ExternalDriveAdminService::prepareArchive()`, Google Docs as PDF, the service's K18), settings
+  `CloudDrive.settings.archives.externalMaxFiles` / `externalMaxBytes`. Web: `useCreateDriveArchiveMutation`,
+  `useCreateExternalDriveArchiveMutation`. Needs a drive service with E5–E7 and K18.
+- **Connected drives, bulk:** `POST {external}/spaces/{id}/items/move` and `…/items/trash`, a result per item
+  (`DriveExternalBulkItemResults`); web `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`.
+- **Counts per family:** `GET /spaces/{id}/familyCounts` (the parameters of `…/children`; per family the files of the
+  list under every filter except the families, `fileCount`, `folderCount` beside `items`; `DriveFamilyCount(s)`). Web
+  `useDriveFamilyCountsQuery`. Needs a drive service with C19.
+- **Copy to:** `POST /spaces/{id}/nodes/copy` (the service's G6; `DriveNodesCopyRequestDto`,
+  `DriveNodeCopyResult` with `items` and `skippedInside`) and, for connected drives, `POST {external}/spaces/{id}/items/copy`
+  (`ExternalDriveAdminService::copyItems()`, ddd-agents' `COPY_BATCH`; `DriveExternalBulkItemResult::$copiedFileCount`,
+  `$refusedLines`, summed in `DriveExternalItemsBulkResponseDto`). Copy names in the host's language:
+  `DriveSpacesService::LABEL_COPY_NAME`, `LABEL_COPY_NAME_NUMBERED`, `buildCopyNameTemplates()`, `findFreeCopyName()`.
+  Needs a drive service with G6.
+- **Lists:** `recursive` with `folderNodeId` (`…/children`, `…/familyCounts`) is the folder's subtree (the service's
+  C1/C19 since the release with G6); without `folderNodeId` still the whole space.
+- **Copies keep empty folders:** `items/copy` of a connected drive makes the empty folders below a copied folder (folder
+  parts `isFolder` of the same `COPY_BATCH`; before, only folders holding a file were made). The agent's `copyFiles`
+  between our spaces and connected drives, in both directions: `CloudDriveAgentDriveStoreService` implements
+  `AgentDriveFolderTarget::ensureDriveFolder()` (our spaces, the write right), `ExternalDriveAgentStoreService::transferIntoMount()`
+  sends the plan's `emptyFolderPaths` as folder parts of its one gated step (`DriveExternalCopyPart::ofFolder()`) and
+  answers them as `createdFolderPaths`. Needs `mgamadeus/ddd-agents` with folder parts (`AgentDriveFolderTarget`,
+  `AgentConnectionSendResult::$folderLines`).
+- **Bulk skips with a code:** `DriveNodeBulkSkip::$reasonCode` (nullable; `REASON_*` constants: `NOT_FOUND`, `TRASHED`,
+  `NOT_TRASHED`, `TRASHED_WITH_FOLDER`, `INTO_ITSELF`, `NAME_TAKEN`, `ROOT_FOLDER`, `LOCKED`, `HOLDS_LIVE_NODE`,
+  `NOT_RELEASED`, `BLOCKED`, `CONTENT_MISSING`, `QUOTA_EXCEEDED`, `TOO_LARGE`, `TYPE_POLICY`, `TOO_MANY`, `INVALID`)
+  beside `reason`, for move, trash, restore, purge, empty trash, copy and transfers; `addSkip()` of `DriveNodeBulkResult`
+  and `DriveSpaceTransferResult` take an optional code. Null from a service without codes.
+- **Agent `findFiles` in our spaces and connected drives:** `*.json` words are an extension search (several allowed,
+  `angebot *.pdf *.docx`): the rest of the words is the name, one extension alone narrows the name search to `.json`,
+  the exact ending is checked (`DriveNameQuery::extractExtensions()`, `hasOneOfExtensions()`). A search without words
+  but with kinds (`kinds: ["FILE"]`) or other filters now lists the space or folder under them (the kinds go to the
+  service) instead of finding nothing.
+- **Connected drives, error codes:** the reads of a place (children, folders, search, item) answer one shape with
+  `reasonCode` `FOLDER_NOT_FOUND_AT_PROVIDER` / `ITEM_NOT_FOUND_AT_PROVIDER` (404), `ACCESS_DENIED_AT_PROVIDER` (403),
+  `CONNECTION_EXPIRED` (also when the call expired the connection) and the other unavailable reasons (403),
+  `PROVIDER_UNAVAILABLE` (502), plus `agentConnectionId`, `driveSpaceId`, `driveExternalItemId`
+  (`DriveExternalRefusalTrait`, `ExternalDriveAdminService::runPlaceRead()`). Decided by the provider's typed status:
+  needs ddd-agents with `AgentConnectionProviderStatusTrait`.
+- **Error answers by audience:** the service's release, `serviceStatus`, `serviceRelease`, `epoch` and ids in the
+  service's sentence reach only an administrator in the INTERNAL audience (`DriveCallContextsService::mayExposeServiceInternals()`,
+  hook `DriveCallContextProviderService::maySeeServiceInternals()`); partners and client APIs get the sentence without
+  them. The exception's message (logs) is unchanged.
+- **Changed:** `DriveSearchRequest::FAMILIES_BY_KIND` maps a kind to a list of families (`findFamiliesOfKind()`); the
+  kind `TEXT` takes TEXT and CODE, like the agent's `findFiles` (`CloudDriveAgentDriveFileFinderService::FAMILIES_BY_KIND`).
+- **Web: bulk reason codes** (`DriveNodeBulkSkip.reasonCode`, ddd-clouddrive-server ≥ 0.2.0). Move, trash, restore, purge and
+  empty trash answer a `FileEntriesResult`; skipped nodes are said by `driveReasonTextOf` (7 more codes:
+  `NOT_TRASHED`, `TRASHED_WITH_FOLDER`, `NAME_TAKEN`, `ROOT_FOLDER`, `LOCKED`, `HOLDS_LIVE_NODE`, `TOO_MANY`);
+  `emptyDriveTrashFully` keeps the skipped nodes of every call.
+
+- **Web: reasons of left-out entries in the person's language** (copy, bulk of a connected drive, ZIP).
+  `driveReasonTextOf(reasonCode, reason)` (`screen/driveReasonTexts.ts`, keys `…__drive-reason`) decides by the
+  `reasonCode` only; the server's English sentence is the fallback for a code the client does not know.
+
+- **Web: search and filters in a folder look into its subtree** (ddd-clouddrive-server ≥ 0.2.0). The
+  drive adapter sets `filters.subtree`; `driveChildrenArgOf` and `driveFamilyCountsArgOf` send the open folder with
+  `recursive=true` (the whole space only without a folder).
+
+- **Web: "Copy to …" in both drives**. Own spaces: `useCopyDriveNodesMutation`
+  (`POST /spaces/{id}/nodes/copy`, `DriveNodesCopyArg`, `DriveNodeCopyResult` with `items` and `skippedInside`), adapter
+  `copyEntries` (≤ 500 per call, `targetDriveSpaceId` for another space; the copy name of a taken name comes from the
+  host's route, the client sends none), `driveCopyEntriesResultOf` (skipped once each, inner ones by path, a notice for copies
+  waiting for their scan), copy targets `copyAcrossAreas` (writable spaces of our drive). Connected drives:
+  `useCopyExternalDriveItemsMutation` (`POST {external}/spaces/{id}/items/copy`, ≤ 200 per call, same drive only, asked
+  once, `refusedLines` named), `externalDriveCopyResultOf`.
+
+- **Web: a connected drive's read failures by reason code**. `children`, `folders`, `search`
+  and `items/{id}` decide by `reasonCode` only: `PROVIDER_UNAVAILABLE` → "%provider% is not answering right now" with
+  Try again; `FOLDER_NOT_FOUND_AT_PROVIDER` → "This folder no longer exists at %provider%" with Check again and back to
+  the root; `ACCESS_DENIED_AT_PROVIDER` → "No access at %provider% any more"; `ITEM_NOT_FOUND_AT_PROVIDER` takes the
+  file out of the list; `CONNECTION_EXPIRED` / `…_PAUSED` / `…_ERROR` / `ROOT_GONE`, also mid-call, read the places
+  again (`UseExternalDriveFileAdapterOptions.onPlaceUnusable`), so the place's lock replaces the list. The search over
+  all places names the two new provider reasons. Pure `externalDriveReasonCodeOf`, `externalDriveListFailureOf`,
+  `isExternalDrivePlaceReason`, `isExternalDriveItemGone`. Needs `@mgamadeus/ddd-admin-ui` with `FileListFailure`.
+- **Web: numbers in the type menu**. `useDriveFamilyCountsQuery` (`GET /spaces/{id}/familyCounts`,
+  `DriveFamilyCountsArg`, `DriveFamilyCount`, `DriveFamilyCountsResponse`, static `familyCounts`) and the adapter's
+  `useTypeCounts` (own spaces and the shared view; connected drives show none); `driveFamilyCountsArgOf`. Needs
+  `@mgamadeus/ddd-admin-ui` with `FileFiltersCapability.useTypeCounts`.
+- **Web: "Connect a drive" and "Show test spaces" as navigator rows** (`FILE_NAVIGATOR_ROW_CLASS`, the icon on the rows'
+  left edge, rows as in the main menu).
+
+- **Web: the area head per place and its settings**. `CloudDriveScreen spaceHead`
+  (`CloudDriveSpaceHeadOptions`: eyebrow, sentence, audience chip and tile per group or role, `switchRoles` for the
+  switch between a parent's roles, e.g. Internal / Shared with partners) and `spaceSettings`
+  (`CloudDriveSpaceSettingsOptions`: save the title, lock it with a reason and a link); connected drives head with the
+  root's own name, kind, rights or connection state, account crumb, "Live from … · as of …" and reload
+  (`useCloudDriveAreaHead`, `CloudDriveSpaceSettingsDialog`, `cloudDriveHeadTextOf`, `cloudDriveHeadTitleOf`,
+  `cloudDriveSiblingSpacesOf`, `fillCloudDriveHeadText`, `externalDriveConnectionChipLabelOf`).
+- **Web: navigator.** Worlds: count, the first ones, "N more Worlds", marks with initials, recently
+  opened first (`orderCloudDriveParents`, `parentVisibleLimit`, `recentSpaceIds`); hidden (test) spaces dimmed with a
+  badge (`hiddenSpaceIds`; the screen lists them only with `includeHiddenSpaces`, switch `onIncludeHiddenSpacesChange`
+  in the foot); no place in the URL opens the place used last, else `startDisplayGroup` (`recentDriveSpaces.ts`:
+  `parseRecentDriveSpaceIds`, `withRecentDriveSpace`, `startDriveSpaceIdOf`); icon defaults for UNASSIGNED / TESTS
+  (`CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS`), roles Internal / Shared with their own icons; "Connect a drive" as a row.
+- **Web: ZIP and bulk.** `useCreateDriveArchiveMutation` (`POST /spaces/{id}/archives`),
+  `useCreateExternalDriveArchiveMutation`, `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`
+  (types `DriveArchive*`, `DriveExternalItemsBulk*`); both file adapters implement `downloadEntries` and answer
+  `moveEntries` / `trashEntries` with what they skipped (`driveArchiveViewOf`, `driveEntriesResultOf`,
+  `externalDriveEntriesResultOf`, `EXTERNAL_DRIVE_BULK_LIMIT` 200); in a connected drive `moveFiles` / `trashFiles` of
+  several files use the bulk calls too (no request per file; a skipped item fails the call with its reason). A link
+  to a space of a connected drive (`?space=`) is no longer replaced by the start space while the drives still load;
+  the connected-drive adapter asks nothing about a space of ours named for one render (`isOwnSpace`, no 404 of
+  `external/spaces/{id}` when switching from a connected drive to a space of ours). Family `AUDIO` (the drive sends it; no mapping to
+  `OTHER` any more). The list remembers view, sort and columns under `storageKey('file-manager', 'cloud-drive')`.
+- **Web: places of a group under parent entries.** `DriveSpaceListItem` reads `parentGroupKey`, `parentLabel`,
+  `roleKey` (`DriveSpaceRoleKey`), `roleLabel`, `sortRank`; `cloudDriveNavigatorOf` puts a group whose spaces name a
+  parent (the Worlds) into its own section with one collapsed node per parent, its spaces named by their role
+  ("Internal", "Shared with partners", a campaign) with `roleIcons` (`CLOUD_DRIVE_DEFAULT_ROLE_ICONS`) and the parent as
+  the first crumb; the groups after it follow without a heading (`cloudDriveParentsOf`, `cloudDriveParentSectionKeyOf`,
+  `CLOUD_DRIVE_OWN_AFTER_SECTION_KEY`). `useDriveSpacesQuery({ includeHiddenSpaces })`, `CloudDriveScreen
+  includeHiddenSpaces` (test spaces, superadmins).
+- **Web: connected drives per account.** A connection's node is named by its account (address first, connection name
+  below); a place by its `rootName` with an icon of its kind (`DriveExternalRootKind`: `MY_DRIVE`, `SHARED_DRIVE`,
+  `SHARED_FOLDER`, `FOLDER`; unknown = folder; `externalDriveRootIconKindOf`), a tooltip of path, kind and account, and
+  the account as the first crumb.
+- **Web: every order and filter of the drive.** `DriveListOrder` gains `updated`, `kind`, `extension`, `status`,
+  `uploader`; `DriveListFilters` gains `families`, `updatedFrom` / `updatedTo`, `uploadedBy`; `useDriveUploadersQuery`
+  (`GET /spaces/{id}/uploaders`); the file adapter offers them all (`types`, `updated`, `uploadedBy` with
+  `useUploaders`; no people filter in the shared view), and `moveEntries` / `trashEntries` (one bulk call for files and
+  folders). Family `CODE` and `OTHER` in `DriveFileFamily`.
+
 ## 0.10.2
 
 - **Changed: a halted feed worker stays up.** `app:clouddrive:feed:consume --loopSeconds` with a halted consumer

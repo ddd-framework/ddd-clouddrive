@@ -7,6 +7,7 @@
     ],
     "consistencyExceptions": [
         {"pattern": "FileManager", "reason": "a component of the peer package @mgamadeus/ddd-admin-ui (its files entry)"},
-        {"pattern": "AdminUiProvider", "reason": "the provider component of the peer package @mgamadeus/ddd-admin-ui"}
+        {"pattern": "AdminUiProvider", "reason": "the provider component of the peer package @mgamadeus/ddd-admin-ui"},
+        {"pattern": "FileListFailure", "reason": "a type of the peer package @mgamadeus/ddd-admin-ui (its files entry): the list state of a failed read"}
     ]
 }

@@ -5,10 +5,18 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Entities\Nodes;
 
 /**
- * The family of a file (PDF, spreadsheet, image …) for lists, icons and the family filter: from the content type the
- * ingest stored, and from the name's extension when the type tells nothing (`application/octet-stream`). The one
- * place the mapping lives; {@see \DDD\Domain\CloudDrive\Services\DriveNodesService::findNodesByListQuery()} filters by
- * the same tables.
+ * The family of a file (PDF, spreadsheet, code, image …) for lists, icons and the family filter: from the content type
+ * the ingest stored and the name's extension. The one place the mapping lives; the drive service's list filter
+ * (C1 `families`) runs the same rules in SQL:
+ *
+ * 1. a type that tells nothing (`application/octet-stream`, none): the extension decides, else OTHER;
+ * 2. a weak type (`text/plain`, {@see WEAK_CONTENT_TYPES}): an extension of a family decides (a `.py` or `.csv` sent as
+ *    `text/plain`), else the type's own family (TEXT);
+ * 3. the exact types of every family, then the prefixes (`image/`, `video/`, `text/`);
+ * 4. any other type: the extension decides, else OTHER.
+ *
+ * CODE (source code, markup, configuration: `.php`, `.ts`, `.json`, `.yaml`, `.html` …) and TEXT (plain text, Markdown,
+ * logs) are separate families; OTHER is a family a filter accepts (what no other family takes).
  */
 class DriveFileFamily
 {
@@ -16,17 +24,20 @@ class DriveFileFamily
     public const string FAMILY_SPREADSHEET = 'SPREADSHEET';
     public const string FAMILY_DOCUMENT = 'DOCUMENT';
     public const string FAMILY_PRESENTATION = 'PRESENTATION';
+    public const string FAMILY_CODE = 'CODE';
     public const string FAMILY_TEXT = 'TEXT';
     public const string FAMILY_IMAGE = 'IMAGE';
     public const string FAMILY_VECTOR = 'VECTOR';
     public const string FAMILY_VIDEO = 'VIDEO';
+    public const string FAMILY_AUDIO = 'AUDIO';
     public const string FAMILY_ARCHIVE = 'ARCHIVE';
     public const string FAMILY_OTHER = 'OTHER';
 
-    /** @var string[] Every family a filter accepts */
+    /** @var string[] Every family, in the order a list sorted by kind shows them (OTHER last) */
     public const array FAMILIES = [
-        self::FAMILY_PDF, self::FAMILY_SPREADSHEET, self::FAMILY_DOCUMENT, self::FAMILY_PRESENTATION, self::FAMILY_TEXT,
-        self::FAMILY_IMAGE, self::FAMILY_VECTOR, self::FAMILY_VIDEO, self::FAMILY_ARCHIVE, self::FAMILY_OTHER,
+        self::FAMILY_PDF, self::FAMILY_SPREADSHEET, self::FAMILY_DOCUMENT, self::FAMILY_PRESENTATION, self::FAMILY_CODE,
+        self::FAMILY_TEXT, self::FAMILY_IMAGE, self::FAMILY_VECTOR, self::FAMILY_VIDEO, self::FAMILY_AUDIO, self::FAMILY_ARCHIVE,
+        self::FAMILY_OTHER,
     ];
 
     /** @var array<string, string[]> Exact content types per family (checked before the prefixes) */
@@ -38,72 +49,136 @@ class DriveFileFamily
         ],
         self::FAMILY_DOCUMENT => [
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/msword',
-            'application/vnd.oasis.opendocument.text', 'application/rtf',
+            'application/vnd.oasis.opendocument.text', 'application/rtf', 'text/rtf',
         ],
         self::FAMILY_PRESENTATION => [
             'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.ms-powerpoint',
             'application/vnd.oasis.opendocument.presentation',
         ],
         self::FAMILY_VECTOR => ['image/svg+xml'],
+        self::FAMILY_AUDIO => ['application/ogg'],
         self::FAMILY_ARCHIVE => [
             'application/zip', 'application/x-zip-compressed', 'application/gzip', 'application/x-tar',
             'application/x-7z-compressed', 'application/vnd.rar',
         ],
-        self::FAMILY_TEXT => ['application/json', 'application/xml', 'application/x-yaml', 'application/yaml'],
+        self::FAMILY_CODE => [
+            'application/json', 'application/ld+json', 'application/xml', 'text/xml', 'application/x-yaml', 'application/yaml',
+            'text/yaml', 'text/x-yaml', 'application/toml', 'text/x-toml', 'text/html', 'application/xhtml+xml', 'text/css',
+            'text/javascript', 'application/javascript', 'application/x-javascript', 'application/typescript',
+            'text/x-typescript', 'application/x-php', 'text/x-php', 'application/x-httpd-php', 'text/x-python',
+            'text/x-script.python', 'application/x-python-code', 'text/x-java', 'text/x-java-source', 'text/x-c',
+            'text/x-csrc', 'text/x-chdr', 'text/x-c++', 'text/x-c++src', 'text/x-csharp', 'text/x-go', 'text/x-rust',
+            'text/x-ruby', 'application/x-ruby', 'text/x-kotlin', 'text/x-swift', 'text/x-shellscript', 'application/x-sh',
+            'application/x-shellscript', 'text/x-sh', 'application/sql', 'text/x-sql',
+        ],
+        self::FAMILY_TEXT => [],
     ];
 
     /** @var array<string, string[]> Content type prefixes per family (after the exact types of every family) */
     public const array CONTENT_TYPE_PREFIXES_BY_FAMILY = [
         self::FAMILY_IMAGE => ['image/'],
         self::FAMILY_VIDEO => ['video/'],
+        self::FAMILY_AUDIO => ['audio/'],
         self::FAMILY_TEXT => ['text/'],
     ];
 
-    /** @var array<string, string[]> Extensions per family, used when the content type tells nothing */
+    /** @var array<string, string[]> Extensions per family (lower case, without the dot) */
     public const array EXTENSIONS_BY_FAMILY = [
         self::FAMILY_PDF => ['pdf'],
         self::FAMILY_SPREADSHEET => ['xlsx', 'xls', 'ods', 'csv', 'tsv'],
         self::FAMILY_DOCUMENT => ['docx', 'doc', 'odt', 'rtf'],
         self::FAMILY_PRESENTATION => ['pptx', 'ppt', 'odp'],
-        self::FAMILY_TEXT => ['txt', 'md', 'json', 'xml', 'yaml', 'yml', 'log'],
+        self::FAMILY_CODE => [
+            'json', 'xml', 'yaml', 'yml', 'toml', 'ini', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'js', 'mjs', 'cjs',
+            'jsx', 'ts', 'tsx', 'vue', 'svelte', 'php', 'py', 'rb', 'java', 'kt', 'kts', 'scala', 'groovy', 'gradle', 'go',
+            'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'swift', 'dart', 'lua', 'pl', 'r', 'sh', 'bash', 'zsh', 'ps1', 'bat',
+            'sql', 'graphql',
+        ],
+        self::FAMILY_TEXT => ['txt', 'text', 'md', 'markdown', 'rst', 'log'],
         self::FAMILY_IMAGE => ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'avif', 'bmp', 'tif', 'tiff'],
         self::FAMILY_VECTOR => ['svg'],
         self::FAMILY_VIDEO => ['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv'],
+        self::FAMILY_AUDIO => ['mp3', 'm4a', 'wav', 'ogg', 'oga', 'flac', 'aac', 'opus', 'wma', 'aif', 'aiff', 'mid', 'midi', 'amr'],
         self::FAMILY_ARCHIVE => ['zip', 'gz', 'tgz', 'tar', '7z', 'rar'],
     ];
 
     /** @var string[] Content types that tell nothing about the file: the extension decides */
     public const array UNSPECIFIC_CONTENT_TYPES = ['application/octet-stream', 'binary/octet-stream', ''];
 
+    /** @var string[] Types that say only "text": an extension of a family wins over them */
+    public const array WEAK_CONTENT_TYPES = ['text/plain'];
+
     /**
-     * The family of a file: by its content type, else by its extension; OTHER when neither tells.
+     * The family of a file by the rules of the class comment (the drive service's list filter follows the same rules); OTHER when nothing tells.
      */
     public static function findFamily(?string $contentType, ?string $fileName = null): string
     {
-        $normalizedContentType = strtolower(trim(explode(';', (string)$contentType)[0]));
-        if (!in_array($normalizedContentType, static::UNSPECIFIC_CONTENT_TYPES, true)) {
-            foreach (static::CONTENT_TYPES_BY_FAMILY as $family => $contentTypes) {
-                if (in_array($normalizedContentType, $contentTypes, true)) {
+        $normalizedContentType = static::normalizeContentType($contentType);
+        $familyOfExtension = static::findFamilyOfExtension(static::findExtension((string)$fileName));
+        if (in_array($normalizedContentType, static::UNSPECIFIC_CONTENT_TYPES, true)) {
+            return $familyOfExtension;
+        }
+        if (in_array($normalizedContentType, static::WEAK_CONTENT_TYPES, true) && $familyOfExtension !== static::FAMILY_OTHER) {
+            return $familyOfExtension;
+        }
+        return static::findFamilyOfContentType($normalizedContentType) ?? $familyOfExtension;
+    }
+
+    /** Lower case, without parameters (`text/plain; charset=utf-8` → `text/plain`) */
+    public static function normalizeContentType(?string $contentType): string
+    {
+        return strtolower(trim(explode(';', (string)$contentType)[0]));
+    }
+
+    /** The family of a normalized content type by the exact types, then the prefixes; null when none names it */
+    public static function findFamilyOfContentType(string $normalizedContentType): ?string
+    {
+        foreach (static::CONTENT_TYPES_BY_FAMILY as $family => $contentTypes) {
+            if (in_array($normalizedContentType, $contentTypes, true)) {
+                return $family;
+            }
+        }
+        foreach (static::CONTENT_TYPE_PREFIXES_BY_FAMILY as $family => $contentTypePrefixes) {
+            foreach ($contentTypePrefixes as $contentTypePrefix) {
+                if (str_starts_with($normalizedContentType, $contentTypePrefix)) {
                     return $family;
                 }
             }
-            foreach (static::CONTENT_TYPE_PREFIXES_BY_FAMILY as $family => $contentTypePrefixes) {
-                foreach ($contentTypePrefixes as $contentTypePrefix) {
-                    if (str_starts_with($normalizedContentType, $contentTypePrefix)) {
-                        return $family;
-                    }
-                }
-            }
         }
-        $extension = static::findExtension((string)$fileName);
+        return null;
+    }
+
+    /** The family of an extension (lower case, without the dot); OTHER for none or an unknown one */
+    public static function findFamilyOfExtension(string $extension): string
+    {
+        if ($extension === '') {
+            return static::FAMILY_OTHER;
+        }
         foreach (static::EXTENSIONS_BY_FAMILY as $family => $extensions) {
-            if ($extension !== '' && in_array($extension, $extensions, true)) {
+            if (in_array($extension, $extensions, true)) {
                 return $family;
             }
         }
         return static::FAMILY_OTHER;
     }
 
+    /** @return string[] Every exact content type of every family */
+    public static function findAllContentTypes(): array
+    {
+        return array_values(array_merge(...array_values(static::CONTENT_TYPES_BY_FAMILY)));
+    }
+
+    /** @return string[] Every content type prefix of every family */
+    public static function findAllContentTypePrefixes(): array
+    {
+        return array_values(array_merge(...array_values(static::CONTENT_TYPE_PREFIXES_BY_FAMILY)));
+    }
+
+    /** @return string[] Every extension of every family */
+    public static function findAllExtensions(): array
+    {
+        return array_values(array_merge(...array_values(static::EXTENSIONS_BY_FAMILY)));
+    }
     /** Lower case, without the dot; '' without one */
     public static function findExtension(string $fileName): string
     {

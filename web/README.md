@@ -139,12 +139,12 @@ registerCloudDriveCanvases({
 ```
 
 Call it once, outside React, before the first chat (next to `registerDriveFileCardsSource`). It registers, on
-`@mgamadeus/ddd-agents` ≥ 0.14.0 (`registerCanvasKind`, `registerConversationWidgets`, `registerDriveFileCanvasOpener`;
+`@mgamadeus/ddd-agents` ≥ 0.15.0 (`registerCanvasKind`, `registerConversationWidgets`, `registerDriveFileCanvasOpener`;
 `useCanvasTitleSlot`, `useCanvasLabel`):
 
 - **the canvas kind `cloudDriveFile`**: a file of a `DriveFiles` block that has a preview (a picture, a PDF, Markdown,
   source code, text, CSV, video, sound, and an Office document the server renders as PDF) opens beside the chat in
-  `FileViewer` of `@mgamadeus/ddd-admin-ui/files` (≥ 0.11.0) — preview, choice of a stored version, download, "Show in
+  `FileViewer` of `@mgamadeus/ddd-admin-ui/files` (≥ 0.13.0) — preview, choice of a stored version, download, "Show in
   the drive". Files without a preview keep the tab and the download.
   `fileHeaderVariant` picks the viewer's head: `row` (default; the compact row with labelled buttons) or `title` (the
   card head: large name, facts line, icon buttons with a tooltip, ⋯ menu; "Show in the drive" becomes an icon button

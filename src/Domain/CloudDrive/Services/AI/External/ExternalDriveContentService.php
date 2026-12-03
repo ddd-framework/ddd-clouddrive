@@ -21,6 +21,7 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionOperationsService;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalFolderNames;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpaceFacts;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItems;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRenditions;
@@ -57,6 +58,58 @@ class ExternalDriveContentService extends Service
 
     /** @var string What the mirror row of a space's root holds as its type when the root is a shared drive (never a provider type) */
     public const string SHARED_DRIVE_ROOT_MIME_TYPE = 'application/x.external-drive-root.shared-drive';
+
+    /** @var string The root's type when the root is the connected account's own drive (Google "My Drive") */
+    public const string MY_DRIVE_ROOT_MIME_TYPE = 'application/x.external-drive-root.my-drive';
+
+    /** @var string The root's type when the root is a folder someone else shared with the connected account */
+    public const string SHARED_FOLDER_ROOT_MIME_TYPE = 'application/x.external-drive-root.shared-folder';
+
+    /** @var string The root's type when the root is a folder of the connected account's own drive */
+    public const string OWN_FOLDER_ROOT_MIME_TYPE = 'application/x.external-drive-root.own-folder';
+
+    /** @var string The provider's folder type: on a root's mirror row only from before the root kinds were kept */
+    public const string PROVIDER_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+
+    /** @var array<string, string> The root kind of the facts by the root's type on its mirror row */
+    public const array ROOT_KIND_BY_ROOT_MIME_TYPE = [
+        self::SHARED_DRIVE_ROOT_MIME_TYPE => DriveExternalSpaceFacts::ROOT_KIND_SHARED_DRIVE,
+        self::MY_DRIVE_ROOT_MIME_TYPE => DriveExternalSpaceFacts::ROOT_KIND_MY_DRIVE,
+        self::SHARED_FOLDER_ROOT_MIME_TYPE => DriveExternalSpaceFacts::ROOT_KIND_SHARED_FOLDER,
+        self::OWN_FOLDER_ROOT_MIME_TYPE => DriveExternalSpaceFacts::ROOT_KIND_FOLDER,
+    ];
+
+    /**
+     * The type a root's mirror row keeps: what kind of place the root is (shared drive, own drive, folder shared with
+     * the account, own folder); the provider's type for a root that is no folder. A folder whose owner the provider
+     * does not name is an own folder.
+     */
+    public static function buildRootMimeType(AgentConnectionDriveItem $driveItem): string
+    {
+        return match (true) {
+            $driveItem->isSharedDriveRoot() => static::SHARED_DRIVE_ROOT_MIME_TYPE,
+            $driveItem->isMyDriveRoot() => static::MY_DRIVE_ROOT_MIME_TYPE,
+            $driveItem->isFolderSharedWithConnectedAccount() => static::SHARED_FOLDER_ROOT_MIME_TYPE,
+            $driveItem->isFolder() => static::OWN_FOLDER_ROOT_MIME_TYPE,
+            default => mb_substr($driveItem->mimeType, 0, 255),
+        };
+    }
+
+    /**
+     * Whether a root's mirror row holds the provider's facts of the root: never read (no type), or read before the root
+     * kinds were kept (the provider's folder type), means the root is read at the provider again once.
+     */
+    public static function hasCurrentRootFacts(DriveExternalItem $rootItem): bool
+    {
+        $mimeType = $rootItem->mimeType ?? null;
+        return $mimeType !== null && $mimeType !== static::PROVIDER_FOLDER_MIME_TYPE;
+    }
+
+    /** The root kind of the facts (SHARED_DRIVE, MY_DRIVE, SHARED_FOLDER, FOLDER) from the type of the root's mirror row */
+    public static function findRootKindOfRootItem(DriveExternalItem $rootItem): string
+    {
+        return static::ROOT_KIND_BY_ROOT_MIME_TYPE[(string)($rootItem->mimeType ?? '')] ?? DriveExternalSpaceFacts::ROOT_KIND_FOLDER;
+    }
 
     public const string PDF_CONTENT_TYPE = 'application/pdf';
 
@@ -285,11 +338,12 @@ class ExternalDriveContentService extends Service
 
     /**
      * What the provider says about the space's root, kept on its mirror row: the link, what the token may do there,
-     * and whether it is the root of a shared drive ({@see SHARED_DRIVE_ROOT_MIME_TYPE}). Name and path stay ours.
+     * and what kind of place the root is ({@see buildRootMimeType()}: shared drive, own drive, folder shared with the
+     * account, own folder). Name and path stay ours.
      */
     protected function storeRootFacts(DriveExternalItem $rootItem, AgentConnectionDriveItem $driveItem): DriveExternalItem
     {
-        $rootItem->mimeType = $driveItem->driveId !== null && $driveItem->driveId === $driveItem->itemId ? static::SHARED_DRIVE_ROOT_MIME_TYPE : mb_substr($driveItem->mimeType, 0, 255);
+        $rootItem->mimeType = static::buildRootMimeType($driveItem);
         $rootItem->canEdit = $driveItem->canEdit;
         $rootItem->canComment = $driveItem->canComment;
         $rootItem->canShare = $driveItem->canShare;

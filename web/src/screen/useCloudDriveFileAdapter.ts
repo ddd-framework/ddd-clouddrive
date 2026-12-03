@@ -17,17 +17,24 @@ import type {
   FileQueryOptions,
   FileQueryState,
   FileTrashQuery,
+  FileUploadersQuery,
+  FileUploadersView,
+  FileTypeCountsView,
+  FileAreaRefView,
 } from '@mgamadeus/ddd-admin-ui/files';
 import type { FileAreaKey, FileAreaView, FileDetailView, FileEventView, FileItemId, FolderView } from '@mgamadeus/ddd-admin-ui/files';
-import { isFileBeingChecked } from '@mgamadeus/ddd-admin-ui/files';
+import { fileTypeCountsOf, isFileBeingChecked } from '@mgamadeus/ddd-admin-ui/files';
 import type { CloudDriveApi } from '../api.ts';
 import { driveCopyOriginViewOf } from './driveCopyOrigin.ts';
 import { driveListPollingIntervalOf } from './driveListPolling.ts';
 import { buildCloudDriveFileActions, type CloudDriveFileActionTriggers, type DriveNodeFact, rememberDriveNodes } from './driveFileActions.ts';
 import {
   DRIVE_LIST_PAGE_SIZE,
+  DRIVE_ORDERS,
+  driveAreaRefOf,
   driveAreaViewOf,
   driveChildrenArgOf,
+  driveFamilyCountsArgOf,
   driveEventViewOf,
   driveFileItemsOf,
   driveFileViewOf,
@@ -38,6 +45,7 @@ import {
   nextDriveListLimit,
 } from './driveFileMapping.ts';
 import type { DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
+import { isExternalDriveSpace } from './externalDriveMapping.ts';
 
 /** How many changes the drawer shows. */
 export const DRIVE_ACTIVITY_LIMIT = 20;
@@ -73,7 +81,9 @@ export interface CloudDriveFileAdapterContext {
 export const CLOUD_DRIVE_FILE_CAPABILITIES: Omit<FileManagerCapabilities, 'trash'> = {
   versions: { replacementExtension: 'same' },
   activity: { limit: DRIVE_ACTIVITY_LIMIT },
-  filters: { family: true, created: true, uploadedByMe: true, orders: ['name', 'created', 'size'] },
+  // every order and filter is the drive's (the backend sorts and filters every page; folders first); search and
+  // filters look into the open folder and below it (`recursive` with `folderNodeId`, drive service ≥ r3)
+  filters: { family: true, types: true, created: true, updated: true, uploadedByMe: true, subtree: true, orders: DRIVE_ORDERS },
   workingCopy: {},
   malwareScan: { enabled: true },
 };
@@ -273,22 +283,70 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const [updateMetadata] = api.useUpdateDriveNodeMetadataMutation();
     const [createFolder] = api.useCreateDriveFolderMutation();
     const [moveNodes] = api.useMoveDriveNodesMutation();
+    const [copyNodes] = api.useCopyDriveNodesMutation();
     const [trashNodes] = api.useTrashDriveNodesMutation();
     const [restoreNodes] = api.useRestoreDriveNodesMutation();
     const [purgeNodes] = api.usePurgeDriveNodesMutation();
     const [emptyTrash] = api.useEmptyDriveTrashMutation();
     const [restoreVersion] = api.useRestoreDriveVersionMutation();
+    const [createArchive] = api.useCreateDriveArchiveMutation();
     const rootNodeId = space.item?.rootNodeId ?? null;
     const canManage = space.item?.canManage === true;
 
     const triggers: CloudDriveFileActionTriggers = {
-      reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, trashNodes, restoreNodes,
-      purgeNodes, emptyTrash, restoreVersion,
+      reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes,
+      purgeNodes, emptyTrash, restoreVersion, createArchive,
     };
     return useMemo(
       () => buildCloudDriveFileActions(triggers, { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId: adapterContext.getAgentConversationId }),
-      [canManage, rootNodeId, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion]
+      [canManage, rootNodeId, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive]
     );
+  };
+
+  /** The uploaders of the open folder (with what lies below it while the list looks into every folder). */
+  const useUploaders = (query: FileUploadersQuery | null): FileQueryState<FileUploadersView> => {
+    const driveSpaceId = query ? ownSpaceIdOf(query.areaKey) : 0;
+    const space = useSpaceItem(query?.areaKey);
+    const folderNodeId = !query || query.folderId === undefined ? undefined : query.folderId === 'root' ? (space.item?.rootNodeId ?? undefined) : Number(query.folderId);
+    const uploadersQuery = api.useDriveUploadersQuery(
+      { driveSpaceId, folderNodeId, recursive: query?.recursive || undefined },
+      { skip: driveSpaceId === 0 || (query?.folderId === 'root' && space.item === undefined) }
+    );
+    const answer = uploadersQuery.data;
+    const data = useMemo<FileUploadersView | undefined>(
+      () =>
+        answer
+          ? {
+              uploaders: (answer.items?.elements ?? []).flatMap(uploader =>
+                uploader.principalKey ? [{ key: uploader.principalKey, name: uploader.name ?? uploader.principalKey, fileCount: uploader.fileCount }] : []
+              ),
+              isTruncated: answer.isTruncated === true,
+            }
+          : undefined,
+      [answer]
+    );
+    return { data, isLoading: uploadersQuery.isLoading, isFetching: uploadersQuery.isFetching, isError: uploadersQuery.isError, refetch: uploadersQuery.refetch };
+  };
+
+  /** The type menu's numbers: files per family and the folders of the list under its other filters. */
+  const useTypeCounts = (query: FileListQuery | null): FileQueryState<FileTypeCountsView> => {
+    const space = useSpaceItem(query?.areaKey);
+    const skip = query === null || space.item === undefined || ownSpaceIdOf(query.areaKey) === 0;
+    const countsQuery = api.useDriveFamilyCountsQuery(query && !skip ? driveFamilyCountsArgOf(query, space.item?.rootNodeId) : { driveSpaceId: 0 }, { skip });
+    const answer = skip ? undefined : countsQuery.data;
+    const data = useMemo<FileTypeCountsView | undefined>(
+      () => (answer ? { counts: fileTypeCountsOf(answer.items?.elements ?? [], answer.folderCount) } : undefined),
+      [answer]
+    );
+    return { data, isLoading: countsQuery.isLoading, isFetching: countsQuery.isFetching, isError: countsQuery.isError, refetch: countsQuery.refetch };
+  };
+
+  /** "Copy to …": every space of our drive the viewer may write; never a connected drive. */
+  const useCopyTargetAreas = (): FileQueryState<readonly FileAreaRefView[]> => {
+    const spacesQuery = api.useDriveSpacesQuery();
+    const spaces = spacesQuery.data?.items?.elements;
+    const data = useMemo(() => (spaces ? spaces.filter(space => space.canWrite && !isExternalDriveSpace(space)).map(driveAreaRefOf) : undefined), [spaces]);
+    return { data, isLoading: spacesQuery.isLoading, isFetching: spacesQuery.isFetching, isError: spacesQuery.isError, refetch: spacesQuery.refetch };
   };
 
   return {
@@ -299,6 +357,12 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     useActions,
     capabilities: {
       ...CLOUD_DRIVE_FILE_CAPABILITIES,
+      copyAcrossAreas: { useCopyTargetAreas },
+      // who uploaded: the shared (partner) view gets no principal keys, so it offers no people filter
+      filters:
+        api.audience === 'shared'
+          ? { ...CLOUD_DRIVE_FILE_CAPABILITIES.filters, useTypeCounts }
+          : { ...CLOUD_DRIVE_FILE_CAPABILITIES.filters, uploadedBy: true, useUploaders, useTypeCounts },
       trash: { useTrash },
       activity: { limit: DRIVE_ACTIVITY_LIMIT, useAccessEvents },
       location: { resolveLocation },

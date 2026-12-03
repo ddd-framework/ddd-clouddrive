@@ -14,6 +14,7 @@ use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Services\DriveCallContextProvider;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
@@ -152,10 +153,17 @@ class DriveSpaceMountResolverService extends Service
         return [$this->getDriveCallContextsService()->getDriveCallContextProvider()->buildOwnDriveScopeKey($ownerAccountId)];
     }
 
-    /** The title of a new own drive; a host names it after its own record */
+    /**
+     * The title of a new own drive: the label of its record in the language of stored titles
+     * ({@see DriveSpacesService::buildStoredTitleOfSpaceKey()}, the host's DriveSpaceAnchorsService), else
+     * "Agent space <id>". Later renames of the record follow through DriveSpaceTitlesService.
+     */
     protected function buildOwnDriveSpaceTitle(AgentSpace $agentSpace, int $agentSpaceId): string
     {
-        return 'Agent space ' . $agentSpaceId;
+        /** @var DriveSpacesService $driveSpacesService */
+        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
+        return $driveSpacesService->buildStoredTitleOfSpaceKey(self::OWN_DRIVE_SPACE_KIND, static::buildOwnDriveSpaceKey($agentSpaceId))
+            ?? 'Agent space ' . $agentSpaceId;
     }
 
     /**

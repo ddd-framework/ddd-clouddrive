@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* environment, call contexts (DriveCallContextProvider, USER vs SYSTEM, runAsSystem, principal keys), REMOTE repositories, bytes through the host (stream or x-accel), imports and personalFolders, copy origin, connected drives as places, search over every space, change feed and outbox (app:clouddrive:feed:consume, outbox:send, feed:reset-cursor), the npm screen and canvas, the agent part. Use when adding the drive to a host, upgrading a host from 0.9, granting a team or partner access to a space, a drive call answers 400, 401, 403, 404 or 409, a download or Range request fails, setting up x-accel or a gateway in front of the service, copying media into a drive, deciding which folders hold personal data, showing a connected Google Drive, the outbox lags or the feed halts after a service restore, a file stays BLOCKED, or wiring the drive for the agent or browser."
+description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts (USER vs SYSTEM, runAsSystem), REMOTE repositories, bytes through the host (stream, x-accel), imports and personalFolders, copy origin, anchored spaces (labels, stored titles, orphan clean-up), list sort and filters, ZIP downloads, copy to, connected drives as places, search over every space, change feed and outbox, the npm screen and canvas, the agent part. Use when adding the drive to a host, granting a team or partner access to a space, a drive call answers 400, 401, 403, 404 or 409, a download fails, setting up x-accel, naming spaces after the host's records or a space shows a raw title, zipping or copying files, deciding which folders hold personal data, json files list as code, showing a connected Google Drive, the outbox lags or the feed halts after a restore, a file stays BLOCKED, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
   version: 0.10.2
@@ -28,13 +28,18 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 | Environment and settings | "Install" 2–3; `config/app/CloudDrive/settings.php` |
 | Bytes through the host: content URL, `stream` / `x-accel`, uploads, working-copy byte paths | "Bytes through the host"; `DriveContentStreamsService`, `DriveContentTokensService`, `Services/Content/DriveUploadBytesService.php`, `DriveHostUrlsService` |
 | Routes and the hooks of the host (names, labels, mounts, audience) | "Routes", "Hooks of the host"; `CloudDriveControllerTrait`, `DriveSpacesService`, `DriveActorNamesService` |
+| Anchored spaces: labels, groups and nesting from the host's records, "Deleted <kind> · …", stored titles that follow renames, the rename route, backfill and orphan clean-up commands | [references/anchored-spaces.md](references/anchored-spaces.md); README "Anchored spaces"; `Services/Anchors/`, `DriveSpaceAnchor` |
 | Change feed and outbox, host tables, crons | "Change feed and outbox"; `DriveFeedConsumerService`, `DriveOutboxService` |
 | Files of other sources: the source `drive`, imports | "Files of other sources"; `Services/Files/CloudDriveFileSourceService.php`, `DriveImportsService` |
+| Lists (sort, families, uploader filter, `…/uploaders`, counts per family `…/familyCounts`) and ZIP downloads | README "Routes"; `DriveNodesService::findNodeListPage()` / `findUploaderPage()` (a `DriveUploadersPage`: `DriveUploaders` of `DriveUploader`, `isTruncated`), `CloudDriveControllerTrait::getDriveFamilyCounts()` (`DriveFamilyCounts` of `DriveFamilyCount`), `DriveArchivesService` (`DriveArchiveBlobEntries` of `DriveArchiveBlobEntry`, `DriveArchiveSkippedItems` of `DriveArchiveSkippedItem`), `DriveArchiveContentToken` |
+| Copy to (`…/nodes/copy`, connected drives `…/items/copy`), copy names in the host's language | README "Routes" and "External drives"; `CloudDriveControllerTrait::copyDriveNodes()` (`DriveNodeCopyItems` of `DriveNodeCopyItem`, `DriveNodeCopySkips` of `DriveNodeCopySkip`), `ExternalDriveAdminService::copyItems()`, `DriveSpacesService::buildCopyNameTemplates()` (a `DriveCopyNameTemplates`) |
+| Name searches with `*.<extension>` words | `DriveNameQuery::extractExtensions()` (a `DriveExtensionQuery`: `nameQuery`, `extensions`), used by `findFiles` in our spaces and in connected drives |
+| Error answers: internals only for administrators; codes of a connected drive's reads | README "What the client is", "External drives"; `DriveServiceClient::applyAnswerAudience()`, `DriveCallContextsService::mayExposeServiceInternals()`, `ExternalDriveAdminService::runPlaceRead()` |
 | Where a copy came from | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
-| Connected drives as places, one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `ExternalDriveBlobsService`, `DriveSearchService` |
+| Connected drives as places (root kinds, bulk move / trash / copy, ZIP, read refusals by `reasonCode`), one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `ExternalDriveBlobsService`, `DriveSearchService` |
 | Agent part (store, mounts, `findFiles`, file changes, external mounts, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
 | Files from the agent's browser | [references/browser-file-sink.md](references/browser-file-sink.md); `CloudDriveBrowserFileSinkService` |
-| npm screen: places navigator, overview, search over every place, canvas head | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
+| npm screen: places navigator (parents, roles, hidden spaces, area head and settings), overview, search over every place, lists, ZIP, copy and bulk in the file adapters, reason texts, canvas head | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
 | npm exports one by one | [references/web-exports.md](references/web-exports.md) |
 | Tests and the integration harness | "Tests"; `tests/Integration/Support/DriveServerTestCase.php` |
 | Upgrade of a host from 0.9 | "Upgrade from 0.9 for a host" |
@@ -67,8 +72,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 6. **x-accel only:** the internal nginx location described in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet: it proxies
    to the service's `/drive-content/`, sets the credential, redacts the token in its log.
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
-8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.11, for `./canvas`
-   `@mgamadeus/ddd-agents` 0.14): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
+8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.13, for `./canvas`
+   `@mgamadeus/ddd-agents` 0.15): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
    `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource`
    ([references/web-screen-and-places.md](references/web-screen-and-places.md)).
 9. **With ddd-agents:** `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in

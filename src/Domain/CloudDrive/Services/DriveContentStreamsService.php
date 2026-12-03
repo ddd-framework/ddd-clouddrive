@@ -83,15 +83,19 @@ class DriveContentStreamsService extends Service
         $driveContentToken = $driveContentTokensService->readTokenIgnoringExpiry($contentToken);
         // the token of an external drive's item (its own payload) is the other kind this route serves
         $driveExternalContentToken = $driveContentToken === null ? $driveContentTokensService->readExternalTokenIgnoringExpiry($contentToken) : null;
-        if ($driveContentToken === null && $driveExternalContentToken === null) {
+        // the third kind: a ZIP download (DriveArchivesService)
+        $driveArchiveContentToken = $driveContentToken === null && $driveExternalContentToken === null ? $driveContentTokensService->readArchiveTokenIgnoringExpiry($contentToken) : null;
+        if ($driveContentToken === null && $driveExternalContentToken === null && $driveArchiveContentToken === null) {
             throw DriveServiceForbiddenException::fromServiceAnswer(403, 'The content link is invalid; open the file again.', self::REASON_TOKEN_INVALID);
         }
-        if (($driveContentToken ?? $driveExternalContentToken)->isExpired()) {
+        if (($driveContentToken ?? $driveExternalContentToken ?? $driveArchiveContentToken)->isExpired()) {
             throw DriveServiceForbiddenException::fromServiceAnswer(403, 'The content link has expired; open the file again.', self::REASON_TOKEN_EXPIRED);
         }
-        $deliveryUrl = $driveContentToken !== null
-            ? $this->requestDeliveryOfToken($driveContentToken)
-            : $this->requestDeliveryOfExternalToken($driveExternalContentToken);
+        $deliveryUrl = match (true) {
+            $driveContentToken !== null => $this->requestDeliveryOfToken($driveContentToken),
+            $driveExternalContentToken !== null => $this->requestDeliveryOfExternalToken($driveExternalContentToken),
+            default => $this->getDriveArchivesService()->requestDelivery($driveArchiveContentToken),
+        };
         return $this->createDeliveryResponse($deliveryUrl, $request);
     }
 
@@ -183,6 +187,12 @@ class DriveContentStreamsService extends Service
      *
      * @throws ForbiddenException the account no longer exists
      */
+    /** {@see buildCallContextOfToken()} for another kind of the host's tokens (a ZIP download's account and audience) */
+    public function buildCallContextOfContentToken(DriveContentToken $driveContentToken): DriveCallContext
+    {
+        return $this->buildCallContextOfToken($driveContentToken);
+    }
+
     protected function buildCallContextOfToken(DriveContentToken $driveContentToken): DriveCallContext
     {
         $account = $driveContentToken->accountId !== null ? $this->requireAccount($driveContentToken->accountId) : null;
@@ -314,6 +324,13 @@ class DriveContentStreamsService extends Service
         /** @var ExternalDriveAdminService $externalDriveAdminService */
         $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
         return $externalDriveAdminService;
+    }
+
+    protected function getDriveArchivesService(): DriveArchivesService
+    {
+        /** @var DriveArchivesService $driveArchivesService */
+        $driveArchivesService = DDDService::instance()->getService(DriveArchivesService::class);
+        return $driveArchivesService;
     }
 
     protected function getDriveContentTokensService(): DriveContentTokensService

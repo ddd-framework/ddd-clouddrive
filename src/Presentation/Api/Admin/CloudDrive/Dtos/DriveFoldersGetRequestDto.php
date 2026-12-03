@@ -14,7 +14,7 @@ class DriveFoldersGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::PATH, required: true)]
     public int $driveSpaceId;
 
-    /** @var bool|null Also system folders (`work/`) */
+    /** @var bool|null System folders (`work/`): true shows, false hides them; not given, a manager of the space sees them */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $includeSystem = null;
 }

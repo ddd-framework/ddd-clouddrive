@@ -292,7 +292,7 @@ export interface DriveFileCardsArg {
 // ─── File manager payloads (mgamadeus/ddd-clouddrive ≥ 0.1.0-rc.10) ────────────────────────────────────────────────
 
 /** The file families of the drive (from the content type and the extension). */
-export type DriveFileFamily = 'PDF' | 'SPREADSHEET' | 'DOCUMENT' | 'PRESENTATION' | 'TEXT' | 'IMAGE' | 'VECTOR' | 'VIDEO' | 'ARCHIVE';
+export type DriveFileFamily = 'PDF' | 'SPREADSHEET' | 'DOCUMENT' | 'PRESENTATION' | 'CODE' | 'TEXT' | 'IMAGE' | 'VECTOR' | 'VIDEO' | 'AUDIO' | 'ARCHIVE' | 'OTHER';
 
 /** The scan state a file shows (of its current version, else of its newest one). */
 /** `BLOCKED` (ddd-clouddrive ≥ rc.12): refused by the space's type policy; `INFECTED`: malware. */
@@ -370,6 +370,14 @@ export interface DriveSpaceQuota {
   pendingBytes?: number | null;
 }
 
+/** The role of a space under its parent entry (`DriveSpaceListItem.roleKey`); an unknown role is shown by its label. */
+export type DriveSpaceRoleKey = 'INTERNAL' | 'SHARED' | 'CAMPAIGN' | (string & {});
+
+/** `GET /spaces/list`: `includeHiddenSpaces` adds the spaces hidden by default (test spaces; superadmins only). */
+export interface DriveSpacesArg {
+  includeHiddenSpaces?: boolean;
+}
+
 /** One space as the picker and the file manager read it (`DriveSpaceListItem`). */
 export interface DriveSpaceListItem {
   id: number;
@@ -383,6 +391,19 @@ export interface DriveSpaceListItem {
   spaceKind?: string | null;
   audience?: DriveSpaceAudience | null;
   rootNodeId?: number | null;
+  /**
+   * The entry the space belongs under inside its group (`world:<id>`: the World of a World's internal or shared space
+   * or of a campaign); `null` = directly in the group. ddd-clouddrive ≥ 0.10.3 (host hook); absent before.
+   */
+  parentGroupKey?: string | null;
+  /** The name of the `parentGroupKey` entry (the World's name). */
+  parentLabel?: string | null;
+  /** The space's role under its parent: INTERNAL, SHARED, CAMPAIGN (a host may send others); `null` = none. */
+  roleKey?: DriveSpaceRoleKey | null;
+  /** The role's name, translated ("Internal", "Shared with partners", a campaign's name). */
+  roleLabel?: string | null;
+  /** The order under the parent (0 internal, 1 shared, 2 campaigns); the server lists the spaces already in order. */
+  sortRank?: number | null;
   quota: DriveSpaceQuota;
   canWrite: boolean;
   canManage: boolean;
@@ -482,7 +503,22 @@ export interface DriveNodeBulkResult {
   folderCount: number;
   /** `true`: an empty-trash call stopped at its batch; call again. */
   hasMore: boolean;
-  skipped?: { elements?: { driveNodeId: number; reason: string }[] } | null;
+  skipped?: { elements?: DriveNodeBulkSkip[] } | null;
+}
+
+/**
+ * Code of a skipped node of a bulk action (move, trash, restore, purge, empty trash, copy, transfer):
+ * NOT_FOUND, TRASHED, NOT_TRASHED, TRASHED_WITH_FOLDER, INTO_ITSELF, NAME_TAKEN, ROOT_FOLDER, LOCKED, HOLDS_LIVE_NODE,
+ * NOT_RELEASED, BLOCKED, CONTENT_MISSING, QUOTA_EXCEEDED, TOO_LARGE, TYPE_POLICY, TOO_MANY, INVALID.
+ */
+export type DriveNodeBulkSkipReasonCode = string;
+
+/** A node a bulk action left as it was (`DriveNodeBulkSkip`). */
+export interface DriveNodeBulkSkip {
+  driveNodeId: number;
+  /** Null from a drive service without codes. */
+  reasonCode?: DriveNodeBulkSkipReasonCode | null;
+  reason: string;
 }
 
 export interface DriveListItemsResponse<TItem> {
@@ -504,7 +540,8 @@ export interface DriveNodeBulkResponse {
 }
 
 /** The orders of a list. */
-export type DriveListOrder = 'name' | 'created' | 'size';
+/** The orders of a list (folders always first; `name` natural, without regard to case and accents; `kind`, `extension`, `status`, `uploader` sort by the key in the direction, then by name A–Z). */
+export type DriveListOrder = 'name' | 'created' | 'updated' | 'size' | 'kind' | 'extension' | 'status' | 'uploader';
 
 /** The filters of `children` (and `search`); without any the folder answers as before. */
 export interface DriveListFilters {
@@ -513,14 +550,66 @@ export interface DriveListFilters {
   /** A part of the name. */
   query?: string;
   family?: DriveFileFamily;
+  /** Several families at once (OR); the list then holds files only, no folders. */
+  families?: readonly DriveFileFamily[];
   /** `Y-m-d`. */
   createdFrom?: string;
   /** `Y-m-d`. */
   createdTo?: string;
   /** Only what the caller created: the drive service compares the creator's principal key with the caller's (ddd-clouddrive ≥ 0.10.0). */
   createdByMe?: boolean;
+  /** Changed on or after this day (`Y-m-d`, whole days). */
+  updatedFrom?: string;
+  /** Changed on or before this day (`Y-m-d`, whole days). */
+  updatedTo?: string;
+  /** Uploaded by this principal (`account:7`; `DriveUploader.principalKey`). */
+  uploadedBy?: string;
   orderBy?: DriveListOrder;
   orderDirection?: 'asc' | 'desc';
+}
+
+/**
+ * `GET /spaces/{id}/familyCounts`: the same parameters as `children` (folder, `recursive`, `query`, dates, `uploadedBy`
+ * …); `family`, `families`, order and paging are ignored (ddd-clouddrive ≥ 0.11).
+ */
+export type DriveFamilyCountsArg = Omit<DriveChildrenArg, 'family' | 'families' | 'orderBy' | 'orderDirection' | 'cursor' | 'limit'>;
+
+/** How many files of one family the list holds. */
+export interface DriveFamilyCount {
+  family: DriveFileFamily;
+  count: number;
+}
+
+/**
+ * The numbers of a type filter: the file count of every family (in the families' order, 0 included) of the list under
+ * every filter except the families, plus its files and folders.
+ */
+export interface DriveFamilyCountsResponse {
+  items: { elements: DriveFamilyCount[] } | null;
+  fileCount: number;
+  folderCount: number;
+}
+
+/** `GET /spaces/{id}/uploaders`: the whole space, a folder's children, or with `recursive` a folder's subtree. */
+export interface DriveUploadersArg {
+  driveSpaceId: number;
+  folderNodeId?: number | null;
+  recursive?: boolean;
+  includeSystem?: boolean;
+}
+
+/** One creator: the `principalKey` is the value of `uploadedBy` (null for the shared audience: names only). */
+export interface DriveUploader {
+  principalKey: string | null;
+  name: string | null;
+  nodeCount: number;
+  fileCount: number;
+}
+
+/** The creators by name (unnamed last), at most 500. */
+export interface DriveUploadersResponse {
+  items: { elements: DriveUploader[] } | null;
+  isTruncated: boolean;
 }
 
 export interface DriveTrashArg {
@@ -562,6 +651,61 @@ export interface DriveNodesBulkMoveArg extends DriveNodesBulkArg {
   targetFolderNodeId?: number | null;
 }
 
+/**
+ * `POST {prefix}/spaces/{driveSpaceId}/nodes/copy`: files and folders (folders with their subtree) into a folder of the
+ * same or another space; read right on the source, write right on the target. Errors of the whole call: 400
+ * `COPY_TOO_LARGE` (more than 5000 nodes with the subtrees), 404 / 403 when the target cannot be read or written.
+ */
+export interface DriveNodesCopyArg extends DriveNodesBulkArg {
+  /** Omitted = the source space. */
+  targetDriveSpaceId?: number | null;
+  /**
+   * Omitted = the target space's root. A copy whose name is taken gets "(copy)" in the person's language: the host's
+   * route sets the name templates (`copyNameTemplate*` of the request), the client never sends them.
+   */
+  targetFolderNodeId?: number | null;
+}
+
+/**
+ * Why a copy left a node out (`DriveNodeCopyResult::REASON_*`): `NOT_FOUND`, `TRASHED`, `NOT_RELEASED`, `BLOCKED`,
+ * `CONTENT_MISSING`, `INTO_ITSELF`, `QUOTA_EXCEEDED`, `TOO_LARGE`, `TYPE_POLICY`, `INVALID`.
+ */
+export type DriveNodeCopyReasonCode = string;
+
+/** What a copy did with one node asked for (`DriveNodeCopyItem`). */
+export interface DriveNodeCopyItem {
+  sourceDriveNodeId: number;
+  /** The copy exists (a folder: with what of its subtree could be copied). */
+  isCopied: boolean;
+  driveNodeId: number | null;
+  /** The copy's name (`… (copy)` when the name was taken in the target folder). */
+  name: string | null;
+  nodeType?: 'FILE' | 'FOLDER' | null;
+  /** A file copied into another space waits for its scan there: not readable until it is released. */
+  isPending: boolean;
+  reasonCode: DriveNodeCopyReasonCode | null;
+  reason: string | null;
+}
+
+/** A node inside a copied folder that was left out (`DriveNodeCopySkip`). */
+export interface DriveNodeCopySkip {
+  driveNodeId: number;
+  /** Its path in the source space. */
+  path: string;
+  reasonCode: DriveNodeCopyReasonCode;
+  reason: string;
+}
+
+/** What a copy did (`DriveNodeCopyResult`): the counts and `skipped` of every bulk action, one item per node asked for. */
+export interface DriveNodeCopyResult extends DriveNodeBulkResult {
+  items?: { elements?: DriveNodeCopyItem[] } | null;
+  skippedInside?: { elements?: DriveNodeCopySkip[] } | null;
+}
+
+export interface DriveNodesCopyResponse {
+  result: DriveNodeCopyResult;
+}
+
 export interface DriveNodeMetadataArg {
   driveNodeId: number;
   tags?: string[] | null;
@@ -574,7 +718,11 @@ export interface DriveNodeMetadataArg {
 export type DriveExternalProvider = 'GOOGLE' | (string & {});
 
 /** What the released root is at the provider. */
-export type DriveExternalRootKind = 'SHARED_DRIVE' | 'FOLDER';
+/**
+ * The kind of a released root: the account's own drive, a shared drive, a folder someone shared with the account, or
+ * another folder. A value the client does not know is read as `FOLDER`.
+ */
+export type DriveExternalRootKind = 'MY_DRIVE' | 'SHARED_DRIVE' | 'SHARED_FOLDER' | 'FOLDER';
 
 /** The FILES level of the signed-in account for a root (never `OFF`: such a space is not listed). */
 export type DriveExternalFilesLevel = 'READ' | 'DRAFT' | 'WRITE_WITH_APPROVAL' | 'DELETE_WITH_APPROVAL' | 'SEND_WITH_APPROVAL' | 'SEND_BY_RULE';
@@ -845,4 +993,93 @@ export interface DriveExternalCopyToDriveArg {
   targetFolderPath?: string | null;
   /** The person said yes to a copy the file flow rule asks the owner about (`needsOwnerConsent` of the answer before). */
   hasOwnerConsent?: boolean;
+}
+
+/** `POST /spaces/{id}/archives`: files and folders of a space as one ZIP (folders with everything below them). */
+export interface DriveArchiveCreateArg {
+  driveSpaceId: number;
+  /** At most 500 selected files and folders. */
+  driveNodeIds: number[];
+  /** The ZIP's name (`.zip` is added); default the one selected item's name, else the space's title. */
+  fileName?: string | null;
+  includeSystem?: boolean;
+}
+
+/** `POST {external}/spaces/{id}/archives`: items of a connected drive as one ZIP (Google Docs, Sheets, Slides as PDF). */
+export interface DriveExternalArchiveCreateArg {
+  driveSpaceId: number;
+  /** At most 200 selected items. */
+  driveExternalItemIds: number[];
+  fileName?: string | null;
+}
+
+/** A selected file the ZIP leaves out; also listed in `_not-included.txt` inside it. */
+export interface DriveArchiveSkippedItem {
+  path: string;
+  /** `PENDING`, `BLOCKED`, `INFECTED`, `FAILED`, `NO_CONTENT`, `NOT_FOUND`, `LINK`; connected drives also `EXPORT_FAILED`, `LIMIT`. */
+  reasonCode: string;
+  reason: string;
+}
+
+/** A prepared ZIP: open `downloadUrl` (no session needed) until `expiresAt`. */
+export interface DriveArchive {
+  driveArchiveId: number;
+  fileName: string;
+  fileCount: number;
+  folderCount: number;
+  totalBytes: number;
+  expiresAt: string | null;
+  skippedItems: { elements: DriveArchiveSkippedItem[] } | null;
+  downloadUrl: string | null;
+}
+
+/** Errors: 400 `ARCHIVE_LIMIT_EXCEEDED` (too many files, bytes or selected items), 400 `ARCHIVE_EMPTY` (nothing downloadable). */
+export interface DriveArchiveResponse {
+  archive: DriveArchive;
+}
+
+/** `POST {external}/spaces/{id}/items/move` (with `targetParentItemId`) and `…/items/trash`: at most 200 items, item by item. */
+export interface DriveExternalItemsBulkArg {
+  driveSpaceId: number;
+  driveExternalItemIds: number[];
+  /** Move only: a folder of the SAME space. */
+  targetParentItemId?: number | null;
+}
+
+/** One item of a bulk call: done, or skipped with `reasonCode` (`NOT_FOUND`, `FORBIDDEN`, `INVALID`, `PROVIDER_ERROR`) and `reason`. */
+export interface DriveExternalBulkItemResult {
+  driveExternalItemId: number;
+  isOk: boolean;
+  reasonCode: string | null;
+  reason: string | null;
+  /** Move: the item as it lies now. */
+  item?: DriveExternalItem | null;
+  /** Trash: the folder it lay in. */
+  parentNodeId?: number | null;
+}
+
+export interface DriveExternalItemsBulkResponse {
+  results: { elements: DriveExternalBulkItemResult[] } | null;
+  okCount: number;
+  skippedCount: number;
+}
+
+/**
+ * `POST {external}/spaces/{id}/items/copy`: at most 200 items into a folder of the SAME drive; folders recursively (up
+ * to 500 files per call), Google Docs, Sheets and Slides as they are. Gate: the connection's create level (a draft
+ * level asks like an upload). Errors of the whole call come as a list failure (`reasonCode`).
+ */
+export interface DriveExternalItemsCopyArg {
+  driveSpaceId: number;
+  driveExternalItemIds: number[];
+  targetParentItemId: number;
+}
+
+/**
+ * A result per item (`item` = the copy), plus how many files were written and what was left out inside copied folders:
+ * `refusedLines` (`"<path>: <reason>"`) per item and summed up here.
+ */
+export interface DriveExternalItemsCopyResponse extends DriveExternalItemsBulkResponse {
+  copiedFileCount: number;
+  refusedLines?: string[] | null;
 }

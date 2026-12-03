@@ -5,6 +5,8 @@ import {
   buildCloudDriveFileActions,
   type CloudDriveFileActionTriggers,
   type DriveNodeFact,
+  driveArchiveViewOf,
+  driveEntriesResultOf,
   drivePurposeOf,
   driveTextContentTypeOf,
   isSanitizedImageGrant,
@@ -72,6 +74,7 @@ const fakeTriggers = (
     purgeNodes: unused,
     emptyTrash: unused,
     restoreVersion: unused,
+    createArchive: unused,
   } as unknown as CloudDriveFileActionTriggers;
   return { triggers, recorded };
 };
@@ -218,5 +221,39 @@ describe('names and types of saved texts', () => {
     assert.equal(driveTextContentTypeOf('a.php', ''), 'text/plain');
     assert.equal(driveTextContentTypeOf('page.txt', 'text/html'), 'text/plain');
     assert.equal(driveTextContentTypeOf('a.xml', 'application/xml'), 'text/plain');
+  });
+});
+
+describe('selections of the drive', () => {
+  it('reads a bulk answer as done count and skipped ids', () => {
+    assert.deepEqual(driveEntriesResultOf({ processedCount: 4, fileCount: 3, folderCount: 1, hasMore: false, skipped: { elements: [{ driveNodeId: 9, reason: 'In the trash already.' }] } }), {
+      doneCount: 4,
+      skipped: [{ id: '9', reason: 'In the trash already.' }],
+    });
+  });
+
+  it('says the reason of a skipped node by its code; the server sentence only without a known code', () => {
+    const result = driveEntriesResultOf({
+      processedCount: 1, fileCount: 1, folderCount: 0, hasMore: false,
+      skipped: { elements: [
+        { driveNodeId: 9, reasonCode: 'NOT_TRASHED', reason: 'not in the trash' },
+        { driveNodeId: 10, reasonCode: 'ROOT_FOLDER', reason: 'the root' },
+        { driveNodeId: 11, reasonCode: null, reason: 'an old service sentence' },
+      ] },
+    });
+    assert.deepEqual(result.skipped, [
+      { id: '9', reason: 'It is not in the trash.' },
+      { id: '10', reason: 'The top folder of a space stays where it is.' },
+      { id: '11', reason: 'an old service sentence' },
+    ]);
+  });
+
+  it('opens a prepared ZIP and names the paths it left out', () => {
+    const archive = {
+      driveArchiveId: 1, fileName: 'Plan.zip', fileCount: 2, folderCount: 1, totalBytes: 10, expiresAt: null, downloadUrl: '/drive/content/zip',
+      skippedItems: { elements: [{ path: 'Plan/scan.pdf', reasonCode: 'PENDING', reason: 'Still in its check.' }] },
+    };
+    assert.deepEqual(driveArchiveViewOf(archive), { fileName: 'Plan.zip', downloadUrl: '/drive/content/zip', fileCount: 2, folderCount: 1, skipped: [{ name: 'Plan/scan.pdf', reason: 'Its check is still running.' }] });
+    assert.throws(() => driveArchiveViewOf({ ...archive, downloadUrl: null }));
   });
 });

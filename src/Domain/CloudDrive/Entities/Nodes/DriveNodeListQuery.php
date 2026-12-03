@@ -8,8 +8,8 @@ use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Infrastructure\Base\DateTime\Date;
 
 /**
- * What a file list asks for: one folder or the whole space (`isRecursive`), a name, a family, a creation window, the
- * caller's own uploads, an order and a page. Without filters and with the default order a folder lists like
+ * What a file list asks for: one folder or the whole space (`isRecursive`), a name, families, a creation and change
+ * window, the caller's own uploads or one creator's, an order ({@see ORDER_BY_VALUES}; names in natural order) and a page. Without filters and with the default order a folder lists like
  * {@see \DDD\Domain\CloudDrive\Services\DriveNodesService::findChildren()} (folders first, by name).
  */
 class DriveNodeListQuery extends ValueObject
@@ -17,7 +17,23 @@ class DriveNodeListQuery extends ValueObject
     public const string ORDER_BY_NAME = 'name';
     public const string ORDER_BY_CREATED = 'created';
     public const string ORDER_BY_SIZE = 'size';
-    public const array ORDER_BY_VALUES = [self::ORDER_BY_NAME, self::ORDER_BY_CREATED, self::ORDER_BY_SIZE];
+    /** @var string Changed (never changed: created) */
+    public const string ORDER_BY_UPDATED = 'updated';
+    /** @var string The family in {@see DriveFileFamily::FAMILIES} order, then the extension, then the name */
+    public const string ORDER_BY_KIND = 'kind';
+    /** @var string The extension, then the name */
+    public const string ORDER_BY_EXTENSION = 'extension';
+    /** @var string The scan status of the shown version (clean, uploading, pending, failed, blocked, infected, purging), then the name */
+    public const string ORDER_BY_STATUS = 'status';
+    /** @var string The creator by the host's names (the client sends their order), then the name */
+    public const string ORDER_BY_UPLOADER = 'uploader';
+    public const array ORDER_BY_VALUES = [
+        self::ORDER_BY_NAME, self::ORDER_BY_CREATED, self::ORDER_BY_UPDATED, self::ORDER_BY_SIZE, self::ORDER_BY_KIND,
+        self::ORDER_BY_EXTENSION, self::ORDER_BY_STATUS, self::ORDER_BY_UPLOADER,
+    ];
+
+    /** @var int The most principal keys of an uploader order one list request carries (the query of a GET) */
+    public const int MAX_UPLOADER_ORDER_KEYS = 200;
 
     public const string DIRECTION_ASC = 'asc';
     public const string DIRECTION_DESC = 'desc';
@@ -33,6 +49,12 @@ class DriveNodeListQuery extends ValueObject
 
     /** @var string|null One of {@see DriveFileFamily::FAMILIES}: files of that family only */
     public ?string $family = null;
+
+    /** @var string[] Files of any of these families ({@see DriveFileFamily::FAMILIES}, OTHER included); `family` adds to them */
+    public array $families = [];
+
+    /** @var string|null Only nodes this principal created (the uploader filter; a principal key of the uploaders route) */
+    public ?string $uploadedByPrincipalKey = null;
 
     /** @var Date|null Created on or after this day */
     public ?Date $createdFrom = null;
@@ -90,7 +112,8 @@ class DriveNodeListQuery extends ValueObject
     public function isUnfiltered(): bool
     {
         return $this->nameQuery === null && $this->family === null && $this->createdFrom === null && $this->createdTo === null
-            && $this->createdByPrincipalKey === null && $this->driveNodeIds === [] && !$this->hasSearchFilters();
+            && $this->createdByPrincipalKey === null && $this->driveNodeIds === [] && !$this->hasSearchFilters()
+            && $this->families === [] && $this->uploadedByPrincipalKey === null;
     }
 
     /** True when a change window, a size range, a folder, tags or kinds narrow the list */
@@ -105,6 +128,7 @@ class DriveNodeListQuery extends ValueObject
     {
         return !$this->isRecursive && $this->nameQuery === null && $this->family === null && $this->createdFrom === null
             && $this->createdTo === null && $this->createdByPrincipalKey === null && $this->driveNodeIds === []
-            && !$this->hasSearchFilters() && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC;
+            && !$this->hasSearchFilters() && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC
+            && $this->families === [] && $this->uploadedByPrincipalKey === null;
     }
 }

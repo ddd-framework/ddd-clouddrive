@@ -1,15 +1,15 @@
 'use client';
 
-import { ChevronDown, ChevronRight, CloudOff, Eye, FolderOpen, Globe, HardDrive, Layers, Library, Pencil, Plug, RefreshCw, Settings2, Trash2, TriangleAlert, User } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CloudOff, ExternalLink, Eye, FlaskRound, FolderOpen, FolderUser, Globe, Handshake, HardDrive, Inbox, Layers, Library, Lock, Pencil, Plug, RefreshCw, Settings2, Trash2, TriangleAlert, User, UsersRound } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import type { FileAreaIconKind, FileAreaKey } from '@mgamadeus/ddd-admin-ui/files';
-import { formatBytes } from '@mgamadeus/ddd-admin-ui/files';
+import { FileStateNotice, formatBytes } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import { StatusBadge } from '@mgamadeus/ddd-admin-ui/list';
 import { formatDateTime } from '@mgamadeus/ddd-admin-ui/logic';
 import { Alert, AlertDescription, Button, cn, Skeleton, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
-import { type CloudDriveConnectionView, type CloudDrivePlacesView, externalDriveConnectionStatusLabelOf, externalDriveConnectionStatusOf, externalDriveRootKindLabelOf } from './cloudDriveNavigator.ts';
+import { type CloudDriveConnectionView, type CloudDrivePlacesView, externalDriveConnectionStatusLabelOf, externalDriveConnectionStatusOf, externalDriveRootIconKindOf, externalDriveRootKindLabelOf } from './cloudDriveNavigator.ts';
 import {
   EXTERNAL_DRIVE_RIGHTS_LABELS,
   EXTERNAL_DRIVE_RIGHTS_TONES,
@@ -29,9 +29,17 @@ const OWN_ICONS: Readonly<Record<FileAreaIconKind, typeof Library>> = {
   world: Globe,
   campaign: Layers,
   folder: FolderOpen,
-  sharedDrive: HardDrive,
+  sharedDrive: UsersRound,
+  teamDrive: HardDrive,
+  sharedFolder: FolderUser,
+  myDrive: HardDrive,
   drive: HardDrive,
   connection: Plug,
+  team: UsersRound,
+  internal: Lock,
+  shared: Handshake,
+  inbox: Inbox,
+  test: FlaskRound,
   area: HardDrive,
 };
 
@@ -206,7 +214,7 @@ export const CloudDriveOverview = ({
                     onClick={() => onSelectArea(place.id)}
                     className={cn('flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none', !isUsable && 'opacity-60')}
                   >
-                    <Tile tone={isUsable ? 'brand' : 'muted'}>{place.external.rootKind === 'SHARED_DRIVE' ? <HardDrive aria-hidden className="size-4" /> : <FolderOpen aria-hidden className="size-4" />}</Tile>
+                    <Tile tone={isUsable ? 'brand' : 'muted'}>{iconOf(externalDriveRootIconKindOf(place.external.rootKind))}</Tile>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[13.5px] font-semibold">{place.external.rootName || place.displayName}</span>
                       <span className="truncate text-[12px] text-muted-foreground">
@@ -350,42 +358,58 @@ export const ExternalDrivePlaceLock = ({ place, buildReconnectHref }: ExternalDr
   const reconnectHref = external.canReconnect === true && buildReconnectHref ? buildReconnectHref(external.agentConnectionId) : null;
   const rootLink = safeExternalLinkOf(external.webViewLink);
   const ownerName = (external.ownerLabel ?? '').trim();
+  // the place's own name (the released root: "TEAM-DOCS", "Vertrieb"), as its head shows it
+  const title = external.rootName || place.displayName;
   return (
-    <div className="surface flex flex-col items-center gap-3 rounded-2xl px-6 py-10 text-center" data-slot="external-drive-lock">
-      <CloudOff aria-hidden className="size-10 text-muted-foreground" />
-      <h2 className="text-[17px] font-semibold">{t('This drive cannot be reached right now')}</h2>
-      <p className="max-w-lg text-[13.5px] text-muted-foreground">
-        {external.statusSince
-          ? t('%provider% ended the access on %date%.', { replacements: { provider, date: formatDateTime(external.statusSince) } })
-          : t(externalDriveStatusNoticeOf(external.status) ?? '')}{' '}
-        {t('The files stay at %provider%; nothing was deleted here. After reconnecting, the folder is back under the same link.', { replacements: { provider } })}
-      </p>
-      <div className="flex flex-wrap justify-center gap-2">
-        {reconnectHref !== null ? (
-          <Button asChild>
-            <LinkComponent href={reconnectHref}>
-              <RefreshCw aria-hidden />
-              {t('Reconnect')}
-            </LinkComponent>
-          </Button>
-        ) : (
-          <p className="text-[13px] text-muted-foreground">
-            {ownerName !== '' ? t('Only %name% can connect it again.', { replacements: { name: ownerName } }) : t('Only the owner of the connection can connect it again.')}
-          </p>
-        )}
-        {rootLink !== null && (
-          <Button asChild variant="outline">
-            <a href={rootLink} target="_blank" rel="noopener noreferrer">
-              {t('Open in %provider%', { replacements: { provider } })}
-            </a>
-          </Button>
-        )}
-      </div>
-      <ul className="mt-2 space-y-1 text-left text-[13px] text-muted-foreground">
-        <li>✓ {t('Copies in our spaces stay usable.')}</li>
-        <li>✓ {t('The agent cannot read this place either until it is connected again.')}</li>
-        <li>✓ {t('Your releases and levels stay as they are.')}</li>
-      </ul>
-    </div>
+    // the lock sits where the list card stands: the cause in one sentence, nothing deleted, the next step
+    <section data-slot="external-drive-lock" className="surface flex flex-col items-center rounded-(--surface-radius)">
+      <FileStateNotice
+        tone="warning"
+        role="status"
+        icon={<CloudOff />}
+        title={t('%name% cannot be reached right now', { replacements: { name: title } })}
+        description={
+          <>
+            {external.statusSince
+              ? t('%provider% ended the access on %date%.', { replacements: { provider, date: formatDateTime(external.statusSince) } })
+              : t(externalDriveStatusNoticeOf(external.status) ?? '')}{' '}
+            {t('The files stay at %provider%; nothing was deleted here. After reconnecting, the folder is back under the same link.', { replacements: { provider } })}
+          </>
+        }
+        actions={
+          <>
+            {reconnectHref !== null ? (
+              <Button asChild variant="cta">
+                <LinkComponent href={reconnectHref}>
+                  <RefreshCw aria-hidden />
+                  {t('Reconnect')}
+                </LinkComponent>
+              </Button>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {ownerName !== '' ? t('Only %name% can connect it again.', { replacements: { name: ownerName } }) : t('Only the owner of the connection can connect it again.')}
+              </p>
+            )}
+            {rootLink !== null && (
+              <Button asChild variant="secondary">
+                <a href={rootLink} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink aria-hidden />
+                  {t('Open in %provider%', { replacements: { provider } })}
+                </a>
+              </Button>
+            )}
+          </>
+        }
+      >
+        <ul className="mt-4 flex flex-col gap-2 text-left text-[13px] font-normal text-muted-foreground">
+          {[t('Copies in our spaces stay usable.'), t('The agent cannot read this place either until it is connected again.'), t('Your releases and levels stay as they are.')].map(line => (
+            <li key={line} className="flex items-center gap-2">
+              <Check aria-hidden className="size-3.5 shrink-0" />
+              {line}
+            </li>
+          ))}
+        </ul>
+      </FileStateNotice>
+    </section>
   );
 };

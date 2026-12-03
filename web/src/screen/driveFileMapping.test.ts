@@ -9,6 +9,8 @@ import {
   driveAreaRefOf,
   driveAreaViewOf,
   driveChildrenArgOf,
+  driveFamiliesOf,
+  driveFamilyCountsArgOf,
   driveEventViewOf,
   driveFileItemsOf,
   driveFileViewOf,
@@ -20,6 +22,7 @@ import {
   nextDriveListLimit,
 } from './driveFileMapping.ts';
 import type { DriveNodeBulkResult, DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
+import { driveReasonTextOf } from './driveReasonTexts.ts';
 
 const ROOT = 10;
 
@@ -171,7 +174,7 @@ describe('drive payloads as file manager views', () => {
     assert.equal(searchArg.family, 'PDF');
     assert.equal(searchArg.orderBy, 'size');
     assert.equal(searchArg.limit, 200);
-    assert.equal(driveChildrenArgOf({ areaKey: 3, family: 'AUDIO' }, ROOT, 100).family, undefined, 'a family the drive does not know is no filter');
+    assert.equal(driveChildrenArgOf({ areaKey: 3, family: 'AUDIO' }, ROOT, 100).family, 'AUDIO', 'the drive knows AUDIO since 0.10.3');
   });
 
   it('names the state of a newest version that is not current', () => {
@@ -219,6 +222,13 @@ describe('emptying the drive trash', () => {
     assert.equal(outcome.hasMore, false);
   });
 
+  it('keeps what every call left in the trash, each node once', async () => {
+    const holding = { driveNodeId: 70, reasonCode: 'HOLDS_LIVE_NODE', reason: 'holds a live node' };
+    const answers: DriveNodeBulkResult[] = [{ ...result(200, true), skipped: { elements: [holding] } }, { ...result(5, false), skipped: { elements: [holding] } }];
+    const outcome = await emptyDriveTrashFully(async () => answers.shift() ?? result(0, false));
+    assert.deepEqual(outcome.skipped, [holding]);
+  });
+
   it('stops at the call limit and when a batch removed nothing', async () => {
     const limited = await emptyDriveTrashFully(async () => result(200, true), 2);
     assert.equal(limited.calls, 2);
@@ -245,6 +255,20 @@ describe('drive file actions', () => {
     updateMetadata: trigger('updateMetadata', {}),
     createFolder: trigger('createFolder', { driveNode: { id: 12, driveSpaceId: 3, parentNodeId: ROOT, nodeType: 'FOLDER', name: 'New' }, path: '/New' }),
     moveNodes: trigger('moveNodes', bulk),
+    copyNodes: trigger('copyNodes', {
+      result: {
+        processedCount: 4, fileCount: 3, folderCount: 1, hasMore: false,
+        skipped: { elements: [{ driveNodeId: 42, reason: 'In the trash.' }, { driveNodeId: 77, reason: 'Blocked.' }] },
+        items: {
+          elements: [
+            { sourceDriveNodeId: 41, isCopied: true, driveNodeId: 91, name: 'Plan (copy).pdf', nodeType: 'FILE', isPending: true, reasonCode: null, reason: null },
+            { sourceDriveNodeId: 42, isCopied: false, driveNodeId: null, name: null, isPending: false, reasonCode: 'TRASHED', reason: 'In the trash.' },
+            { sourceDriveNodeId: 12, isCopied: true, driveNodeId: 92, name: 'New', nodeType: 'FOLDER', isPending: false, reasonCode: null, reason: null },
+          ],
+        },
+        skippedInside: { elements: [{ driveNodeId: 77, path: '/New/Virus.exe', reasonCode: 'BLOCKED', reason: 'Blocked.' }] },
+      },
+    }),
     trashNodes: trigger('trashNodes', { result: { processedCount: 3, fileCount: 2, folderCount: 1, hasMore: false } }),
     restoreNodes: trigger('restoreNodes', bulk),
     purgeNodes: trigger('purgeNodes', bulk),
@@ -278,8 +302,104 @@ describe('drive file actions', () => {
     assert.deepEqual({ id: folder.id, parentId: folder.parentId }, { id: 12, parentId: null });
   });
 
+  it('copies into another space without names and reads the result per node', async () => {
+    calls.length = 0;
+    const actions = buildCloudDriveFileActions(triggers, context(false));
+    const result = await actions.copyEntries?.({ fileIds: [41, 42], folderIds: [12], folderId: '55', targetAreaKey: 8 });
+    assert.deepEqual(calls.at(-1), {
+      name: 'copyNodes',
+      arg: { driveSpaceId: 3, driveNodeIds: [41, 42, 12], targetDriveSpaceId: 8, targetFolderNodeId: 55 },
+    });
+    assert.deepEqual(result, {
+      doneCount: 2,
+      skipped: [{ id: '42', reason: 'It is in the trash.' }, { id: null, name: '/New/Virus.exe', reason: 'Blocked by the malware check or the type rules.' }],
+      notice: 'The copies are checked in the target first and open once they are released.',
+    });
+  });
+
+  it('copies into the root of its own space without a target space or folder', async () => {
+    calls.length = 0;
+    const actions = buildCloudDriveFileActions(triggers, context(false));
+    await actions.copyEntries?.({ fileIds: [41], folderIds: [], folderId: null });
+    const arg = calls.at(-1)?.arg as Record<string, unknown>;
+    assert.equal(arg.targetDriveSpaceId, undefined);
+    assert.equal(arg.targetFolderNodeId, null);
+  });
+
   it('refuses a new version of a file it never listed', async () => {
     const actions = buildCloudDriveFileActions(triggers, context(false));
     await assert.rejects(actions.uploadVersion?.(99, new File(['x'], 'x.txt'), {}) ?? Promise.resolve());
+  });
+});
+
+describe('driveChildrenArgOf with sort and filters of the drive (0.10.3)', () => {
+  it('searches and filters the open folder with its subfolders (recursive with the folder)', () => {
+    const inFolder = driveChildrenArgOf({ areaKey: 4, folderId: 55, recursive: true, q: 'plan' }, 10, 100);
+    assert.equal(inFolder.folderNodeId, 55);
+    assert.equal(inFolder.recursive, true);
+    assert.equal(inFolder.query, 'plan');
+    const atRoot = driveChildrenArgOf({ areaKey: 4, folderId: 'root', recursive: true, families: ['PDF'] }, 10, 100);
+    assert.equal(atRoot.folderNodeId, 10);
+    assert.equal(atRoot.recursive, true);
+    const counts = driveFamilyCountsArgOf({ areaKey: 4, folderId: 55, recursive: true, families: ['PDF'] }, 10);
+    assert.equal(counts.folderNodeId, 55);
+    assert.equal(counts.recursive, true);
+    const everywhere = driveChildrenArgOf({ areaKey: 4, q: 'plan' }, 10, 100);
+    assert.equal(everywhere.folderNodeId, undefined);
+    assert.equal(everywhere.recursive, true);
+    const browsing = driveChildrenArgOf({ areaKey: 4, folderId: 55 }, 10, 100);
+    assert.equal(browsing.folderNodeId, 55);
+    assert.equal(browsing.recursive, undefined);
+  });
+
+  it('passes every order, the families, the changed range and the uploader through', () => {
+    const arg = driveChildrenArgOf(
+      { areaKey: 4, folderId: 'root', orderBy: 'uploader', orderDirection: 'desc', families: ['PDF', 'IMAGE', 'VECTOR'], updatedFrom: '2026-11-01', updatedTo: '2026-11-30', uploadedBy: 'account:7' },
+      10,
+      100
+    );
+    assert.equal(arg.orderBy, 'uploader');
+    assert.equal(arg.orderDirection, 'desc');
+    assert.deepEqual(arg.families, ['PDF', 'IMAGE', 'VECTOR']);
+    assert.equal(arg.updatedFrom, '2026-11-01');
+    assert.equal(arg.updatedTo, '2026-11-30');
+    assert.equal(arg.uploadedBy, 'account:7');
+  });
+
+  it('passes the families the drive knows, AUDIO and CODE included', () => {
+    assert.deepEqual(driveFamiliesOf(['AUDIO']), ['AUDIO']);
+    assert.deepEqual(driveFamiliesOf(['CODE', 'AUDIO', 'NOPE', 'CODE']), ['CODE', 'AUDIO']);
+    assert.equal(driveFamiliesOf([]), undefined);
+  });
+});
+
+describe('driveReasonTextOf', () => {
+  it('says a known reason code in its own words and falls back to the server sentence for an unknown one', () => {
+    assert.equal(driveReasonTextOf('BLOCKED', 'blocked by the scan'), 'Blocked by the malware check or the type rules.');
+    assert.equal(driveReasonTextOf('NOT_RELEASED', 'not released yet'), 'Its check is still running.');
+    assert.equal(driveReasonTextOf('SOMETHING_NEW', 'a new refusal'), 'a new refusal');
+    assert.equal(driveReasonTextOf(null, null), '');
+  });
+});
+
+describe('driveFamilyCountsArgOf', () => {
+  it('reads the list query like children, without families, order and paging', () => {
+    const arg = driveFamilyCountsArgOf(
+      { areaKey: 3, q: ' budget ', families: ['PDF'], typeFilters: ['PDF'], uploadedBy: 'account:7', updatedFrom: '2026-12-01', orderBy: 'size', orderDirection: 'desc' },
+      40
+    );
+    assert.deepEqual(arg, {
+      driveSpaceId: 3,
+      folderNodeId: undefined,
+      recursive: true,
+      query: 'budget',
+      createdFrom: undefined,
+      createdTo: undefined,
+      createdByMe: undefined,
+      updatedFrom: '2026-12-01',
+      updatedTo: undefined,
+      uploadedBy: 'account:7',
+      includeSystem: false,
+    });
   });
 });

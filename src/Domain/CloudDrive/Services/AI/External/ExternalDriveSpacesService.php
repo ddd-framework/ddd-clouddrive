@@ -89,6 +89,9 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             $rootNamesById[$folderId] ??= $folderId;
         }
         $isUsable = $agentConnection->isUsable();
+        // the number of places, once: the loop below forgets the roots it handled, so a count inside it shrinks and
+        // dropped the root's name from the title of the connection's last place
+        $rootCount = count($rootNamesById);
         $keptSpaces = DriveSpaces::newInstance();
         $driveExternalSpaces = $this->findBindingsOfConnection((int)$agentConnection->id);
         $spacesById = $this->findSpacesOfBindings($driveExternalSpaces);
@@ -112,7 +115,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
                 // the root against the roots of the reach.
                 continue;
             }
-            $spaceTitle = $this->buildSpaceTitle($agentConnection, $rootNamesById[$rootId], count($rootNamesById));
+            $spaceTitle = $this->buildSpaceTitle($agentConnection, $rootNamesById[$rootId], $rootCount);
             if ((string)$driveSpace->title !== $spaceTitle) {
                 $driveSpace = $this->getExternalDriveBlobsService()->updateSpaceTitle((int)$driveSpace->id, $spaceTitle);
             }
@@ -121,7 +124,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         }
         if ($isUsable) {
             foreach ($rootNamesById as $rootId => $rootName) {
-                $spaceTitle = $this->buildSpaceTitle($agentConnection, (string)$rootName, count($rootNamesById) + $keptSpaces->count());
+                $spaceTitle = $this->buildSpaceTitle($agentConnection, (string)$rootName, $rootCount);
                 // ObjectSet::add() takes its elements by reference: a variable, never a call
                 $boundSpace = $this->createBoundSpace($agentConnection, (string)$rootId, $spaceTitle);
                 $keptSpaces->add($boundSpace);

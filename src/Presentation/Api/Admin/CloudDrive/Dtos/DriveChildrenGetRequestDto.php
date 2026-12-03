@@ -29,11 +29,11 @@ class DriveChildrenGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?int $limit = null;
 
-    /** @var bool|null Also system folders (`work/`) */
+    /** @var bool|null System folders (`work/`): true shows, false hides them; not given, a manager of the space sees them */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $includeSystem = null;
 
-    /** @var bool|null The whole space instead of one folder (for search and filters) */
+    /** @var bool|null Every node below `folderNodeId` (its subtree), without `folderNodeId` the whole space (for search and filters) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $recursive = null;
 
@@ -41,7 +41,7 @@ class DriveChildrenGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $query = null;
 
-    /** @var string|null Files of one family: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, TEXT, IMAGE, VECTOR, VIDEO, ARCHIVE */
+    /** @var string|null Files of one family: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE, VECTOR, VIDEO, ARCHIVE, OTHER */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $family = null;
 
@@ -57,13 +57,33 @@ class DriveChildrenGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $createdByMe = null;
 
-    /** @var string|null `name` (default), `created` or `size`; folders always come first */
+    /** @var string|null `name` (default, natural order), `created`, `updated`, `size`, `kind`, `extension`, `status` or `uploader`; folders always come first */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $orderBy = null;
 
     /** @var string|null `asc` (default) or `desc` */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $orderDirection = null;
+
+    /** @var string|null Files of any of these families, comma-separated: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE, VECTOR, VIDEO, ARCHIVE, OTHER (adds to `family`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $families = null;
+
+    /** @var string|null Changed (never changed: created) on or after this day (`Y-m-d`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $updatedFrom = null;
+
+    /** @var string|null Changed (never changed: created) on or before this day (`Y-m-d`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $updatedTo = null;
+
+    /** @var string|null Only what this principal created: a `principalKey` of the uploaders route (e.g. `account:7`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $uploadedBy = null;
+
+    /** @var string|null `orderBy=uploader`: the creators in this order (comma-separated principal keys); the host's controller sets it from the names, a browser need not send it */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $uploaderOrder = null;
 
     /** @var string|null Only these files and folders, comma-separated node ids (at most 500): e.g. the ones an application linked to something */
     #[Parameter(in: Parameter::QUERY, required: false)]

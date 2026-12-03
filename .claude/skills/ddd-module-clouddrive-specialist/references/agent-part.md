@@ -33,8 +33,17 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
 
 `CloudDriveAgentDriveFileFinderService` (port `AgentDriveFileFinder`) answers `findFiles` for our spaces through the
 service's node search (`AgentDriveServiceCallsService::searchSpace()`: name, family, change date, size, below a folder,
-the service's continuation; kinds and tags filtered in the client) and, for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name
-and content search inside the space's root).
+the service's continuation; the kinds go to the service as `families` (`FAMILIES_BY_KIND`: the kind TEXT is the
+families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family kinds are checked in the client) and,
+for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
+inside the space's root).
+
+**Extension words:** `*.pdf` words in the query are an extension search, several allowed (`offer *.pdf *.docx`):
+`DriveNameQuery::extractExtensions()` answers a `DriveExtensionQuery` (`nameQuery`, the rest of the words;
+`extensions`); one extension alone narrows the service's name search to `.pdf`, and every hit's exact ending is checked
+(`DriveNameQuery::hasOneOfExtensions()`), in our spaces and in connected drives. A search without words but with kinds
+or other filters lists the space or folder under them (no words and no kinds: every file and folder) instead of
+finding nothing.
 
 **Stem search in our spaces:** when the first page has fewer hits than the limit and a query word is long enough,
 one more query takes stem candidates (`DriveNameQuery`, `findStemCandidates()`, `mergeStemHits()`). A word of at least
@@ -82,7 +91,12 @@ it never fails the tool.
   of its bytes. The plan is a `DriveExternalCopyParts` set of `DriveExternalCopyPart` (a provider item with the
   revision read at planning, or a snapshot `contentReference` in the target's space); a source of our drive is a
   `DriveTransferSource` (name and released bytes); `DriveExternalTargetFolder` is the deepest folder of the target path
-  the mirror knows plus the rest of the path the step creates.
+  the mirror knows plus the rest of the path the step creates. The plan's `emptyFolderPaths` (empty folders below a
+  copied folder) go as folder parts (`DriveExternalCopyPart::ofFolder()`, `isFolder`) of the same step; the answer
+  names them as `createdFolderPaths`.
+- `copyFiles` into our spaces (from a connected drive or another mount): `CloudDriveAgentDriveStoreService` implements
+  ddd-agents' `AgentDriveFolderTarget::ensureDriveFolder()` (creates the empty folders of a copied folder in our
+  space; the write right is checked), so both directions keep empty folders.
 - The mirror follows rename, move and trash of the connection tools (`ExternalDriveMirrorFollowService`,
   [external-drives-and-search.md](external-drives-and-search.md)).
 - The sandbox runner does not mount external drives.

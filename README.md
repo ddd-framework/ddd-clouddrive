@@ -19,7 +19,11 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   `OPERATION_KEY_AUTO`). Retries on 502, 503, 504 and on 409 `OPERATION_IN_PROGRESS`. Refusals come back as
   `DriveServiceBadRequestException`, `DriveServiceForbiddenException`, `DriveServiceNotFoundException`,
   `DriveServiceConflictException`, `DriveServiceUnavailableException`, each with `reasonCode`
-  (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`. The service's
+  (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`. Their error answer shows
+  the service's internals (its release, `serviceStatus`, `serviceRelease`, ids in its sentence) only to an administrator
+  in the INTERNAL audience (`DriveCallContextsService::mayExposeServiceInternals()`, host hook
+  `DriveCallContextProviderService::maySeeServiceInternals()`); a partner or a person of a client API gets the sentence
+  without release and ids (`DriveServiceClient::applyAnswerAudience()`); the logs keep everything. The service's
   `objectType` values name its derived classes; `DriveServiceClient::mapObjectTypes()` maps them to this package's
   entities. Bytes move only through `requestBytes()` (a bounded body), `openByteStream()` (a streamed download) and
   `sendBytes()` (an upload with the token in `X-Drive-Token`).
@@ -118,7 +122,9 @@ composer require mgamadeus/ddd-clouddrive
 ```
 
 Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.53.0, `symfony/http-client`; beside the agent
-`mgamadeus/ddd-agents` 0.13 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`).
+`mgamadeus/ddd-agents` 0.15 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
+must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
+archive routes E5–E7 and K18, the copy G6); its lists sort names with its `drive_natural` collation.
 
 1. **The drive service runs** (package `mgamadeus/ddd-clouddrive-server`, deployed on its own). It hands the host a
    credential, registers the host's context public key under its key id and knows the host's id.
@@ -238,10 +244,30 @@ issue-log entry or outbox error carries a URL or a query (`DriveServiceClient::r
 `throwForbiddenUnlessCloudDriveAccessAllowed()` runs first in every action; `getDriveAudience()` INTERNAL). Each route
 forwards to the service route of the same shape under the caller's context and adds what only the host knows.
 
-- Spaces: `GET /spaces/list`, `GET /spaces/{id}` (quota block; `displayName`, `groupLabel`, `displayGroup`),
+- Spaces: `GET /spaces/list` (`includeHiddenSpaces=true` for a caller of `mayListHiddenSpaces()`), `GET /spaces/{id}`
+  (quota block; `displayName`, `groupLabel`, `displayGroup`, nesting `parentGroupKey`, `parentLabel`, `roleKey`,
+  `roleLabel`, `sortRank`), `POST /spaces/{id}/title` (rename a space whose name no record sets, MANAGE; 400 for an
+  anchored kind, see [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up)),
   `…/children`, `…/folders` (tree), `…/search`, `…/trash`, `…/resolve?path=` (a path, `drive/<id>`,
   `drivespaces/<mount>/…`, `/workspace/drive/…`; 404 with `missingSegment`, `path`, `deepestFolder`), `GET /search`
-  over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`).
+  over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`), `…/uploaders` (who created the
+  files, by name: the choice list of `uploadedBy`; SHARED gets names only).
+- Lists (`…/children`, `…/search`): `orderBy` `name` (natural, case and accents ignored), `created`, `updated`, `size`,
+  `kind`, `extension`, `status`, `uploader` (the host sends the service the creators in the order of their names);
+  `families` (comma list of `DriveFileFamily::FAMILIES`: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE,
+  VECTOR, VIDEO, AUDIO, ARCHIVE, OTHER; `family` stays; source and data files such as `.json`, `.xml`, `.yaml` are CODE
+  since 0.11, not TEXT; `text/plain` with a family's extension takes that family), `updatedFrom` / `updatedTo`,
+  `uploadedBy` (a principal key of `…/uploaders`). Folders first, stable pages (the id ends every order).
+  `GET /spaces/{id}/familyCounts` takes the parameters of `…/children` and answers per family how many files the list
+  holds under every filter except the families (`items` in the families' order, 0 included, `fileCount`, `folderCount`): the
+  numbers of a type filter. The search kind `TEXT` (`DriveSearchRequest::FAMILIES_BY_KIND`, now lists) takes the
+  families TEXT and CODE. `recursive=true` with `folderNodeId` (`…/children`, `…/familyCounts`) reads the folder's
+  subtree; without `folderNodeId` the whole space.
+- ZIP: `POST /spaces/{id}/archives` (`driveNodeIds`, `fileName`, `includeSystem`) answers `archive` with the host's
+  `downloadUrl` (`DriveArchivesService`): folders with their subtree, unreleased files left out and listed in
+  `_not-included.txt` inside the ZIP, `name (2).ext` on collisions; the service streams it from the store, the host
+  passes it like a file (its own token, a fresh delivery per request, `stream` or `x-accel`). 400
+  `ARCHIVE_LIMIT_EXCEEDED` / `ARCHIVE_EMPTY` with the service's sentence.
 - Uploads: `POST /spaces/{id}/uploads` (reserve), `PUT /uploads/{driveBlobId}/content` or
   `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST /uploads/{driveBlobId}/parts` (resume),
   `POST /uploads/{driveBlobId}/complete` (`folderPath`, `fileWrite` as `DriveFileWriteFields`, `expiresAt`,
@@ -250,11 +276,22 @@ forwards to the service route of the same shape under the caller's context and a
   answers carry `etag`), `…/rendition` (READY, PENDING, FAILED), `…/move`, `…/metadata`, `…/trash`, `…/restore`,
   `…/versions`, `…/versions/{versionId}/restore`, `…/events`; `POST /spaces/{id}/folders`; `POST /cards` (a POST that
   only reads).
+- Copy: `POST /spaces/{id}/nodes/copy` (`driveNodeIds` ≤ 500, `targetDriveSpaceId`, `targetFolderNodeId`; the
+  service's G6): folders with their subtree, only released files, one item per node asked for (`DriveNodeCopyResult`:
+  `items` with the copy or `reasonCode`, `skippedInside`). A name taken in the target folder gets the copy name of the
+  host's language: `DriveSpacesService::buildCopyNameTemplates()` translates `LABEL_COPY_NAME` (`%name% (copy)`) and
+  `LABEL_COPY_NAME_NUMBERED` (`%name% (copy %number%)`) through `translate()`; whatever the browser sends there is
+  replaced. In the same space the copy shares the released blob; into another space the service copies it in the store
+  within the target's quota and scans it (`isPending`).
 - Bulk: `POST /spaces/{id}/nodes/move|trash|restore`, `…/nodes/purge` and `…/trash/empty` (MANAGE),
   `…/nodes/transfer/preview` and `…/nodes/transfer` (two steps in the service, `DriveSpaceTransfersService`; the
   synchronous transfer runs every `DriveSpaceTransferListener::onNodesTransferred()` in one host transaction: a
   listener that throws rolls the re-links back, the finalize is not sent, the transfer stays PREPARED and the error
-  reaches the caller).
+  reaches the caller). Every skipped node is a `DriveNodeBulkSkip` with `reason` and, from a service that sends one,
+  `reasonCode` (`DriveNodeBulkSkip::REASON_*`: `NOT_FOUND`, `TRASHED`, `NOT_TRASHED`, `TRASHED_WITH_FOLDER`,
+  `INTO_ITSELF`, `NAME_TAKEN`, `ROOT_FOLDER`, `LOCKED`, `HOLDS_LIVE_NODE`, `NOT_RELEASED`, `BLOCKED`,
+  `CONTENT_MISSING`, `QUOTA_EXCEEDED`, `TOO_LARGE`, `TYPE_POLICY`, `TOO_MANY`, `INVALID`; null from an older service).
+  A client decides by the code, the sentence is the fallback.
 
 A partner controller mounts the same trait with `getDriveAudience()` SHARED and its own access hook: reads, writes
 where the space is not write-locked for SHARED (`DriveSpacesService::isWriteAllowedForAudience()`), no manage
@@ -281,7 +318,10 @@ beside them in one batch per answer.
 | `DriveCallContextsService::findOnBehalfOfPrincipalKey()` | what `setOnBehalfOfPrincipalKey()` set (impersonation: the staff member acts, the impersonated account is acted for) |
 | `DriveActorNamesService::buildActorDisplayName(?string $actorPrincipalKey, ?string $onBehalfOfPrincipalKey, string $audience, array $accountDisplayNames)` | the account's name; a host shows its staff under the company's name to partners |
 | `DriveNodesService::findAccountDisplayNames()` | none (the host names its accounts) |
-| `DriveSpacesService::buildSpaceDisplayName()`, `buildSpaceGroupLabel()`, `buildSpaceDisplayGroup()`, `compareSpaceListItems()`, `getSpaceDisplayGroupRank()` | the title, the kind's label from the service's settings, the kind in upper case; ordered by kind, then name |
+| `DriveSpaceAnchorsService` (`Services/Anchors/`): `resolveAnchor()`, `findSpaceKeysOfAnchor()`, `mayAnchorNameSpaces()`, `getRenamableAnchorKinds()`, `getAnchoredSpaceKinds()`, `getSpaceKindsWithSystemTitle()`, `getStoredTitleLanguageCode()`, `getAnchorKindLabel()`, `getDeletedLabelTemplate()` | no anchor: every space keeps the package's labels; [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up) |
+| `DriveSpacesService::translate()` | the English label text with its `%placeholders%` filled (a host plugs in its translations) |
+| `DriveSpacesService::getGroupLabels()`, `getSpaceDisplayGroupRank()`, `compareSpaceListItems()`, `buildUnanchoredSpaceLabel()` | package groups `UNASSIGNED`, `TESTS`, `PERSON`, `SHARED_AUDIENCE` labelled, other codes take the kind's label from the service's settings; ordered by kind (then `UNASSIGNED`, `TESTS`), the nesting entry, its rank, the name |
+| `DriveSpacesService::isSpaceHiddenInList()`, `mayListHiddenSpaces()` | eval scratch spaces hidden; nobody may list them |
 | `DriveSpacesService::findReadableSpaceByMountName()` | the host's mount names of `drivespaces/<mount>` |
 | `DriveSpacesService::isWriteAllowedForAudience()` | SHARED writes only where the space is not `isAudienceWriteLocked` |
 | `DriveSpaceMountResolverService` (with ddd-agents) | [Agent part](#agent-part-with-mgamadeusddd-agents) |
@@ -290,6 +330,85 @@ beside them in one batch per answer.
 the context now; override the provider or the context service instead. `DriveChangesService::recordHostEvent()`
 records the application's own event on a node (`HOST_EVENT_TYPE_PATTERN`); inside a host transaction use
 `DriveOutboxService::enqueueHostEvent()`.
+
+## Anchored spaces: labels, stored titles, clean-up
+
+Most spaces of a host stand for one of its records (an anchor): a person's own space, the space an audience shares, a
+World, a restaurant, a campaign. The host says which record in one hook, `DriveSpaceAnchorsService::resolveAnchor()`
+(same-path subclass aliased in services.yaml), answering a `DriveSpaceAnchor` value object; the package builds the
+rest:
+
+| Built by the package | From the anchor |
+|---|---|
+| list item `displayName`, `displayGroup`, `groupLabel` | `DriveSpaceAnchor::withLabel(kind, id, 'Restaurant · %name%', ['name' => …], 'RESTAURANTS')`; the group defaults to the anchor kind |
+| nesting under one entry of the group (`parentGroupKey`, `parentLabel`, `roleKey`, `roleLabel`, `sortRank`) | `->nestUnder('restaurant:4', 'Zur Linde', 'KITCHEN', 'Kitchen', [], 1)`; a role template that is one bare placeholder (`%name%`) is a record's name, not translated |
+| "Deleted <kind> · <stored title>" in group `UNASSIGNED` | `DriveSpaceAnchor::gone(kind, id, 'RESTAURANT_DELETED')`; `getDeletedLabelTemplate(kind)` per kind (a `DriveDeletedLabelTemplate::create(template, placeholders)`) for languages whose adjective follows the noun |
+| the stored title in group `UNASSIGNED` (the caller may not read the record) | `DriveSpaceAnchor::unreadable(kind, id)`; an empty title answers "Drive space <id>" |
+| the title stored on the space, in `getStoredTitleLanguageCode()` (the space stays understandable once the record is gone) | the label with rights off: `DriveSpacesService::buildStoredTitleOfSpaceKey()` at creation (the own drive of an agent space by `DriveSpaceMountResolverService::buildOwnDriveSpaceTitle()`; a host's own kinds call it when they create the space) |
+| renames follow | the host's service of the record reads the label columns before a save (`DriveSpaceTitlesService::readLabelColumnsOfRecord()`, quoted for MariaDB and PostgreSQL) and calls `dispatchTitleRefreshIfLabelColumnsChanged()` after it, or `dispatchTitleRefresh(kind, id)`; `RefreshDriveSpaceTitlesMessage` (delay 10 s) refreshes the spaces of `findSpaceKeysOfAnchor()`; `mayAnchorNameSpaces()` spares the message for records that name nothing, `getRenamableAnchorKinds()` drops others |
+| which spaces an operator renames (`POST …/spaces/{id}/title`) | every kind but `getSpaceKindsWithSystemTitle()` (own drives of agent spaces, eval scratch, connected drives, the host's anchored kinds); 1–120 characters, white space collapsed |
+
+Without an anchor (`resolveAnchor()` null) a space keeps the package's labels: a library (`LIBRARY`, "Library" while
+it has the default title), an eval scratch space (`TESTS`, "Eval · <case> #<repetition> (<run>)", hidden in lists), any
+other kind in upper case with its title (`buildUnanchoredSpaceLabel()`). The texts are English with `%placeholders%`
+(`LABEL_*` of `DriveSpacesService` and `DriveSpaceAnchorsService`, the anchors' templates); the host translates them in
+`DriveSpacesService::translate()` (`$labelLanguageCode` is set while a stored title is built). Labels are cached per
+space and request, cleared by `reset()` and `resetWorkerStateForNewJob()`.
+
+The host routes the message to a transport of small background jobs:
+
+```yaml
+# messenger.yaml
+'DDD\Domain\CloudDrive\MessageHandlers\Anchors\RefreshDriveSpaceTitlesMessage': <small jobs transport>
+```
+
+Commands (both default to the CLI account of `getDefaultAccountForCliOperations()`):
+
+- `app:clouddrive:spaces:backfill-titles [--dryRun]`: every space of `getAnchoredSpaceKinds()` gets its stored title
+  (outcomes UPDATED, WOULD_UPDATE, UNCHANGED, NO_ANCHOR); the roots of connected drives stored with a generic name
+  ("Drive") or without a kind are read at the provider again and their spaces' titles follow (with ddd-agents).
+- `app:clouddrive:spaces:purge-orphans [--dryRun] [--evalScratchMinAgeHours=24]` (`DriveOrphanSpacesService`): erases
+  (K8 as SYSTEM) empty spaces whose anchor is gone and eval scratch spaces older than the age; a gone space with files
+  is only listed (KEEP_HAS_CONTENT), a space whose record exists or that has no anchor is not listed; one failing erase
+  never stops the others (ERROR, exit 1).
+
+Minimal host (a person's own space per agent space; the agent space's operator is the record):
+
+```php
+namespace App\Domain\CloudDrive\Services\Anchors;
+
+class DriveSpaceAnchorsService extends \DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService
+{
+    public function resolveAnchor(DriveSpace $driveSpace): ?DriveSpaceAnchor
+    {
+        $agentSpaceId = DriveSpaceMountResolverService::parseAgentSpaceIdOfSpaceKey($driveSpace->spaceKey ?? null);
+        if (($driveSpace->spaceKind ?? null) !== DriveSpace::OWN_DRIVE_SPACE_KIND || $agentSpaceId === null) {
+            return null;
+        }
+        $account = $this->findOperatorOfAgentSpace($agentSpaceId); // the host's lookup, under the caller's rights
+        return $account !== null
+            ? DriveSpaceAnchor::withLabel(DriveSpaceAnchor::KIND_PERSON, (int)$account->id, 'Personal · %name%', ['name' => $account->getDisplayName()])
+            : DriveSpaceAnchor::gone(DriveSpaceAnchor::KIND_PERSON, null, 'AGENT_SPACE_DELETED');
+    }
+
+    public function findSpaceKeysOfAnchor(string $anchorKind, int $anchorId): array
+    {
+        $agentSpaceId = $anchorKind === DriveSpaceAnchor::KIND_PERSON ? $this->findAgentSpaceIdOfOperator($anchorId) : null;
+        return $agentSpaceId !== null ? [DriveSpaceMountResolverService::buildOwnDriveSpaceKey($agentSpaceId)] : [];
+    }
+}
+```
+
+```yaml
+# services.yaml
+DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService:
+    alias: App\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService
+    public: true
+```
+
+After a save of the operator's name: `DriveSpaceTitlesService::dispatchTitleRefresh(DriveSpaceAnchor::KIND_PERSON, $accountId)`.
+A host with a record the caller may not read answers `unreadable()`, one whose record was deleted `gone()` (it tells
+the two apart with rights off). An unknown agent space key answers `unreadable()` (never gone: the clean-up keeps it).
 
 ## Change feed and outbox
 
@@ -406,9 +525,32 @@ the space's erase goes into the outbox.
 `CloudDriveExternalControllerTrait` (admin audience only): `GET /spaces/list` (`items` and `connections`: every drive
 connection the account reaches, also one without a released root or expired, no provider call), `GET /spaces/{id}`,
 `…/children`, `…/folders`, `…/search`, `GET /items/{id}`, content, rendition, create a folder, uploads, move, trash and
-`copyToDrive` into one of our spaces (through the import, typed origin). An unusable place answers 403
+`copyToDrive` into one of our spaces (through the import, typed origin); several items at once:
+`POST /spaces/{id}/items/move` (`driveExternalItemIds`, `targetParentItemId`), `…/items/copy` (same body; at the
+provider, Google `files.copy` for native documents too; a folder with the files below it, at most 500 files, through
+ddd-agents' `COPY_BATCH` step, 50 per step; level CREATE; the host's copy name for a taken name; per item
+`copiedFileCount` and `refusedLines`, summed in the answer) and `…/items/trash`, a result per item
+(`isOk`, or `reasonCode` `NOT_FOUND`, `FORBIDDEN`, `INVALID`, `PROVIDER_ERROR` with `reason`; one never stops the
+others), and a ZIP `POST /spaces/{id}/archives` (`driveExternalItemIds`): each file fetched as for a single download (a
+Google Doc, Sheet or Slides as its PDF export) and scanned, then the service's K18 builds the ZIP of the released blobs
+(`ExternalDriveAdminService::prepareArchive()`, limits `CloudDrive.settings.archives.externalMaxFiles` 500 /
+`externalMaxBytes` 2 GiB; what cannot be fetched is listed with `EXPORT_FAILED` or `LIMIT`). An unusable place answers 403
 `DriveExternalSpaceUnavailableException` with `reasonCode` `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`,
 `CONNECTION_ERROR` or `ROOT_GONE` before any provider call.
+
+**Refusals of a place's reads** (`…/children`, `…/folders`, `…/search`, `…/items/{id}`;
+`ExternalDriveAdminService::runPlaceRead()`): one shape `{"error", "reasonCode", "agentConnectionId", "driveSpaceId",
+"driveExternalItemId"}` (`DriveExternalRefusalTrait`), decided by the provider's typed status (ddd-agents
+`getProviderStatus()`), never by its sentence:
+
+| Status | `reasonCode` | When |
+|---|---|---|
+| 404 | `FOLDER_NOT_FOUND_AT_PROVIDER`, `ITEM_NOT_FOUND_AT_PROVIDER` | gone at the provider (404 / 410) or unknown to the mirror (`DriveExternalNotFoundAtProviderException`) |
+| 403 | `ACCESS_DENIED_AT_PROVIDER` | the provider refuses the connected account (401 / 403; `DriveExternalAccessDeniedAtProviderException`) |
+| 403 | `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE` | before the call, or the call expired the connection (`DriveExternalSpaceUnavailableException`) |
+| 502 | `PROVIDER_UNAVAILABLE` | the provider failed or did not answer (`DriveExternalProviderUnavailableException`) |
+
+A guard's refusal (level, limits) keeps its own answer.
 
 **One request shape for every search** (`DriveSearchRequest`: `query`, `kinds`, `changedSince`, `changedUntil`,
 `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and `GET /search`;

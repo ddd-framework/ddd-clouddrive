@@ -32,14 +32,18 @@ use DDD\Infrastructure\Services\Service;
  */
 class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriveFileFinder
 {
-    /** @var array<string, string> A findFiles kind → the file family of our drive */
+    /**
+     * @var array<string, string[]> A findFiles kind → the file families of our drive. TEXT is every file the agent reads
+     * as text: plain text and markdown (TEXT) and code and data files (CODE: JSON, XML, YAML, HTML, scripts), which
+     * the drive keeps in a family of their own.
+     */
     public const array FAMILIES_BY_KIND = [
-        AgentDriveFindRequest::KIND_PDF => DriveFileFamily::FAMILY_PDF,
-        AgentDriveFindRequest::KIND_DOCUMENT => DriveFileFamily::FAMILY_DOCUMENT,
-        AgentDriveFindRequest::KIND_SPREADSHEET => DriveFileFamily::FAMILY_SPREADSHEET,
-        AgentDriveFindRequest::KIND_PRESENTATION => DriveFileFamily::FAMILY_PRESENTATION,
-        AgentDriveFindRequest::KIND_IMAGE => DriveFileFamily::FAMILY_IMAGE,
-        AgentDriveFindRequest::KIND_TEXT => DriveFileFamily::FAMILY_TEXT,
+        AgentDriveFindRequest::KIND_PDF => [DriveFileFamily::FAMILY_PDF],
+        AgentDriveFindRequest::KIND_DOCUMENT => [DriveFileFamily::FAMILY_DOCUMENT],
+        AgentDriveFindRequest::KIND_SPREADSHEET => [DriveFileFamily::FAMILY_SPREADSHEET],
+        AgentDriveFindRequest::KIND_PRESENTATION => [DriveFileFamily::FAMILY_PRESENTATION],
+        AgentDriveFindRequest::KIND_IMAGE => [DriveFileFamily::FAMILY_IMAGE],
+        AgentDriveFindRequest::KIND_TEXT => [DriveFileFamily::FAMILY_TEXT, DriveFileFamily::FAMILY_CODE],
     ];
 
     /** @var string[] Kinds no space of ours holds (native documents of a provider) */
@@ -78,18 +82,36 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         }
         $driveSpace = $this->requireSpace((int)$agentDriveMount->spaceKey);
         $limit = max(1, min(AgentDriveServiceCallsService::MAX_SEARCH_LIMIT, $agentDriveFindRequest->limit));
+        // `*.json` words name extensions: the rest of the query is the name; one extension alone narrows the name search
+        // to `.json`, the exact ending is checked here
+        $driveExtensionQuery = DriveNameQuery::extractExtensions($agentDriveFindRequest->query);
+        $nameQuery = $driveExtensionQuery->nameQuery;
+        $extensions = $driveExtensionQuery->extensions;
+        $serviceQuery = $nameQuery !== '' ? $nameQuery : (count($extensions) === 1 ? '.' . $extensions[0] : '');
         // C3: the service's node search with the filters it knows; the kinds and tags are filtered here
         $searchParameters = [
-            'query' => $agentDriveFindRequest->query,
+            'query' => $serviceQuery,
             'limit' => $limit,
             'changedSince' => $agentDriveFindRequest->changedSince?->format('Y-m-d'),
             'changedUntil' => $agentDriveFindRequest->changedUntil?->format('Y-m-d'),
             'minSizeBytes' => $agentDriveFindRequest->minSizeBytes,
             'maxSizeBytes' => $agentDriveFindRequest->maxSizeBytes,
         ];
+        // only family kinds asked: the service filters by their families (FILE / FOLDER mixed in are filtered here)
         $familyKinds = array_values(array_intersect($requestedKinds, array_keys(static::FAMILIES_BY_KIND)));
-        $family = count($familyKinds) === 1 && count($requestedKinds) === 1 ? static::FAMILIES_BY_KIND[$familyKinds[0]] : null;
-        $searchParameters['family'] = $family;
+        $families = $familyKinds !== [] && count($familyKinds) === count($requestedKinds)
+            ? array_values(array_unique(array_merge(...array_map(static fn(string $kind): array => static::FAMILIES_BY_KIND[$kind], $familyKinds))))
+            : [];
+        $searchParameters['families'] = $families !== [] ? implode(',', $families) : null;
+        // the kinds go to the service, too: without words the search is then the whole space (or folder) under the
+        // filters instead of an empty name search; nothing asked and no words: every file and folder
+        $serviceKinds = array_values(array_diff($requestedKinds, static::PROVIDER_ONLY_KINDS));
+        if ($serviceKinds === [] && $serviceQuery === '') {
+            $serviceKinds = [AgentDriveFindRequest::KIND_FILE, AgentDriveFindRequest::KIND_FOLDER];
+        }
+        // with words and no family the name search of every word stays (FILE / FOLDER are filtered here)
+        $sendsKinds = $serviceKinds !== [] && ($serviceQuery === '' || $families !== []);
+        $searchParameters['kinds'] = $sendsKinds ? implode(',', $serviceKinds) : null;
         if ($agentDriveFindRequest->pathInMount !== '') {
             $searchParameters['inFolderId'] = (int)$this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount)->id;
         }
@@ -100,20 +122,21 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $foundNodes = $driveNodeListPage->driveNodes;
         $nextContinuation = $driveNodeListPage->nextContinuation;
         $hitNodes = $foundNodes;
-        $driveNameQuery = DriveNameQuery::fromQuery($agentDriveFindRequest->query);
+        $driveNameQuery = DriveNameQuery::fromQuery($nameQuery);
         if ($continuation === null && $foundNodes->count() < $limit && $driveNameQuery->hasStemWord()) {
             $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates((int)$driveSpace->id, $searchParameters, $driveNameQuery), $driveNameQuery, $limit);
         }
-        /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
-        $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         foreach ($hitNodes->getElements() as $foundNode) {
-            if ($family === null && !static::matchesKinds($foundNode, $requestedKinds)) {
+            if (!static::matchesKinds($foundNode, $requestedKinds)) {
                 continue;
             }
             if (!static::matchesTags($foundNode, $agentDriveFindRequest->tags)) {
                 continue;
             }
-            $agentDriveFile = $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $foundNode);
+            if ($extensions !== [] && (!$foundNode->isFile() || !DriveNameQuery::hasOneOfExtensions((string)$foundNode->name, $extensions))) {
+                continue;
+            }
+            $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
         $agentDriveFindResult->continuation = $nextContinuation;
@@ -208,7 +231,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
                 return true;
             }
             if (isset(static::FAMILIES_BY_KIND[$kind]) && $driveNode->isFile()
-                && DriveFileFamily::findFamily($driveNode->contentType, (string)$driveNode->name) === static::FAMILIES_BY_KIND[$kind]) {
+                && in_array(DriveFileFamily::findFamily($driveNode->contentType, (string)$driveNode->name), static::FAMILIES_BY_KIND[$kind], true)) {
                 return true;
             }
         }
@@ -247,6 +270,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             throw new BadRequestException(sprintf('"%s" is a file; `in` names a folder.', $pathInMount));
         }
         return $driveNode;
+    }
+
+    protected function getCloudDriveAgentDriveStoreService(): CloudDriveAgentDriveStoreService
+    {
+        /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
+        $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
+        return $cloudDriveAgentDriveStoreService;
     }
 
     protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService

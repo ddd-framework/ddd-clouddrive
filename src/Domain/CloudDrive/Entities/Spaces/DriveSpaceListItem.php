@@ -26,6 +26,24 @@ class DriveSpaceListItem extends ValueObject
     /** @var string|null A code of the group for ordering and icons (the host's own codes; default the kind in upper case) */
     public ?string $displayGroup = null;
 
+    /**
+     * @var string|null The entry a picker nests the space under inside its group (the host's key, e.g. `world:<id>`): the
+     * spaces with the same key are listed under one entry named {@see self::$parentLabel}; null = listed on its own
+     */
+    public ?string $parentGroupKey = null;
+
+    /** @var string|null The name of the entry of {@see self::$parentGroupKey} (e.g. the World's name) */
+    public ?string $parentLabel = null;
+
+    /** @var string|null A code of the space's role under its entry for icons (the host's codes, e.g. INTERNAL, SHARED, CAMPAIGN) */
+    public ?string $roleKey = null;
+
+    /** @var string|null The name of the space under its entry (e.g. "Internal", "Shared with partners", a campaign's name) */
+    public ?string $roleLabel = null;
+
+    /** @var int The order of the space under its entry (lower first) */
+    public int $sortRank = 0;
+
     public ?string $spaceKind = null;
 
     /** @var string INTERNAL or SHARED */

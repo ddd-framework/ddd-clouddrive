@@ -70,3 +70,19 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `CloudDriveAreaSearchContext` | what `createCloudDriveAreaSearchHook(api, contextRef)` reads from the screen on every render (a ref) |
 | `externalDriveHitFolderOf(agentPath)` | the folder line of a connected-drive hit from its agent path (the mount segment dropped) |
 | `searchFailureTextOf(error)` | the text of a failed place: the refusal reason of its `reasonCode`, else the server's message, else a generic line |
+
+## Space head, navigator parents, start space, read failures (`./screen`)
+
+| Export | What it is |
+|---|---|
+| `useCloudDriveAreaHead(options)`, `UseCloudDriveAreaHeadOptions` | the head of the open place as `FileManager areaHead`: the host's texts per group or role, the file count, the switch between sibling spaces under one parent entry, a connected drive's own name and state |
+| `CloudDriveSpaceHeadOptions`, `CloudDriveSpaceHeadText` | the host's head texts (`CloudDriveScreenProps.spaceHead`) per group and role; English texts the screen translates, `%parent%` / `%name%` placeholders |
+| `cloudDriveHeadTextOf()`, `fillCloudDriveHeadText()`, `cloudDriveHeadTitleOf()`, `cloudDriveSiblingSpacesOf()` | the group's text with the role's fields over it; its placeholders filled; the head's title (`<parent> · <role>` for a space the switch offers); the spaces the switch offers |
+| `externalDriveConnectionChipLabelOf()` | the head's chip of a connection that cannot be used (`null` while connected) |
+| `CloudDriveSpaceSettingsDialog`, `CloudDriveSpaceSettingsOptions` | a space's settings behind the head's gear (`CloudDriveScreenProps.spaceSettings`): its title (editable only for a space of its own) and what it is |
+| `cloudDriveParentsOf()`, `orderCloudDriveParents()`, `cloudDriveParentSectionKeyOf()`, `CloudDriveParentView` | a group's spaces under their parent entries (`parentGroupKey`), ordered recent first then by name; the navigator section of such a group |
+| `CLOUD_DRIVE_PARENT_VISIBLE_LIMIT`, `CLOUD_DRIVE_MORE_PARENTS_LABEL`, `CLOUD_DRIVE_OWN_AFTER_SECTION_KEY`, `CLOUD_DRIVE_HIDDEN_SPACE_BADGE` | parent entries shown before the "N more" row, that row's text, the section of our groups after a parent group, the badge of a space listed only on request |
+| `CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS`, `CLOUD_DRIVE_DEFAULT_ROLE_ICONS`, `externalDriveRootIconKindOf()` | the icons of the module's group codes and of the roles under a parent entry (the host's win); the icon kind of a connected drive's root |
+| `startDriveSpaceIdOf()`, `DriveStartSpaceOptions`, `withRecentDriveSpace()`, `parseRecentDriveSpaceIds()`, `RECENT_DRIVE_SPACES_LIMIT`, `RECENT_DRIVE_SPACES_STORAGE_ID` | the space the screen opens while the address names none (last used, else the start group, else the first pinned group), and the browser's list of recently opened spaces |
+| `ExternalDriveReadReasonCode`, `externalDriveReasonCodeOf()`, `externalDriveListFailureOf()`, `isExternalDrivePlaceReason()`, `isExternalDriveItemGone()` | the reason codes of a connected drive's refused reads, read from a failed request, as the list's failure texts; a code about the place itself (the screen reads the places again, the lock replaces the list); a file the provider no longer has |
+| `driveReasonTextOf()` | the text of a left-out entry's reason code, else the server's sentence, else the code |

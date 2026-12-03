@@ -19,13 +19,15 @@ class CloudDriveModule extends DDDModule
 {
     /**
      * @var string[] The client's namespaces. The server package owns `…\Entities\Server\`,
-     *     `…\Repo\DB\Server\`, `…\Services\Server\`, `…\MessageHandlers\`, `DDD\Presentation\Api\Server\CloudDrive\`
-     *     and `DDD\Symfony\Commands\CloudDrive\`; no class lies in both packages.
+     *     `…\Repo\DB\Server\`, `…\Services\Server\`, `…\MessageHandlers\` (but `…\MessageHandlers\Anchors\`, the
+     *     client's titles of anchored spaces), `DDD\Presentation\Api\Server\CloudDrive\` and
+     *     `DDD\Symfony\Commands\CloudDrive\`; no class lies in both packages.
      */
     public const array OWNED_NAMESPACES = [
         'DDD\\Modules\\CloudDrive\\',
         'DDD\\Domain\\CloudDrive\\Entities\\',
         'DDD\\Domain\\CloudDrive\\Exceptions\\',
+        'DDD\\Domain\\CloudDrive\\MessageHandlers\\Anchors\\',
         'DDD\\Domain\\CloudDrive\\Repo\\Remote\\',
         'DDD\\Domain\\CloudDrive\\Repo\\DB\\External\\',
         'DDD\\Domain\\CloudDrive\\Repo\\DB\\Feed\\',

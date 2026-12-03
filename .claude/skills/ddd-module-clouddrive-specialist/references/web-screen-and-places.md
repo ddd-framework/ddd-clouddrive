@@ -2,10 +2,13 @@
 
 The npm package `@mgamadeus/ddd-clouddrive` (same version as the Composer package; `web/README.md` is the manual).
 This file covers the places navigator, the search over every place, connected drives in the screen and the file
-canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.11 (the file manager's `navigator`, `renderOverview`,
+canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.13 (the list's `FileListFailure`, the filters'
+`useTypeCounts`, `fileTypeCountsOf`, `fileAreaMarkOf` and `FILE_NAVIGATOR_ROW_CLASS` since 0.13; the file manager's
+`navigator`, `renderOverview`,
 `renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
-viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.14 (`useCanvasTitleSlot()` since
-0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import).
+viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.15 (`useCanvasTitleSlot()` since
+0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import; 0.15 is
+the floor of this release, together with the Composer side).
 
 ## API client
 
@@ -16,6 +19,16 @@ asks them, and a partner never does. Hooks of 0.8:
 drive's search). Types: `DriveExternalConnectionListItem`, `DriveExternalUnavailableReason`, `DriveSearchFilters`,
 `DriveCrossSpaceSearchArg`, `DriveCrossSpaceSearchResponse`, `DriveFileCopyOrigin`.
 
+Hooks of 0.11: `useDriveUploadersQuery` (`GET …/spaces/{id}/uploaders`), `useDriveFamilyCountsQuery`
+(`GET …/spaces/{id}/familyCounts`, `DriveFamilyCountsArg`, `DriveFamilyCount`, `DriveFamilyCountsResponse`),
+`useCopyDriveNodesMutation` (`POST …/spaces/{id}/nodes/copy`, `DriveNodesCopyArg`, `DriveNodeCopyResult` with `items`
+and `skippedInside`), `useCreateDriveArchiveMutation` and `useCreateExternalDriveArchiveMutation` (ZIP, `DriveArchive*`
+types), `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`, `useCopyExternalDriveItemsMutation`
+(`DriveExternalItemsBulk*`); `useDriveSpacesQuery({ includeHiddenSpaces })`. `DriveListOrder` has 8 orders (`name`,
+`created`, `updated`, `size`, `kind`, `extension`, `status`, `uploader`); `DriveListFilters` adds `families`,
+`updatedFrom` / `updatedTo`, `uploadedBy`; `DriveFileFamily` has `CODE` and `AUDIO` (`.json`, `.xml`, `.yaml` are CODE).
+`DriveSpaceListItem` reads `parentGroupKey`, `parentLabel`, `roleKey` (`DriveSpaceRoleKey`), `roleLabel`, `sortRank`.
+
 ## `CloudDriveScreen` props for the places
 
 | Prop | Effect |
@@ -23,6 +36,10 @@ drive's search). Types: `DriveExternalConnectionListItem`, `DriveExternalUnavail
 | `placeNavigator?: CloudDrivePlaceNavigatorOptions` | the places as a navigator (from `md`; below it the grouped picker): an overview while the URL names no space, the open place's head, a locked state for an unreadable place, one search over every place. Options: `ownSectionLabel`, `pinnedDisplayGroups`, `displayGroupIcons`. Without it the screen keeps the grouped picker |
 | `buildReconnectHref?: (agentConnectionId) => string` | the host's reconnect flow: "Reconnect" in the banner, the navigator and the lock, shown only to whoever may (`canReconnect`) |
 | `connectDriveHref?: string` | the host's page to connect another drive: the navigator's last row and the overview's empty state |
+| `includeHiddenSpaces?`, `onIncludeHiddenSpacesChange?` | list the spaces the server hides (test spaces; the server allows it only where `mayListHiddenSpaces()`); with the handler a "Show test spaces" row at the navigator's foot (pass it to superadmins only), hidden spaces dimmed with a badge |
+| `spaceHead?: CloudDriveSpaceHeadOptions` | the head of the open space per group and role: eyebrow, who sees it, a sentence, the tile, `switchRoles` between the spaces of one parent (Internal / Shared with partners) |
+| `spaceSettings?: CloudDriveSpaceSettingsOptions` | the settings behind the head's gear (`CloudDriveSpaceSettingsDialog`): `saveTitle` for a space of its own (`POST …/spaces/{id}/title`), `titleLockOf` for a bound one |
+| `placeNavigator` options of 0.11 | `roleIcons` (`CLOUD_DRIVE_DEFAULT_ROLE_ICONS`), `startDisplayGroup` (the space opened while the address names none and none was used before; the last space used wins, `recentDriveSpaces.ts`), `parentVisibleLimit` (parents before "N more …", default 4) |
 
 ```tsx
 <CloudDriveScreen
@@ -53,6 +70,35 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
 - **Details drawer** of a connected-drive file (`externalDriveFileDetailsOf()`): origin, the reader's access, the agent
   path. A native document (Google Doc, Sheet, Slides) has no size: `externalDriveFileViewOf()` sets `hasNoSize`.
 - **Copy origin** of our files: `driveCopyOriginViewOf()`, `driveCopyChipLabelOf()` ([copy-origin.md](copy-origin.md)).
+- **Parents and roles:** a group whose spaces name a parent (`parentGroupKey`) gets its own section with one collapsed
+  node per parent, its spaces named by their role; the parent is the first crumb (`cloudDriveParentsOf()`,
+  `orderCloudDriveParents()`: recently opened first). The groups after it follow without a heading.
+- **Connected drives per account:** a connection's node is named by its account; a place by its `rootName` with an
+  icon of its kind (`DriveExternalRootKind`: `MY_DRIVE`, `SHARED_DRIVE`, `SHARED_FOLDER`, `FOLDER`;
+  `externalDriveRootIconKindOf()`), the account as the first crumb. The head of a connected place
+  (`useCloudDriveAreaHead`) names the root, its kind, rights or connection state and "Live from … · as of …".
+
+## Lists, ZIP, copy and bulk in the file adapters
+
+- **Orders and filters:** the drive adapter offers every `DriveListOrder` and the filters `types` (with numbers from
+  `useTypeCounts` → `familyCounts`; not for connected drives), `updated`, `uploadedBy` (`useUploaders`; no people
+  filter in the shared view). In an open folder search and filters read its subtree (`filters.subtree`;
+  `driveChildrenArgOf()` / `driveFamilyCountsArgOf()` send `folderNodeId` with `recursive=true`). The list remembers
+  view, sort and columns under `storageKey('file-manager', 'cloud-drive')`.
+- **ZIP:** both adapters implement `downloadEntries` (`driveArchiveViewOf()`).
+- **Move and trash of several entries:** one bulk call (`moveEntries` / `trashEntries`; connected drives at most
+  `EXTERNAL_DRIVE_BULK_LIMIT` 200), answered with what was skipped (`driveEntriesResultOf()`,
+  `externalDriveEntriesResultOf()`); `emptyDriveTrashFully()` keeps the skipped nodes of every call.
+- **Copy to …:** our spaces `copyEntries` (≤ 500 per call, `targetDriveSpaceId` for another writable space; the
+  copy name of a taken name comes from the host's route), `driveCopyEntriesResultOf()`; connected drives ≤ 200 per call
+  inside the same drive, `externalDriveCopyResultOf()`.
+- **Reasons:** a skipped entry is said by `driveReasonTextOf(reasonCode, reason)` (`screen/driveReasonTexts.ts`) by
+  its code only; the server's English sentence is the fallback for an unknown code.
+- **A connected drive's failed reads:** decided by `reasonCode` (`externalDriveReasonCodeOf()`,
+  `externalDriveListFailureOf()` as admin-ui's `FileListFailure`): `PROVIDER_UNAVAILABLE` (try again),
+  `FOLDER_NOT_FOUND_AT_PROVIDER` (back to the root), `ACCESS_DENIED_AT_PROVIDER`; `ITEM_NOT_FOUND_AT_PROVIDER` drops
+  the file (`isExternalDriveItemGone()`); a code about the place itself (`isExternalDrivePlaceReason()`) reads the places
+  again (`onPlaceUnusable`), so the place's lock replaces the list.
 
 ## The file canvas head in the pane's title row
 

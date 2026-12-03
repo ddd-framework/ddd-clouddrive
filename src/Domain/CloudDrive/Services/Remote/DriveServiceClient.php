@@ -327,6 +327,7 @@ class DriveServiceClient extends Service
                 $deepestFolder instanceof stdClass ? DriveServiceResponse::hydrateObject($deepestFolder, DriveNodeListItem::class) : null
             );
             $exception->serviceRelease = $serviceRelease;
+            static::applyAnswerAudience($exception, $this->mayExposeServiceInternals());
             return $exception;
         }
         // the service's own refusal is a JSON object; an empty or foreign body (a gateway's page) is no node's 404
@@ -345,7 +346,46 @@ class DriveServiceClient extends Service
         if (isset($errorBody->epoch) && is_string($errorBody->epoch) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $errorBody->epoch) === 1) {
             $exception->epoch = $errorBody->epoch;
         }
+        static::applyAnswerAudience($exception, $this->mayExposeServiceInternals());
         return $exception;
+    }
+
+    /** Whether the error answer of this request may name the service's internals (an administrator; a command or worker) */
+    protected function mayExposeServiceInternals(): bool
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService->mayExposeServiceInternals();
+    }
+
+    /**
+     * What the error answer of a refusal shows: everything for an administrator; for anyone else (a partner, a person
+     * of a client API) the sentence without the service's release and without ids (`node 123`, `#5`, `account:7`),
+     * and neither `serviceRelease`, `serviceStatus` nor `epoch`. The exception's message keeps everything for the logs.
+     */
+    public static function applyAnswerAudience(Exception $exception, bool $mayExposeServiceInternals): void
+    {
+        if ($mayExposeServiceInternals) {
+            return;
+        }
+        $exception->error = static::removeInternalsFromMessage((string)($exception->error ?? $exception->getMessage()));
+        $exception->addPropertiesToHide('serviceRelease', 'serviceStatus', 'epoch');
+    }
+
+    /** A sentence without the service's release, principal keys and the ids of nodes, spaces, versions … */
+    public static function removeInternalsFromMessage(string $message): string
+    {
+        $message = (string)preg_replace('/\s*\[drive service release [^\]]*\]/i', '', $message);
+        $message = (string)preg_replace('/\b(?:account|host|system|agentSpace|world|apiKey):[A-Za-z0-9._:-]+/', '…', $message);
+        $message = (string)preg_replace('/\s*\((?:id\s*)?\d+\)/i', '', $message);
+        $message = (string)preg_replace(
+            '/\b(node|nodes|item|items|space|spaces|folder|folders|file|files|version|versions|blob|blobs|archive|archives|operation|operations|transfer|transfers|upload|uploads|working copy|context|contexts|host|connection|account|id|ids)(\s+)(?:#|id\s+)?\d+(?:\s*,\s*\d+)*\b/i',
+            '$1',
+            $message
+        );
+        $message = (string)preg_replace('/\s*#\d+\b/', '', $message);
+        $message = (string)preg_replace('/\s{2,}/', ' ', trim($message));
+        return $message !== '' ? $message : 'The file service refused the request.';
     }
 
     /**

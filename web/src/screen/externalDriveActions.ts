@@ -3,13 +3,14 @@
 // a move to the provider's trash, an upload onto an existing name asks before it replaces. Pure: no React;
 // `useExternalDriveFileAdapter` binds the triggers and the confirmation, the tests pass fakes.
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { FileDownloadOptions, FileItemId, FileManagerActions, FileView, UploadProgressCallbacks } from '@mgamadeus/ddd-admin-ui/files';
+import type { FileDownloadOptions, FileEntriesResult, FileItemId, FileManagerActions, FileSkippedEntry, FileView, UploadProgressCallbacks } from '@mgamadeus/ddd-admin-ui/files';
 import type { ConfirmOptions } from '@mgamadeus/ddd-admin-ui/logic';
 import type { CloudDriveApi } from '../api.ts';
-import { drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
+import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
+import { driveReasonTextOf } from './driveReasonTexts.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
-import type { DriveExternalItem, DriveExternalItemResponse } from '../types.ts';
+import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
 type TriggerOf<THook> = THook extends () => readonly [infer TTrigger, unknown] ? TTrigger : never;
@@ -25,6 +26,13 @@ export interface ExternalDriveFileActionTriggers {
   moveItem: TriggerOf<CloudDriveApi['useMoveExternalDriveItemMutation']>;
   trashItem: TriggerOf<CloudDriveApi['useTrashExternalDriveItemMutation']>;
   createFolder: TriggerOf<CloudDriveApi['useCreateExternalDriveFolderMutation']>;
+  /** Up to 200 items in one call each, a result per item (ddd-clouddrive ≥ 0.11). */
+  moveItems: TriggerOf<CloudDriveApi['useMoveExternalDriveItemsMutation']>;
+  /** "Copy to …": up to 200 items into a folder of the same drive, a result per item. */
+  copyItems: TriggerOf<CloudDriveApi['useCopyExternalDriveItemsMutation']>;
+  trashItemsBulk: TriggerOf<CloudDriveApi['useTrashExternalDriveItemsMutation']>;
+  /** A ZIP of items (Google Docs, Sheets, Slides as PDF). */
+  createArchive: TriggerOf<CloudDriveApi['useCreateExternalDriveArchiveMutation']>;
 }
 
 /** What the viewer may do in the space (`external.canWrite` / `canTrash`). */
@@ -60,6 +68,35 @@ const MOVE_TARGET_SENTENCE = m('Target: “%path%” in %place%.');
 const TRASH_SENTENCE = m('What is deleted here moves to the trash of %provider% and can be restored there. The change is made directly in %provider%.');
 const TRASH_LABEL = m('Move to the trash of %provider%');
 const NOTHING_CHANGED = m('Nothing was changed.');
+
+/** The most items one bulk call of a connected drive takes. */
+export const EXTERNAL_DRIVE_BULK_LIMIT = 200;
+
+/** The answers of the bulk calls of a connected drive as the manager reads them. */
+export const externalDriveEntriesResultOf = (responses: readonly DriveExternalItemsBulkResponse[]): FileEntriesResult => {
+  const skipped: FileSkippedEntry[] = [];
+  let doneCount = 0;
+  for (const response of responses) {
+    doneCount += response.okCount;
+    for (const result of response.results?.elements ?? []) {
+      if (!result.isOk) skipped.push({ id: String(result.driveExternalItemId), reason: driveReasonTextOf(result.reasonCode, result.reason) });
+    }
+  }
+  return { doneCount, skipped };
+};
+
+/** The copy answers of a connected drive: a result per item, plus the lines of what was left out inside copied folders. */
+export const externalDriveCopyResultOf = (responses: readonly DriveExternalItemsCopyResponse[]): FileEntriesResult => {
+  const result = externalDriveEntriesResultOf(responses);
+  const refused: FileSkippedEntry[] = responses.flatMap(response => (response.refusedLines ?? []).map(line => ({ id: null, name: line, reason: '' })));
+  return { doneCount: result.doneCount, skipped: [...(result.skipped ?? []), ...refused] };
+};
+
+const chunksOf = <T>(values: readonly T[], size: number): T[][] => {
+  const chunks: T[][] = [];
+  for (let index = 0; index < values.length; index += size) chunks.push(values.slice(index, index + size));
+  return chunks;
+};
 
 const toItemIds = (ids: readonly FileItemId[]): number[] => ids.map(id => Number(id)).filter(id => Number.isInteger(id) && id > 0);
 
@@ -136,7 +173,8 @@ export const externalDriveDeleteConfirmOf = (options: ConfirmOptions, providerNa
  * sentence before any request; the server checks every write again.
  */
 export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionTriggers, context: ExternalDriveFileActionContext): FileManagerActions => {
-  const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder } = triggers;
+  const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder, moveItems, copyItems, trashItemsBulk, createArchive } =
+    triggers;
   const { spaceId, rootNodeId, getSpaceRights, getProviderName, getPlaceLine, itemFacts, confirm, onChanged } = context;
 
   const rememberItems = (items: readonly DriveExternalItem[]) => rememberExternalDriveItems(itemFacts, items);
@@ -218,7 +256,41 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
     if (response.item) rememberItems([response.item]);
     onChanged?.();
   };
+  /** Move of several items: bulk calls of at most 200 items, a result per item. Checked and asked once before. */
+  const moveItemsInBulk = async (itemIds: readonly number[], targetParentItemId: number): Promise<FileEntriesResult> => {
+    const responses: DriveExternalItemsBulkResponse[] = [];
+    for (const chunk of chunksOf(itemIds, EXTERNAL_DRIVE_BULK_LIMIT)) {
+      const response = await moveItems({ driveSpaceId: spaceId, driveExternalItemIds: chunk, targetParentItemId }).unwrap();
+      rememberItems((response.results?.elements ?? []).flatMap(result => (result.isOk && result.item ? [result.item] : [])));
+      responses.push(response);
+    }
+    onChanged?.();
+    return externalDriveEntriesResultOf(responses);
+  };
+  /** Several items to the provider's trash: bulk calls of at most 200 items, a result per item. */
+  const trashItemsInBulk = async (itemIds: readonly number[]): Promise<FileEntriesResult> => {
+    for (const itemId of itemIds) refuse('trash', itemId);
+    const responses: DriveExternalItemsBulkResponse[] = [];
+    for (const chunk of chunksOf(itemIds, EXTERNAL_DRIVE_BULK_LIMIT)) {
+      const response = await trashItemsBulk({ driveSpaceId: spaceId, driveExternalItemIds: chunk }).unwrap();
+      for (const result of response.results?.elements ?? []) if (result.isOk) itemFacts.delete(result.driveExternalItemId);
+      responses.push(response);
+    }
+    onChanged?.();
+    return externalDriveEntriesResultOf(responses);
+  };
+  /** For the file-only calls without a result per entry: skipped items become one error, like `forEachItem`. */
+  const throwSkipped = (result: FileEntriesResult): void => {
+    const skipped = result.skipped ?? [];
+    if (skipped.length === 0) return;
+    const summary = translateText('{count, plural, one {# item could not be changed.} other {# items could not be changed.}}', { count: skipped.length });
+    throw new Error([summary, skipped[0]?.reason || null].filter(part => part !== null).join(' '));
+  };
   const trashItems = async (itemIds: readonly number[]): Promise<void> => {
+    if (itemIds.length > 1) {
+      throwSkipped(await trashItemsInBulk(itemIds));
+      return;
+    }
     for (const itemId of itemIds) refuse('trash', itemId);
     await forEachItem(itemIds, async itemId => {
       await trashItem({ driveExternalItemId: itemId }).unwrap();
@@ -300,12 +372,56 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
       for (const itemId of itemIds) refuse('edit', itemId);
       refuse('addInside', targetParentItemId);
       await askOnce(moveTitleOf(itemIds), translateText('Move', { context: 'action' }), moveTargetSentenceOf(targetParentItemId));
+      // several files: the bulk call (one request per 200), never one request per file
+      if (itemIds.length > 1) {
+        throwSkipped(await moveItemsInBulk(itemIds, targetParentItemId));
+        return;
+      }
       await forEachItem(itemIds, async itemId => {
         const response = await moveItem({ driveExternalItemId: itemId, targetParentItemId }).unwrap();
         if (response.item) rememberItems([response.item]);
       });
     },
     trashFiles: async fileIds => trashItems(toItemIds(fileIds)),
+    // a selection of files and folders: bulk calls of at most 200 items, a result per item (skipped ones are named)
+    moveEntries: async ({ fileIds, folderIds, folderId }) => {
+      const itemIds = toItemIds([...fileIds, ...folderIds]);
+      if (itemIds.length === 0) return;
+      const targetParentItemId = parentItemIdOf(folderId);
+      for (const itemId of itemIds) refuse('edit', itemId);
+      refuse('addInside', targetParentItemId);
+      await askOnce(moveTitleOf(itemIds), translateText('Move', { context: 'action' }), moveTargetSentenceOf(targetParentItemId));
+      return moveItemsInBulk(itemIds, targetParentItemId);
+    },
+    // "Copy to …": into a folder of the same drive at the provider (folders with their files, Google
+    // Docs as they are), asked once; calls of at most 200 items, a result per item
+    copyEntries: async ({ fileIds, folderIds, folderId, targetAreaKey }) => {
+      if (targetAreaKey !== undefined && Number(targetAreaKey) !== spaceId) throw new Error(translateText('A connected drive copies only into its own folders.'));
+      const itemIds = toItemIds([...fileIds, ...folderIds]);
+      if (itemIds.length === 0) return;
+      const targetParentItemId = parentItemIdOf(folderId);
+      refuse('addInside', targetParentItemId);
+      const title =
+        itemIds.length === 1
+          ? translateText('Copy “%name%”?', { replacements: { name: nameOf(itemIds[0] ?? 0) } })
+          : translateText('{count, plural, one {Copy # item?} other {Copy # items?}}', { count: itemIds.length });
+      await askOnce(title, translateText('Copy', { context: 'action' }), moveTargetSentenceOf(targetParentItemId));
+      const responses: DriveExternalItemsCopyResponse[] = [];
+      for (const chunk of chunksOf(itemIds, EXTERNAL_DRIVE_BULK_LIMIT)) {
+        const response = await copyItems({ driveSpaceId: spaceId, driveExternalItemIds: chunk, targetParentItemId }).unwrap();
+        rememberItems((response.results?.elements ?? []).flatMap(result => (result.isOk && result.item ? [result.item] : [])));
+        responses.push(response);
+      }
+      onChanged?.();
+      return externalDriveCopyResultOf(responses);
+    },
+    trashEntries: async ({ fileIds, folderIds }) => {
+      const itemIds = toItemIds([...fileIds, ...folderIds]);
+      if (itemIds.length === 0) return;
+      return trashItemsInBulk(itemIds);
+    },
+    downloadEntries: async ({ fileIds, folderIds }) =>
+      driveArchiveViewOf((await createArchive({ driveSpaceId: spaceId, driveExternalItemIds: toItemIds([...fileIds, ...folderIds]) }).unwrap()).archive),
     createFolder: async input => {
       const parentItemId = parentItemIdOf(input.parentFolderId);
       refuse('addInside', parentItemId);

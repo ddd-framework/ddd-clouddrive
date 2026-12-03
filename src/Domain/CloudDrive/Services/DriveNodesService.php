@@ -17,6 +17,10 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveUploader;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveUploaders;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveUploadersPage;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
@@ -58,12 +62,8 @@ class DriveNodesService extends EntitiesService
     public const string BULK_ACTION_TRASH = 'TRASH';
     public const string BULK_ACTION_RESTORE = 'RESTORE';
 
-    /** @var string[] The families a list filters by ({@see DriveFileFamily}) */
-    public const array FILTERABLE_FAMILIES = [
-        DriveFileFamily::FAMILY_PDF, DriveFileFamily::FAMILY_SPREADSHEET, DriveFileFamily::FAMILY_DOCUMENT,
-        DriveFileFamily::FAMILY_PRESENTATION, DriveFileFamily::FAMILY_TEXT, DriveFileFamily::FAMILY_IMAGE,
-        DriveFileFamily::FAMILY_VECTOR, DriveFileFamily::FAMILY_VIDEO, DriveFileFamily::FAMILY_ARCHIVE,
-    ];
+    /** @var string[] The families a list filters by ({@see DriveFileFamily}; OTHER = what no other family takes) */
+    public const array FILTERABLE_FAMILIES = DriveFileFamily::FAMILIES;
 
     /** @var string The cursor of a listing: the last name of the previous page */
     public const string LIST_CURSOR_PREFIX = 'n:';
@@ -325,6 +325,10 @@ class DriveNodesService extends EntitiesService
             'createdFrom' => $driveNodeListQuery->createdFrom?->format('Y-m-d'),
             'createdTo' => $driveNodeListQuery->createdTo?->format('Y-m-d'),
             'createdByMe' => $driveNodeListQuery->createdByPrincipalKey !== null ? true : null,
+            'families' => $driveNodeListQuery->families !== [] ? implode(',', $driveNodeListQuery->families) : null,
+            'uploadedBy' => $driveNodeListQuery->uploadedByPrincipalKey,
+            'uploaderOrder' => $driveNodeListQuery->orderBy === DriveNodeListQuery::ORDER_BY_UPLOADER
+                ? implode(',', $this->findUploaderOrder((int)$driveSpace->id)) : null,
             'orderBy' => $driveNodeListQuery->orderBy,
             'orderDirection' => $driveNodeListQuery->orderDirection,
             'driveNodeIds' => $driveNodeListQuery->driveNodeIds !== [] ? implode(',', array_map('intval', $driveNodeListQuery->driveNodeIds)) : null,
@@ -372,6 +376,106 @@ class DriveNodesService extends EntitiesService
             }
         }
         return $driveNodes;
+    }
+
+    /** @var int The most creators one uploaders answer holds (the service's limit) */
+    public const int MAX_UPLOADERS = 500;
+
+    /**
+     * The creators of the live files and folders of a space (no folder), of a folder's children or with `$isRecursive`
+     * of a folder and everything below it (C18): names filled for the current audience, by name (unnamed last, then by
+     * key); the SHARED audience gets names only. `isTruncated` of the answer: {@see self::findUploaderPage()}.
+     */
+    public function findUploaders(int $driveSpaceId, ?int $folderNodeId = null, bool $isRecursive = false, bool $includeSystem = false): DriveUploaders
+    {
+        return $this->findUploaderPage($driveSpaceId, $folderNodeId, $isRecursive, $includeSystem)->uploaders;
+    }
+
+    /**
+     * {@see self::findUploaders()} with the service's `isTruncated`
+     */
+    public function findUploaderPage(int $driveSpaceId, ?int $folderNodeId = null, bool $isRecursive = false, bool $includeSystem = false): DriveUploadersPage
+    {
+        $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/uploaders', [
+            'folderNodeId' => $folderNodeId,
+            'recursive' => $isRecursive ? true : null,
+            'includeSystem' => $includeSystem ? true : null,
+        ]);
+        $driveUploaders = $driveServiceResponse->hydrate('items', DriveUploaders::class) ?? new DriveUploaders();
+        $audience = $this->getDriveCallContextsService()->buildCurrentCallContext()->audience;
+        $principalKeys = [];
+        foreach ($driveUploaders->getElements() as $driveUploader) {
+            $principalKeys[] = (string)$driveUploader->principalKey;
+        }
+        $actorDisplayNames = $this->getDriveActorNamesService()->findActorDisplayNames($principalKeys, $audience);
+        $elements = $driveUploaders->getElements();
+        foreach ($elements as $driveUploader) {
+            $driveUploader->name = $actorDisplayNames[(string)$driveUploader->principalKey] ?? null;
+        }
+        usort($elements, static fn(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int => static::compareUploaders($driveUploader, $otherDriveUploader));
+        $sortedDriveUploaders = new DriveUploaders();
+        foreach ($elements as $driveUploader) {
+            if ($audience === DriveCallContext::AUDIENCE_SHARED) {
+                $driveUploader->principalKey = null;
+            }
+            $sortedDriveUploaders->add($driveUploader);
+        }
+        $driveUploadersPage = new DriveUploadersPage();
+        $driveUploadersPage->uploaders = $sortedDriveUploaders;
+        $driveUploadersPage->isTruncated = (bool)$driveServiceResponse->get('isTruncated');
+        return $driveUploadersPage;
+    }
+
+    /**
+     * The creators of a whole space as principal keys in the order of their names: the `uploaderOrder` of a list with
+     * `orderBy=uploader` (the service knows no names)
+     *
+     * @return string[]
+     */
+    public function findUploaderOrder(int $driveSpaceId): array
+    {
+        $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/uploaders', ['includeSystem' => true]);
+        $driveUploaders = $driveServiceResponse->hydrate('items', DriveUploaders::class) ?? new DriveUploaders();
+        $principalKeys = [];
+        foreach ($driveUploaders->getElements() as $driveUploader) {
+            $principalKeys[] = (string)$driveUploader->principalKey;
+        }
+        // the order follows the names of the current audience (a host may name its staff differently for partners)
+        $actorDisplayNames = $this->getDriveActorNamesService()->findActorDisplayNames(
+            $principalKeys,
+            $this->getDriveCallContextsService()->buildCurrentCallContext()->audience
+        );
+        $elements = $driveUploaders->getElements();
+        foreach ($elements as $driveUploader) {
+            $driveUploader->name = $actorDisplayNames[(string)$driveUploader->principalKey] ?? null;
+        }
+        usort($elements, static fn(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int => static::compareUploaders($driveUploader, $otherDriveUploader));
+        // a GET carries the order in its query: the first MAX_UPLOADER_ORDER_KEYS, the rest by key after them
+        return array_slice(array_values(array_map(static fn(DriveUploader $driveUploader): string => (string)$driveUploader->principalKey, $elements)), 0, DriveNodeListQuery::MAX_UPLOADER_ORDER_KEYS);
+    }
+
+    /** By name (case and accents do not matter, digits by number), unnamed last, then by principal key */
+    public static function compareUploaders(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int
+    {
+        $name = $driveUploader->name ?? '';
+        $otherName = $otherDriveUploader->name ?? '';
+        if (($name === '') !== ($otherName === '')) {
+            return $name === '' ? 1 : -1;
+        }
+        $nameComparison = static::compareNamesNaturally($name, $otherName);
+        return $nameComparison !== 0 ? $nameComparison : strcmp((string)$driveUploader->principalKey, (string)$otherDriveUploader->principalKey);
+    }
+
+    /** Natural, case- and accent-insensitive (the drive service's order of names); intl's collator when present */
+    public static function compareNamesNaturally(string $name, string $otherName): int
+    {
+        if (class_exists(\Collator::class)) {
+            $collator = new \Collator('root');
+            $collator->setStrength(\Collator::PRIMARY);
+            $collator->setAttribute(\Collator::NUMERIC_COLLATION, \Collator::ON);
+            return (int)$collator->compare($name, $otherName);
+        }
+        return strnatcasecmp(DriveNode::foldName($name), DriveNode::foldName($otherName));
     }
 
     /** The approximate size of a list (C1 `approximateTotalCount`), null when the service does not know it */

@@ -47,6 +47,16 @@ class DriveCallContextProviderService extends Service implements DriveCallContex
         return self::OWN_DRIVE_SCOPE_KEY_PREFIX . $ownerAccountId;
     }
 
+    /**
+     * Whether error answers may show this account the drive service's internals (release, service status, node ids):
+     * an administrator of the host ({@see DriveCallContextsService::mayExposeServiceInternals()} adds the INTERNAL
+     * audience). A host narrows or widens it at the same path.
+     */
+    public function maySeeServiceInternals(Account $authAccount): bool
+    {
+        return $this->isAdminAccount($authAccount);
+    }
+
     protected function isAdminAccount(Account $authAccount): bool
     {
         return (bool)($authAccount->roles?->isAdmin() ?? false);

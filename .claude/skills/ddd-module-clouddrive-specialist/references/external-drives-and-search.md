@@ -15,7 +15,12 @@ bound in the host by a `DriveExternalSpace` row (connection, provider root; uniq
 lives in the drive service under the key `external:<agentConnectionId>:<rootProviderItemId>`
 (`ExternalDriveBlobsService::buildSpaceKey()`). `ExternalDriveSpacesService::syncSpacesOfConnection()` keeps one space
 per active root; the space of a root that went stays dormant and comes back unchanged when the root is released again.
-Root kinds of the facts: `DriveExternalSpaceFacts::ROOT_KIND_FOLDER`, `ROOT_KIND_SHARED_DRIVE`.
+Root kinds of the facts: `DriveExternalSpaceFacts::ROOT_KIND_MY_DRIVE` (the account's own drive),
+`ROOT_KIND_SHARED_DRIVE`, `ROOT_KIND_SHARED_FOLDER` (a folder someone shared with the account, from ddd-agents'
+`ownedByMe`) and `ROOT_KIND_FOLDER` (a folder of the account's own drive); `rootPath` only for the two folder kinds.
+The kind is a synthetic root type on the root's mirror row (no DDL); a root without current facts is read at the
+provider once more. A connection with several roots names every place after its root (the space title "connection ·
+root"; the screen shows the root's own name with an icon of its kind).
 
 **SYSTEM only, one seam.** The service reaches an external space only in SYSTEM (`system:external-drive`).
 `ExternalDriveBlobsService` is the only place the host talks to the service about connected drives (the space by its
@@ -66,6 +71,9 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /items/{id}`, `POST /items/{id}/content`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), a content grant, the PDF rendition |
 | `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
+| `POST /spaces/{id}/items/move`, `POST /spaces/{id}/items/trash` | `moveExternalDriveItems`, `trashExternalDriveItems`: up to 200 items, `ExternalDriveAdminService::moveItems()` / `trashItems()`, a `DriveExternalBulkItemResult` per item (`isOk` or `reasonCode` NOT_FOUND, FORBIDDEN, INVALID, PROVIDER_ERROR) |
+| `POST /spaces/{id}/items/copy` | `copyExternalDriveItems`: `ExternalDriveAdminService::copyItems()` at the provider (a folder: STEP_CREATE_FOLDER, then its files as `COPY_BATCH` parts with their folder path, 50 per step, ≤ `MAX_COPY_FILES` 500, ≤ 30 levels; empty folders below a copied folder as folder parts `isFolder` of the same batch), level CREATE, copy name `DriveSpacesService::findFreeCopyName()`; per item `copiedFileCount`, `refusedLines` |
+| `POST /spaces/{id}/archives` | `createExternalDriveArchive`: a ZIP (`prepareArchive()`: folders walked, each file `materializeAs()` as for a download, Google Docs as PDF, then the service's K18; `DriveArchive` with the host's `downloadUrl`; limits `CloudDrive.settings.archives.externalMaxFiles` / `externalMaxBytes`) |
 | `POST /items/{id}/copyToDrive` | `copyExternalDriveItemToDrive`: into one of our spaces (see below) |
 
 Items answer in the shape of the node routes (`DriveNodeListItem` with a few fields more), so one file-manager mapping
@@ -82,6 +90,15 @@ its view name (`Plan.gdoc.md`, `.gsheet.csv`, `.gslides.md`). `modifiedByName` (
   (`DriveContentTokensService`): one materialised form of one mirror item at the provider revision it was fetched at,
   for one purpose and the account that asked, until `expiresAt`. Every fetch checks again the account's reach through
   the connection, the item's place inside the released roots and the revision.
+- `DriveExternalBulkItemResults`: the answer of the bulk routes (move, trash, copy), one `DriveExternalBulkItemResult`
+  per item; `countOk()`.
+- Values of the bulk copy and the ZIP inside `ExternalDriveAdminService` (never answered): `DriveExternalCopyRun` (the
+  target folder, the names taken there, the files copied so far, the copy name templates; passed to each item's
+  `copyBulkItem()`), `DriveExternalCopyPlan` (one item's `DriveExternalCopyParts` and refused lines, from
+  `buildCopyPlan()`), `DriveExternalArchiveFiles` of `DriveExternalArchiveFile` (a file with its folder path in the
+  ZIP, from `collectArchiveFiles()`). The per-item work of `moveItems()`, `copyItems()`, `trashItems()` is a protected
+  method each (`moveBulkItem()`, `copyBulkItem()`, `trashBulkItem()`) that `runBulkItem($id, $method, ...$arguments)`
+  calls; place reads run as `runPlaceRead(…, $read, ...$arguments)` the same way. A host overrides those methods.
 
 ## Connections in the list
 
@@ -105,6 +122,23 @@ Content and write routes answer 403 `DriveExternalSpaceUnavailableException` (`r
 
 `ExternalDriveAdminService::findUnavailableReasonCode()` decides it. Only an account that reaches the connection gets
 the reason; anyone else the plain refusal. List and space routes still answer the facts.
+
+## Refusals of a place's reads
+
+`…/children`, `…/folders`, `…/search` and `…/items/{id}` run through `ExternalDriveAdminService::runPlaceRead()`: every
+refusal answers the one shape of `DriveExternalRefusalTrait` (`error`, `reasonCode`, `agentConnectionId`,
+`driveSpaceId`, `driveExternalItemId`), the status from the class:
+
+| Status | `reasonCode` | Class | When |
+|---|---|---|---|
+| 404 | `FOLDER_NOT_FOUND_AT_PROVIDER`, `ITEM_NOT_FOUND_AT_PROVIDER` | `DriveExternalNotFoundAtProviderException` | provider 404 / 410, or the id is unknown to the mirror |
+| 403 | `ACCESS_DENIED_AT_PROVIDER` | `DriveExternalAccessDeniedAtProviderException` | provider 401 / 403 |
+| 403 | `CONNECTION_EXPIRED` … `ROOT_GONE` | `DriveExternalSpaceUnavailableException` | before the call, or the gate expired the connection during it (checked first) |
+| 502 | `PROVIDER_UNAVAILABLE` | `DriveExternalProviderUnavailableException` | any other provider failure, no answer |
+
+The status is the typed one of ddd-agents (`AgentConnectionRefusedException::findProviderStatusOf()`, through the
+gate's wrapping), never the sentence (`translateProviderFailure()`, `findProviderStatus()`). A guard's refusal (level,
+limits) passes unchanged. A screen decides by `reasonCode` only.
 
 ## Copy into our spaces
 

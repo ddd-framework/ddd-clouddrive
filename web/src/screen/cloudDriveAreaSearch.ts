@@ -5,7 +5,7 @@ import { m } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { FileAreaSearchGroupView, FileAreaSearchHitView, FileAreaSearchProgress, FileAreaSearchProgressMap, FileAreaSearchRequest } from '@mgamadeus/ddd-admin-ui/files';
 import { driveFileViewOf } from './driveFileMapping.ts';
 import { EXTERNAL_DRIVE_TYPES_BY_FAMILY, externalDriveConnectionLabelOf, externalDriveFileViewOf, externalDriveProviderNameOf, isExternalDriveSpace } from './externalDriveMapping.ts';
-import { externalDriveRootKindLabelOf } from './cloudDriveNavigator.ts';
+import { externalDriveRootIconKindOf, externalDriveRootKindLabelOf } from './cloudDriveNavigator.ts';
 import type { DriveExternalItem, DriveExternalSpaceListItem, DriveNodeListItem, DriveSearchFilters, DriveSpaceListItem } from '../types.ts';
 
 /** The scopes of the search: every place, our spaces, the connected drives. */
@@ -89,6 +89,8 @@ const REFUSAL_REASONS: Readonly<Record<string, string>> = {
   CONNECTION_PAUSED: m('The connection is paused: this place was not searched.'),
   CONNECTION_ERROR: m('The connection cannot be used right now: this place was not searched.'),
   ROOT_GONE: m('The released folder no longer exists at the provider.'),
+  ACCESS_DENIED_AT_PROVIDER: m('The provider refuses access: this place was not searched.'),
+  PROVIDER_UNAVAILABLE: m('The provider is not answering right now: this place was not searched.'),
 };
 
 /**
@@ -222,7 +224,7 @@ export const cloudDriveSearchGroupsOf = (state: FileAreaSearchProgressMap<CloudD
         externalDriveConnectionLabelOf(space.external),
         translate(externalDriveRootKindLabelOf(space.external.rootKind), { context: 'external-drive-root' }),
       ].join(' · '),
-      iconKind: space.external.rootKind === 'SHARED_DRIVE' ? 'sharedDrive' : 'folder',
+      iconKind: externalDriveRootIconKindOf(space.external.rootKind),
       status: progress.status,
       hits: progress.hits.flatMap(hit => (hit.source === 'external' ? [externalHitOf(hit.item, space, context, hit)] : [])),
       hasMore: progress.status === 'done' && progress.continuation !== null,

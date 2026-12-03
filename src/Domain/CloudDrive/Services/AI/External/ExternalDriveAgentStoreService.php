@@ -27,6 +27,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Infrastructure\Services\AuthService;
@@ -292,6 +293,12 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $driveReach = $spacesService->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
         $contentService = $this->getContentService();
         $rootItemId = (string)$spacesService->findRootItemIdOfSpace($driveSpace);
+        // `*.json` words name extensions: the provider searches the rest (or the one extension as a word), the exact
+        // ending is checked here
+        $driveExtensionQuery = DriveNameQuery::extractExtensions($agentDriveFindRequest->query);
+        $nameQuery = $driveExtensionQuery->nameQuery;
+        $extensions = $driveExtensionQuery->extensions;
+        $providerQuery = $nameQuery !== '' ? $nameQuery : (count($extensions) === 1 ? $extensions[0] : '');
         $searchTypes = [];
         $onlyFiles = false;
         foreach ($agentDriveFindRequest->kinds as $kind) {
@@ -371,7 +378,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
                 $driveReach->driveAdapter,
                 $driveReach->agentConnection,
                 $driveReach->agentConnectionAccess,
-                $agentDriveFindRequest->query,
+                $providerQuery,
                 $agentDriveFindRequest->limit,
                 $agentDriveFindRequest->continuation,
                 $rootItemId,
@@ -389,6 +396,9 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             }
             $driveExternalItem = $contentService->mirrorItemWithAncestors($driveSpace, $driveReach, $foundItem, $accountId);
             if ($driveExternalItem === null || ($onlyFiles && $driveExternalItem->isFolder())) {
+                continue;
+            }
+            if ($extensions !== [] && ($driveExternalItem->isFolder() || !DriveNameQuery::hasOneOfExtensions((string)$driveExternalItem->displayName, $extensions))) {
                 continue;
             }
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveExternalItem);
@@ -435,7 +445,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
      * one approval names account, connection, drive and target ({@see AgentConnectionOperationsService::addFileTargetLine()}).
      * A source of the same connection goes as its provider item with the revision read now (the provider copies it, a
      * moved revision is refused at the write); every other source as a snapshot of its bytes in the target's space.
-     * Folders of the target path that do not exist yet are created by the step.
+     * Folders of the target path that do not exist yet are created by the step, the plan's empty folders as folder
+     * parts of the same step.
      *
      * @throws NotFoundException|ForbiddenException|BadRequestException
      */
@@ -478,6 +489,14 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $driveExternalCopyParts->add($copyPart);
             $partLabels[] = static::joinPath($folderPath, $copyPart->name);
         }
+        $fileCount = $driveExternalCopyParts->count();
+        foreach ($agentFileTransferPlan->emptyFolderPaths as $emptyFolderPath) {
+            // an empty folder of the source: made by the same step (no file part would make it)
+            $emptyFolderPathBelowTarget = static::joinPath($missingFolderPath, substr($emptyFolderPath, strlen(trim((string)$targetPath->pathInMount, '/'))));
+            $folderPart = DriveExternalCopyPart::ofFolder(basename($emptyFolderPathBelowTarget), str_contains($emptyFolderPathBelowTarget, '/') ? dirname($emptyFolderPathBelowTarget) : '');
+            $driveExternalCopyParts->add($folderPart);
+            $partLabels[] = $emptyFolderPathBelowTarget . '/';
+        }
         if ($driveExternalCopyParts->isEmpty()) {
             return $agentDriveSaveResult;
         }
@@ -486,7 +505,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
         $stepArguments->copyPartsJson = $driveExternalCopyParts->buildStepPartsJson();
         $agentConnectionOperation->stepArguments = $stepArguments;
-        $agentConnectionOperation->approvalSummary = sprintf('Copy %d file(s) into %s (%s)', $driveExternalCopyParts->count(), $targetPath->getWorkspacePath(), $targetReach->agentConnection->getLabel());
+        $folderCount = $driveExternalCopyParts->count() - $fileCount;
+        $agentConnectionOperation->approvalSummary = sprintf('Copy %d file(s)%s into %s (%s)', $fileCount, $folderCount > 0 ? sprintf(' and %d empty folder(s)', $folderCount) : '', $targetPath->getWorkspacePath(), $targetReach->agentConnection->getLabel());
         $agentConnectionOperation->approvalContent = 'Copies: ' . implode(', ', array_slice($partLabels, 0, 20)) . (count($partLabels) > 20 ? sprintf(' and %d more', count($partLabels) - 20) : '') . '. Names that exist there already are not overwritten.';
         $sendResult = $this->getAgentConnectionOperationsService()->runOutwardStep($agentConnectionOperation);
         foreach ($sendResult->writtenLines as $writtenLine) {
@@ -496,6 +516,10 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $agentDriveFile->path = $targetMount->getPathPrefix() . static::joinPath((string)$targetFolderItem->path, $writtenPath);
             $agentDriveFile->name = basename($writtenPath);
             $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+        }
+        foreach ($sendResult->folderLines as $folderLine) {
+            $madePath = trim(explode(' → ', $folderLine)[0], '/ ');
+            $agentDriveSaveResult->createdFolderPaths[] = $targetMount->getPathPrefix() . static::joinPath((string)$targetFolderItem->path, $madePath);
         }
         $agentDriveSaveResult->refusedLines = [...$agentDriveSaveResult->refusedLines, ...$sendResult->refusedLines];
         return $agentDriveSaveResult;

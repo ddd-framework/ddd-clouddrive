@@ -49,10 +49,12 @@ class DriveSpaceTransferResult extends ValueObject
         $this->skipped = new DriveNodeBulkSkips();
     }
 
-    public function addSkip(int $driveNodeId, string $reason): void
+    /** @param string|null $reasonCode One of the DriveNodeBulkSkip::REASON_* codes */
+    public function addSkip(int $driveNodeId, string $reason, ?string $reasonCode = null): void
     {
         $driveNodeBulkSkip = new DriveNodeBulkSkip();
         $driveNodeBulkSkip->driveNodeId = $driveNodeId;
+        $driveNodeBulkSkip->reasonCode = $reasonCode;
         $driveNodeBulkSkip->reason = $reason;
         $this->skipped->add($driveNodeBulkSkip);
     }

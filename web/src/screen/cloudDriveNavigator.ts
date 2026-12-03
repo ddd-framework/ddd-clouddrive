@@ -2,7 +2,7 @@
 // display groups) and the connected drives under their connections (also a connection without a released place), each
 // with its state. Pure: no React, no request; the screen, the overview and the tests use it.
 import { m } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { FileAreaGroupView, FileAreaIconKind, FileAreaRefView, FileAreaSectionView, FileAreaStatus } from '@mgamadeus/ddd-admin-ui/files';
+import { fileAreaMarkOf, type FileAreaGroupView, type FileAreaIconKind, type FileAreaRefView, type FileAreaSectionView, type FileAreaStatus } from '@mgamadeus/ddd-admin-ui/files';
 import { driveAreaRefOf } from './driveFileMapping.ts';
 import { externalDriveConnectionLabelOf, externalDriveProviderNameOf, isExternalDriveSpace } from './externalDriveMapping.ts';
 import type { DriveExternalConnectionListItem, DriveExternalConnectionStatus, DriveExternalSpaceListItem, DriveSpaceListItem } from '../types.ts';
@@ -26,12 +26,25 @@ export const externalDriveConnectionStatusLabelOf = (status: DriveExternalConnec
   return m('Error', { context: 'external-drive-status' });
 };
 
-/** The kind of a place's root, as its second line (translate it). */
+/** The kind of a place's root, as its second line (translate it); an unknown kind is a folder. */
 export const externalDriveRootKindLabelOf = (rootKind: string | null | undefined): string =>
-  rootKind === 'SHARED_DRIVE' ? m('Shared drive', { context: 'external-drive-root' }) : m('Folder', { context: 'external-drive-root' });
+  rootKind === 'SHARED_DRIVE'
+    ? m('Shared drive', { context: 'external-drive-root' })
+    : rootKind === 'MY_DRIVE'
+      ? m('My Drive', { context: 'external-drive-root' })
+      : rootKind === 'SHARED_FOLDER'
+        ? m('Shared folder', { context: 'external-drive-root' })
+        : m('Folder', { context: 'external-drive-root' });
+
+/** The navigator's icon of a place's root: a drive, a provider's shared drive, a shared folder, a folder (also for an unknown kind). */
+export const externalDriveRootIconKindOf = (rootKind: string | null | undefined): FileAreaIconKind =>
+  rootKind === 'SHARED_DRIVE' ? 'teamDrive' : rootKind === 'MY_DRIVE' ? 'myDrive' : rootKind === 'SHARED_FOLDER' ? 'sharedFolder' : 'folder';
 
 export interface CloudDriveNavigatorOptions {
-  /** The heading of our spaces (already translated; a host may name them after itself). */
+  /**
+   * The name of our spaces (already translated; a host may name them after itself): the search scope and the overview
+   * use it; the navigator draws our section without a heading.
+   */
   ownSectionLabel: string;
   /** The heading of the connected drives (already translated). */
   connectedSectionLabel: string;
@@ -39,8 +52,22 @@ export interface CloudDriveNavigatorOptions {
   pinnedDisplayGroups?: readonly string[];
   /** The icon of a group code; default a folder. */
   displayGroupIcons?: Readonly<Record<string, FileAreaIconKind>>;
+  /**
+   * The icon of a space by its role under a parent entry (`roleKey`); defaults `INTERNAL` a lock, `SHARED` a
+   * handshake, `CAMPAIGN` a campaign; another role takes its group's icon.
+   */
+  roleIcons?: Readonly<Record<string, FileAreaIconKind>>;
   /** Translates the package texts (labels of states and root kinds). */
   translate: (text: string, options?: { context?: string }) => string;
+  /**
+   * The spaces the server lists only on request (`includeHiddenSpaces`: test spaces): drawn dimmed with the badge
+   * "Test", after the other rows of their section (a pinned group's: indented below its pinned space).
+   */
+  hiddenSpaceIds?: ReadonlySet<number>;
+  /** The spaces opened last, most recent first: their parent entries (Worlds) lead, the others follow alphabetically. */
+  recentSpaceIds?: readonly number[];
+  /** How many parent entries (Worlds) show before the row "N more Worlds"; default 4, `null` = all. */
+  parentVisibleLimit?: number | null;
 }
 
 /** What the navigator gets: the areas (our spaces and the places), the two sections and the groups. */
@@ -48,6 +75,8 @@ export interface CloudDriveNavigatorView {
   areas: FileAreaRefView[];
   sections: FileAreaSectionView[];
   groups: FileAreaGroupView[];
+  /** The provider of each connection's node (`connection-<id>` → `GOOGLE`): the screen draws its logo. */
+  providerByGroupKey: Readonly<Record<string, string>>;
 }
 
 /** One of our groups as the overview draws it: its spaces in their order. */
@@ -67,12 +96,94 @@ export interface CloudDriveConnectionView {
 /** Our spaces as the overview groups them, and the connections with their places. */
 export interface CloudDrivePlacesView {
   pinned: DriveSpaceListItem[];
+  /** The hidden spaces (`hiddenSpaceIds`) of a pinned group, by the pinned space's id: listed below it. */
+  pinnedHidden?: ReadonlyMap<number, DriveSpaceListItem[]>;
   /** Groups with more than one space, and spaces of their own (`spaces.length === 1`, no group code). */
   own: CloudDriveOwnGroupView[];
   connections: CloudDriveConnectionView[];
 }
 
 const groupCodeOf = (space: DriveSpaceListItem): string => (space.displayGroup ?? space.groupLabel ?? '').trim();
+
+/** The navigator's section of a group whose spaces stand under parent entries (`group-WORLD`: "Worlds"). */
+export const cloudDriveParentSectionKeyOf = (groupCode: string): string => `group-${groupCode}`;
+/** The section of our groups after such a group (no heading of its own). */
+export const CLOUD_DRIVE_OWN_AFTER_SECTION_KEY = 'own-after';
+
+/** The icons of the roles a space has under its parent entry (`roleKey`): staff only, shared with partners, a campaign. */
+export const CLOUD_DRIVE_DEFAULT_ROLE_ICONS: Readonly<Record<string, FileAreaIconKind>> = {
+  INTERNAL: 'internal',
+  SHARED: 'shared',
+  CAMPAIGN: 'campaign',
+};
+
+/** The icons of the module's own group codes (`UNASSIGNED`, `TESTS`); the host's `displayGroupIcons` win. */
+export const CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS: Readonly<Record<string, FileAreaIconKind>> = {
+  UNASSIGNED: 'inbox',
+  TESTS: 'test',
+};
+
+/** Parent entries (Worlds) shown before the row "N more Worlds". */
+export const CLOUD_DRIVE_PARENT_VISIBLE_LIMIT = 4;
+
+/** The badge of a space listed only on request (translate it). */
+export const CLOUD_DRIVE_HIDDEN_SPACE_BADGE = m('Test', { context: 'drive-places' });
+
+/** The row that opens the other parent entries of a group, `%group%` its name (`%count% more Worlds`; translate it). */
+export const CLOUD_DRIVE_MORE_PARENTS_LABEL = m('%count% more %group%', { context: 'drive-places' });
+
+/**
+ * The parent entries in the navigator's order: those holding a recently opened space first (most recent first), then
+ * the others alphabetically by name.
+ */
+export const orderCloudDriveParents = (parents: readonly CloudDriveParentView[], recentSpaceIds: readonly number[] = []): CloudDriveParentView[] => {
+  // the position of the parent's most recent space in the list; parents without one share the last rank
+  const rankOf = (parent: CloudDriveParentView): number => {
+    const ranks = parent.spaces.map(space => recentSpaceIds.indexOf(space.id)).filter(rank => rank >= 0);
+    return ranks.length > 0 ? Math.min(...ranks) : recentSpaceIds.length;
+  };
+  return [...parents].sort(
+    (left, right) => rankOf(left) - rankOf(right) || left.label.localeCompare(right.label, undefined, { sensitivity: 'base', numeric: true })
+  );
+};
+
+/** The name of a space below its pinned sibling: its own part (`Personal · API Test Admin` → `API Test Admin`). */
+const nameBelowPinned = (space: DriveSpaceListItem, pinned: DriveSpaceListItem): string => {
+  const name = space.displayName || space.title || `#${space.id}`;
+  const prefix = `${(pinned.displayName ?? '').split(' · ')[0] ?? ''} · `;
+  return prefix.length > 3 && name.startsWith(prefix) ? name.slice(prefix.length) : name;
+};
+
+/** One parent entry of a group (a World) with its spaces in the server's order (internal, shared, campaigns). */
+export interface CloudDriveParentView {
+  /** `parentGroupKey` (`world:12`). */
+  key: string;
+  /** The parent's name (the World's name). */
+  label: string;
+  spaces: DriveSpaceListItem[];
+}
+
+/**
+ * A group's spaces under their parent entries (`parentGroupKey`), in the order their first space is listed; the
+ * spaces without a parent stay in `direct`. A group none of whose spaces names a parent has no `parents`.
+ */
+export const cloudDriveParentsOf = (spaces: readonly DriveSpaceListItem[]): { parents: CloudDriveParentView[]; direct: DriveSpaceListItem[] } => {
+  const byKey = new Map<string, CloudDriveParentView>();
+  const direct: DriveSpaceListItem[] = [];
+  for (const space of spaces) {
+    const key = (space.parentGroupKey ?? '').trim();
+    if (key === '') {
+      direct.push(space);
+      continue;
+    }
+    const parent = byKey.get(key) ?? { key, label: (space.parentLabel ?? '').trim() || key, spaces: [] };
+    parent.spaces.push(space);
+    byKey.set(key, parent);
+  }
+  // the server lists them in order; `sortRank` only settles a list that is not
+  for (const parent of byKey.values()) parent.spaces.sort((left, right) => (left.sortRank ?? 0) - (right.sortRank ?? 0));
+  return { parents: [...byKey.values()], direct };
+};
 
 /** The connection a place names (for a server that does not list connections yet). */
 const connectionOfPlace = (place: DriveExternalSpaceListItem): DriveExternalConnectionListItem => ({
@@ -100,7 +211,8 @@ export const cloudDrivePlacesOf = (
   spaces: readonly DriveSpaceListItem[],
   connections: readonly DriveExternalConnectionListItem[] | null | undefined,
   pinnedDisplayGroups: readonly string[] = [],
-  displayGroupIcons: Readonly<Record<string, FileAreaIconKind>> = {}
+  displayGroupIcons: Readonly<Record<string, FileAreaIconKind>> = {},
+  hiddenSpaceIds: ReadonlySet<number> = new Set()
 ): CloudDrivePlacesView => {
   const seen = new Set<number>();
   const ownByGroup = new Map<string, DriveSpaceListItem[]>();
@@ -137,16 +249,23 @@ export const cloudDrivePlacesOf = (
   }
 
   const pinned: DriveSpaceListItem[] = [];
+  const pinnedHidden = new Map<number, DriveSpaceListItem[]>();
   const own: CloudDriveOwnGroupView[] = [];
+  const iconOf = (code: string): FileAreaIconKind => displayGroupIcons[code] ?? CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS[code] ?? 'folder';
   for (const code of groupOrder) {
     const members = ownByGroup.get(code) ?? [];
     const first = members[0];
     if (!first) continue;
-    if (members.length === 1 && pinnedDisplayGroups.includes(code)) {
-      pinned.push(first);
+    // a pinned group stays pinned while one space of it is listed by default; the hidden ones go below it
+    const shown = members.filter(space => !hiddenSpaceIds.has(space.id));
+    const [onlyShown] = shown;
+    if (shown.length === 1 && onlyShown && pinnedDisplayGroups.includes(code)) {
+      pinned.push(onlyShown);
+      const hidden = members.filter(space => hiddenSpaceIds.has(space.id));
+      if (hidden.length > 0) pinnedHidden.set(onlyShown.id, hidden);
       continue;
     }
-    own.push({ key: `group-${code}`, label: (first.groupLabel ?? code).trim() || code, iconKind: displayGroupIcons[code] ?? 'folder', spaces: members });
+    own.push({ key: `group-${code}`, label: (first.groupLabel ?? code).trim() || code, iconKind: iconOf(code), spaces: members });
   }
   for (const space of ungrouped) own.push({ key: `space-${space.id}`, label: space.displayName || space.title || `#${space.id}`, iconKind: 'area', spaces: [space] });
   // pinned in the order of `pinnedDisplayGroups`
@@ -154,6 +273,7 @@ export const cloudDrivePlacesOf = (
 
   return {
     pinned,
+    ...(pinnedHidden.size > 0 ? { pinnedHidden } : {}),
     own,
     connections: connectionOrder.flatMap(connectionId => {
       const connection = connectionById.get(connectionId);
@@ -168,33 +288,125 @@ export const cloudDriveNavigatorOf = (
   connections: readonly DriveExternalConnectionListItem[] | null | undefined,
   options: CloudDriveNavigatorOptions
 ): CloudDriveNavigatorView => {
-  const places = cloudDrivePlacesOf(spaces, connections, options.pinnedDisplayGroups, options.displayGroupIcons);
+  const hiddenSpaceIds = options.hiddenSpaceIds ?? new Set<number>();
+  const places = cloudDrivePlacesOf(spaces, connections, options.pinnedDisplayGroups, options.displayGroupIcons, hiddenSpaceIds);
   const { translate } = options;
+  const isHidden = (space: DriveSpaceListItem): boolean => hiddenSpaceIds.has(space.id);
+  const testBadge = translate(CLOUD_DRIVE_HIDDEN_SPACE_BADGE, { context: 'drive-places' });
+  // a space listed only on request: dimmed, with its badge
+  const hiddenMarks = (hidden: boolean): Pick<FileAreaRefView, 'dimmed' | 'badge'> => (hidden ? { dimmed: true, badge: testBadge } : {});
   const areas: FileAreaRefView[] = [];
   const groups: FileAreaGroupView[] = [];
-  const groupIconOf = (space: DriveSpaceListItem): FileAreaIconKind => options.displayGroupIcons?.[groupCodeOf(space)] ?? 'area';
-  for (const space of places.pinned) areas.push({ ...driveAreaRefOf(space), sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY, pinned: true, iconKind: groupIconOf(space) });
+  const providerByGroupKey: Record<string, string> = {};
+  const groupIconOf = (space: DriveSpaceListItem): FileAreaIconKind => {
+    const code = groupCodeOf(space);
+    return options.displayGroupIcons?.[code] ?? CLOUD_DRIVE_DEFAULT_DISPLAY_GROUP_ICONS[code] ?? 'area';
+  };
+  for (const space of places.pinned) {
+    areas.push({ ...driveAreaRefOf(space), sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY, pinned: true, iconKind: groupIconOf(space) });
+    for (const hidden of places.pinnedHidden?.get(space.id) ?? []) {
+      areas.push({
+        ...driveAreaRefOf(hidden),
+        name: nameBelowPinned(hidden, space),
+        tooltip: hidden.displayName || null,
+        sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY,
+        pinned: true,
+        depth: 1,
+        iconKind: groupIconOf(hidden),
+        ...hiddenMarks(true),
+      });
+    }
+  }
+  const roleIcons = { ...CLOUD_DRIVE_DEFAULT_ROLE_ICONS, ...options.roleIcons };
+  const parentVisibleLimit = options.parentVisibleLimit === undefined ? CLOUD_DRIVE_PARENT_VISIBLE_LIMIT : options.parentVisibleLimit;
+  // our section has no heading: the pinned spaces stand at the top of the card
+  const ownSections: FileAreaSectionView[] = [{ key: CLOUD_DRIVE_OWN_SECTION_KEY, label: '' }];
+  // our groups go into the own section until a group with parent entries (the Worlds) opens a section of its own; the
+  // groups after it follow in a section without a heading
+  let ownSectionKey = CLOUD_DRIVE_OWN_SECTION_KEY;
   for (const group of places.own) {
-    if (group.spaces.length === 1) {
-      const [space] = group.spaces;
-      if (space) areas.push({ ...driveAreaRefOf(space), sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY, iconKind: groupIconOf(space) });
+    const { parents, direct } = cloudDriveParentsOf(group.spaces);
+    const first = group.spaces[0];
+    if (parents.length > 0 && first) {
+      const code = groupCodeOf(first);
+      const sectionKey = cloudDriveParentSectionKeyOf(code);
+      ownSections.push({
+        key: sectionKey,
+        label: group.label,
+        showCount: true,
+        ...(parentVisibleLimit === null ? {} : { visibleLimit: parentVisibleLimit }),
+        moreLabel: translate(CLOUD_DRIVE_MORE_PARENTS_LABEL, { context: 'drive-places' }).replace('%group%', group.label),
+      });
+      for (const parent of orderCloudDriveParents(parents, options.recentSpaceIds)) {
+        const groupKey = `parent-${parent.key}`;
+        const parentHidden = parent.spaces.every(isHidden);
+        groups.push({
+          key: groupKey,
+          label: parent.label,
+          kind: 'group',
+          sectionKey,
+          iconKind: group.iconKind,
+          mark: fileAreaMarkOf(parent.label) || null,
+          showCount: false,
+          startsCollapsed: true,
+          tooltip: parent.label,
+          ...hiddenMarks(parentHidden),
+        });
+        for (const space of parent.spaces) {
+          areas.push({
+            ...driveAreaRefOf(space),
+            // under its World a space is named by its role ("Internal", "Shared with partners", the campaign)
+            name: (space.roleLabel ?? '').trim() || space.displayName || space.title || `#${space.id}`,
+            groupLabel: null,
+            sectionKey,
+            groupKey,
+            iconKind: (space.roleKey ? roleIcons[space.roleKey] : undefined) ?? group.iconKind,
+            tooltip: space.displayName || null,
+            // the folder bar starts with the World: "Berlin › Internal › …"
+            leadingCrumbs: [parent.label],
+            // inside a test World every row is a test row: the World carries the badge
+            ...(parentHidden ? { dimmed: true } : hiddenMarks(isHidden(space))),
+          });
+        }
+      }
+      for (const space of direct) areas.push({ ...driveAreaRefOf(space), sectionKey, iconKind: group.iconKind, ...hiddenMarks(isHidden(space)) });
+      ownSectionKey = CLOUD_DRIVE_OWN_AFTER_SECTION_KEY;
       continue;
     }
-    groups.push({ key: group.key, label: group.label, kind: 'group', sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY, iconKind: group.iconKind });
-    for (const space of group.spaces) areas.push({ ...driveAreaRefOf(space), sectionKey: CLOUD_DRIVE_OWN_SECTION_KEY, groupKey: group.key, iconKind: group.iconKind });
+    if (ownSectionKey === CLOUD_DRIVE_OWN_AFTER_SECTION_KEY && !ownSections.some(section => section.key === ownSectionKey)) ownSections.push({ key: ownSectionKey, label: '' });
+    if (group.spaces.length === 1) {
+      const [space] = group.spaces;
+      if (space) areas.push({ ...driveAreaRefOf(space), sectionKey: ownSectionKey, iconKind: groupIconOf(space), ...hiddenMarks(isHidden(space)) });
+      continue;
+    }
+    const groupHidden = group.spaces.every(isHidden);
+    groups.push({ key: group.key, label: group.label, kind: 'group', sectionKey: ownSectionKey, iconKind: group.iconKind, ...hiddenMarks(groupHidden) });
+    for (const space of group.spaces) {
+      areas.push({
+        ...driveAreaRefOf(space),
+        sectionKey: ownSectionKey,
+        groupKey: group.key,
+        iconKind: group.iconKind,
+        ...(groupHidden ? { dimmed: true } : hiddenMarks(isHidden(space))),
+      });
+    }
   }
   for (const { connection, places: connectionPlaces } of places.connections) {
     const groupKey = cloudDriveConnectionGroupKeyOf(connection.agentConnectionId);
+    providerByGroupKey[groupKey] = connection.provider;
     const status = externalDriveConnectionStatusOf(connection.status);
     const statusLabel = externalDriveConnectionStatusLabelOf(connection.status);
-    const label = connection.connectionName.trim() || (connection.accountLabel ?? '').trim() || externalDriveProviderNameOf(connection.provider);
+    // the account is what people recognise a connection by: its address first, the connection's name below it
     const address = (connection.accountLabel ?? '').trim();
+    const connectionName = connection.connectionName.trim();
+    const label = address || connectionName || externalDriveProviderNameOf(connection.provider);
     groups.push({
       key: groupKey,
       label,
       kind: 'connection',
       sectionKey: CLOUD_DRIVE_CONNECTED_SECTION_KEY,
-      detail: address !== '' && address !== label ? address : externalDriveProviderNameOf(connection.provider),
+      detail: connectionName !== '' && connectionName !== label ? connectionName : externalDriveProviderNameOf(connection.provider),
+      tooltip: [label, connectionName !== label ? connectionName : null, externalDriveProviderNameOf(connection.provider)].filter(Boolean).join(' · '),
       iconKind: 'connection',
       status,
       statusLabel: statusLabel === null ? null : translate(statusLabel, { context: 'external-drive-status' }),
@@ -202,27 +414,37 @@ export const cloudDriveNavigatorOf = (
     for (const place of connectionPlaces) {
       const placeStatus = externalDriveConnectionStatusOf(place.external.status);
       const placeStatusLabel = externalDriveConnectionStatusLabelOf(place.external.status);
+      const rootName = place.external.rootName || place.displayName || place.title || `#${place.id}`;
+      const kindLabel = translate(externalDriveRootKindLabelOf(place.external.rootKind), { context: 'external-drive-root' });
+      const account = (place.external.accountLabel ?? '').trim() || label;
       areas.push({
         key: place.id,
         // under its connection a place is named by its root alone ("Marketing", not "Alex · Marketing")
-        name: place.external.rootName || place.displayName || place.title || `#${place.id}`,
+        name: rootName,
         groupLabel: null,
         sectionKey: CLOUD_DRIVE_CONNECTED_SECTION_KEY,
         groupKey,
-        iconKind: place.external.rootKind === 'SHARED_DRIVE' ? 'sharedDrive' : 'folder',
-        detail: [translate(externalDriveRootKindLabelOf(place.external.rootKind), { context: 'external-drive-root' }), externalDriveConnectionLabelOf(place.external)].join(' · '),
-        status: placeStatus,
-        statusLabel: placeStatusLabel === null ? null : translate(placeStatusLabel, { context: 'external-drive-status' }),
+        iconKind: externalDriveRootIconKindOf(place.external.rootKind),
+        detail: [kindLabel, externalDriveConnectionLabelOf(place.external)].join(' · '),
+        // the full name (the path where the reader may see it), the kind and the account
+        tooltip: [(place.external.rootPath ?? '').trim() || rootName, kindLabel, account].join(' · '),
+        // the folder bar starts with the account: "alex@example.com › Team-Docs › …"
+        leadingCrumbs: [account],
+        // the account's dot names the connection's state; a root shows its own only when it differs
+        ...(placeStatus === status
+          ? {}
+          : { status: placeStatus, statusLabel: placeStatusLabel === null ? null : translate(placeStatusLabel, { context: 'external-drive-status' }) }),
       });
     }
   }
   return {
     areas,
     sections: [
-      { key: CLOUD_DRIVE_OWN_SECTION_KEY, label: options.ownSectionLabel },
+      ...ownSections,
       ...(places.connections.length > 0 ? [{ key: CLOUD_DRIVE_CONNECTED_SECTION_KEY, label: options.connectedSectionLabel }] : []),
     ],
     groups,
+    providerByGroupKey,
   };
 };
 

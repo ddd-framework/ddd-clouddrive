@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Api\Admin\CloudDrive;
 
+use DDD\Domain\CloudDrive\Services\DriveArchivesService;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveArchiveCreateRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveArchiveResponseDto;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceRequestParts;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveLocationReference;
@@ -34,6 +37,7 @@ use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChangeEventsGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFamilyCountsGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGrantResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetRequestDto;
@@ -53,13 +57,17 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodeMetadataRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodeMoveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesBulkRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesBulkResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesCopyRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesCopyResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesTransferRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSearchGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpacesListGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTitlePostRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpacesGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTransferPreviewResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTransferResponseDto;
@@ -71,6 +79,8 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartPutRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadPartsRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReservationResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadReserveRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadersGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveUploadersGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveVersionRestoreRequestDto;
 use DDD\Presentation\Base\Dtos\RequestDto;
 use DDD\Presentation\Base\Dtos\RestResponseDto;
@@ -142,13 +152,37 @@ trait CloudDriveControllerTrait
      */
     #[Get('/spaces/list')]
     #[Summary('DriveSpaces List')]
-    public function listDriveSpaces(DriveSpacesService $driveSpacesService): DriveSpacesGetResponseDto
+    public function listDriveSpaces(DriveSpacesListGetRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveSpacesGetResponseDto
     {
         $this->prepareCloudDriveAction();
         /** @var DriveSpacesGetResponseDto $responseDto */
         $responseDto = $this->forwardToDriveService('GET', '/spaces/list', null, DriveSpacesGetResponseDto::class);
+        $includesHiddenSpaces = ($requestDto->includeHiddenSpaces ?? false) && $driveSpacesService->mayListHiddenSpaces();
+        if (!$includesHiddenSpaces) {
+            $this->removeHiddenDriveSpaces($responseDto, $driveSpacesService);
+        }
         $this->applyDriveSpaceLabels($responseDto->items, $responseDto->driveSpaces->getElements(), $driveSpacesService);
         return $responseDto;
+    }
+
+    /** Leaves out of a list answer the spaces the host hides in lists ({@see DriveSpacesService::isSpaceHiddenInList()}) */
+    protected function removeHiddenDriveSpaces(DriveSpacesGetResponseDto $responseDto, DriveSpacesService $driveSpacesService): void
+    {
+        $hiddenSpaceIds = [];
+        foreach ($responseDto->driveSpaces->getElements() as $driveSpace) {
+            if ($driveSpacesService->isSpaceHiddenInList($driveSpace)) {
+                $hiddenSpaceIds[(int)$driveSpace->id] = true;
+                $responseDto->driveSpaces->remove($driveSpace);
+            }
+        }
+        if ($hiddenSpaceIds === [] || $responseDto->items === null) {
+            return;
+        }
+        foreach ($responseDto->items->getElements() as $driveSpaceListItem) {
+            if (isset($hiddenSpaceIds[$driveSpaceListItem->id])) {
+                $responseDto->items->remove($driveSpaceListItem);
+            }
+        }
     }
 
     /**
@@ -172,6 +206,28 @@ trait CloudDriveControllerTrait
     }
 
     /**
+     * Renames a drive space whose name no record sets (a library, a free space; MANAGE right on the space). The name of
+     * an anchored space (the host's anchors, an eval run, a connected drive:
+     * DriveSpaceAnchorsService::getSpaceKindsWithSystemTitle()) follows its record: 400. Answers the space as
+     * `GET …/spaces/{driveSpaceId}` with its new label.
+     *
+     * @throws BadRequestException a space whose name follows its record, an empty or too long name
+     * @throws ForbiddenException the caller does not manage the space
+     * @throws NotFoundException the caller cannot read the space
+     * @throws Exception
+     */
+    #[Post('/spaces/{driveSpaceId}/title')]
+    #[Summary('DriveSpace Rename')]
+    public function renameDriveSpace(DriveSpaceTitlePostRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveSpaceGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        $driveSpacesService->renameSpace($requestDto->driveSpaceId, $requestDto->title);
+        $driveSpaceGetRequestDto = new DriveSpaceGetRequestDto();
+        $driveSpaceGetRequestDto->driveSpaceId = $requestDto->driveSpaceId;
+        return $this->getDriveSpace($driveSpaceGetRequestDto, $driveSpacesService);
+    }
+
+    /**
      * One page of a folder (the root when no folder is given); with filters, another order or `recursive` one page
      * of the matching nodes of the folder or the whole space.
      *
@@ -183,9 +239,92 @@ trait CloudDriveControllerTrait
     {
         $this->prepareCloudDriveAction();
         /** @var DriveNodesGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/children', $requestDto, DriveNodesGetResponseDto::class);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/children', $requestDto, DriveNodesGetResponseDto::class, false, [], $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy));
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
+    }
+
+    /**
+     * Files and folders of a space as one ZIP download: folders with everything below them, files without released
+     * content (not yet checked, blocked) left out and listed in `_not-included.txt` inside the ZIP, name collisions as
+     * `name (2).ext`. The service streams the ZIP from the store; `archive.downloadUrl` is the host's URL (like a
+     * file's content URL, valid until `archive.expiresAt`). Above the service's limits: 400 `ARCHIVE_LIMIT_EXCEEDED`;
+     * nothing downloadable: 400 `ARCHIVE_EMPTY`.
+     *
+     * @throws Exception
+     */
+    #[Post('/spaces/{driveSpaceId}/archives')]
+    #[Summary('DriveArchive Create')]
+    public function createDriveArchive(DriveArchiveCreateRequestDto $requestDto): DriveArchiveResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveArchivesService $driveArchivesService */
+        $driveArchivesService = DDDService::instance()->getService(DriveArchivesService::class);
+        $responseDto = new DriveArchiveResponseDto();
+        $responseDto->archive = $driveArchivesService->prepareNodeArchive($requestDto->driveSpaceId, $requestDto->driveNodeIds, $requestDto->fileName, (bool)$requestDto->includeSystem);
+        return $responseDto;
+    }
+
+    /**
+     * Who created the live files and folders of a space, of a folder's children or (with `recursive`) of a folder and
+     * everything below it, by name: the choice list of the uploader filter (`uploadedBy` takes the `principalKey`).
+     * The SHARED audience gets the names only.
+     *
+     * @throws Exception
+     */
+    #[Get('/spaces/{driveSpaceId}/uploaders')]
+    #[Summary('DriveUploaders List')]
+    public function listDriveUploaders(DriveUploadersGetRequestDto $requestDto): DriveUploadersGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        $driveUploadersPage = $this->getDriveNodesService()->findUploaderPage(
+            $requestDto->driveSpaceId,
+            $requestDto->folderNodeId,
+            (bool)$requestDto->recursive,
+            (bool)$requestDto->includeSystem
+        );
+        $responseDto = new DriveUploadersGetResponseDto();
+        $responseDto->items = $driveUploadersPage->uploaders;
+        $responseDto->isTruncated = $driveUploadersPage->isTruncated;
+        return $responseDto;
+    }
+
+    /**
+     * How many files of each family the list of `children`'s parameters holds under every other filter (`family`,
+     * `families`, order and paging are ignored), plus its files and folders: the numbers next to a type filter. Takes
+     * exactly the parameters of `children` (folder, `recursive`, `query`, dates, `uploadedBy` …).
+     *
+     * @throws Exception
+     */
+    #[Get('/spaces/{driveSpaceId}/familyCounts')]
+    #[Summary('DriveFamilyCounts Get')]
+    public function getDriveFamilyCounts(DriveChildrenGetRequestDto $requestDto): DriveFamilyCountsGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        /** @var DriveFamilyCountsGetResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService(
+            'GET',
+            '/spaces/' . $requestDto->driveSpaceId . '/familyCounts',
+            $requestDto,
+            DriveFamilyCountsGetResponseDto::class,
+            false,
+            ['family', 'families', 'orderBy', 'orderDirection', 'uploaderOrder', 'cursor', 'limit']
+        );
+        return $responseDto;
+    }
+
+    /**
+     * `orderBy=uploader` sorts by the host's names, which the service does not know: the creators of the space in the
+     * order of their names go along as `uploaderOrder` (whatever the browser sent there is replaced)
+     *
+     * @return array<string, string|null>
+     */
+    protected function buildUploaderOrderQuery(int $driveSpaceId, ?string $orderBy): array
+    {
+        if ($orderBy === null || strtolower(trim($orderBy)) !== DriveNodeListQuery::ORDER_BY_UPLOADER) {
+            return [];
+        }
+        return ['uploaderOrder' => implode(',', $this->getDriveNodesService()->findUploaderOrder($driveSpaceId))];
     }
 
     /**
@@ -425,7 +564,7 @@ trait CloudDriveControllerTrait
     {
         $this->prepareCloudDriveAction();
         /** @var DriveNodesGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy));
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
@@ -586,6 +725,27 @@ trait CloudDriveControllerTrait
         $this->prepareCloudDriveAction();
         /** @var DriveNodesBulkResponseDto $responseDto */
         $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/move', $requestDto, DriveNodesBulkResponseDto::class, true);
+        return $responseDto;
+    }
+
+    /**
+     * Copies files and folders of a space into a folder of the same or another space (at most 500; folders with their
+     * subtree, at most 5000 nodes; read right on the source, write right on the target). Only released files are
+     * copied; every node asked for answers its copy or its reason. A taken name gets the copy name of the host's
+     * language ({@see DriveSpacesService::buildCopyNameTemplates()}; whatever the browser sent there is replaced).
+     *
+     * @throws Exception
+     */
+    #[Post('/spaces/{driveSpaceId}/nodes/copy')]
+    #[Summary('DriveNodes Bulk Copy')]
+    public function copyDriveNodes(DriveNodesCopyRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveNodesCopyResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        $driveCopyNameTemplates = $driveSpacesService->buildCopyNameTemplates();
+        $requestDto->copyNameTemplate = $driveCopyNameTemplates->copyNameTemplate;
+        $requestDto->copyNameTemplateNumbered = $driveCopyNameTemplates->copyNameTemplateNumbered;
+        /** @var DriveNodesCopyResponseDto $responseDto */
+        $responseDto = $this->forwardToDriveService('POST', '/spaces/' . $requestDto->driveSpaceId . '/nodes/copy', $requestDto, DriveNodesCopyResponseDto::class, true);
         return $responseDto;
     }
 
@@ -841,26 +1001,17 @@ trait CloudDriveControllerTrait
             $driveSpaceListItem->displayName = $driveSpacesService->buildSpaceDisplayName($driveSpace);
             $driveSpaceListItem->groupLabel = $driveSpacesService->buildSpaceGroupLabel($driveSpace);
             $driveSpaceListItem->displayGroup = $driveSpacesService->buildSpaceDisplayGroup($driveSpace);
+            $driveSpacesService->applySpaceNestingToItem($driveSpace, $driveSpaceListItem);
         }
         $driveSpaceListItems->sort($this->compareDriveSpaceListItems(...));
     }
 
-    /** The order of the space list: display group (its rank, then its name), display name, id */
+    /** The order of the space list: {@see DriveSpacesService::compareSpaceListItems()} (group, nesting entry, rank there, name, id) */
     protected function compareDriveSpaceListItems(DriveSpaceListItem $driveSpaceListItem, DriveSpaceListItem $otherDriveSpaceListItem): int
     {
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-        return [
-            $driveSpacesService->getSpaceDisplayGroupRank($driveSpaceListItem->displayGroup),
-            (string)$driveSpaceListItem->displayGroup,
-            mb_strtolower($driveSpaceListItem->displayName),
-            $driveSpaceListItem->id,
-        ] <=> [
-            $driveSpacesService->getSpaceDisplayGroupRank($otherDriveSpaceListItem->displayGroup),
-            (string)$otherDriveSpaceListItem->displayGroup,
-            mb_strtolower($otherDriveSpaceListItem->displayName),
-            $otherDriveSpaceListItem->id,
-        ];
+        return $driveSpacesService->compareSpaceListItems($driveSpaceListItem, $otherDriveSpaceListItem);
     }
 
     /** The write result an agent note reads, from the node answer of F5 (the newest version is the one written) */

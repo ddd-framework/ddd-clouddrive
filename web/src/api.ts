@@ -24,6 +24,8 @@ import type {
   DriveNodeMetadataArg,
   DriveNodesBulkArg,
   DriveNodesBulkMoveArg,
+  DriveNodesCopyArg,
+  DriveNodesCopyResponse,
   DriveSpaceIdArg,
   DriveSpaceResponse,
   DriveTrashArg,
@@ -39,6 +41,11 @@ import type {
   DriveNodeResponse,
   DriveNodesResponse,
   DriveSearchArg,
+  DriveSpacesArg,
+  DriveFamilyCountsArg,
+  DriveFamilyCountsResponse,
+  DriveUploadersArg,
+  DriveUploadersResponse,
   DriveSpacesResponse,
   DriveUploadBytesResponse,
   DriveUploadCompleteArg,
@@ -65,6 +72,13 @@ import type {
   DriveExternalSpaceResponse,
   DriveExternalSpacesResponse,
   DriveExternalTrashResponse,
+  DriveArchiveCreateArg,
+  DriveArchiveResponse,
+  DriveExternalArchiveCreateArg,
+  DriveExternalItemsBulkArg,
+  DriveExternalItemsBulkResponse,
+  DriveExternalItemsCopyArg,
+  DriveExternalItemsCopyResponse,
   DriveExternalUploadCompleteArg,
   DriveCrossSpaceSearchArg,
   DriveCrossSpaceSearchResponse,
@@ -79,11 +93,15 @@ export const DRIVE_EXTERNAL_SPACE_KIND = 'externalDrive';
 /** The hooks `createCloudDriveApi` returns; the drive screen takes them as its `api`. */
 export interface CloudDriveApi {
   /** `GET /spaces/list`: the spaces the viewer may read. */
-  useDriveSpacesQuery: ApiQueryHook<void, DriveSpacesResponse>;
+  useDriveSpacesQuery: ApiQueryHook<DriveSpacesArg | void, DriveSpacesResponse>;
   /** `GET /spaces/{id}/children?folderNodeId&cursor&limit&includeSystem`: one page of a folder. */
   useDriveChildrenQuery: ApiQueryHook<DriveChildrenArg, DriveNodesResponse>;
   /** `GET /spaces/{id}/search?query&limit`: names containing the query. */
   useDriveSearchQuery: ApiQueryHook<DriveSearchArg, DriveNodesResponse>;
+  /** `GET /spaces/{id}/uploaders?folderNodeId&recursive`: who uploaded files there (the "Uploaded by" filter). */
+  useDriveUploadersQuery: ApiQueryHook<DriveUploadersArg, DriveUploadersResponse>;
+  /** `GET /spaces/{id}/familyCounts`: files per family of the list under its other filters, for a type filter's numbers (ddd-clouddrive ≥ 0.11). */
+  useDriveFamilyCountsQuery: ApiQueryHook<DriveFamilyCountsArg, DriveFamilyCountsResponse>;
   /** `GET /nodes/{id}`: one file or folder with its path and versions. */
   useDriveNodeQuery: ApiQueryHook<DriveNodeIdArg, DriveNodeResponse>;
   /** `POST /spaces/{id}/folders`. */
@@ -126,6 +144,11 @@ export interface CloudDriveApi {
   useUpdateDriveNodeMetadataMutation: ApiMutationHook<DriveNodeMetadataArg, DriveNodeResponse>;
   /** `POST /spaces/{id}/nodes/move`: up to 200 nodes into one folder (omitted = the root). */
   useMoveDriveNodesMutation: ApiMutationHook<DriveNodesBulkMoveArg, DriveNodeBulkResponse>;
+  /**
+   * `POST /spaces/{id}/nodes/copy`: up to 500 nodes (folders with their subtree) into a folder of this or another
+   * space, a result per node; copies into another space wait for their scan there (`isPending`).
+   */
+  useCopyDriveNodesMutation: ApiMutationHook<DriveNodesCopyArg, DriveNodesCopyResponse>;
   /** `POST /spaces/{id}/nodes/trash`. */
   useTrashDriveNodesMutation: ApiMutationHook<DriveNodesBulkArg, DriveNodeBulkResponse>;
   /** `POST /spaces/{id}/nodes/restore`. */
@@ -170,6 +193,16 @@ export interface CloudDriveApi {
   useTrashExternalDriveItemMutation: ApiMutationHook<DriveExternalItemIdArg, DriveExternalTrashResponse>;
   /** `POST {external}/items/{id}/copyToDrive`: a copy as a file of our drive. */
   useCopyExternalDriveItemToDriveMutation: ApiMutationHook<DriveExternalCopyToDriveArg, DriveExternalCopyToDriveResponse>;
+  /** `POST /spaces/{id}/archives`: a ZIP of files and folders; open `archive.downloadUrl` (not cached). */
+  useCreateDriveArchiveMutation: ApiMutationHook<DriveArchiveCreateArg, DriveArchiveResponse>;
+  /** `POST {external}/spaces/{id}/archives`: a ZIP of a connected drive's items (Google Docs as PDF). */
+  useCreateExternalDriveArchiveMutation: ApiMutationHook<DriveExternalArchiveCreateArg, DriveArchiveResponse>;
+  /** `POST {external}/spaces/{id}/items/move`: up to 200 items into one folder, a result per item. */
+  useMoveExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsBulkArg, DriveExternalItemsBulkResponse>;
+  /** `POST {external}/spaces/{id}/items/copy`: up to 200 items into a folder of the same drive, a result per item. */
+  useCopyExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsCopyArg, DriveExternalItemsCopyResponse>;
+  /** `POST {external}/spaces/{id}/items/trash`: up to 200 items to the provider's trash, a result per item. */
+  useTrashExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsBulkArg, DriveExternalItemsBulkResponse>;
   /**
    * `GET /search`: one page of a search over our spaces (not cached; a started call is aborted when the words change).
    * The search over every place calls it once for all our spaces. Absent on an api built without it.
@@ -207,6 +240,9 @@ const idOf = (id: number): string => encodeURIComponent(String(id));
 const withoutEmptyValues = <TBody extends object>(body: TBody): Partial<TBody> =>
   Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null && value !== undefined)) as Partial<TBody>;
 
+/** `PDF,IMAGE` (the `families` parameter); none = absent. */
+const familiesParamOf = (families: readonly string[] | undefined): string | undefined => (families && families.length > 0 ? families.join(',') : undefined);
+
 /** Where the external drive routes are mounted when the host names no prefix. */
 export const defaultExternalApiPrefixOf = (apiPrefix: string): string => `${trimApiPrefix(apiPrefix)}/external`;
 
@@ -215,14 +251,27 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
   const prefix = trimApiPrefix(apiPrefix);
   const external = trimApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix));
   return {
-    spaces: (): InjectedRequest => ({ url: `${prefix}/spaces/list` }),
-    children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, createdFrom, createdTo, createdByMe, orderBy, orderDirection }: DriveChildrenArg): InjectedRequest => ({
+    spaces: (arg?: DriveSpacesArg | void): InjectedRequest => ({
+      url: `${prefix}/spaces/list${toQueryString({ includeHiddenSpaces: arg && arg.includeHiddenSpaces ? true : undefined })}`,
+    }),
+    children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveChildrenArg): InjectedRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/children${toQueryString({
-        folderNodeId, cursor, limit, includeSystem, recursive, query, family, createdFrom, createdTo, createdByMe, orderBy, orderDirection,
+        folderNodeId, cursor, limit, includeSystem, recursive, query, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe,
+        updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
       })}`,
     }),
-    search: ({ driveSpaceId, query, cursor, limit, family, createdFrom, createdTo, createdByMe, orderBy, orderDirection }: DriveSearchArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${toQueryString({ query, cursor, limit, family, createdFrom, createdTo, createdByMe, orderBy, orderDirection })}`,
+    search: ({ driveSpaceId, query, cursor, limit, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveSearchArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${toQueryString({
+        query, cursor, limit, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
+      })}`,
+    }),
+    uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploaders${toQueryString({ folderNodeId, recursive, includeSystem })}`,
+    }),
+    familyCounts: ({ driveSpaceId, folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy }: DriveFamilyCountsArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/familyCounts${toQueryString({
+        folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy,
+      })}`,
     }),
     space: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}` }),
     trashList: ({ driveSpaceId, cursor, limit }: DriveTrashArg): InjectedRequest => ({
@@ -243,6 +292,9 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     }),
     metadata: ({ driveNodeId, ...body }: DriveNodeMetadataArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/metadata`, method: 'POST', body }),
     bulkMove: ({ driveSpaceId, ...body }: DriveNodesBulkMoveArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/move`, method: 'POST', body }),
+    bulkCopy: ({ driveSpaceId, ...body }: DriveNodesCopyArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/copy`, method: 'POST', body: withoutEmptyValues(body),
+    }),
     bulkTrash: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/trash`, method: 'POST', body }),
     bulkRestore: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/restore`, method: 'POST', body }),
     bulkPurge: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/purge`, method: 'POST', body }),
@@ -318,6 +370,21 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     externalCopyToDrive: ({ driveExternalItemId, ...body }: DriveExternalCopyToDriveArg): InjectedRequest => ({
       url: `${external}/items/${idOf(driveExternalItemId)}/copyToDrive`, method: 'POST', body: withoutEmptyValues(body),
     }),
+    archive: ({ driveSpaceId, ...body }: DriveArchiveCreateArg): InjectedRequest => ({
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/archives`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalArchive: ({ driveSpaceId, ...body }: DriveExternalArchiveCreateArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/archives`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalBulkMove: ({ driveSpaceId, ...body }: DriveExternalItemsBulkArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/items/move`, method: 'POST', body: withoutEmptyValues(body),
+    }),
+    externalBulkCopy: ({ driveSpaceId, ...body }: DriveExternalItemsCopyArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/items/copy`, method: 'POST', body,
+    }),
+    externalBulkTrash: ({ driveSpaceId, driveExternalItemIds }: DriveExternalItemsBulkArg): InjectedRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/items/trash`, method: 'POST', body: { driveExternalItemIds },
+    }),
   };
 };
 
@@ -336,6 +403,8 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveSpaces: { kind: 'query', request: requests.spaces, providesTags: [SPACES] },
     adminUiDriveChildren: { kind: 'query', request: requests.children, providesTags: [NODES] },
     adminUiDriveSearch: { kind: 'query', request: requests.search, providesTags: [NODES] },
+    adminUiDriveUploaders: { kind: 'query', request: requests.uploaders, providesTags: [NODES] },
+    adminUiDriveFamilyCounts: { kind: 'query', request: requests.familyCounts, providesTags: [NODES] },
     adminUiDriveNode: { kind: 'query', request: requests.node, providesTags: [NODES] },
     adminUiDriveFileCards: { kind: 'query', request: requests.cards, providesTags: [NODES] },
     adminUiDriveFolderCreate: { kind: 'mutation', request: requests.createFolder, invalidatesTags: [NODES, SPACES] },
@@ -357,6 +426,7 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveVersionRestore: { kind: 'mutation', request: requests.restoreVersion, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodeMetadata: { kind: 'mutation', request: requests.metadata, invalidatesTags: [NODES] },
     adminUiDriveNodesMove: { kind: 'mutation', request: requests.bulkMove, invalidatesTags: [NODES, SPACES] },
+    adminUiDriveNodesCopy: { kind: 'mutation', request: requests.bulkCopy, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodesTrash: { kind: 'mutation', request: requests.bulkTrash, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodesRestore: { kind: 'mutation', request: requests.bulkRestore, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodesPurge: { kind: 'mutation', request: requests.bulkPurge, invalidatesTags: [NODES, SPACES] },
@@ -382,6 +452,11 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveExternalItemMove: { kind: 'mutation', request: requests.externalMove, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalItemTrash: { kind: 'mutation', request: requests.externalTrash, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalCopyToDrive: { kind: 'mutation', request: requests.externalCopyToDrive, invalidatesTags: [NODES, SPACES] },
+    adminUiDriveArchive: { kind: 'mutation', request: requests.archive },
+    adminUiDriveExternalArchive: { kind: 'mutation', request: requests.externalArchive },
+    adminUiDriveExternalItemsMove: { kind: 'mutation', request: requests.externalBulkMove, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalItemsCopy: { kind: 'mutation', request: requests.externalBulkCopy, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalItemsTrash: { kind: 'mutation', request: requests.externalBulkTrash, invalidatesTags: [EXTERNAL_ITEMS] },
   } as const satisfies Record<string, InjectedEndpointDefinition<never>>;
 };
 
@@ -408,6 +483,8 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useDriveSpacesQuery: hookOf('adminUiDriveSpaces') as CloudDriveApi['useDriveSpacesQuery'],
     useDriveChildrenQuery: hookOf('adminUiDriveChildren') as CloudDriveApi['useDriveChildrenQuery'],
     useDriveSearchQuery: hookOf('adminUiDriveSearch') as CloudDriveApi['useDriveSearchQuery'],
+    useDriveUploadersQuery: hookOf('adminUiDriveUploaders') as CloudDriveApi['useDriveUploadersQuery'],
+    useDriveFamilyCountsQuery: hookOf('adminUiDriveFamilyCounts') as CloudDriveApi['useDriveFamilyCountsQuery'],
     useDriveNodeQuery: hookOf('adminUiDriveNode') as CloudDriveApi['useDriveNodeQuery'],
     useDriveFileCardsQuery: hookOf('adminUiDriveFileCards') as CloudDriveApi['useDriveFileCardsQuery'],
     useCreateDriveFolderMutation: hookOf('adminUiDriveFolderCreate') as CloudDriveApi['useCreateDriveFolderMutation'],
@@ -429,6 +506,7 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useRestoreDriveVersionMutation: hookOf('adminUiDriveVersionRestore') as CloudDriveApi['useRestoreDriveVersionMutation'],
     useUpdateDriveNodeMetadataMutation: hookOf('adminUiDriveNodeMetadata') as CloudDriveApi['useUpdateDriveNodeMetadataMutation'],
     useMoveDriveNodesMutation: hookOf('adminUiDriveNodesMove') as CloudDriveApi['useMoveDriveNodesMutation'],
+    useCopyDriveNodesMutation: hookOf('adminUiDriveNodesCopy') as CloudDriveApi['useCopyDriveNodesMutation'],
     useTrashDriveNodesMutation: hookOf('adminUiDriveNodesTrash') as CloudDriveApi['useTrashDriveNodesMutation'],
     useRestoreDriveNodesMutation: hookOf('adminUiDriveNodesRestore') as CloudDriveApi['useRestoreDriveNodesMutation'],
     usePurgeDriveNodesMutation: hookOf('adminUiDriveNodesPurge') as CloudDriveApi['usePurgeDriveNodesMutation'],
@@ -453,6 +531,11 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useMoveExternalDriveItemMutation: hookOf('adminUiDriveExternalItemMove') as CloudDriveApi['useMoveExternalDriveItemMutation'],
     useTrashExternalDriveItemMutation: hookOf('adminUiDriveExternalItemTrash') as CloudDriveApi['useTrashExternalDriveItemMutation'],
     useCopyExternalDriveItemToDriveMutation: hookOf('adminUiDriveExternalCopyToDrive') as CloudDriveApi['useCopyExternalDriveItemToDriveMutation'],
+    useCreateDriveArchiveMutation: hookOf('adminUiDriveArchive') as CloudDriveApi['useCreateDriveArchiveMutation'],
+    useCreateExternalDriveArchiveMutation: hookOf('adminUiDriveExternalArchive') as CloudDriveApi['useCreateExternalDriveArchiveMutation'],
+    useMoveExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsMove') as CloudDriveApi['useMoveExternalDriveItemsMutation'],
+    useCopyExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsCopy') as CloudDriveApi['useCopyExternalDriveItemsMutation'],
+    useTrashExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsTrash') as CloudDriveApi['useTrashExternalDriveItemsMutation'],
   }));
 
 /** Fixed answers of a `createStaticCloudDriveApi`; a query without one stays loading. */
@@ -460,6 +543,8 @@ export interface StaticCloudDriveData {
   spaces?: DriveSpacesResponse | StaticQueryFailure;
   children?: (arg: DriveChildrenArg) => DriveNodesResponse | StaticQueryFailure | undefined;
   search?: (arg: DriveSearchArg) => DriveNodesResponse | StaticQueryFailure | undefined;
+  uploaders?: (arg: DriveUploadersArg) => DriveUploadersResponse | StaticQueryFailure | undefined;
+  familyCounts?: (arg: DriveFamilyCountsArg) => DriveFamilyCountsResponse | StaticQueryFailure | undefined;
   node?: (arg: DriveNodeIdArg) => DriveNodeResponse | StaticQueryFailure | undefined;
   cards?: (arg: DriveFileCardsArg) => DriveFileCardsResponse | StaticQueryFailure | undefined;
   space?: (arg: DriveSpaceIdArg) => DriveSpaceResponse | StaticQueryFailure | undefined;
@@ -493,6 +578,8 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useDriveSpacesQuery: staticQueryHook(() => data.spaces),
   useDriveChildrenQuery: staticQueryHook(arg => data.children?.(arg)),
   useDriveSearchQuery: staticQueryHook(arg => data.search?.(arg)),
+  useDriveUploadersQuery: staticQueryHook(arg => data.uploaders?.(arg)),
+  useDriveFamilyCountsQuery: staticQueryHook(arg => data.familyCounts?.(arg)),
   useDriveNodeQuery: staticQueryHook(arg => data.node?.(arg)),
   useDriveFileCardsQuery: staticQueryHook(arg => data.cards?.(arg)),
   useCreateDriveFolderMutation: staticMutationHook(NOT_AVAILABLE),
@@ -514,6 +601,7 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useRestoreDriveVersionMutation: staticMutationHook(NOT_AVAILABLE),
   useUpdateDriveNodeMetadataMutation: staticMutationHook(NOT_AVAILABLE),
   useMoveDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
+  useCopyDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
   useTrashDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
   useRestoreDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
   usePurgeDriveNodesMutation: staticMutationHook(NOT_AVAILABLE),
@@ -540,6 +628,11 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useMoveExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
   useTrashExternalDriveItemMutation: staticMutationHook(NOT_AVAILABLE),
   useCopyExternalDriveItemToDriveMutation: staticMutationHook(NOT_AVAILABLE),
+  useCreateDriveArchiveMutation: staticMutationHook(NOT_AVAILABLE),
+  useCreateExternalDriveArchiveMutation: staticMutationHook(NOT_AVAILABLE),
+  useMoveExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
+  useCopyExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
+  useTrashExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
   useFetchDriveCrossSpaceSearchMutation: staticMutationHook(arg => data.crossSpaceSearch?.(arg) ?? { items: { elements: [] } }),
   useFetchExternalDriveSearchMutation: staticMutationHook(arg => {
     const answer = data.externalSearchFetch?.(arg) ?? data.externalSearch?.(arg);

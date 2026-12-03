@@ -25,6 +25,7 @@ import { formatDateTime, useConfirm } from '@mgamadeus/ddd-admin-ui/logic';
 import type { ApiQueryHook } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import type { CloudDriveApi } from '../api.ts';
 import { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
+import { externalDriveListFailureOf, externalDriveReasonCodeOf, isExternalDriveItemGone, isExternalDrivePlaceReason } from './externalDriveFailures.ts';
 import { buildExternalDriveFileActions, type ExternalDriveFileActionTriggers } from './externalDriveActions.ts';
 import {
   EXTERNAL_DRIVE_SEARCH_PAGE_SIZE,
@@ -76,12 +77,23 @@ export interface UseExternalDriveFileAdapterOptions {
   initialPath?: string | null;
   /** Shows a node of our drive in the drive screen (after "Copy to the drive"). It may change without a new adapter. */
   onOpenDriveNode?: (driveNodeId: number) => void;
+  /** Whether a space is one of ours (no connected drive): the adapter asks nothing about it. */
+  isOwnSpace?: (driveSpaceId: number) => boolean;
+  /** A read said the place cannot be used (connection expired, paused, failed; root gone): read the places again. */
+  onPlaceUnusable?: () => void;
 }
 
 /** What the adapter reads besides the api (it keeps its identity while the functions' answers change). */
 export interface ExternalDriveFileAdapterContext {
   initialPath?: string | null;
   openDriveNode?: (driveNodeId: number) => void;
+  /** Whether a space is one of ours (no connected drive): this adapter then asks nothing about it. */
+  isOwnSpace?: (driveSpaceId: number) => boolean;
+  /**
+   * A read said the place cannot be used (`CONNECTION_EXPIRED`, `…_PAUSED`, `…_ERROR`, `ROOT_GONE`, also mid-call): the
+   * screen reads the places again, so the place's lock takes the list's spot.
+   */
+  onPlaceUnusable?: () => void;
 }
 
 /**
@@ -116,6 +128,8 @@ interface PagedList {
   hasMore: boolean;
   loadMore: () => void;
   isError: boolean;
+  /** The failed first page's error (its `reasonCode` names why). */
+  error: unknown;
   refetch: () => void;
 }
 
@@ -166,6 +180,7 @@ const usePagedList = <TArg, TResponse>(
     hasMore: !skip && hasMoreExternalDrivePages(firstPage, chain),
     loadMore: () => setStoredChain(withExternalDrivePageWanted(firstPage, chain)),
     isError: !skip && firstQuery.isError && firstData === undefined,
+    error: !skip && firstQuery.isError ? firstQuery.error : undefined,
     refetch: () => {
       if (!skip) void firstQuery.refetch();
     },
@@ -204,14 +219,26 @@ const createWriteCounter = () => {
 export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: number, adapterContext: ExternalDriveFileAdapterContext = {}): FileManagerAdapter => {
   const itemFacts = new Map<number, ExternalDriveItemFact>();
   const writeCounter = createWriteCounter();
+  // files the provider answered "not found" for (`ITEM_NOT_FOUND_AT_PROVIDER`): they leave the lists at once
+  const goneItemIds = new Set<number>();
+  const goneCounter = createWriteCounter();
   // The space of the last render (`useArea` and `useActions` run on every render of the manager): the writes and the
   // copy targets are plain functions and read the rights and the provider from it.
   let spaceOfLastRender: DriveExternalSpaceListItem | undefined;
   const providerName = (): string => externalDriveProviderNameOf(spaceOfLastRender?.external.provider);
   const rememberItems = (items: readonly DriveExternalItem[]) => rememberExternalDriveItems(itemFacts, items);
 
-  const useSpaceItem = (areaKey: FileAreaKey | null | undefined): { item: DriveExternalSpaceListItem | undefined; isLoading: boolean; isError: boolean } => {
+  /**
+   * The space of an area this adapter reads: 0 (nothing asked) for no space and for a space of ours (the manager may
+   * name it for one render before the screen switches to the drive adapter)
+   */
+  const externalSpaceIdOf = (areaKey: FileAreaKey | null | undefined): number => {
     const driveSpaceId = toSpaceId(areaKey);
+    return driveSpaceId !== 0 && adapterContext.isOwnSpace?.(driveSpaceId) ? 0 : driveSpaceId;
+  };
+
+  const useSpaceItem = (areaKey: FileAreaKey | null | undefined): { item: DriveExternalSpaceListItem | undefined; isLoading: boolean; isError: boolean } => {
+    const driveSpaceId = externalSpaceIdOf(areaKey);
     const spaceQuery = api.useExternalDriveSpaceQuery({ driveSpaceId }, { skip: driveSpaceId === 0 });
     // while another space loads, the hook still holds the previous space: never hand out its root or rights
     const loadedItem = spaceQuery.data?.item ?? undefined;
@@ -285,10 +312,11 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
 
   const useFolders = (areaKey: FileAreaKey): FileQueryState<readonly FolderView[]> => {
     const space = useSpaceItem(areaKey);
-    const driveSpaceId = toSpaceId(areaKey);
-    // a place whose connection cannot be used is not asked at all (the server would refuse every read)
+    const driveSpaceId = externalSpaceIdOf(areaKey);
+    // a place whose connection cannot be used is not asked at all (the server would refuse every read): the folders
+    // wait for the place's facts
     const isLocked = space.item !== undefined && space.item.external.status !== 'CONNECTED';
-    const foldersQuery = api.useExternalDriveFoldersQuery({ driveSpaceId }, { skip: driveSpaceId === 0 || isLocked });
+    const foldersQuery = api.useExternalDriveFoldersQuery({ driveSpaceId }, { skip: driveSpaceId === 0 || space.item === undefined || isLocked });
     // the previous space's tree while this one loads is no tree of this space (its folder ids would be asked here)
     const isStale = foldersQuery.isFetching && foldersQuery.currentData === undefined;
     const folderItems = isStale ? undefined : foldersQuery.data?.items?.elements;
@@ -311,7 +339,7 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
 
   const useFiles = (query: FileListQuery | null): FileListState => {
     const space = useSpaceItem(query?.areaKey);
-    const driveSpaceId = toSpaceId(query?.areaKey);
+    const driveSpaceId = externalSpaceIdOf(query?.areaKey);
     const rootNodeId = space.item?.rootNodeId;
     const isSearch = isExternalDriveSearch(query);
     // a family the provider has no document type for (video, audio, …) finds nothing there: no request
@@ -338,10 +366,27 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     );
     const list = isSearch ? search : children;
     const listedItems = list.items;
+    const goneCount = useSyncExternalStore(goneCounter.subscribe, goneCounter.get, goneCounter.get);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: a file gone at the provider leaves the list (goneCount)
     const items = useMemo(() => {
       rememberItems(listedItems);
-      return externalDriveFileItemsOf(listedItems).map(item => externalDriveFileViewOf(item, rootNodeId));
-    }, [listedItems, rootNodeId]);
+      return externalDriveFileItemsOf(listedItems)
+        .filter(item => !goneItemIds.has(item.id))
+        .map(item => externalDriveFileViewOf(item, rootNodeId));
+    }, [listedItems, rootNodeId, goneCount]);
+    // why the list failed, by its reason code only; a code about the place itself makes the screen read the
+    // places again, and the lock takes over
+    const reasonCode = list.isError ? externalDriveReasonCodeOf(list.error) : null;
+    const isPlaceReason = isExternalDrivePlaceReason(reasonCode);
+    useEffect(() => {
+      if (isPlaceReason) adapterContext.onPlaceUnusable?.();
+    }, [isPlaceReason]);
+    const failure = useMemo(() => {
+      const known = externalDriveListFailureOf(reasonCode);
+      if (known === null) return null;
+      const replacements = { replacements: { provider: providerName() } };
+      return { ...known, title: translateText(known.title, replacements), description: known.description ? translateText(known.description, replacements) : null };
+    }, [reasonCode]);
 
     // The manager draws a folder's subfolders from the folder list, which names a folder only once its parent was
     // listed: a listing with folders the list lacks reads it again (once per listing), and the first rows of a
@@ -371,6 +416,7 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
       hasMore: list.hasMore,
       loadMore: list.loadMore,
       isError: list.isError,
+      failure,
       refetch: list.refetch,
     };
   };
@@ -384,6 +430,12 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     const space = useSpaceItem(item?.driveSpaceId);
     const rootNodeId = space.item?.rootNodeId;
     const itemPath = skip ? undefined : itemQuery.data?.path;
+    const isGone = !skip && itemQuery.isError && isExternalDriveItemGone(externalDriveReasonCodeOf(itemQuery.error));
+    useEffect(() => {
+      if (!isGone || goneItemIds.has(driveExternalItemId)) return;
+      goneItemIds.add(driveExternalItemId);
+      goneCounter.bump();
+    }, [isGone, driveExternalItemId]);
     const data = useMemo((): FileDetailView | undefined => {
       if (!item || item.nodeType !== 'FILE') return undefined;
       rememberItems([item]);
@@ -415,9 +467,13 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     const [moveItem] = api.useMoveExternalDriveItemMutation();
     const [trashItem] = api.useTrashExternalDriveItemMutation();
     const [createFolder] = api.useCreateExternalDriveFolderMutation();
+    const [moveItems] = api.useMoveExternalDriveItemsMutation();
+    const [copyItems] = api.useCopyExternalDriveItemsMutation();
+    const [trashItemsBulk] = api.useTrashExternalDriveItemsMutation();
+    const [createArchive] = api.useCreateExternalDriveArchiveMutation();
     const rootNodeId = space.item?.rootNodeId ?? null;
 
-    const triggers: ExternalDriveFileActionTriggers = { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder };
+    const triggers: ExternalDriveFileActionTriggers = { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder, moveItems, copyItems, trashItemsBulk, createArchive };
     // biome-ignore lint/correctness/useExhaustiveDependencies: the triggers are listed one by one
     return useMemo(
       () =>
@@ -437,7 +493,7 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
           confirm,
           onChanged: writeCounter.bump,
         }),
-      [rootNodeId, confirm, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder]
+      [rootNodeId, confirm, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder, moveItems, copyItems, trashItemsBulk, createArchive]
     );
   };
 
@@ -475,9 +531,13 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
 };
 
 /** The file manager adapter of one connected drive; stable while `api` and `spaceId` stay the same. */
-export const useExternalDriveFileAdapter = ({ api, spaceId, initialPath, onOpenDriveNode }: UseExternalDriveFileAdapterOptions): FileManagerAdapter => {
+export const useExternalDriveFileAdapter = ({ api, spaceId, initialPath, onOpenDriveNode, isOwnSpace, onPlaceUnusable }: UseExternalDriveFileAdapterOptions): FileManagerAdapter => {
   const initialPathRef = useRef<string | null>(initialPath ?? null);
   initialPathRef.current = initialPath ?? null;
+  const isOwnSpaceRef = useRef(isOwnSpace);
+  isOwnSpaceRef.current = isOwnSpace;
+  const onPlaceUnusableRef = useRef(onPlaceUnusable);
+  onPlaceUnusableRef.current = onPlaceUnusable;
   const onOpenDriveNodeRef = useRef(onOpenDriveNode);
   onOpenDriveNodeRef.current = onOpenDriveNode;
   const hasOpenDriveNode = onOpenDriveNode !== undefined;
@@ -486,6 +546,8 @@ export const useExternalDriveFileAdapter = ({ api, spaceId, initialPath, onOpenD
       createExternalDriveFileAdapter(api, spaceId, {
         initialPath: initialPathRef.current,
         openDriveNode: hasOpenDriveNode ? driveNodeId => onOpenDriveNodeRef.current?.(driveNodeId) : undefined,
+        isOwnSpace: driveSpaceId => isOwnSpaceRef.current?.(driveSpaceId) ?? false,
+        onPlaceUnusable: () => onPlaceUnusableRef.current?.(),
       }),
     [api, spaceId, hasOpenDriveNode]
   );

@@ -43,6 +43,15 @@ class DriveSpace extends Entity
     /** @var string The kind of an EXTERNAL space: no quota or retention of ours, read-only mount, writes through the tools */
     public const string EXTERNAL_SPACE_KIND = 'externalDrive';
 
+    /** @var string The kind of a library (the agent's read-only pool; DriveSpaceMountResolverService::LIBRARY_SPACE_KIND) */
+    public const string LIBRARY_SPACE_KIND = 'library';
+
+    /** @var string The kind of the own drive of an agent space (DriveSpaceMountResolverService::OWN_DRIVE_SPACE_KIND) */
+    public const string OWN_DRIVE_SPACE_KIND = 'agentSpace';
+
+    /** @var string The kind of an eval case's throwaway space (CloudDriveEvalWorkspaceParticipantService::SCRATCH_SPACE_KIND) */
+    public const string EVAL_SCRATCH_SPACE_KIND = 'evalScratch';
+
     /** @var string|null The space's key, unique (≤ 191 chars): `world:<id>:files`, `agentSpace:<id>`, `evalScratch:<key>`, `external:<connectionId>:<rootItemId>` */
     #[Length(max: 191)]
     public ?string $spaceKey = null;

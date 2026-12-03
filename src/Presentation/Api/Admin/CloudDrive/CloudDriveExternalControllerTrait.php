@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace DDD\Presentation\Api\Admin\CloudDrive;
 
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveArchiveResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalArchiveCreateRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemsBulkRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalItemsBulkResponseDto;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionsAccountRights;
@@ -488,6 +492,103 @@ trait CloudDriveExternalControllerTrait
         $responseDto->parentNodeId = $this->getExternalDriveAdminService()->trashItem($requestDto->driveExternalItemId, $accountId);
         $responseDto->trashedItemId = $requestDto->driveExternalItemId;
         return $responseDto;
+    }
+
+    /**
+     * Moves several items of one connected drive into one of its folders, item by item: every item answers done or
+     * skipped with its reason (`results`), one never stops the others.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException no items, too many, no target
+     */
+    #[Post('/spaces/{driveSpaceId}/items/move')]
+    #[Summary('DriveExternalItems Bulk Move')]
+    public function moveExternalDriveItems(DriveExternalItemsBulkRequestDto $requestDto): DriveExternalItemsBulkResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        if ($requestDto->targetParentItemId === null) {
+            throw new BadRequestException('Name the target folder (targetParentItemId).');
+        }
+        $this->requireExternalItemsOfSpace($requestDto->driveSpaceId, $accountId);
+        return DriveExternalItemsBulkResponseDto::ofResults($this->getExternalDriveAdminService()->moveItems($requestDto->driveExternalItemIds, $accountId, $requestDto->targetParentItemId));
+    }
+
+    /**
+     * Copies several items of one connected drive into one of its folders at the provider (a folder with the files
+     * below it), item by item, each done (the copy, the files copied, what was refused) or skipped with its reason.
+     * Level CREATE of the connection; a taken name gets the copy name of the host's language.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/spaces/{driveSpaceId}/items/copy')]
+    #[Summary('DriveExternalItems Bulk Copy')]
+    public function copyExternalDriveItems(DriveExternalItemsBulkRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveExternalItemsBulkResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        if ($requestDto->targetParentItemId === null) {
+            throw new BadRequestException('Name the target folder (targetParentItemId).');
+        }
+        $this->requireExternalItemsOfSpace($requestDto->driveSpaceId, $accountId);
+        $driveCopyNameTemplates = $driveSpacesService->buildCopyNameTemplates();
+        return DriveExternalItemsBulkResponseDto::ofResults($this->getExternalDriveAdminService()->copyItems(
+            $requestDto->driveSpaceId,
+            $requestDto->driveExternalItemIds,
+            $accountId,
+            $requestDto->targetParentItemId,
+            $driveCopyNameTemplates->copyNameTemplate,
+            $driveCopyNameTemplates->copyNameTemplateNumbered
+        ));
+    }
+
+    /**
+     * Moves several items of one connected drive to the provider's trash (restored there), item by item, each done or
+     * skipped with its reason.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/spaces/{driveSpaceId}/items/trash')]
+    #[Summary('DriveExternalItems Bulk Trash')]
+    public function trashExternalDriveItems(DriveExternalItemsBulkRequestDto $requestDto): DriveExternalItemsBulkResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $this->requireExternalItemsOfSpace($requestDto->driveSpaceId, $accountId);
+        return DriveExternalItemsBulkResponseDto::ofResults($this->getExternalDriveAdminService()->trashItems($requestDto->driveExternalItemIds, $accountId));
+    }
+
+    /**
+     * Items of a connected drive as one ZIP download: folders with everything below them, each file fetched as for a
+     * single download (a Google Doc, Sheet or Slides as its PDF export) and scanned; what cannot be fetched or is not
+     * released is left out and listed inside the ZIP. Same answer as the drive's own ZIP route.
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    #[Post('/spaces/{driveSpaceId}/archives')]
+    #[Summary('DriveExternalArchive Create')]
+    public function createExternalDriveArchive(DriveExternalArchiveCreateRequestDto $requestDto): DriveArchiveResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $responseDto = new DriveArchiveResponseDto();
+        $responseDto->archive = $this->getExternalDriveAdminService()->prepareArchive($requestDto->driveSpaceId, $accountId, $requestDto->driveExternalItemIds, $requestDto->fileName);
+        return $responseDto;
+    }
+
+    /**
+     * The space of a bulk call is one the account reaches (each item is checked again by its own step)
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     */
+    protected function requireExternalItemsOfSpace(int $driveSpaceId, int $accountId): void
+    {
+        $this->getExternalDriveAdminService()->requireArchiveReach($driveSpaceId, $accountId);
     }
 
     /**

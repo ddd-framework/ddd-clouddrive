@@ -291,7 +291,13 @@ export const externalDriveStatusNoticeOf = (status: string | null | undefined): 
 
 /** The root of a connected drive as a text with `%name%`: a shared drive or a folder. */
 export const externalDriveRootTextOf = (rootKind: string | null | undefined): string =>
-  rootKind === 'SHARED_DRIVE' ? m('Shared drive “%name%”') : m('Folder “%name%”');
+  rootKind === 'SHARED_DRIVE'
+    ? m('Shared drive “%name%”')
+    : rootKind === 'MY_DRIVE'
+      ? m('My Drive “%name%”')
+      : rootKind === 'SHARED_FOLDER'
+        ? m('Shared folder “%name%”')
+        : m('Folder “%name%”');
 
 /** Who sees the connection, as a text (`%name%` = the owner) and whether it needs the owner's name; `null`: not said. */
 export const externalDriveVisibilityTextOf = (external: Pick<DriveExternalSpaceFacts, 'visibility' | 'ownerLabel'>): { text: string; ownerName: string | null } | null => {

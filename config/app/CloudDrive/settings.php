@@ -67,4 +67,11 @@ return [
     'personalFolders' => [],
     // the largest file DriveImportsService copies in from another file source; null = the default of 50 MB
     'maxImportBytes' => null,
+    // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
+    // provider first); the drive's own spaces use the service's limits (`archives` of its settings,
+    // CLOUDDRIVE_ARCHIVE_MAX_FILES / CLOUDDRIVE_ARCHIVE_MAX_BYTES), which apply on top
+    'archives' => [
+        'externalMaxFiles' => 500,
+        'externalMaxBytes' => 2 * 1024 * 1024 * 1024,
+    ],
 ];

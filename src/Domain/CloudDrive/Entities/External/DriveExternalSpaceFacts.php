@@ -20,6 +20,12 @@ class DriveExternalSpaceFacts extends ValueObject
     public const string ROOT_KIND_SHARED_DRIVE = 'SHARED_DRIVE';
     public const string ROOT_KIND_FOLDER = 'FOLDER';
 
+    /** @var string The connected account's own drive (Google "My Drive"); `rootName` is the provider's name of it */
+    public const string ROOT_KIND_MY_DRIVE = 'MY_DRIVE';
+
+    /** @var string A folder someone else shared with the connected account */
+    public const string ROOT_KIND_SHARED_FOLDER = 'SHARED_FOLDER';
+
     /** @var string The provider of the connection (GOOGLE) */
     public string $provider = '';
 
@@ -39,7 +45,10 @@ class DriveExternalSpaceFacts extends ValueObject
 
     public string $rootName = '';
 
-    /** @var string SHARED_DRIVE or FOLDER */
+    /**
+     * @var string What the root is: SHARED_DRIVE (its own name in `rootName`), MY_DRIVE (the account's own drive),
+     * SHARED_FOLDER (a folder shared with the account by someone else) or FOLDER (a folder of the account's own drive)
+     */
     public string $rootKind = self::ROOT_KIND_FOLDER;
 
     /** @var string The effective FILES level of the account for this root (AgentConnectionPermission::LEVEL_*) */
@@ -79,6 +88,14 @@ class DriveExternalSpaceFacts extends ValueObject
     /** @var string The mount the agent reads this space under: `drivespaces/<agentMountName>/` */
     public string $agentMountName = '';
 
+    /** @var array<string, string> How a root kind is named in {@see buildIdentityLine()} */
+    public const array ROOT_KIND_LABELS = [
+        self::ROOT_KIND_SHARED_DRIVE => 'Shared Drive',
+        self::ROOT_KIND_MY_DRIVE => 'own drive',
+        self::ROOT_KIND_SHARED_FOLDER => 'shared folder',
+        self::ROOT_KIND_FOLDER => 'folder',
+    ];
+
     /** @var array<string, string> How a provider is named in {@see buildIdentityLine()}; another one by its code */
     public const array PROVIDER_LABELS = ['GOOGLE' => 'Google Drive'];
 
@@ -107,7 +124,7 @@ class DriveExternalSpaceFacts extends ValueObject
         if ($this->accountLabel !== null && $this->accountLabel !== '') {
             $parts[] = 'account ' . $this->accountLabel;
         }
-        $parts[] = sprintf('%s "%s"', $this->rootKind === self::ROOT_KIND_SHARED_DRIVE ? 'Shared Drive' : 'folder', $this->rootName);
+        $parts[] = sprintf('%s "%s"', self::ROOT_KIND_LABELS[$this->rootKind] ?? 'folder', $this->rootName);
         $parts[] = $this->visibility === AgentConnectionsService::VISIBILITY_AGENT_SPACE ? 'seen by everyone working in the space' : 'seen only by its owner';
         $parts[] = 'write: ' . $writeLabel;
         if ($this->status !== '' && $this->status !== AgentConnection::STATUS_CONNECTED) {

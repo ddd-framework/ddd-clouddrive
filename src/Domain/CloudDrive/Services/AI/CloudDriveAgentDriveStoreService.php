@@ -16,6 +16,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Entities\Drives\AgentDriveSaveResult;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileContentReader;
+use DDD\Domain\AI\Services\Drives\AgentDriveFolderTarget;
 use DDD\Domain\AI\Services\Drives\AgentDriveStore;
 use DDD\Domain\AI\Services\Drives\AgentDriveTransferTarget;
 use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
@@ -57,7 +58,7 @@ use Throwable;
  * Drive → Drive saves F7 with the stale-base check over D1 + D5; saves from other sources through the host's import
  * (C9 + F1/F3/F5); content D4 (`recordsAgentRead`); the transfer source D5.
  */
-class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget
+class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget, AgentDriveFolderTarget
 {
     public const string STORE_NAME = 'clouddrive';
 
@@ -323,6 +324,21 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     public function transferIntoMount(AgentToolCallProvenance $callProvenance, AgentFileTransferPlan $agentFileTransferPlan): AgentDriveSaveResult
     {
         return $this->getExternalDriveAgentStoreService()->transferIntoMount($callProvenance, $agentFileTransferPlan, $this);
+    }
+
+    /**
+     * An empty folder of a copied folder in one of OUR spaces (the copy's write right on the space, as
+     * {@see saveDriveFiles()}); an external mount makes its empty folders in its own gated step
+     * ({@see ExternalDriveAgentStoreService::transferIntoMount()})
+     */
+    public function ensureDriveFolder(AgentToolCallProvenance $callProvenance, AgentDriveMount $targetMount, string $folderPath): string
+    {
+        if (ExternalDriveAgentStoreService::isExternalMount($targetMount)) {
+            throw new BadRequestException('An external drive makes its folders in its own copy step.');
+        }
+        $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
+        $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($targetSpace, $folderPath);
+        return $targetMount->getPathPrefix() . $this->getDriveNodesService()->buildPath($folderNode);
     }
 
     /**
