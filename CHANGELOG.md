@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.3
 
 - **Changed:** the npm package needs `@mgamadeus/ddd-admin-ui` 0.14.0 or newer (peer `>=0.14.0 <1`): the upload
   name question, the trash overview and the version trash draw with its file manager.

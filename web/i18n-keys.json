@@ -1,6 +1,6 @@
 {
   "package": "@mgamadeus/ddd-clouddrive",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
     {
