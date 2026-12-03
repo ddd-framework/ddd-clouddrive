@@ -1,6 +1,6 @@
 {
   "package": "@mgamadeus/ddd-clouddrive",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
     {
@@ -453,6 +453,14 @@
         "screen/externalDriveActions.ts"
       ],
       "hint": "Button: deletes the selected file (verb). Used to recognise the file manager's own delete confirmation; translate exactly as the file manager's button. German: \"Löschen\"."
+    },
+    {
+      "key": "Deleted account",
+      "text": "Deleted account",
+      "files": [
+        "screen/driveFileMapping.ts"
+      ],
+      "hint": "Drive screen, \"Uploaded by\" filter of the file list: name shown for a person whose account was deleted and who uploaded files here. German: \"Gelöschtes Konto\"."
     },
     {
       "key": "Downloaded__file-event",

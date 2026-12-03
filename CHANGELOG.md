@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 - **Fixed:** the uploader filter (`GET …/spaces/{id}/uploaders`, `DriveNodesService::findUploaderPage()`, the npm
   screen's "Uploaded by") showed an account whose name no longer resolves (a deleted account) as its raw
