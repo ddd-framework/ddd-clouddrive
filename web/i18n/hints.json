@@ -5,6 +5,7 @@
   "Blocked__drive-card-state": "Agent chat, file card of the drive: state line of a file the malware check blocked (cannot be opened or downloaded).",
   "Choose a space": "Drive screen: placeholder of the space picker button when no space is chosen (a space = one storage area of the drive).",
   "Current versions": "Drive screen, tooltip of the storage pill: part of the used storage taken by the current version of each file.",
+  "Deleted account": "Drive screen, \"Uploaded by\" filter of the file list: name shown for a person whose account was deleted and who uploaded files here. German: \"Gelöschtes Konto\".",
   "Downloaded__file-event": "File manager details drawer, history: event type: someone downloaded the file.",
   "Drive": "Drive screen (cloud drive of the admin): page title of the file storage screen.",
   "No space matches.": "Drive screen, space picker: shown when the search finds no space.",

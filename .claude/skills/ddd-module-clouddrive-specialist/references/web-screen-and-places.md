@@ -26,7 +26,7 @@ and `skippedInside`), `useCreateDriveArchiveMutation` and `useCreateExternalDriv
 types), `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`, `useCopyExternalDriveItemsMutation`
 (`DriveExternalItemsBulk*`); `useDriveSpacesQuery({ includeHiddenSpaces })`. `DriveListOrder` has 8 orders (`name`,
 `created`, `updated`, `size`, `kind`, `extension`, `status`, `uploader`); `DriveListFilters` adds `families`,
-`updatedFrom` / `updatedTo`, `uploadedBy`; `DriveFileFamily` has `CODE` and `AUDIO` (`.json`, `.xml`, `.yaml` are CODE).
+`updatedFrom` / `updatedTo`, `uploadedBy`; `DriveFileFamily` has `CODE` and `AUDIO` (`.json`, `.xml`, `.yaml` are CODE; between TEXT and CODE the extension decides, so `notes.md` sniffed as `text/html` is TEXT). `DriveUploader.isDeletedAccount`: the uploader filter shows such an account as "Deleted account" (web i18n key), a host's own label as sent, never `account:<id>`.
 `DriveSpaceListItem` reads `parentGroupKey`, `parentLabel`, `roleKey` (`DriveSpaceRoleKey`), `roleLabel`, `sortRank`.
 
 ## `CloudDriveScreen` props for the places

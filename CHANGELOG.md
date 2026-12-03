@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** the uploader filter (`GET …/spaces/{id}/uploaders`, `DriveNodesService::findUploaderPage()`, the npm
+  screen's "Uploaded by") showed an account whose name no longer resolves (a deleted account) as its raw
+  `account:<id>`. Such an uploader is now `DriveUploader::$isDeletedAccount` and named by the new host hook
+  `DriveNodesService::buildDeletedUploaderLabel(DriveUploader $driveUploader): string` (default
+  `LABEL_DELETED_UPLOADER`, "Deleted account"; an empty answer keeps the default); the npm screen translates the
+  default label (web i18n key "Deleted account") and never shows a principal key `account:<id>`. Order: named
+  creators by name, then deleted accounts (`compareUploaders()`, `findUploaderRank()`), then unnamed such as system
+  jobs. The SHARED audience now receives every uploader (before, removing the keys left only one in the set).
+- **Fixed:** `DriveFileFamily::findFamily()` put `.md`, `.txt` and other text files whose sniffed content type is a
+  code type (`text/html`, `text/x-shellscript`, `text/x-c`, `application/json` …) into CODE. As in the drive service,
+  between the textual families TEXT and CODE the extension now decides: a content type of TEXT or CODE (exact or by
+  prefix) with an extension of TEXT or CODE gives the extension's family (`DriveFileFamily::TEXTUAL_FAMILIES`,
+  `findTextualContentTypes()`, `findTextualContentTypePrefixes()`, `findTextualExtensions()`). Everything else is
+  unchanged (`notes.md` as `application/pdf` stays PDF, `.json` as `text/plain` stays CODE, no extension: the type
+  decides).
+
 ## 0.11.0
 
 - **Requires (raised floors):** the drive service `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (C18 list

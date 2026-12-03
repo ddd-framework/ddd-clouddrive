@@ -383,8 +383,9 @@ class DriveNodesService extends EntitiesService
 
     /**
      * The creators of the live files and folders of a space (no folder), of a folder's children or with `$isRecursive`
-     * of a folder and everything below it (C18): names filled for the current audience, by name (unnamed last, then by
-     * key); the SHARED audience gets names only. `isTruncated` of the answer: {@see self::findUploaderPage()}.
+     * of a folder and everything below it (C18): names filled for the current audience, by name (deleted accounts after
+     * the named creators under {@see self::buildDeletedUploaderLabel()}, unnamed last, then by key); the SHARED audience
+     * gets names only. `isTruncated` of the answer: {@see self::findUploaderPage()}.
      */
     public function findUploaders(int $driveSpaceId, ?int $folderNodeId = null, bool $isRecursive = false, bool $includeSystem = false): DriveUploaders
     {
@@ -403,22 +404,12 @@ class DriveNodesService extends EntitiesService
         ]);
         $driveUploaders = $driveServiceResponse->hydrate('items', DriveUploaders::class) ?? new DriveUploaders();
         $audience = $this->getDriveCallContextsService()->buildCurrentCallContext()->audience;
-        $principalKeys = [];
-        foreach ($driveUploaders->getElements() as $driveUploader) {
-            $principalKeys[] = (string)$driveUploader->principalKey;
-        }
-        $actorDisplayNames = $this->getDriveActorNamesService()->findActorDisplayNames($principalKeys, $audience);
-        $elements = $driveUploaders->getElements();
-        foreach ($elements as $driveUploader) {
-            $driveUploader->name = $actorDisplayNames[(string)$driveUploader->principalKey] ?? null;
-        }
-        usort($elements, static fn(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int => static::compareUploaders($driveUploader, $otherDriveUploader));
-        $sortedDriveUploaders = new DriveUploaders();
-        foreach ($elements as $driveUploader) {
-            if ($audience === DriveCallContext::AUDIENCE_SHARED) {
+        $sortedDriveUploaders = $this->buildNamedUploadersInOrder($driveUploaders, $audience);
+        if ($audience === DriveCallContext::AUDIENCE_SHARED) {
+            // after the set is built: its unique keys are the principal keys
+            foreach ($sortedDriveUploaders->getElements() as $driveUploader) {
                 $driveUploader->principalKey = null;
             }
-            $sortedDriveUploaders->add($driveUploader);
         }
         $driveUploadersPage = new DriveUploadersPage();
         $driveUploadersPage->uploaders = $sortedDriveUploaders;
@@ -436,34 +427,86 @@ class DriveNodesService extends EntitiesService
     {
         $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/uploaders', ['includeSystem' => true]);
         $driveUploaders = $driveServiceResponse->hydrate('items', DriveUploaders::class) ?? new DriveUploaders();
-        $principalKeys = [];
-        foreach ($driveUploaders->getElements() as $driveUploader) {
-            $principalKeys[] = (string)$driveUploader->principalKey;
-        }
         // the order follows the names of the current audience (a host may name its staff differently for partners)
-        $actorDisplayNames = $this->getDriveActorNamesService()->findActorDisplayNames(
-            $principalKeys,
+        $sortedDriveUploaders = $this->buildNamedUploadersInOrder(
+            $driveUploaders,
             $this->getDriveCallContextsService()->buildCurrentCallContext()->audience
         );
-        $elements = $driveUploaders->getElements();
-        foreach ($elements as $driveUploader) {
-            $driveUploader->name = $actorDisplayNames[(string)$driveUploader->principalKey] ?? null;
-        }
-        usort($elements, static fn(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int => static::compareUploaders($driveUploader, $otherDriveUploader));
+        $elements = $sortedDriveUploaders->getElements();
         // a GET carries the order in its query: the first MAX_UPLOADER_ORDER_KEYS, the rest by key after them
         return array_slice(array_values(array_map(static fn(DriveUploader $driveUploader): string => (string)$driveUploader->principalKey, $elements)), 0, DriveNodeListQuery::MAX_UPLOADER_ORDER_KEYS);
     }
 
-    /** By name (case and accents do not matter, digits by number), unnamed last, then by principal key */
+    /** @var string The label of an uploader whose account no longer resolves ({@see self::buildDeletedUploaderLabel()}) */
+    public const string LABEL_DELETED_UPLOADER = 'Deleted account';
+
+    /** @var int Order ranks of {@see self::compareUploaders()}: named creators, then deleted accounts, then unnamed */
+    public const int UPLOADER_RANK_NAMED = 0;
+    public const int UPLOADER_RANK_DELETED_ACCOUNT = 1;
+    public const int UPLOADER_RANK_UNNAMED = 2;
+
+    /**
+     * The uploaders with the names `$audience` sees, by {@see self::compareUploaders()}. An account whose name no longer
+     * resolves (deleted, or unknown to the host) is `isDeletedAccount` and named by {@see self::buildDeletedUploaderLabel()},
+     * never by its principal key; a system job stays unnamed.
+     */
+    protected function buildNamedUploadersInOrder(DriveUploaders $driveUploaders, string $audience): DriveUploaders
+    {
+        $principalKeys = [];
+        foreach ($driveUploaders->getElements() as $driveUploader) {
+            $principalKeys[] = (string)$driveUploader->principalKey;
+        }
+        $actorDisplayNames = $this->getDriveActorNamesService()->findActorDisplayNames($principalKeys, $audience);
+        $elements = $driveUploaders->getElements();
+        foreach ($elements as $driveUploader) {
+            $driveUploader->name = $actorDisplayNames[(string)$driveUploader->principalKey] ?? null;
+            $driveUploader->isDeletedAccount = $driveUploader->name === null
+                && DriveCallContext::accountIdOfPrincipalKey($driveUploader->principalKey) !== null;
+            if ($driveUploader->isDeletedAccount) {
+                $deletedUploaderLabel = trim($this->buildDeletedUploaderLabel($driveUploader));
+                $driveUploader->name = $deletedUploaderLabel !== '' ? $deletedUploaderLabel : static::LABEL_DELETED_UPLOADER;
+            }
+        }
+        usort($elements, static fn(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int => static::compareUploaders($driveUploader, $otherDriveUploader));
+        $sortedDriveUploaders = new DriveUploaders();
+        foreach ($elements as $driveUploader) {
+            $sortedDriveUploaders->add($driveUploader);
+        }
+        return $sortedDriveUploaders;
+    }
+
+    /**
+     * The name an uploader whose account no longer resolves shows in the uploader filter (`isDeletedAccount`; the
+     * principal key is never shown). Default: {@see self::LABEL_DELETED_UPLOADER} in English, which the npm screen
+     * translates; a host overrides it for its own label (its translation, "Former employee", the stored name of the
+     * account). An empty answer falls back to the default.
+     */
+    protected function buildDeletedUploaderLabel(DriveUploader $driveUploader): string
+    {
+        return static::LABEL_DELETED_UPLOADER;
+    }
+
+    /**
+     * By rank (named creators, then deleted accounts, then unnamed such as system jobs), then by name (case and accents
+     * do not matter, digits by number), then by principal key
+     */
     public static function compareUploaders(DriveUploader $driveUploader, DriveUploader $otherDriveUploader): int
     {
-        $name = $driveUploader->name ?? '';
-        $otherName = $otherDriveUploader->name ?? '';
-        if (($name === '') !== ($otherName === '')) {
-            return $name === '' ? 1 : -1;
+        $rankComparison = static::findUploaderRank($driveUploader) <=> static::findUploaderRank($otherDriveUploader);
+        if ($rankComparison !== 0) {
+            return $rankComparison;
         }
-        $nameComparison = static::compareNamesNaturally($name, $otherName);
+        $nameComparison = static::compareNamesNaturally($driveUploader->name ?? '', $otherDriveUploader->name ?? '');
         return $nameComparison !== 0 ? $nameComparison : strcmp((string)$driveUploader->principalKey, (string)$otherDriveUploader->principalKey);
+    }
+
+    /** The order rank of an uploader ({@see self::UPLOADER_RANK_NAMED} and the others) */
+    public static function findUploaderRank(DriveUploader $driveUploader): int
+    {
+        if ($driveUploader->isDeletedAccount) {
+            return self::UPLOADER_RANK_DELETED_ACCOUNT;
+        }
+        return ($driveUploader->name ?? '') === '' ? self::UPLOADER_RANK_UNNAMED : self::UPLOADER_RANK_NAMED;
     }
 
     /** Natural, case- and accent-insensitive (the drive service's order of names); intl's collator when present */

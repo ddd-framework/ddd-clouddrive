@@ -251,12 +251,16 @@ forwards to the service route of the same shape under the caller's context and a
   `…/children`, `…/folders` (tree), `…/search`, `…/trash`, `…/resolve?path=` (a path, `drive/<id>`,
   `drivespaces/<mount>/…`, `/workspace/drive/…`; 404 with `missingSegment`, `path`, `deepestFolder`), `GET /search`
   over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`), `…/uploaders` (who created the
-  files, by name: the choice list of `uploadedBy`; SHARED gets names only).
+  files, by name: the choice list of `uploadedBy`; SHARED gets names only; an account whose name no longer resolves
+  is `isDeletedAccount`, named by `DriveNodesService::buildDeletedUploaderLabel()` ("Deleted account") and listed after
+  the named creators, never by its `account:<id>`).
 - Lists (`…/children`, `…/search`): `orderBy` `name` (natural, case and accents ignored), `created`, `updated`, `size`,
   `kind`, `extension`, `status`, `uploader` (the host sends the service the creators in the order of their names);
   `families` (comma list of `DriveFileFamily::FAMILIES`: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE,
   VECTOR, VIDEO, AUDIO, ARCHIVE, OTHER; `family` stays; source and data files such as `.json`, `.xml`, `.yaml` are CODE
-  since 0.11, not TEXT; `text/plain` with a family's extension takes that family), `updatedFrom` / `updatedTo`,
+  since 0.11, not TEXT; `text/plain` with a family's extension takes that family; between TEXT and CODE the extension
+  decides (`DriveFileFamily::TEXTUAL_FAMILIES`): `notes.md` sniffed as `text/html` is TEXT, `app.py` as `text/markdown`
+  CODE, a type of another family keeps it), `updatedFrom` / `updatedTo`,
   `uploadedBy` (a principal key of `…/uploaders`). Folders first, stable pages (the id ends every order).
   `GET /spaces/{id}/familyCounts` takes the parameters of `…/children` and answers per family how many files the list
   holds under every filter except the families (`items` in the families' order, 0 included, `fileCount`, `folderCount`): the
@@ -318,6 +322,7 @@ beside them in one batch per answer.
 | `DriveCallContextsService::findOnBehalfOfPrincipalKey()` | what `setOnBehalfOfPrincipalKey()` set (impersonation: the staff member acts, the impersonated account is acted for) |
 | `DriveActorNamesService::buildActorDisplayName(?string $actorPrincipalKey, ?string $onBehalfOfPrincipalKey, string $audience, array $accountDisplayNames)` | the account's name; a host shows its staff under the company's name to partners |
 | `DriveNodesService::findAccountDisplayNames()` | none (the host names its accounts) |
+| `DriveNodesService::buildDeletedUploaderLabel(DriveUploader $driveUploader): string` | `LABEL_DELETED_UPLOADER` ("Deleted account", translated by the npm screen) for an uploader whose account no longer resolves; a host returns its own label (an empty one keeps the default) |
 | `DriveSpaceAnchorsService` (`Services/Anchors/`): `resolveAnchor()`, `findSpaceKeysOfAnchor()`, `mayAnchorNameSpaces()`, `getRenamableAnchorKinds()`, `getAnchoredSpaceKinds()`, `getSpaceKindsWithSystemTitle()`, `getStoredTitleLanguageCode()`, `getAnchorKindLabel()`, `getDeletedLabelTemplate()` | no anchor: every space keeps the package's labels; [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up) |
 | `DriveSpacesService::translate()` | the English label text with its `%placeholders%` filled (a host plugs in its translations) |
 | `DriveSpacesService::getGroupLabels()`, `getSpaceDisplayGroupRank()`, `compareSpaceListItems()`, `buildUnanchoredSpaceLabel()` | package groups `UNASSIGNED`, `TESTS`, `PERSON`, `SHARED_AUDIENCE` labelled, other codes take the kind's label from the service's settings; ordered by kind (then `UNASSIGNED`, `TESTS`), the nesting entry, its rank, the name |

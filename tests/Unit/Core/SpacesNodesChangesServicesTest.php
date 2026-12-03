@@ -12,6 +12,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveUploader;
 use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
 use DDD\Domain\CloudDrive\Entities\Settings\DriveSpaceKindSettings;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -370,6 +371,77 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
         $this->assertSame('Ana', $driveNodeListItem->createdByName);
         $this->assertNull($driveNodeListItem->createdByPrincipalKey);
         $this->assertSame(['account:10' => 'Ben'], $driveActorNamesService->findActorDisplayNames(['account:10', 'system:x', 'account:11'], DriveCallContext::AUDIENCE_INTERNAL));
+    }
+
+    public function testDeletedAccountsGetTheFallbackLabelAfterNamedUploadersNeverTheirKey(): void
+    {
+        $driveActorNamesService = new class () extends DriveActorNamesService {
+            public function findAccountDisplayNames(array $accountIds): array
+            {
+                return array_intersect_key([9 => 'Zoe', 10 => 'Ana'], array_flip($accountIds));
+            }
+        };
+        $driveNodesService = new class ($driveActorNamesService) extends DriveNodesService {
+            public function __construct(protected DriveActorNamesService $testDriveActorNamesService)
+            {
+            }
+
+            public function getDriveActorNamesService(): DriveActorNamesService
+            {
+                return $this->testDriveActorNamesService;
+            }
+        };
+        $uploadersAnswer = '{"items":{"elements":['
+            . '{"principalKey":"system:import","nodeCount":1,"fileCount":1},'
+            . '{"principalKey":"account:44","nodeCount":2,"fileCount":2},'
+            . '{"principalKey":"account:9","nodeCount":3,"fileCount":3},'
+            . '{"principalKey":"account:10","nodeCount":4,"fileCount":4}]},"isTruncated":false}';
+        $this->queueJson($uploadersAnswer, $uploadersAnswer, $uploadersAnswer);
+
+        $driveUploaders = $this->asUser(fn() => $driveNodesService->findUploaderPage(5, null, false, true))->uploaders;
+        $this->assertSame(['Ana', 'Zoe', DriveNodesService::LABEL_DELETED_UPLOADER, null], array_map(static fn(DriveUploader $driveUploader): ?string => $driveUploader->name, $driveUploaders->getElements()));
+        $this->assertSame('account:44', $driveUploaders->getElements()[2]->principalKey);
+        $this->assertTrue($driveUploaders->getElements()[2]->isDeletedAccount);
+        $this->assertFalse($driveUploaders->getElements()[3]->isDeletedAccount);
+        $this->assertSame(['account:10', 'account:9', 'account:44', 'system:import'], $this->asUser(fn() => $driveNodesService->findUploaderOrder(5)));
+
+        // the SHARED audience: every uploader stays (names only), the deleted one under its label
+        $sharedDriveUploaders = $this->asUser(fn() => $driveNodesService->findUploaderPage(5, null, false, true), DriveCallContext::AUDIENCE_SHARED)->uploaders;
+        $this->assertSame(4, $sharedDriveUploaders->count());
+        $this->assertNull($sharedDriveUploaders->getElements()[2]->principalKey);
+        $this->assertSame(DriveNodesService::LABEL_DELETED_UPLOADER, $sharedDriveUploaders->getElements()[2]->name);
+    }
+
+    public function testHostOverridesTheDeletedUploaderLabel(): void
+    {
+        $driveActorNamesService = new class () extends DriveActorNamesService {
+            public function findAccountDisplayNames(array $accountIds): array
+            {
+                return array_intersect_key([9 => 'Ana'], array_flip($accountIds));
+            }
+        };
+        $driveNodesService = new class ($driveActorNamesService) extends DriveNodesService {
+            public function __construct(protected DriveActorNamesService $testDriveActorNamesService)
+            {
+            }
+
+            public function getDriveActorNamesService(): DriveActorNamesService
+            {
+                return $this->testDriveActorNamesService;
+            }
+
+            protected function buildDeletedUploaderLabel(DriveUploader $driveUploader): string
+            {
+                return $driveUploader->principalKey === 'account:44' ? 'Gelöschtes Konto' : '';
+            }
+        };
+        $this->queueJson('{"items":{"elements":[{"principalKey":"account:44","nodeCount":1,"fileCount":1},'
+            . '{"principalKey":"account:45","nodeCount":1,"fileCount":1},{"principalKey":"account:9","nodeCount":1,"fileCount":1}]}}');
+
+        $driveUploaders = $this->asUser(fn() => $driveNodesService->findUploaders(5));
+
+        // an empty label of the hook falls back to the package's
+        $this->assertSame(['Ana', DriveNodesService::LABEL_DELETED_UPLOADER, 'Gelöschtes Konto'], array_map(static fn(DriveUploader $driveUploader): ?string => $driveUploader->name, $driveUploaders->getElements()));
     }
 
     /**

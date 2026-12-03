@@ -601,12 +601,15 @@ export interface DriveUploadersArg {
 /** One creator: the `principalKey` is the value of `uploadedBy` (null for the shared audience: names only). */
 export interface DriveUploader {
   principalKey: string | null;
+  /** The name the audience sees; "Deleted account" (or the host's label) for an account whose name no longer resolves. */
   name: string | null;
+  /** The account no longer resolves: `name` is the fallback label. */
+  isDeletedAccount?: boolean;
   nodeCount: number;
   fileCount: number;
 }
 
-/** The creators by name (unnamed last), at most 500. */
+/** The creators by name (deleted accounts after the named ones, unnamed last), at most 500. */
 export interface DriveUploadersResponse {
   items: { elements: DriveUploader[] } | null;
   isTruncated: boolean;

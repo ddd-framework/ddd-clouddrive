@@ -16,8 +16,15 @@ class DriveUploader extends ValueObject
     /** @var string|null The principal key (`account:<id>`, `system:<job>`); null for the SHARED audience (names only) */
     public ?string $principalKey = null;
 
-    /** @var string|null The display name the audience sees; null for a system job or an unknown account */
+    /**
+     * @var string|null The display name the audience sees; for an account whose name no longer resolves the label of
+     * {@see \DDD\Domain\CloudDrive\Services\DriveNodesService::buildDeletedUploaderLabel()} ("Deleted account"); null
+     * for a system job
+     */
     public ?string $name = null;
+
+    /** @var bool The principal is an account whose name no longer resolves (deleted): `name` is the fallback label */
+    public bool $isDeletedAccount = false;
 
     /** @var int Live files and folders this principal created in the scope */
     public int $nodeCount = 0;

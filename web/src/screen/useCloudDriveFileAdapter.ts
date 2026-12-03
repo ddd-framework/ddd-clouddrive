@@ -41,6 +41,7 @@ import {
   driveFolderViewsOf,
   driveLocationMissOf,
   driveLocationResolutionOf,
+  driveUploaderViewsOf,
   driveVersionViewOf,
   nextDriveListLimit,
 } from './driveFileMapping.ts';
@@ -317,9 +318,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
       () =>
         answer
           ? {
-              uploaders: (answer.items?.elements ?? []).flatMap(uploader =>
-                uploader.principalKey ? [{ key: uploader.principalKey, name: uploader.name ?? uploader.principalKey, fileCount: uploader.fileCount }] : []
-              ),
+              uploaders: driveUploaderViewsOf(answer.items?.elements),
               isTruncated: answer.isTruncated === true,
             }
           : undefined,

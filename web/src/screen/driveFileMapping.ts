@@ -1,7 +1,7 @@
 // The drive's list payloads (mgamadeus/ddd-clouddrive ≥ 0.1.0-rc.10) as the view models of `./files`. Pure: no React,
 // no request; the adapter hook (`useCloudDriveFileAdapter`) and the tests use them.
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { FileListOrder, FileListQuery, FileLocationMiss, FileLocationResolution } from '@mgamadeus/ddd-admin-ui/files';
+import type { FileListOrder, FileListQuery, FileLocationMiss, FileLocationResolution, FileUploaderView } from '@mgamadeus/ddd-admin-ui/files';
 import {
   type FileAreaRefView,
   type FileAreaUsagePart,
@@ -29,6 +29,7 @@ import type {
   DriveNodeListItem,
   DriveScanStatus,
   DriveSpaceListItem,
+  DriveUploader,
 } from '../types.ts';
 import { DRIVE_COPY_SOURCE_EXTERNAL, driveCopyChipLabelOf } from './driveCopyOrigin.ts';
 
@@ -309,6 +310,32 @@ export const driveFamiliesOf = (families: readonly string[] | undefined): DriveF
   const known = [...new Set((families ?? []).filter(isDriveFamily))];
   return known.length > 0 ? known : undefined;
 };
+
+/** The server's default label of an uploader whose account no longer resolves (`DriveNodesService::LABEL_DELETED_UPLOADER`). */
+export const DRIVE_DELETED_UPLOADER_LABEL = 'Deleted account';
+
+/** The account principal keys (`account:<id>`) of the drive. */
+const ACCOUNT_PRINCIPAL_KEY = /^account:\d+$/;
+
+/**
+ * The name of an uploader in the "Uploaded by" filter. An account whose name no longer resolves reads "Deleted account"
+ * (translated) when the server sends its default label or no name (an older server); a host's own label stays
+ * as it is; a principal key `account:<id>` is never shown.
+ */
+export const driveUploaderNameOf = (uploader: Pick<DriveUploader, 'principalKey' | 'name' | 'isDeletedAccount'>): string => {
+  const name = (uploader.name ?? '').trim();
+  const isAccount = ACCOUNT_PRINCIPAL_KEY.test(uploader.principalKey ?? '');
+  if ((uploader.isDeletedAccount === true || isAccount) && (name === '' || name === DRIVE_DELETED_UPLOADER_LABEL)) {
+    return translateText('Deleted account');
+  }
+  return name !== '' ? name : (uploader.principalKey ?? '');
+};
+
+/** The uploaders of an uploaders answer as the filter's options (the shared audience's, without a key, are left out). */
+export const driveUploaderViewsOf = (uploaders: readonly DriveUploader[] | undefined): FileUploaderView[] =>
+  (uploaders ?? []).flatMap(uploader =>
+    uploader.principalKey ? [{ key: uploader.principalKey, name: driveUploaderNameOf(uploader), fileCount: uploader.fileCount }] : []
+  );
 
 /** The files of a list answer (folders, links and system nodes are left out). */
 export const driveFileItemsOf = (items: readonly DriveNodeListItem[] | undefined): DriveNodeListItem[] =>
