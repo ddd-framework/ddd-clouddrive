@@ -32,6 +32,7 @@ import type {
   DriveUploader,
 } from '../types.ts';
 import { DRIVE_COPY_SOURCE_EXTERNAL, driveCopyChipLabelOf } from './driveCopyOrigin.ts';
+import { driveSpaceAreaKeyOf } from './driveSpaceOffers.ts';
 
 /** The page size of a growing list; each "more" asks for one page more, up to `DRIVE_LIST_MAX_LIMIT`. */
 export const DRIVE_LIST_PAGE_SIZE = 100;
@@ -251,9 +252,9 @@ export const driveAreaViewOf = (item: DriveSpaceListItem): FileAreaView => ({
   usageParts: driveUsagePartsOf(item.quota),
 });
 
-/** A space as an entry of the area picker and the manager's `areas`. */
+/** A space as an entry of the area picker and the manager's `areas` (an offered space by `offer:<offerKey>`). */
 export const driveAreaRefOf = (item: DriveSpaceListItem): FileAreaRefView => ({
-  key: item.id,
+  key: driveSpaceAreaKeyOf(item),
   name: item.displayName || item.title || `#${item.id}`,
   // `groupLabel` is the translated heading; `displayGroup` is an ordering code (`LIBRARY`), shown only without a label.
   groupLabel: item.groupLabel ?? item.displayGroup ?? null,

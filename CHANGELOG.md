@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** space offers — spaces listed before they exist and created on their first open. Host hooks
+  `DriveSpaceAnchorsService::findSpaceOffers(string $audience): DriveSpaceOffers` (default none) and
+  `createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace` (idempotent; default 404). New value objects
+  `DriveSpaceOffer` (`create()`, `nestUnder()`: parent entry, role, rank), `DriveSpaceOffers`, `DriveSpaceOfferListItem(s)`.
+  `GET …/spaces/list` answers `offeredSpaces` (the offers whose space is not listed, at their `listPosition`; listing
+  never creates) and names an existing space of an offer by the offer (`DriveSpaceListItem::$offerKey`, label, group,
+  nesting; first in its group). New route `POST …/spaceOffers/{offerKey}/open` (`DriveSpacesService::openOfferedSpace()`,
+  404 for a key the caller is not offered). Offers are read once per request (reset per worker job).
+- **Added:** `DriveSpaceAnchorsService::findSpaceOfferOfKey(string $audience, string $offerKey): ?DriveSpaceOffer`
+  (default null): one offer the list leaves out (e.g. the space of an ended record opened from its own page), asked by
+  `openOfferedSpace()` only when the list has no offer of the key; an answer with another key or a blank label is
+  refused (404).
+- **Added:** access of a moved record's spaces follows the record. `DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace(DriveSpace): ?array`
+  and `findAudienceWriteLockOfAnchoredSpace(DriveSpace): ?bool` (default null = leave as is);
+  `DriveSpaceTitlesService::refreshTitlesOfAnchor()` (not on a dry run) calls the new public
+  `alignAccessOfSpaces(DriveSpaces)`, which asks both hooks with rights off and writes as SYSTEM only what differs
+  (`replaceScopeKeys`, keys compared as sets; `updateSpaceLimits` for the audience write lock).
+- **Added (npm):** `useOpenDriveSpaceOfferMutation`; `./screen` lists offers in the navigator (area key `offer:<key>`)
+  and opens one on its first selection (`useDriveSpaceOfferOfUrl`, reusable by a host screen;
+  `driveSpaceItemsWithOffers`, `driveSpaceAreaKeyOf`, …); `CloudDrivePlaceNavigatorOptions.parentAreaRoleKeys` /
+  `CloudDriveNavigatorOptions.parentAreaRoleKeys`: the space of such a role is its parent entry's own area (the row
+  opens it, the role's icon after the name, a chevron only when other spaces stand under it). Needs
+  @mgamadeus/ddd-admin-ui with `FileAreaGroupView.areaKey`. Web i18n key "The space could not be opened." (drive-places).
+
 ## 0.11.1
 
 - **Fixed:** the uploader filter (`GET …/spaces/{id}/uploaders`, `DriveNodesService::findUploaderPage()`, the npm

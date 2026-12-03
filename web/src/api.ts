@@ -27,6 +27,7 @@ import type {
   DriveNodesCopyArg,
   DriveNodesCopyResponse,
   DriveSpaceIdArg,
+  DriveSpaceOfferOpenArg,
   DriveSpaceResponse,
   DriveTrashArg,
   DriveVersionRestoreArg,
@@ -94,6 +95,11 @@ export const DRIVE_EXTERNAL_SPACE_KIND = 'externalDrive';
 export interface CloudDriveApi {
   /** `GET /spaces/list`: the spaces the viewer may read. */
   useDriveSpacesQuery: ApiQueryHook<DriveSpacesArg | void, DriveSpacesResponse>;
+  /**
+   * `POST /spaceOffers/{offerKey}/open`: an offered space (`offeredSpaces` of the list) on its first open; the server
+   * creates it (idempotent) and answers it like `GET /spaces/{id}`. Absent on an api built without it.
+   */
+  useOpenDriveSpaceOfferMutation?: ApiMutationHook<DriveSpaceOfferOpenArg, DriveSpaceResponse>;
   /** `GET /spaces/{id}/children?folderNodeId&cursor&limit&includeSystem`: one page of a folder. */
   useDriveChildrenQuery: ApiQueryHook<DriveChildrenArg, DriveNodesResponse>;
   /** `GET /spaces/{id}/search?query&limit`: names containing the query. */
@@ -274,6 +280,9 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
       })}`,
     }),
     space: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}` }),
+    openSpaceOffer: ({ offerKey }: DriveSpaceOfferOpenArg): InjectedRequest => ({
+      url: `${prefix}/spaceOffers/${encodeURIComponent(offerKey)}/open`, method: 'POST', body: {},
+    }),
     trashList: ({ driveSpaceId, cursor, limit }: DriveTrashArg): InjectedRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/trash${toQueryString({ cursor, limit })}`,
     }),
@@ -419,6 +428,7 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveNodeTrash: { kind: 'mutation', request: requests.trash, invalidatesTags: [NODES, SPACES] },
     adminUiDriveNodeRestore: { kind: 'mutation', request: requests.restore, invalidatesTags: [NODES, SPACES] },
     adminUiDriveSpace: { kind: 'query', request: requests.space, providesTags: [SPACES] },
+    adminUiDriveSpaceOfferOpen: { kind: 'mutation', request: requests.openSpaceOffer, invalidatesTags: [SPACES] },
     adminUiDriveTrash: { kind: 'query', request: requests.trashList, providesTags: [NODES] },
     adminUiDriveFolders: { kind: 'query', request: requests.folders, providesTags: [NODES] },
     adminUiDriveVersions: { kind: 'query', request: requests.versions, providesTags: [NODES] },
@@ -499,6 +509,7 @@ const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string
     useTrashDriveNodeMutation: hookOf('adminUiDriveNodeTrash') as CloudDriveApi['useTrashDriveNodeMutation'],
     useRestoreDriveNodeMutation: hookOf('adminUiDriveNodeRestore') as CloudDriveApi['useRestoreDriveNodeMutation'],
     useDriveSpaceQuery: hookOf('adminUiDriveSpace') as CloudDriveApi['useDriveSpaceQuery'],
+    useOpenDriveSpaceOfferMutation: hookOf('adminUiDriveSpaceOfferOpen') as NonNullable<CloudDriveApi['useOpenDriveSpaceOfferMutation']>,
     useDriveTrashQuery: hookOf('adminUiDriveTrash') as CloudDriveApi['useDriveTrashQuery'],
     useDriveFoldersQuery: hookOf('adminUiDriveFolders') as CloudDriveApi['useDriveFoldersQuery'],
     useDriveVersionsQuery: hookOf('adminUiDriveVersions') as CloudDriveApi['useDriveVersionsQuery'],
@@ -594,6 +605,7 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useTrashDriveNodeMutation: staticMutationHook(NOT_AVAILABLE),
   useRestoreDriveNodeMutation: staticMutationHook(NOT_AVAILABLE),
   useDriveSpaceQuery: staticQueryHook(arg => data.space?.(arg)),
+  useOpenDriveSpaceOfferMutation: staticMutationHook(NOT_AVAILABLE),
   useDriveTrashQuery: staticQueryHook(arg => data.trash?.(arg)),
   useDriveFoldersQuery: staticQueryHook(arg => data.folders?.(arg)),
   useDriveVersionsQuery: staticQueryHook(arg => data.versions?.(arg)),

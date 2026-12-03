@@ -151,6 +151,34 @@ export interface DriveSpacesResponse {
   driveSpaces: { elements?: DriveSpace[] };
   /** The spaces with display name, group, quota and the viewer's rights (ddd-clouddrive ≥ 0.1.0-rc.10). */
   items?: { elements?: DriveSpaceListItem[] } | null;
+  /**
+   * The spaces offered to the viewer that do not exist yet (its own space before anything was stored in it): opening
+   * one creates it (`useOpenDriveSpaceOfferMutation`). Listing never creates a space. Absent before ddd-clouddrive's
+   * space offers.
+   */
+  offeredSpaces?: { elements?: DriveSpaceOfferListItem[] } | null;
+}
+
+/** An offered space that does not exist yet (`DriveSpaceOfferListItem`): its name, group and place in the list. */
+export interface DriveSpaceOfferListItem {
+  /** The offer's key (`personal`); the navigator's area key is `offer:<offerKey>`. */
+  offerKey: string;
+  displayName: string;
+  groupLabel?: string | null;
+  displayGroup?: string | null;
+  /** The entry it is nested under, as `DriveSpaceListItem.parentGroupKey` (`world:<id>`); null = listed on its own. */
+  parentGroupKey?: string | null;
+  parentLabel?: string | null;
+  roleKey?: DriveSpaceRoleKey | null;
+  roleLabel?: string | null;
+  sortRank?: number | null;
+  /** The number of listed spaces (`items`) before it in the server's order. */
+  listPosition: number;
+}
+
+/** `POST /spaceOffers/{offerKey}/open`: creates the offered space on its first open, answers it as `GET /spaces/{id}`. */
+export interface DriveSpaceOfferOpenArg {
+  offerKey: string;
 }
 
 export interface DriveNodesResponse {
@@ -407,6 +435,16 @@ export interface DriveSpaceListItem {
   quota: DriveSpaceQuota;
   canWrite: boolean;
   canManage: boolean;
+  /**
+   * The offer that names this space for the viewer (`personal`: its own space): name and group are the offer's, the
+   * space stands first in its group. Absent for every other space.
+   */
+  offerKey?: string | null;
+  /**
+   * Set only by `driveSpaceItemsWithOffers` (never by the server): an offered space that does not exist yet (`id` 0);
+   * its area key is `offer:<offerKey>` and opening it creates it.
+   */
+  isOffered?: boolean;
 }
 
 /** One stored version of a file (`DriveFileVersionListItem`), newest first. */

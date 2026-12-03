@@ -41,6 +41,19 @@ export {
   nextDriveListLimit,
 } from './driveFileMapping.ts';
 export type { DriveEmptyTrashOutcome, DriveSpaceGroup } from './driveFileMapping.ts';
+// Spaces offered before they exist (the viewer's own space): area key `offer:<key>`, created on the first open.
+export {
+  DRIVE_SPACE_OFFER_AREA_KEY_PREFIX,
+  driveSpaceAreaKeyOf,
+  driveSpaceItemOfOffer,
+  driveSpaceItemsWithOffers,
+  driveSpaceOfferAreaKeyOf,
+  driveSpaceOfferKeyOfAreaKey,
+  driveSpaceOfferUrlActionOf,
+} from './driveSpaceOffers.ts';
+export type { DriveSpaceOfferUrlAction } from './driveSpaceOffers.ts';
+export { useDriveSpaceOfferOfUrl } from './useDriveSpaceOfferOfUrl.ts';
+export type { UseDriveSpaceOfferOfUrlOptions } from './useDriveSpaceOfferOfUrl.ts';
 export { formatDriveSize, parseDriveTime, sendDriveUpload } from './upload.ts';
 export type { DriveUploadProgress } from './upload.ts';
 // A connected drive of another provider (`createCloudDriveApi({ externalApiPrefix })`) in the file manager.

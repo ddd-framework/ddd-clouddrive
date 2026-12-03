@@ -186,6 +186,15 @@
             ]
         },
         {
+            "key": "No drive space is offered under this key.",
+            "text": "No drive space is offered under this key.",
+            "hint": "Error message from the server in the drive screen when the reader opens a space that is offered to it but not yet created (its own space, a shared area), and the offer no longer exists for this reader: 404 instead of the space.",
+            "origins": [
+                "DriveSpaceAnchorsService::createOfferedSpace",
+                "DriveSpacesService::openOfferedSpace"
+            ]
+        },
+        {
             "key": "No nodes given.",
             "text": "No nodes given.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a bulk action (move, trash, restore) is started without any selected file or folder.",

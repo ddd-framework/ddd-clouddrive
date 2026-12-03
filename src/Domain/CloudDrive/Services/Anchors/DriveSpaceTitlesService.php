@@ -132,7 +132,46 @@ class DriveSpaceTitlesService extends Service
         $driveSpacesService = $this->getDriveSpacesService();
         /** @var DriveSpaces $driveSpaces */
         $driveSpaces = $driveSpacesService->runAsSystem(static::SYSTEM_JOB, $driveSpacesService->findSpacesByKeys(...), $spaceKeys);
+        if (!$isDryRun) {
+            $this->alignAccessOfSpaces($driveSpaces);
+        }
         return $this->refreshTitlesOfSpaces($driveSpaces, $isDryRun);
+    }
+
+    /**
+     * The record of a space moved (e.g. a campaign into another World): each space takes the scope keys and the
+     * audience's write lock its record now asks for ({@see DriveSpaceAnchorsService::findScopeKeysOfAnchoredSpace()},
+     * {@see DriveSpaceAnchorsService::findAudienceWriteLockOfAnchoredSpace()}; null = leave it), so whoever lost the
+     * record's scope loses the space and whoever gained it reads it. Keys compared as sets; written as SYSTEM, only
+     * what differs.
+     */
+    public function alignAccessOfSpaces(DriveSpaces $driveSpaces): void
+    {
+        $driveSpaceAnchorsService = $this->getDriveSpaceAnchorsService();
+        $driveSpacesService = $this->getDriveSpacesService();
+        foreach ($driveSpaces->getElements() as $driveSpace) {
+            DDDService::instance()->deactivateEntityRightsRestrictions();
+            try {
+                $scopeKeys = $driveSpaceAnchorsService->findScopeKeysOfAnchoredSpace($driveSpace);
+                $isAudienceWriteLocked = $driveSpaceAnchorsService->findAudienceWriteLockOfAnchoredSpace($driveSpace);
+            } finally {
+                DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+            }
+            if ($scopeKeys !== null) {
+                $scopeKeysAfter = array_values(array_unique(array_map('strval', $scopeKeys)));
+                $scopeKeysBefore = array_values(array_unique(array_map('strval', $driveSpace->scopeKeys ?? [])));
+                sort($scopeKeysAfter);
+                sort($scopeKeysBefore);
+                if ($scopeKeysAfter !== $scopeKeysBefore) {
+                    $driveSpacesService->replaceScopeKeys($driveSpace, $scopeKeysAfter);
+                    $driveSpace->scopeKeys = $scopeKeysAfter;
+                }
+            }
+            if ($isAudienceWriteLocked !== null && $isAudienceWriteLocked !== (bool)($driveSpace->isAudienceWriteLocked ?? false)) {
+                $driveSpacesService->updateSpaceLimits($driveSpace, null, null, $isAudienceWriteLocked, null);
+                $driveSpace->isAudienceWriteLocked = $isAudienceWriteLocked;
+            }
+        }
     }
 
     /**

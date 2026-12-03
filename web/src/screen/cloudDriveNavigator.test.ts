@@ -137,6 +137,35 @@ describe('cloudDriveNavigatorOf with parent entries (Worlds)', () => {
     assert.deepEqual([unassigned?.sectionKey, unassigned?.iconKind], ['own-after', 'inbox']);
   });
 
+  it('opens a World\'s shared area from the World\'s row with parentAreaRoleKeys, its campaigns below', () => {
+    const view = cloudDriveNavigatorOf(
+      [own(1, 'LIBRARY'), inWorld(10, 7, 'SHARED', 'Shared with partners', 0), inWorld(12, 7, 'CAMPAIGN', 'Summer ride', 2), inWorld(20, 8, 'SHARED', 'Shared with partners', 0)],
+      [],
+      { ...options, parentAreaRoleKeys: ['SHARED'] }
+    );
+    const world7 = view.groups.find(group => group.key === 'parent-world:7');
+    assert.deepEqual([world7?.areaKey, world7?.accessIconKind, world7?.accessLabel], [10, 'shared', 'Shared with partners']);
+    const sharedArea = view.areas.find(area => area.key === 10);
+    assert.deepEqual([sharedArea?.name, sharedArea?.groupKey, sharedArea?.leadingCrumbs], ['World 7', 'parent-world:7', undefined], 'named by its World, no crumb before it');
+    assert.equal(view.areas.find(area => area.key === 12)?.name, 'Summer ride');
+    assert.equal(view.groups.find(group => group.key === 'parent-world:8')?.areaKey, 20);
+  });
+
+  it('offers a World\'s and a campaign\'s area before they exist, nested by their offer', () => {
+    const view = cloudDriveNavigatorOf(
+      [
+        own(1, 'LIBRARY'),
+        { ...inWorld(0, 7, 'SHARED', 'Shared with partners', 0), offerKey: 'world-7', isOffered: true },
+        { ...inWorld(0, 7, 'CAMPAIGN', 'Summer ride', 2), offerKey: 'campaign-30', isOffered: true },
+      ],
+      [],
+      { ...options, parentAreaRoleKeys: ['SHARED'] }
+    );
+    const world7 = view.groups.find(group => group.key === 'parent-world:7');
+    assert.equal(world7?.areaKey, 'offer:world-7');
+    assert.deepEqual(view.areas.filter(area => area.groupKey === 'parent-world:7').map(area => area.key), ['offer:world-7', 'offer:campaign-30']);
+  });
+
   it('orders the Worlds: recently opened first, then alphabetically', () => {
     const spaces = [inWorld(10, 7, 'SHARED', 'Shared', 1), inWorld(20, 8, 'SHARED', 'Shared', 1), inWorld(30, 9, 'SHARED', 'Shared', 1)].map(space => ({
       ...space,

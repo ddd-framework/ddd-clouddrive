@@ -65,6 +65,7 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSearchGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceOfferOpenRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpacesListGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceTitlePostRequestDto;
@@ -162,6 +163,7 @@ trait CloudDriveControllerTrait
             $this->removeHiddenDriveSpaces($responseDto, $driveSpacesService);
         }
         $this->applyDriveSpaceLabels($responseDto->items, $responseDto->driveSpaces->getElements(), $driveSpacesService);
+        $responseDto->offeredSpaces = $driveSpacesService->buildOfferedSpaceListItems($responseDto->items ?? new DriveSpaceListItems(), $responseDto->driveSpaces->getElements());
         return $responseDto;
     }
 
@@ -224,6 +226,26 @@ trait CloudDriveControllerTrait
         $driveSpacesService->renameSpace($requestDto->driveSpaceId, $requestDto->title);
         $driveSpaceGetRequestDto = new DriveSpaceGetRequestDto();
         $driveSpaceGetRequestDto->driveSpaceId = $requestDto->driveSpaceId;
+        return $this->getDriveSpace($driveSpaceGetRequestDto, $driveSpacesService);
+    }
+
+    /**
+     * Opens a space the caller is offered before it exists (`offeredSpaces` of the space list, e.g. its own space): the
+     * host creates it the first time (DriveSpaceAnchorsService::createOfferedSpace(), idempotent: a second or a
+     * concurrent call answers the same space), then it is answered as `GET …/spaces/{driveSpaceId}`. Nothing else
+     * creates an offered space: listing the spaces never does.
+     *
+     * @throws NotFoundException the caller is offered no space under this key
+     * @throws Exception
+     */
+    #[Post('/spaceOffers/{offerKey}/open')]
+    #[Summary('DriveSpace Open Offered')]
+    public function openOfferedDriveSpace(DriveSpaceOfferOpenRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveSpaceGetResponseDto
+    {
+        $this->prepareCloudDriveAction();
+        $driveSpace = $driveSpacesService->openOfferedSpace($requestDto->offerKey);
+        $driveSpaceGetRequestDto = new DriveSpaceGetRequestDto();
+        $driveSpaceGetRequestDto->driveSpaceId = (int)$driveSpace->id;
         return $this->getDriveSpace($driveSpaceGetRequestDto, $driveSpacesService);
     }
 
@@ -1002,6 +1024,7 @@ trait CloudDriveControllerTrait
             $driveSpaceListItem->groupLabel = $driveSpacesService->buildSpaceGroupLabel($driveSpace);
             $driveSpaceListItem->displayGroup = $driveSpacesService->buildSpaceDisplayGroup($driveSpace);
             $driveSpacesService->applySpaceNestingToItem($driveSpace, $driveSpaceListItem);
+            $driveSpacesService->applySpaceOfferToItem($driveSpace, $driveSpaceListItem);
         }
         $driveSpaceListItems->sort($this->compareDriveSpaceListItems(...));
     }

@@ -4,6 +4,7 @@
 import { m } from '@mgamadeus/ddd-admin-ui/i18n';
 import { fileAreaMarkOf, type FileAreaGroupView, type FileAreaIconKind, type FileAreaRefView, type FileAreaSectionView, type FileAreaStatus } from '@mgamadeus/ddd-admin-ui/files';
 import { driveAreaRefOf } from './driveFileMapping.ts';
+import { driveSpaceAreaKeyOf } from './driveSpaceOffers.ts';
 import { externalDriveConnectionLabelOf, externalDriveProviderNameOf, isExternalDriveSpace } from './externalDriveMapping.ts';
 import type { DriveExternalConnectionListItem, DriveExternalConnectionStatus, DriveExternalSpaceListItem, DriveSpaceListItem } from '../types.ts';
 
@@ -57,6 +58,13 @@ export interface CloudDriveNavigatorOptions {
    * handshake, `CAMPAIGN` a campaign; another role takes its group's icon.
    */
   roleIcons?: Readonly<Record<string, FileAreaIconKind>>;
+  /**
+   * The roles (`roleKey`) whose space is its parent entry's own area: the entry's row opens that space (it is not
+   * listed again below), the role's icon follows the entry's name with the role's label as its tooltip, and the
+   * entry has a chevron only when other spaces stand under it (e.g. `['SHARED']`: a World's row opens its shared
+   * area, its campaigns below). Default none: every entry only expands.
+   */
+  parentAreaRoleKeys?: readonly string[];
   /** Translates the package texts (labels of states and root kinds). */
   translate: (text: string, options?: { context?: string }) => string;
   /**
@@ -214,7 +222,8 @@ export const cloudDrivePlacesOf = (
   displayGroupIcons: Readonly<Record<string, FileAreaIconKind>> = {},
   hiddenSpaceIds: ReadonlySet<number> = new Set()
 ): CloudDrivePlacesView => {
-  const seen = new Set<number>();
+  // by area key: an offered space (id 0) is `offer:<key>`
+  const seen = new Set<string>();
   const ownByGroup = new Map<string, DriveSpaceListItem[]>();
   const groupOrder: string[] = [];
   const ungrouped: DriveSpaceListItem[] = [];
@@ -224,8 +233,9 @@ export const cloudDrivePlacesOf = (
   const connectionOrder = [...connectionById.keys()];
 
   for (const space of spaces) {
-    if (seen.has(space.id)) continue;
-    seen.add(space.id);
+    const areaKey = String(driveSpaceAreaKeyOf(space));
+    if (seen.has(areaKey)) continue;
+    seen.add(areaKey);
     if (isExternalDriveSpace(space)) {
       const connectionId = space.external.agentConnectionId;
       if (!connectionById.has(connectionId)) {
@@ -318,6 +328,7 @@ export const cloudDriveNavigatorOf = (
     }
   }
   const roleIcons = { ...CLOUD_DRIVE_DEFAULT_ROLE_ICONS, ...options.roleIcons };
+  const parentAreaRoleKeys = options.parentAreaRoleKeys ?? [];
   const parentVisibleLimit = options.parentVisibleLimit === undefined ? CLOUD_DRIVE_PARENT_VISIBLE_LIMIT : options.parentVisibleLimit;
   // our section has no heading: the pinned spaces stand at the top of the card
   const ownSections: FileAreaSectionView[] = [{ key: CLOUD_DRIVE_OWN_SECTION_KEY, label: '' }];
@@ -340,6 +351,9 @@ export const cloudDriveNavigatorOf = (
       for (const parent of orderCloudDriveParents(parents, options.recentSpaceIds)) {
         const groupKey = `parent-${parent.key}`;
         const parentHidden = parent.spaces.every(isHidden);
+        // the entry's own space (a World's shared area): the entry's row opens it
+        const parentAreaSpace = parent.spaces.find(space => space.roleKey && parentAreaRoleKeys.includes(space.roleKey)) ?? null;
+        const parentAreaRole = parentAreaSpace?.roleKey ?? null;
         groups.push({
           key: groupKey,
           label: parent.label,
@@ -351,8 +365,29 @@ export const cloudDriveNavigatorOf = (
           startsCollapsed: true,
           tooltip: parent.label,
           ...hiddenMarks(parentHidden),
+          ...(parentAreaSpace
+            ? {
+                areaKey: driveSpaceAreaKeyOf(parentAreaSpace),
+                accessIconKind: (parentAreaRole ? roleIcons[parentAreaRole] : undefined) ?? null,
+                accessLabel: (parentAreaSpace.roleLabel ?? '').trim() || null,
+              }
+            : {}),
         });
         for (const space of parent.spaces) {
+          if (space === parentAreaSpace) {
+            // named by its entry: the folder bar starts with the World alone ("Berlin › …")
+            areas.push({
+              ...driveAreaRefOf(space),
+              name: parent.label,
+              groupLabel: null,
+              sectionKey,
+              groupKey,
+              iconKind: group.iconKind,
+              tooltip: space.displayName || null,
+              ...(parentHidden ? { dimmed: true } : hiddenMarks(isHidden(space))),
+            });
+            continue;
+          }
           areas.push({
             ...driveAreaRefOf(space),
             // under its World a space is named by its role ("Internal", "Shared with partners", the campaign)

@@ -19,6 +19,10 @@ use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpacesAnswer;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceUsage;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffer;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOfferListItem;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOfferListItems;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffers;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
@@ -112,6 +116,12 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     /** @var string|null The language labels are built in; null = the caller's ({@see self::buildStoredTitleOfSpace()}) */
     protected ?string $labelLanguageCode = null;
 
+    /**
+     * @var array<string, DriveSpaceOffers> The spaces offered to the caller by audience, for the current request
+     * ({@see self::findSpaceOffers()}; a cache of this service)
+     */
+    protected array $spaceOffersByAudience = [];
+
     /** B2: a space by id the current caller may read (SYSTEM: every one), null when it cannot */
     public function find(string|int|null $entityId, bool $useEntityRegistrCache = true): ?DriveSpace
     {
@@ -176,6 +186,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     {
         $this->getDriveCallContextsService()->setCurrentAudience(DriveSpace::AUDIENCE_INTERNAL);
         $this->spaceLabelsBySpaceId = [];
+        $this->spaceOffersByAudience = [];
     }
 
     /** A request of a long-running runtime starts as the staff (kernel.reset) */
@@ -183,6 +194,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     {
         $this->getDriveCallContextsService()->setCurrentAudience(DriveSpace::AUDIENCE_INTERNAL);
         $this->spaceLabelsBySpaceId = [];
+        $this->spaceOffersByAudience = [];
     }
 
     /**
@@ -910,6 +922,145 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         return $candidateName;
     }
 
+    /**
+     * The spaces offered to the caller in the audience it acts as ({@see DriveSpaceAnchorsService::findSpaceOffers()}),
+     * once per request and audience; offers with an invalid key or without label are left out.
+     */
+    public function findSpaceOffers(): DriveSpaceOffers
+    {
+        $audience = $this->getCurrentAudience();
+        if (isset($this->spaceOffersByAudience[$audience])) {
+            return $this->spaceOffersByAudience[$audience];
+        }
+        $driveSpaceOffers = new DriveSpaceOffers();
+        foreach ($this->getDriveSpaceAnchorsService()->findSpaceOffers($audience)->getElements() as $driveSpaceOffer) {
+            if (preg_match(DriveSpaceOffer::OFFER_KEY_PATTERN, $driveSpaceOffer->offerKey) === 1 && trim($driveSpaceOffer->labelTemplate) !== ''
+                && $driveSpaceOffers->findOfferOfKey($driveSpaceOffer->offerKey) === null) {
+                $driveSpaceOffers->add($driveSpaceOffer);
+            }
+        }
+        $this->spaceOffersByAudience[$audience] = $driveSpaceOffers;
+        return $driveSpaceOffers;
+    }
+
+    /**
+     * Names a listed space by the offer that stands for it (same space key): the offer's key, label and group on the
+     * list item ({@see DriveSpaceListItem::$offerKey}); every other item stays as it is.
+     */
+    public function applySpaceOfferToItem(DriveSpace $driveSpace, DriveSpaceListItem $driveSpaceListItem): void
+    {
+        $spaceKey = $driveSpace->spaceKey ?? null;
+        if ($spaceKey === null || $spaceKey === '') {
+            return;
+        }
+        foreach ($this->findSpaceOffers()->getElements() as $driveSpaceOffer) {
+            if ($driveSpaceOffer->spaceKey !== $spaceKey) {
+                continue;
+            }
+            $driveSpaceListItem->offerKey = $driveSpaceOffer->offerKey;
+            $driveSpaceListItem->displayName = $this->translateTemplate($driveSpaceOffer->labelTemplate, $driveSpaceOffer->labelPlaceholders);
+            if ($driveSpaceOffer->parentGroupKey !== null) {
+                $driveSpaceListItem->parentGroupKey = $driveSpaceOffer->parentGroupKey;
+                $driveSpaceListItem->parentLabel = $driveSpaceOffer->parentLabel;
+                $driveSpaceListItem->roleKey = $driveSpaceOffer->roleKey;
+                $driveSpaceListItem->roleLabel = $this->translateTemplate((string)$driveSpaceOffer->roleLabelTemplate, $driveSpaceOffer->roleLabelPlaceholders);
+                $driveSpaceListItem->sortRank = $driveSpaceOffer->sortRank;
+            }
+            if ($driveSpaceOffer->displayGroup !== null) {
+                $driveSpaceListItem->displayGroup = $driveSpaceOffer->displayGroup;
+                $groupLabelText = $this->getGroupLabels()[$driveSpaceOffer->displayGroup] ?? null;
+                $driveSpaceListItem->groupLabel = $groupLabelText !== null ? $this->translate($groupLabelText) : $driveSpaceListItem->groupLabel;
+            }
+            return;
+        }
+    }
+
+    /**
+     * The offered spaces that do not exist yet among `$driveSpaces` (no space of the offer's key is listed), as entries
+     * of a space list: their name and group, and where each stands in the order of `$driveSpaceListItems` (sorted by
+     * {@see self::compareSpaceListItems()}). Builds nothing on the drive service: listing never creates a space.
+     *
+     * @param DriveSpace[] $driveSpaces the listed spaces
+     */
+    public function buildOfferedSpaceListItems(DriveSpaceListItems $driveSpaceListItems, array $driveSpaces): DriveSpaceOfferListItems
+    {
+        $listedSpaceKeys = [];
+        foreach ($driveSpaces as $driveSpace) {
+            if ($driveSpace instanceof DriveSpace && ($driveSpace->spaceKey ?? null) !== null) {
+                $listedSpaceKeys[(string)$driveSpace->spaceKey] = true;
+            }
+        }
+        $driveSpaceOfferListItems = new DriveSpaceOfferListItems();
+        foreach ($this->findSpaceOffers()->getElements() as $driveSpaceOffer) {
+            if ($driveSpaceOffer->spaceKey !== null && isset($listedSpaceKeys[$driveSpaceOffer->spaceKey])) {
+                continue;
+            }
+            $driveSpaceOfferListItem = new DriveSpaceOfferListItem();
+            $driveSpaceOfferListItem->offerKey = $driveSpaceOffer->offerKey;
+            $driveSpaceOfferListItem->displayName = $this->translateTemplate($driveSpaceOffer->labelTemplate, $driveSpaceOffer->labelPlaceholders);
+            $driveSpaceOfferListItem->displayGroup = $driveSpaceOffer->displayGroup;
+            $groupLabelText = $driveSpaceOffer->displayGroup !== null ? ($this->getGroupLabels()[$driveSpaceOffer->displayGroup] ?? null) : null;
+            $driveSpaceOfferListItem->groupLabel = $groupLabelText !== null ? $this->translate($groupLabelText) : null;
+            if ($driveSpaceOffer->parentGroupKey !== null) {
+                $driveSpaceOfferListItem->parentGroupKey = $driveSpaceOffer->parentGroupKey;
+                $driveSpaceOfferListItem->parentLabel = $driveSpaceOffer->parentLabel;
+                $driveSpaceOfferListItem->roleKey = $driveSpaceOffer->roleKey;
+                $driveSpaceOfferListItem->roleLabel = $this->translateTemplate((string)$driveSpaceOffer->roleLabelTemplate, $driveSpaceOffer->roleLabelPlaceholders);
+                $driveSpaceOfferListItem->sortRank = $driveSpaceOffer->sortRank;
+            }
+            $driveSpaceOfferListItem->listPosition = $this->findListPositionOfOffer($driveSpaceOfferListItem, $driveSpaceListItems);
+            $driveSpaceOfferListItems->add($driveSpaceOfferListItem);
+        }
+        return $driveSpaceOfferListItems;
+    }
+
+    /**
+     * Opens an offered space: creates it the first time ({@see DriveSpaceAnchorsService::createOfferedSpace()},
+     * idempotent), answers the existing one after that. Only an offer the caller has in the audience it acts as: one of
+     * the list ({@see self::findSpaceOffers()}) or one the host answers by key
+     * ({@see DriveSpaceAnchorsService::findSpaceOfferOfKey()}).
+     *
+     * @throws NotFoundException the caller is offered nothing under this key
+     * @throws Exception
+     */
+    public function openOfferedSpace(string $offerKey): DriveSpace
+    {
+        $driveSpaceOffer = $this->findSpaceOffers()->findOfferOfKey($offerKey);
+        if ($driveSpaceOffer === null && preg_match(DriveSpaceOffer::OFFER_KEY_PATTERN, $offerKey) === 1) {
+            // an offer the list leaves out (e.g. an old record's space opened from the record's own page)
+            $driveSpaceOffer = $this->getDriveSpaceAnchorsService()->findSpaceOfferOfKey($this->getCurrentAudience(), $offerKey);
+            if ($driveSpaceOffer !== null && ($driveSpaceOffer->offerKey !== $offerKey || trim($driveSpaceOffer->labelTemplate) === '')) {
+                $driveSpaceOffer = null;
+            }
+        }
+        if ($driveSpaceOffer === null) {
+            throw new NotFoundException('No drive space is offered under this key.');
+        }
+        $driveSpace = $this->getDriveSpaceAnchorsService()->createOfferedSpace($driveSpaceOffer);
+        // the offers of this request named no space yet: the next list names the new one
+        $this->spaceOffersByAudience = [];
+        return $driveSpace;
+    }
+
+    /** The number of listed spaces the offered entry follows in the list's order */
+    protected function findListPositionOfOffer(DriveSpaceOfferListItem $driveSpaceOfferListItem, DriveSpaceListItems $driveSpaceListItems): int
+    {
+        $comparableListItem = new DriveSpaceListItem();
+        $comparableListItem->displayName = $driveSpaceOfferListItem->displayName;
+        $comparableListItem->displayGroup = $driveSpaceOfferListItem->displayGroup;
+        $comparableListItem->offerKey = $driveSpaceOfferListItem->offerKey;
+        $comparableListItem->parentGroupKey = $driveSpaceOfferListItem->parentGroupKey;
+        $comparableListItem->parentLabel = $driveSpaceOfferListItem->parentLabel;
+        $comparableListItem->sortRank = $driveSpaceOfferListItem->sortRank;
+        $listPosition = 0;
+        foreach ($driveSpaceListItems->getElements() as $driveSpaceListItem) {
+            if ($this->compareSpaceListItems($driveSpaceListItem, $comparableListItem) < 0) {
+                $listPosition++;
+            }
+        }
+        return $listPosition;
+    }
+
     protected function getDriveSpaceAnchorsService(): DriveSpaceAnchorsService
     {
         /** @var DriveSpaceAnchorsService $driveSpaceAnchorsService */
@@ -919,15 +1070,18 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
 
     /**
      * The order of a space list (`spaces/list`): by {@see getSpaceDisplayGroupRank()} of the group code, then the group
-     * code, then the entry the space is nested under (its label, then its key; spaces on their own first by name), its
-     * rank there, then the display name (case-insensitive), then the id. Override the rank for the application's group
-     * order, or this comparison for a different order altogether.
+     * code, then a space an offer names on its own first ({@see DriveSpaceListItem::$offerKey} without nesting: the
+     * caller's own space), then the
+     * entry the space is nested under (its label, then its key; spaces on their own first by name), its rank there, then
+     * the display name (case-insensitive), then the id. Override the rank for the application's group order, or this
+     * comparison for a different order altogether.
      */
     public function compareSpaceListItems(DriveSpaceListItem $driveSpaceListItem, DriveSpaceListItem $otherDriveSpaceListItem): int
     {
         return [
                 $this->getSpaceDisplayGroupRank($driveSpaceListItem->displayGroup),
                 (string)$driveSpaceListItem->displayGroup,
+                $driveSpaceListItem->offerKey !== null && $driveSpaceListItem->parentGroupKey === null ? 0 : 1,
                 mb_strtolower((string)($driveSpaceListItem->parentLabel ?? $driveSpaceListItem->displayName)),
                 (string)($driveSpaceListItem->parentGroupKey ?? ''),
                 $driveSpaceListItem->sortRank,
@@ -936,6 +1090,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
             ] <=> [
                 $this->getSpaceDisplayGroupRank($otherDriveSpaceListItem->displayGroup),
                 (string)$otherDriveSpaceListItem->displayGroup,
+                $otherDriveSpaceListItem->offerKey !== null && $otherDriveSpaceListItem->parentGroupKey === null ? 0 : 1,
                 mb_strtolower((string)($otherDriveSpaceListItem->parentLabel ?? $otherDriveSpaceListItem->displayName)),
                 (string)($otherDriveSpaceListItem->parentGroupKey ?? ''),
                 $otherDriveSpaceListItem->sortRank,

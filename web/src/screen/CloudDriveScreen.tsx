@@ -8,7 +8,7 @@ import type { CodeHighlighterLoader, MarkdownFileRenderer, PdfJsLoader } from '@
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { EntityDrawerUrlAdapter } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import type { UrlStateAdapter } from '@mgamadeus/ddd-admin-ui/logic/pure';
-import { type ConfirmOptions, ConfirmContext, readStored, useConfirm, useMemoryUrlState, writeStored } from '@mgamadeus/ddd-admin-ui/logic';
+import { type ConfirmOptions, ConfirmContext, notify, readStored, useConfirm, useMemoryUrlState, writeStored } from '@mgamadeus/ddd-admin-ui/logic';
 import { PAGE_INSET_CLASS, PageHeader } from '@mgamadeus/ddd-admin-ui/page';
 import { Card, CardContent } from '@mgamadeus/ddd-admin-ui/primitives';
 import { cn, Skeleton, Switch, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
@@ -28,6 +28,8 @@ import { useCloudDriveAreaHead } from './cloudDriveAreaHead.tsx';
 import type { CloudDriveSpaceHeadOptions } from './cloudDriveHeadTexts.ts';
 import { CloudDriveSpaceSettingsDialog, type CloudDriveSpaceSettingsOptions } from './CloudDriveSpaceSettingsDialog.tsx';
 import { useCloudDriveFileAdapter } from './useCloudDriveFileAdapter.ts';
+import { driveSpaceItemsWithOffers } from './driveSpaceOffers.ts';
+import { useDriveSpaceOfferOfUrl } from './useDriveSpaceOfferOfUrl.ts';
 import { useExternalDriveFileAdapter } from './useExternalDriveFileAdapter.tsx';
 
 /**
@@ -62,6 +64,12 @@ export interface CloudDrivePlaceNavigatorOptions {
   startDisplayGroup?: string;
   /** Parent entries (Worlds) shown before the row "N more Worlds"; default 4, `null` = all. */
   parentVisibleLimit?: number | null;
+  /**
+   * The roles (`roleKey`) whose space is its parent entry's own area: the entry's row opens it, the role's icon
+   * follows the name, a chevron only when other spaces stand under it (`['SHARED']`: a World opens its shared area,
+   * its campaigns below). Default none.
+   */
+  parentAreaRoleKeys?: readonly string[];
 }
 
 export interface CloudDriveScreenProps {
@@ -218,13 +226,19 @@ export const CloudDriveScreen = ({
     () => (ownSpaceItems === undefined ? undefined : mergeDriveSpaceItems(ownSpaceItems, externalSpaceItems)),
     [ownSpaceItems, externalSpaceItems]
   );
+  // the spaces offered before they exist (the viewer's own space): listed among the spaces, created on the first open
+  const offeredSpaceItems = spacesQuery.data?.offeredSpaces?.elements;
+  const placeSpaceItems = useMemo(
+    () => (spaceItems === undefined ? undefined : driveSpaceItemsWithOffers(spaceItems, offeredSpaceItems)),
+    [spaceItems, offeredSpaceItems]
+  );
   const externalGroupLabel = t(EXTERNAL_DRIVE_GROUP_LABEL);
   const ownSectionLabel = placeNavigator?.ownSectionLabel ?? t('Our spaces', { context: 'drive-places' });
   const connections = listsExternalDrives ? externalSpacesQuery.data?.connections?.elements : undefined;
   const navigatorView = useMemo(
     () =>
       placeNavigator
-        ? cloudDriveNavigatorOf(spaceItems ?? [], connections, {
+        ? cloudDriveNavigatorOf(placeSpaceItems ?? [], connections, {
             ownSectionLabel,
             connectedSectionLabel: externalGroupLabel,
             pinnedDisplayGroups: placeNavigator.pinnedDisplayGroups,
@@ -234,9 +248,10 @@ export const CloudDriveScreen = ({
             hiddenSpaceIds,
             recentSpaceIds: recentAtStart ?? [],
             parentVisibleLimit: placeNavigator.parentVisibleLimit,
+            ...(placeNavigator.parentAreaRoleKeys ? { parentAreaRoleKeys: placeNavigator.parentAreaRoleKeys } : {}),
           })
         : null,
-    [placeNavigator, spaceItems, connections, ownSectionLabel, externalGroupLabel, t, hiddenSpaceIds, recentAtStart]
+    [placeNavigator, placeSpaceItems, connections, ownSectionLabel, externalGroupLabel, t, hiddenSpaceIds, recentAtStart]
   );
   // a connection's node shows its provider's logo
   const navigatorGroups = useMemo(
@@ -248,15 +263,25 @@ export const CloudDriveScreen = ({
     [navigatorView]
   );
   const areas = useMemo(
-    () => navigatorView?.areas ?? driveAreaRefsOf(spaceItems ?? [], externalGroupLabel, externalGroupAfter),
-    [navigatorView, spaceItems, externalGroupLabel, externalGroupAfter]
+    () => navigatorView?.areas ?? driveAreaRefsOf(placeSpaceItems ?? [], externalGroupLabel, externalGroupAfter),
+    [navigatorView, placeSpaceItems, externalGroupLabel, externalGroupAfter]
   );
   const memory = useMemoryUrlState();
   const listUrl = urlStateAdapter ?? memory.urlStateAdapter;
   const drawerUrl = drawerUrlAdapter ?? memory.drawerUrlAdapter;
 
   // The open space lives in the URL (`space`; the first space when absent), like the folder (`path`) and the file.
-  const urlSpace = Number(listUrl.get(CLOUD_DRIVE_URL_KEYS.area));
+  const rawUrlSpace = listUrl.get(CLOUD_DRIVE_URL_KEYS.area);
+  const urlSpace = Number(rawUrlSpace);
+  // `space=offer:<key>` names an offered space: the existing one opens by id, else it is created first (once)
+  const isOpeningOffer = useDriveSpaceOfferOfUrl({
+    api,
+    urlStateAdapter: listUrl,
+    urlKey: CLOUD_DRIVE_URL_KEYS.area,
+    spaces: spaceItems,
+    offers: offeredSpaceItems,
+    refetchSpaces: spacesQuery.refetch,
+  });
   const urlSpaceId = Number.isInteger(urlSpace) && urlSpace > 0 && spaceItems?.some(item => item.id === urlSpace) ? urlSpace : null;
   // every space opened is remembered (most recent first) for the next visit
   useEffect(() => {
@@ -342,7 +367,7 @@ export const CloudDriveScreen = ({
   // drives are listed: an address naming one of them would else be replaced by the start space.
   const spaceListsComplete = !(listsExternalDrives && externalSpacesQuery.isLoading);
   const startSpaceId =
-    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && deepLinkNodeId === undefined && recentAtStart !== null
+    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && !isOpeningOffer && deepLinkNodeId === undefined && recentAtStart !== null
       ? (initialSpace ??
         startDriveSpaceIdOf(spaceItems, recentAtStart, { startDisplayGroup: placeNavigator.startDisplayGroup, pinnedDisplayGroups: placeNavigator.pinnedDisplayGroups }))
       : null;
@@ -376,8 +401,8 @@ export const CloudDriveScreen = ({
     [placeNavigator, isPartner, useAreaSearch, t, ownSectionLabel, externalGroupLabel, listsExternalDrives]
   );
   const places = useMemo(
-    () => (placeNavigator ? cloudDrivePlacesOf(spaceItems ?? [], connections, placeNavigator.pinnedDisplayGroups, placeNavigator.displayGroupIcons) : null),
-    [placeNavigator, spaceItems, connections]
+    () => (placeNavigator ? cloudDrivePlacesOf(placeSpaceItems ?? [], connections, placeNavigator.pinnedDisplayGroups, placeNavigator.displayGroupIcons) : null),
+    [placeNavigator, placeSpaceItems, connections]
   );
   // the navigator's last row: an action row in brand ink, a row of the navigator (its icon on the rows' left edge)
   const navigatorFooter = connectDriveHref && listsExternalDrives ? (
@@ -440,7 +465,7 @@ export const CloudDriveScreen = ({
   );
 
   // the connected drives are awaited too: a link into one must not open another space first
-  if (spacesQuery.isLoading || (listsExternalDrives && externalSpacesQuery.isLoading) || (deepLinkPending && deepLinkQuery.isLoading) || awaitsStartSpace) {
+  if (spacesQuery.isLoading || (listsExternalDrives && externalSpacesQuery.isLoading) || (deepLinkPending && deepLinkQuery.isLoading) || awaitsStartSpace || isOpeningOffer) {
     // with the navigator no page title: the place's head takes its spot once a place is open
     return placeNavigator ? (
       <div className={cn('flex flex-col gap-3', PAGE_INSET_CLASS)} aria-busy="true">

@@ -57,6 +57,13 @@ class DriveSpaceListItem extends ValueObject
 
     public bool $canManage = false;
 
+    /**
+     * @var string|null The key of the offer that names this space for the caller (e.g. `personal`, the caller's own
+     * space; {@see \DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffer}): the name and group are the offer's
+     * and the space stands first in its group. Null for every other space.
+     */
+    public ?string $offerKey = null;
+
     public function uniqueKey(): string
     {
         return self::uniqueKeyStatic((string)$this->id);

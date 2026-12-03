@@ -1428,6 +1428,15 @@
       "hint": "Search over all places / a connected place: its released folder was deleted or moved at the provider. German: „Der freigegebene Ordner existiert beim Anbieter nicht mehr.“"
     },
     {
+      "key": "The space could not be opened.__drive-places",
+      "text": "The space could not be opened.",
+      "context": "drive-places",
+      "files": [
+        "screen/useDriveSpaceOfferOfUrl.ts"
+      ],
+      "hint": "Drive screen of the admin and of a partner: error toast when the reader opens a space offered to it that did not exist yet (its own space, a shared area of a World or campaign, created on the first open) and the server refused or failed. German: „Der Bereich konnte nicht geöffnet werden.“"
+    },
+    {
       "key": "The spaces could not be loaded.",
       "text": "The spaces could not be loaded.",
       "files": [

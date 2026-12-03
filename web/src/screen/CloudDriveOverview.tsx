@@ -19,6 +19,7 @@ import {
   externalDriveVisibilityTextOf,
   safeExternalLinkOf,
 } from './externalDriveMapping.ts';
+import { driveSpaceAreaKeyOf } from './driveSpaceOffers.ts';
 import { type ExternalDriveConnectionHrefBuilder, ExternalDriveProviderIcon, type ExternalDriveReconnectHrefBuilder } from './ExternalDriveSpaceBanner.tsx';
 import type { DriveExternalSpaceListItem, DriveSpaceListItem } from '../types.ts';
 
@@ -106,9 +107,9 @@ export const CloudDriveOverview = ({
 
   const spaceCard = (space: DriveSpaceListItem, iconKind: FileAreaIconKind | undefined) => (
     <button
-      key={space.id}
+      key={String(driveSpaceAreaKeyOf(space))}
       type="button"
-      onClick={() => onSelectArea(space.id)}
+      onClick={() => onSelectArea(driveSpaceAreaKeyOf(space))}
       className="surface flex min-w-0 items-center gap-3 rounded-2xl p-3 text-left hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <Tile>{iconOf(iconKind)}</Tile>
@@ -266,8 +267,8 @@ export const CloudDriveOverview = ({
               {isOpen && (
                 <ul className="grid max-h-80 gap-1 overflow-y-auto border-t p-2 sm:grid-cols-2 xl:grid-cols-3">
                   {group.spaces.map(space => (
-                    <li key={space.id}>
-                      <button type="button" onClick={() => onSelectArea(space.id)} className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-foreground/5">
+                    <li key={String(driveSpaceAreaKeyOf(space))}>
+                      <button type="button" onClick={() => onSelectArea(driveSpaceAreaKeyOf(space))} className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-foreground/5">
                         {iconOf(group.iconKind)}
                         <span className="truncate">{space.displayName || space.title || `#${space.id}`}</span>
                       </button>

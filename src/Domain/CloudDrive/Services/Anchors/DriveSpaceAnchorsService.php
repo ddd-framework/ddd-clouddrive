@@ -7,7 +7,11 @@ namespace DDD\Domain\CloudDrive\Services\Anchors;
 use DDD\Domain\CloudDrive\Entities\Spaces\Anchors\DriveDeletedLabelTemplate;
 use DDD\Domain\CloudDrive\Entities\Spaces\Anchors\DriveSpaceAnchor;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffer;
+use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffers;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
+use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\Service;
 
 /**
@@ -78,6 +82,27 @@ class DriveSpaceAnchorsService extends Service
     }
 
     /**
+     * The scope keys a space of a record must carry now (e.g. a campaign's space: its own key and its current World's),
+     * asked after the record changed ({@see DriveSpaceTitlesService::refreshTitlesOfAnchor()}, with rights off): the
+     * space takes them when they differ. Null = leave the space's keys as they are (the default).
+     *
+     * @return string[]|null
+     */
+    public function findScopeKeysOfAnchoredSpace(DriveSpace $driveSpace): ?array
+    {
+        return null;
+    }
+
+    /**
+     * Whether the audience's writes into a space of a record must be locked now (e.g. a campaign's space follows the
+     * switch of its World's area), asked with {@see self::findScopeKeysOfAnchoredSpace()}; null = leave it (default).
+     */
+    public function findAudienceWriteLockOfAnchoredSpace(DriveSpace $driveSpace): ?bool
+    {
+        return null;
+    }
+
+    /**
      * Whether a record of this kind may name spaces at all, asked before a rename is announced
      * ({@see DriveSpaceTitlesService::dispatchTitleRefresh()}): a cheap check that spares a message for every save of a
      * record that names nothing (e.g. an account without a personal space). The default: yes.
@@ -131,6 +156,40 @@ class DriveSpaceAnchorsService extends Service
     public function getStoredTitleLanguageCode(): ?string
     {
         return null;
+    }
+
+    /**
+     * The spaces offered to the caller before they exist (e.g. the caller's own space, listed even while nothing was
+     * ever stored in it), for the audience the caller acts as (`DriveSpace::AUDIENCE_*`): the space list shows each
+     * as an entry of its group (`offeredSpaces`, nothing is created by listing) and names the existing space of an
+     * offer by its label, first in its group. Read under the caller's rights, once per request. None by default.
+     */
+    public function findSpaceOffers(string $audience): DriveSpaceOffers
+    {
+        return new DriveSpaceOffers();
+    }
+
+    /**
+     * One offer by its key, for an offer the list leaves out (e.g. the space of an old record, opened from that
+     * record's own page): asked only when {@see self::findSpaceOffers()} has no offer of this key. Read under the
+     * caller's rights, for the audience it acts as; null = not offered (404). Default: none beyond the list.
+     */
+    public function findSpaceOfferOfKey(string $audience, string $offerKey): ?DriveSpaceOffer
+    {
+        return null;
+    }
+
+    /**
+     * Creates (or finds) the space of an offer the caller opens (`POST …/spaceOffers/{offerKey}/open`), idempotent:
+     * a second call, also a concurrent one, answers the same space (create it by its key, e.g.
+     * {@see DriveSpacesService::findOrCreateSpaceByKey()}). Called only with an offer of {@see self::findSpaceOffers()}
+     * or {@see self::findSpaceOfferOfKey()} for the caller; the caller must be able to read the space it answers.
+     *
+     * @throws NotFoundException by default: the host offers nothing
+     */
+    public function createOfferedSpace(DriveSpaceOffer $driveSpaceOffer): DriveSpace
+    {
+        throw new NotFoundException('No drive space is offered under this key.');
     }
 
     /** The name of an anchor kind in "Deleted <kind> · <title>" (an English text, translated by the package) */
