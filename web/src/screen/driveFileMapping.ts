@@ -394,3 +394,12 @@ export const groupDriveSpaces = (areas: readonly FileAreaRefView[]): DriveSpaceG
   }
   return [...groups.entries()].map(([label, groupAreas]) => ({ label, areas: groupAreas }));
 };
+
+/** The group label shown beside a space's name; null when there is none or it only repeats the name (trimmed, case ignored). */
+export function driveSpaceGroupLabelBesideNameOf(name: string | null | undefined, groupLabel: string | null | undefined): string | null {
+  const trimmedGroupLabel = (groupLabel ?? '').trim();
+  if (trimmedGroupLabel === '' || trimmedGroupLabel.toLocaleLowerCase() === (name ?? '').trim().toLocaleLowerCase()) {
+    return null;
+  }
+  return trimmedGroupLabel;
+}

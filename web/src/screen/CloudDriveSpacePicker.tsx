@@ -9,7 +9,7 @@ import { Button } from '@mgamadeus/ddd-admin-ui/primitives';
 import { cn } from '@mgamadeus/ddd-admin-ui/primitives';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@mgamadeus/ddd-admin-ui/primitives';
 import { Popover, PopoverContent, PopoverTrigger } from '@mgamadeus/ddd-admin-ui/primitives';
-import { groupDriveSpaces } from './driveFileMapping.ts';
+import { driveSpaceGroupLabelBesideNameOf, groupDriveSpaces } from './driveFileMapping.ts';
 import { ExternalDriveProviderIcon } from './ExternalDriveSpaceBanner.tsx';
 import { externalDriveSpaceDetailOf, isExternalDriveSpace } from './externalDriveMapping.ts';
 import type { DriveExternalSpaceFacts, DriveSpaceListItem } from '../types.ts';
@@ -30,6 +30,7 @@ export const CloudDriveSpacePicker = ({ areas, areaKey, onSelectArea, spaces, cl
   const [open, setOpen] = useState(false);
   const groups = useMemo(() => groupDriveSpaces(areas), [areas]);
   const current = areas.find(area => String(area.key) === String(areaKey));
+  const currentGroupLabel = driveSpaceGroupLabelBesideNameOf(current?.name, current?.groupLabel);
   const spaceOf = (key: FileAreaKey | undefined): DriveSpaceListItem | undefined => spaces?.find(item => String(item.id) === String(key));
   const detailOf = (key: FileAreaKey): string | null => {
     const space = spaceOf(key);
@@ -60,7 +61,7 @@ export const CloudDriveSpacePicker = ({ areas, areaKey, onSelectArea, spaces, cl
             {currentExternal ? (
               currentExternalDetail && <span className="min-w-0 truncate text-xs text-muted-foreground">· {currentExternalDetail}</span>
             ) : (
-              current?.groupLabel && <span className="min-w-0 truncate text-xs text-muted-foreground">· {current.groupLabel}</span>
+              currentGroupLabel && <span className="min-w-0 truncate text-xs text-muted-foreground">· {currentGroupLabel}</span>
             )}
           </span>
           <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden />

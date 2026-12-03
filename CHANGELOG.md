@@ -17,6 +17,9 @@
   `findTextualContentTypes()`, `findTextualContentTypePrefixes()`, `findTextualExtensions()`). Everything else is
   unchanged (`notes.md` as `application/pdf` stays PDF, `.json` as `text/plain` stays CODE, no extension: the type
   decides).
+- **Fixed:** the space picker of the npm screen showed a space's group label beside its name even when both are the
+  same ("Library · Library"); a group label that only repeats the name (trimmed, case ignored) is left out
+  (`driveSpaceGroupLabelBesideNameOf()` in `web/src/screen/driveFileMapping.ts`).
 
 ## 0.11.0
 
