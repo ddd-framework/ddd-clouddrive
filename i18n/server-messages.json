@@ -30,6 +30,14 @@
             ]
         },
         {
+            "key": "A folder is not copied into itself or into one of its own folders.",
+            "text": "A folder is not copied into itself or into one of its own folders.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or beside the item when a folder is copied into itself or into one of its subfolders.",
+            "origins": [
+                "ExternalDriveAdminService::copyBulkItem"
+            ]
+        },
+        {
             "key": "A folder is not moved into itself or into one of its own folders.",
             "text": "A folder is not moved into itself or into one of its own folders.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a folder is dropped onto itself or one of its own subfolders.",
@@ -51,7 +59,7 @@
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a search is started with an empty search field and no filter.",
             "origins": [
                 "DriveSearchService::searchReadableSpaces",
-                "ExternalDriveAdminService::search"
+                "ExternalDriveAdminService::readSearchPage"
             ]
         },
         {
@@ -95,6 +103,14 @@
             ]
         },
         {
+            "key": "An external drive makes its folders in its own copy step.",
+            "text": "An external drive makes its folders in its own copy step.",
+            "hint": "Error message from the server to the agent when it tries to create a folder on an external drive (a drive of a connected account) outside of a copy step; the agent copies the folder instead.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::ensureDriveFolder"
+            ]
+        },
+        {
             "key": "An import needs at least one file reference.",
             "text": "An import needs at least one file reference.",
             "hint": "Error message from the server when files of another store (a media library, attachments) are copied into a drive and the request names no file at all; shown by the tool or screen that started the copy.",
@@ -129,14 +145,6 @@
             ]
         },
         {
-            "key": "Folder not found in this drive.",
-            "text": "Folder not found in this drive.",
-            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the chosen folder was deleted or moved in the meantime.",
-            "origins": [
-                "ExternalDriveAdminService::requireFolderOfSpace"
-            ]
-        },
-        {
             "key": "Name the files and folders to move (driveNodeIds).",
             "text": "Name the files and folders to move (driveNodeIds).",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when a move is sent without any selected file or folder. driveNodeIds is a technical field name; keep it unchanged.",
@@ -145,11 +153,28 @@
             ]
         },
         {
+            "key": "Name the items (driveExternalItemIds).",
+            "text": "Name the items (driveExternalItemIds).",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or beside the item when a bulk action (move, copy, trash) was sent without any selected item; points to the request parameter driveExternalItemIds.",
+            "origins": [
+                "ExternalDriveAdminService::requireBulkItemIds"
+            ]
+        },
+        {
             "key": "Name the new folder, the new name, or both.",
             "text": "Name the new folder, the new name, or both.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a move or rename is sent without a target folder and without a new name.",
             "origins": [
                 "ExternalDriveAdminService::moveItem"
+            ]
+        },
+        {
+            "key": "Name the target folder (targetParentItemId).",
+            "text": "Name the target folder (targetParentItemId).",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or beside the item when a move or copy was sent without a target folder; points to the request parameter targetParentItemId.",
+            "origins": [
+                "CloudDriveExternalControllerTrait::copyExternalDriveItems",
+                "CloudDriveExternalControllerTrait::moveExternalDriveItems"
             ]
         },
         {
@@ -292,6 +317,14 @@
             ]
         },
         {
+            "key": "The item belongs to another drive: a copy stays inside its own drive.",
+            "text": "The item belongs to another drive: a copy stays inside its own drive.",
+            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or beside the item when an item is copied into a folder of a different connected drive; a copy stays inside its own drive.",
+            "origins": [
+                "ExternalDriveAdminService::copyBulkItem"
+            ]
+        },
+        {
             "key": "The name of a space has at most 120 characters.",
             "text": "The name of a space has at most 120 characters.",
             "hint": "Error message from the server in the drive (the admin's file storage) when an admin saves a name of a space (a storage area such as the library) that is longer than 120 characters.",
@@ -377,6 +410,14 @@
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a link is used after the file was moved out of the folders the drive shares with this app.",
             "origins": [
                 "ExternalDriveAdminService::resolveContentDelivery"
+            ]
+        },
+        {
+            "key": "This download link names no account.",
+            "text": "This download link names no account.",
+            "hint": "Error message from the server when a ZIP download link of an external drive is opened that carries no account; shown in the browser instead of the download.",
+            "origins": [
+                "DriveArchivesService::requestDelivery"
             ]
         },
         {
