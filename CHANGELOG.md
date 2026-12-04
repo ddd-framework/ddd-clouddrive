@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 Needs `mgamadeus/ddd` ^3.54.0 and, beside ddd-agents, `mgamadeus/ddd-agents` 0.17.0 (Composer `conflict` `<0.17.0`; the web
 peer `@mgamadeus/ddd-agents` `>=0.17.0`, which `registerCloudDriveCanvases()` imports `registerComposedNodeSchemaPart`
