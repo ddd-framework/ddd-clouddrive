@@ -1,5 +1,5 @@
 ---
-decisionCriteria: "Our drive beyond finding and reading: facts, versions and history of a file (also one named only by its number), commit, organize, folders, trash and restore, a space's quota or write lock, a failed malware scan, a folder opened beside the chat. Not for drivespaces/<name> of a connected Google Drive: Agent.Connections.Files."
+decisionCriteria: "Own drive: file facts, versions (also one named only by its number), folders, trash, quota, failed scan, a folder opened beside the chat. Google Drive (drivespaces/<name>): Agent.Connections.Files."
 shortDescription: "manages our drive: versions, history, folders, trash, quota and write lock"
 description: >-
   Managing OUR drive, not finding, listing, reading, copying or showing files (Agent.Files, always there) and never a

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Changed: `CloudDrive.Management` decision criteria** are one line of at most 200 characters (a test holds the
+  limit). Kept: file facts and versions, also of a file named only by its number, folders, trash, quota, a failed scan,
+  a folder opened beside the chat, and the pointer of a connected Google Drive (`drivespaces/<name>`) to
+  `Agent.Connections.Files`; commit, organize, history and write lock stay in the skill's description.
+
 ## 0.11.3
 
 - **Changed:** the npm package needs `@mgamadeus/ddd-admin-ui` 0.14.0 or newer (peer `>=0.14.0 <1`): the upload

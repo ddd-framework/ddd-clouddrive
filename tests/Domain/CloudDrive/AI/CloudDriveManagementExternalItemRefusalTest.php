@@ -76,7 +76,8 @@ class CloudDriveManagementExternalItemRefusalTest extends TestCase
         self::assertStringContainsString('Only an item below drivespaces/<name> of a connected Google Drive (upload, create, rename, move, trash) is Agent.Connections.Files; our drive, library and World files, also by number, stay here.', $description);
         self::assertStringNotContainsString('never these tools', $description, 'no blanket refusal that keeps the model off its own files');
         $decisionCriteria = (string)$frontmatter['decisionCriteria'];
-        self::assertStringContainsString('Not for drivespaces/<name> of a connected Google Drive: Agent.Connections.Files.', $decisionCriteria, 'the criteria send a connected drive away');
+        self::assertStringContainsString('Google Drive (drivespaces/<name>): Agent.Connections.Files.', $decisionCriteria, 'the criteria send a connected drive away');
+        self::assertLessThanOrEqual(200, strlen($decisionCriteria), 'a root skill criteria line stays one line of at most 200 characters');
         foreach (['Upload/', 'rename', 'move', 'trash in a connected'] as $actionWord) {
             self::assertStringNotContainsString($actionWord, $decisionCriteria, "no '$actionWord' in the criteria: the action words of the exclusion drew the decision model to Management; they stay in the description");
         }
