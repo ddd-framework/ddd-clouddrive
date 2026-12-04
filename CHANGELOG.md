@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.4
 
 - **Changed: `CloudDrive.Management` decision criteria** are one line of at most 200 characters (a test holds the
   limit). Kept: file facts and versions, also of a file named only by its number, folders, trash, quota, a failed scan,
