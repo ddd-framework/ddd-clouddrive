@@ -93,6 +93,11 @@ describe('drive screen link', () => {
     assert.equal(buildDriveScreenHref({ space: 3, path: '/out/2026', file: 9 }, '/admin/drive'), '/admin/drive?space=3&path=%2Fout%2F2026&file=9');
   });
 
+  it('carries a search as the list search of the screen', () => {
+    assert.equal(buildDriveScreenHref({ space: 31, node: 40, search: ' Logo & Co ' }), '/drive?space=31&node=40&q=Logo+%26+Co');
+    assert.equal(buildDriveScreenHref({ space: 31, search: '  ' }), '/drive?space=31');
+  });
+
   it('reads the node of a drive reference', () => {
     assert.equal(nodeIdOfDriveReference('drive/812'), '812');
     assert.equal(nodeIdOfDriveReference('drivespaces/library/Logo.svg'), null);

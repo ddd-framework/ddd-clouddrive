@@ -147,12 +147,7 @@ class CloudDriveFileSourceService extends Service implements FileSource
         $fileFacts->isContentUntrusted = (bool)$driveNode->isContentUntrusted || $driveSpace->isShared();
         $fileFacts->containerLabel = $driveSpace->buildDisplayTitle();
         if ($this->getDriveHostUrlsService()->getAdminLinkTemplate() !== null) {
-            $fileFacts->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLink(
-                (int)$driveNode->driveSpaceId,
-                (int)$driveNode->id,
-                $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
-                $driveNodesService->buildPath($driveNode)
-            ));
+            $fileFacts->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $driveNodesService->buildPath($driveNode)));
         }
         return $fileFacts;
     }

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CANVAS_TITLE_ROW_MIN_WIDTH_PX, canvasLabelOfDriveNode, cloudDriveFileCanvasReferenceOf, cloudDriveFolderCanvasReferenceOf, driveNodeIdOfCanvasReference, fileLocationOfDriveNode, parseDriveFolderWidgetPayload, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
+import {
+  CANVAS_TITLE_ROW_MIN_WIDTH_PX,
+  canvasLabelOfDriveNode,
+  cloudDriveFileCanvasReferenceOf,
+  cloudDriveFolderCanvasReferenceOf,
+  driveLocationLinkOf,
+  driveNodeIdOfCanvasReference,
+  fileLocationOfDriveNode,
+  parseDriveFolderWidgetPayload,
+  parseDriveLocationWidgetPayload,
+  titleSlotForRowWidth,
+} from './cloudDriveFileCanvas.ts';
 
 describe('the file canvas of the cloud drive', () => {
   it('opens for files the viewer previews, by their reference', () => {
@@ -126,5 +137,117 @@ describe('the location of a file in the head of the file canvas', () => {
   it('says nothing while the space is unknown', () => {
     assert.equal(fileLocationOfDriveNode({ spaceName: null, folderName: 'reports' }), null);
     assert.equal(fileLocationOfDriveNode({ spaceName: '', folderName: null }), null);
+  });
+});
+
+describe('the DriveLocation block', () => {
+  const block = (fields: Record<string, unknown>) => JSON.stringify({ type: 'DriveLocation', ...fields });
+  const noTexts = { driveNodeId: null, path: null, folderPath: null, folderName: null, query: null, title: null, adminLink: null };
+
+  it('reads a valid block with every field', () => {
+    assert.deepEqual(
+      parseDriveLocationWidgetPayload(
+        block({ driveSpaceId: 7, driveNodeId: 40, path: '/reports/2026/', query: ' Logo ', title: ' Logos ', adminLink: ' /app/drive?space=7&path=%2Freports&file= ' })
+      ),
+      {
+        driveSpaceId: 7,
+        driveNodeId: 40,
+        path: 'reports/2026',
+        folderPath: '/reports/2026',
+        folderName: '2026',
+        query: 'Logo',
+        title: 'Logos',
+        adminLink: '/app/drive?space=7&path=%2Freports&file=',
+      }
+    );
+  });
+
+  it('reads the space root: no node, an empty path', () => {
+    assert.deepEqual(parseDriveLocationWidgetPayload(block({ driveSpaceId: '7', path: '' })), { driveSpaceId: 7, ...noTexts });
+  });
+
+  it('draws nothing without the space', () => {
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveNodeId: 40, path: 'reports' })), null);
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: null })), null);
+  });
+
+  it('draws nothing for ids of the wrong type or value', () => {
+    for (const driveSpaceId of [0, -3, 1.5, '7a', true, [7], { id: 7 }, '']) {
+      assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId })), null, JSON.stringify(driveSpaceId));
+    }
+    // a node that is named but no node would send the link to the space's root while the card names a folder
+    for (const driveNodeId of [0, 'abc', false, [40]]) {
+      assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, driveNodeId })), null, JSON.stringify(driveNodeId));
+    }
+    for (const payload of [undefined, null, '', 'not json', '[1,2]', '42', 'null']) {
+      assert.equal(parseDriveLocationWidgetPayload(payload), null, String(payload));
+    }
+  });
+
+  it('treats texts of the wrong type as absent and cuts long ones', () => {
+    const location = parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, path: 12, query: ['x'], title: { text: 'x' }, adminLink: 5 }));
+    assert.deepEqual(location, { driveSpaceId: 7, ...noTexts });
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, title: 'x'.repeat(500) }))?.title?.length, 200);
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, adminLink: `/drive?${'x'.repeat(2100)}` }))?.adminLink, null);
+  });
+
+  it('keeps the whole path for the link while the card text is cut', () => {
+    const longPath = `${'a'.repeat(150)}/${'b'.repeat(150)}`;
+    const location = parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, driveNodeId: 40, path: longPath }));
+    assert.equal(location?.path?.length, 200);
+    assert.equal(location?.folderPath, `/${longPath}`);
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, driveNodeId: 40, path: 'a\tb' }))?.folderPath, null);
+  });
+
+  it('drops an adminLink with a control character, which a browser would strip into another origin', () => {
+    for (const adminLink of ['/\t/evil.example/login', '/\n/evil.example/', '/\r/evil.example/', '/app/drive?space=7\t&path=%2F', '/app\r\n/drive', '/app/\u0000drive', '/app/\u007fdrive']) {
+      assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, adminLink }))?.adminLink, null, JSON.stringify(adminLink));
+    }
+    // an encoded tab is no control character: it stays a path of this origin
+    assert.equal(parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, adminLink: '/%09/host' }))?.adminLink, '/%09/host');
+  });
+
+  it('ignores unknown fields', () => {
+    const location = parseDriveLocationWidgetPayload(block({ driveSpaceId: 7, driveNodeId: 40, path: 'reports', emittedBy: 'showDriveLocation', agentSpaceId: 3, extra: { a: 1 } }));
+    assert.deepEqual(location, { ...noTexts, driveSpaceId: 7, driveNodeId: 40, path: 'reports', folderPath: '/reports', folderName: 'reports' });
+  });
+});
+
+describe('the link of a DriveLocation block', () => {
+  const location = (fields: Record<string, unknown>) => {
+    const parsed = parseDriveLocationWidgetPayload(JSON.stringify({ driveSpaceId: 7, ...fields }));
+    assert.ok(parsed);
+    return parsed;
+  };
+
+  it("follows the host's adminLink as it is (with its base path), never through the route", () => {
+    assert.deepEqual(driveLocationLinkOf(location({ driveNodeId: 40, path: 'reports', adminLink: '/app/drive?space=7&path=%2Freports&file=' }), '/drive'), {
+      kind: 'document',
+      href: '/app/drive?space=7&path=%2Freports&file=',
+    });
+    assert.deepEqual(driveLocationLinkOf(location({ adminLink: '/app/drive?space=7' }), null), { kind: 'document', href: '/app/drive?space=7' });
+  });
+
+  it('opens the folder by its path, never as a file, on the screen route without an adminLink', () => {
+    assert.deepEqual(driveLocationLinkOf(location({ driveNodeId: 40, path: 'reports/2026' }), '/drive'), { kind: 'route', href: '/drive?space=7&path=%2Freports%2F2026' });
+    // without a usable path the node names the folder
+    assert.deepEqual(driveLocationLinkOf(location({ driveNodeId: 40 }), '/drive'), { kind: 'route', href: '/drive?space=7&node=40' });
+    assert.deepEqual(driveLocationLinkOf(location({}), '/files'), { kind: 'route', href: '/files?space=7' });
+    for (const link of [driveLocationLinkOf(location({ driveNodeId: 40, path: 'reports' }), '/drive'), driveLocationLinkOf(location({ driveNodeId: 40 }), '/drive')]) {
+      assert.ok(link !== null && !link.href.includes('file='), link?.href);
+    }
+  });
+
+  it('takes the screen route with the search for a search, since the template carries none', () => {
+    assert.deepEqual(driveLocationLinkOf(location({ driveNodeId: 40, path: 'reports', query: 'Logo', adminLink: '/app/drive?space=7&path=%2Freports&file=' }), '/drive'), {
+      kind: 'route',
+      href: '/drive?space=7&path=%2Freports&q=Logo',
+    });
+    assert.deepEqual(driveLocationLinkOf(location({ query: 'Q3 report' }), '/drive'), { kind: 'route', href: '/drive?space=7&q=Q3+report' });
+  });
+
+  it('offers no link where none leads to what the card says', () => {
+    assert.equal(driveLocationLinkOf(location({ query: 'Logo', adminLink: '/app/drive?space=7' }), null), null);
+    assert.equal(driveLocationLinkOf(location({ driveNodeId: 40 }), null), null);
   });
 });

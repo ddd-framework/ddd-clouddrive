@@ -144,6 +144,23 @@ is `File · %location%`. The folder's name is read through the node route the ca
 `titleSlotForRowWidth()`, `fileLocationOfDriveNode()` and `canvasLabelOfDriveNode()` are internal helpers of
 `web/src/canvas/cloudDriveFileCanvas.ts`, not exports.
 
+## The chat widgets `DriveFolder` and `DriveLocation`
+
+`registerCloudDriveCanvases()` registers both renderers once. `DriveFolder` (`showDriveFolder`) is a card that opens
+the folder canvas. `DriveLocation` (`showDriveLocation` only: `IS_WRITTEN_BY_TOOLS_ONLY`, the model's own block is
+removed, also as a `Widget` node of a `ComposedView`) is one row with "Open" (`DriveLocationConversationWidget.tsx`,
+parser `parseDriveLocationWidgetPayload()`, link rule `driveLocationLinkOf()`): the block's `adminLink` is a browser
+path with the host's base path (the template is written that way) and goes out as a plain anchor (ddd-agents
+`AgentsLink`, the host's `onNavigate`) — through admin-ui's router link (`useLinkComponent()`, e.g. Next `Link` with a
+`basePath`) it would get the base path twice. Without `adminLink`, and always for a search (the template has no
+search placeholder), the link is `buildDriveScreenHref({ space, path, search }, screenRoute)` through the router link,
+with the folder's whole path (`folderPath`; `node` only without a usable path), never `file` (a folder in `file` opens
+the file drawer "not found"); `search` is the file list's `q`. Every template fill leaves `{nodeId}` empty for a folder
+(`DriveHostUrlsService::fillAdminLinkTemplate()`, one rule for tools, cards and node details). An `adminLink` with a control character is dropped by the parser (a browser strips tab,
+line feed and carriage return into another origin). `screenRoute: null` and a search: no
+"Open", the search shows as text. Every link passes ddd-agents' `safeDriveFileOpenLink()`. A block without a positive
+`driveSpaceId`, or with a `driveNodeId` that is no positive id, draws nothing.
+
 ## Every export
 
 The connected-drive, navigator and search exports one by one (types, constants, builders, helpers):

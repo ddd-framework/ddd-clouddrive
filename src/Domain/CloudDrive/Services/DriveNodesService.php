@@ -798,18 +798,10 @@ class DriveNodesService extends EntitiesService
         return is_string($adminLinkTemplate) && trim($adminLinkTemplate) !== '' ? trim($adminLinkTemplate) : null;
     }
 
-    /**
-     * Fills a link template: `{spaceId}`, `{nodeId}`, `{folderNodeId}` (empty when unknown) and `{path}` (the path with
-     * a leading slash, URL-encoded as one value).
-     */
+    /** Fills a link template; the rule of every deep link is {@see DriveHostUrlsService::fillAdminLinkTemplate()} */
     public static function fillAdminLinkTemplate(string $adminLinkTemplate, int $driveSpaceId, ?int $driveNodeId, ?int $folderNodeId, string $path): string
     {
-        return strtr($adminLinkTemplate, [
-            '{spaceId}' => (string)$driveSpaceId,
-            '{nodeId}' => $driveNodeId !== null ? (string)$driveNodeId : '',
-            '{folderNodeId}' => $folderNodeId !== null ? (string)$folderNodeId : '',
-            '{path}' => rawurlencode('/' . ltrim($path, '/')),
-        ]);
+        return DriveHostUrlsService::fillAdminLinkTemplate($adminLinkTemplate, $driveSpaceId, $driveNodeId, $folderNodeId, $path);
     }
 
     /**

@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** the upload byte routes of the host (`PUT …/uploads/{driveBlobId}/content` and
+  `…/uploads/{driveBlobId}/parts/{partNumber}`, own drives and connected drives) read a body sent without
+  `Content-Type: application/octet-stream` as JSON: a file holding only a JSON number or `true` answered 500, and a
+  JSON object naming `driveBlobId` or `partNumber` overrode the path. `DriveUploadContentPutRequestDto` and
+  `DriveUploadPartPutRequestDto` carry Core's `#[RawRequestBody]`: the body is the file's bytes whatever type arrives.
+  **Requires the mgamadeus/ddd release that ships `RawRequestBody`** (require floor set by the maintainer; with an
+  older Core the attribute is inert).
+
+- **Fixed:** the chat widget `DriveLocation` of `showDriveLocation` had no renderer in the npm package, so the chat
+  dropped it and the owner saw nothing although the tool said the link was shown. `registerCloudDriveCanvases()` now
+  registers it: one row with the place (the agent's title, else the folder's name, else the space's name), the space
+  and path, the search when there is one, and "Open". The link is the block's `adminLink` as a plain anchor (it already
+  carries the host's base path; the router link would add it twice), else the drive screen under `screenRoute`
+  (`buildDriveScreenHref`). A search always takes the screen route, since `adminLinkTemplate` carries no search; with
+  `screenRoute: null` the row then has no "Open". Every link passes `safeDriveFileOpenLink`. New exports of `./canvas`:
+  `createDriveLocationConversationWidget`, `parseDriveLocationWidgetPayload`, `driveLocationLinkOf`,
+  `DRIVE_LOCATION_WIDGET_NAME`, `CLOUD_DRIVE_CHAT_WIDGET_NAMES`, types `DriveLocationWidgetFields`,
+  `DriveLocationConversationWidgetOptions`, `CloudDriveChatWidgetName`. An `adminLink` with a control character (tab,
+  line feed, carriage return: a browser strips them, `/\t/host/…` would leave the origin) is dropped by the parser.
+- **Changed:** `DriveLocation` is written by `showDriveLocation` only (`IS_WRITTEN_BY_TOOLS_ONLY`): title and path are
+  display only, node and `adminLink` decide the target, and only the tool couples them. A block of it in the model's own
+  text, also as a `Widget` node of a `ComposedView`, is removed before the row is stored; the tool's widget row is not
+  touched (`DriveLocationWidgetTest`).
+- **Fixed:** every deep link of a FOLDER opened the drive screen's file drawer "not found": `{nodeId}` of
+  `adminLinkTemplate` was filled with the folder (`file=<folder>`) — the `DriveLocation` link, the `adminLink` of the
+  `DriveFolder` block, the cards (`applyToFileCard()`), the node details of the screen (`buildAdminLinkOfListItem()`),
+  the `DriveFiles` cards of the agent and the file facts of the file source. One rule fills every template now,
+  `DriveHostUrlsService::fillAdminLinkTemplate()`: a folder (its node is its own folder) fills `{nodeId}` empty and is
+  reached by `{path}` / `{folderNodeId}`; a file is linked as before. New `DriveHostUrlsService::buildAdminLinkOfNode()`;
+  `DriveNodesService::fillAdminLinkTemplate()` delegates to the rule. The web route without `adminLink` opens the folder
+  by its whole path (`path=/reports/2026`, `node` only without a usable path), never `file`.
+- **Fixed:** a deep link by node (`?node=<folder>`) could open the space's root instead of the folder: the screen drew
+  the file manager as soon as the node was read, before the address carried the written place (the router's write
+  lands a tick later), and the manager started in the root. The screen now waits (the same skeleton as before) until
+  the node is resolved AND the address no longer names it; meanwhile the start-space effect writes nothing. A node
+  whose space is not among the reader's spaces drops the link instead of waiting.
+- **Changed:** `showDriveLocation` (tool description, `WHEN_TO_USE`, skill `CloudDrive.Management`) names it the tool
+  for a link to a place (a folder, a space, a search); single files as cards stay `showFiles`.
+- **Added:** `buildDriveScreenHref({ …, search })` writes the file list's search `q` of the drive screen.
+- **Added:** the package's part of the `ComposedView` node schema, `web/src/composed-node-schema-part.json` (widget
+  types `DriveFolder` and `DriveLocation`), pinned by `tests/Unit/Agents/ComposedNodeSchemaTest.php` (a
+  `ComposedNodeSchemaTestCase` of ddd-agents; rewrite with `REGENERATE_COMPOSED_NODE_SCHEMA=1` and that test). A host's
+  `app:agent:export-composed-view-node-schema --check` compares it and no longer fails on the drive's widget types.
+  Needs the ddd-agents release with `ComposedViewNodeSchemaParts::buildPackageSchemaPart()` and
+  `ComposedNodeSchemaTestCase` (require-dev floor of `mgamadeus/ddd-agents` to that release; set by the maintainer).
+  On the web, `registerCloudDriveCanvases()` registers the part with `registerComposedNodeSchemaPart()` of
+  `@mgamadeus/ddd-agents/renderer` (the JSON is bundled into `./canvas`), so a `Widget` node `DriveFolder` inside a
+  `ComposedView` is drawn instead of dropped. `DriveLocation` stays in the part (ddd-agents keeps its tool-only widgets
+  in the schema too), but the model cannot place it as a `Widget` node: the server removes it. A node test holds the
+  part's `widgetTypes` equal to the widgets the package registers (`CLOUD_DRIVE_CHAT_WIDGET_NAMES`), both ways. Needs the `@mgamadeus/ddd-agents` release with that export (peer floor set by the
+  maintainer).
+
 ## 0.11.4
 
 - **Changed: `CloudDrive.Management` decision criteria** are one line of at most 200 characters (a test holds the

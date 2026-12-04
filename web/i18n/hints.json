@@ -7,7 +7,7 @@
   "Current versions": "Drive screen, tooltip of the storage pill: part of the used storage taken by the current version of each file.",
   "Deleted account": "Drive screen, \"Uploaded by\" filter of the file list: name shown for a person whose account was deleted and who uploaded files here. German: \"Gelöschtes Konto\".",
   "Downloaded__file-event": "File manager details drawer, history: event type: someone downloaded the file.",
-  "Drive": "Drive screen (cloud drive of the admin): page title of the file storage screen.",
+  "Drive": "Drive screen (cloud drive of the admin): page title of the file storage screen; also the name of a drive place in the agent chat whose space name is not loaded.",
   "No space matches.": "Drive screen, space picker: shown when the search finds no space.",
   "Older versions": "Drive screen, tooltip of the storage pill: part of the used storage taken by older, kept versions of files.",
   "Open the file again and retry.": "Drive screen: error when a new version of a file cannot be uploaded because the file's details are not loaded; the user should reopen the file.",
@@ -212,5 +212,8 @@
   "Too many files for one transfer.__drive-reason": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: a move into another area takes fewer files at once. German: „Zu viele Dateien für eine Übertragung.“",
   "The file got a newer version meanwhile, so the upload did not become its next one. Retry to choose again.": "Drive screen, upload tray: error of an upload the person chose to write as a new version, refused because someone saved a newer version after the question. German: „Die Datei hat inzwischen eine neuere Version, deshalb wurde der Upload nicht ihre nächste. Wiederhole ihn, um neu zu wählen.“",
   "“%name%” was taken meanwhile. Retry to choose again.": "Drive screen, upload tray: error of an upload with „keep both“, refused because the proposed name %name% was taken after the question. German: „„%name%“ wurde inzwischen belegt. Wiederhole den Upload, um neu zu wählen.“",
-  "The trash could not be loaded.": "Drive file manager: the trash over every area (all spaces) could not be loaded."
+  "The trash could not be loaded.": "Drive file manager: the trash over every area (all spaces) could not be loaded.",
+  "Open__drive-location": "Agent chat, row of a drive place the agent links to (a folder or a search in the drive, the file storage): button that opens that place in the drive screen. German: \"Öffnen\".",
+  "Open “%name%” in the drive": "Agent chat, row of a drive place the agent links to: screen-reader label of the open button; %name% is the place's title or folder name (e.g. \"Reports\").",
+  "Search: “%query%”": "Agent chat, row of a drive place the agent links to: second line when the link opens a search in the drive; %query% is the searched text (e.g. \"Logo\"). German: \"Suche: „%query%“\"."
 }

@@ -1,9 +1,9 @@
 // The file and folder canvases of the cloud drive, the pure part: which `DriveFiles` entry opens which canvas, which
-// node a reference names and what a `DriveFolder` block says. No React and no runtime import of `@mgamadeus/ddd-agents` (the body is `CloudDriveFileCanvasBody.tsx`, the
+// node a reference names, what a `DriveFolder` or `DriveLocation` block says. No React and no runtime import of `@mgamadeus/ddd-agents` (the body is `CloudDriveFileCanvasBody.tsx`, the
 // registration `registerCloudDriveCanvases.ts`), so the tests run without a DOM.
 import type { DriveFileCard } from '@mgamadeus/ddd-agents';
 import { extensionOf, fileFamilyOfContentType, fileFamilyOfExtension, filePreviewKind } from '@mgamadeus/ddd-admin-ui/files';
-import { nodeIdOfDriveReference } from '../agents/driveScreenHref.ts';
+import { buildDriveScreenHref, nodeIdOfDriveReference } from '../agents/driveScreenHref.ts';
 
 /** The canvas that shows one drive file beside the chat. Append-only: stored canvas pointers name it. */
 export const CLOUD_DRIVE_FILE_CANVAS_ID = 'cloudDriveFile';
@@ -44,7 +44,7 @@ export const cloudDriveFileCanvasReferenceOf = (
 export const CLOUD_DRIVE_FOLDER_CANVAS_ID = 'cloudDriveFolder';
 
 /** The wire name of the folder widget (`DriveFolderConversationWidget::WIDGET_TYPE`). */
-export const DRIVE_FOLDER_WIDGET_NAME = 'DriveFolder';
+export const DRIVE_FOLDER_WIDGET_NAME = 'DriveFolder' as const;
 
 /** The reference the folder canvas opens for one `DriveFiles` entry: a folder of the drive; everything else `null`. */
 export const cloudDriveFolderCanvasReferenceOf = (card: Pick<DriveFileCard, 'reference' | 'isFolder'>): string | null => {
@@ -91,6 +91,122 @@ export const parseDriveFolderWidgetPayload = (payload: string | null | undefined
     driveNodeId,
     title: textOf(record.title) || name,
     location: location === '' ? null : location,
+  };
+};
+
+/** The wire name of the location widget (`DriveLocationConversationWidget::WIDGET_TYPE`). */
+export const DRIVE_LOCATION_WIDGET_NAME = 'DriveLocation' as const;
+
+/**
+ * Every chat widget `registerCloudDriveCanvases()` registers, by wire name. The registration is keyed by this list (a
+ * missing renderer is a type error) and a test holds it equal to `widgetTypes` of `composed-node-schema-part.json`.
+ */
+export const CLOUD_DRIVE_CHAT_WIDGET_NAMES = [DRIVE_FOLDER_WIDGET_NAME, DRIVE_LOCATION_WIDGET_NAME] as const;
+
+/** The wire name of one chat widget of the drive. */
+export type CloudDriveChatWidgetName = (typeof CLOUD_DRIVE_CHAT_WIDGET_NAMES)[number];
+
+/** What a `DriveLocation` block says: a place in the drive screen (a space, a folder of it, a search) and its texts. */
+export interface DriveLocationWidgetFields {
+  driveSpaceId: number;
+  /** The folder; `null` = the space's root. */
+  driveNodeId: number | null;
+  /** The folder's path in the space (`reports/2026`), cut for the card; `null` for the root. */
+  path: string | null;
+  /**
+   * The folder's whole path as the drive screen's `path` value (`/reports/2026`, uncut); `null` for the root and for a
+   * path the screen cannot take (control characters, longer than a link).
+   */
+  folderPath: string | null;
+  /** The folder's name (the path's last segment); `null` for the root. */
+  folderName: string | null;
+  /** A search in the space, from the folder. */
+  query: string | null;
+  /** The agent's link text. */
+  title: string | null;
+  /** The host's deep link (`CloudDrive.settings.adminLinkTemplate`): a browser path or URL, checked before it is used. */
+  adminLink: string | null;
+}
+
+/** The longest `adminLink` taken from a block; a longer one is no link of the template. */
+const MAX_LOCATION_LINK_LENGTH = 2000;
+
+/**
+ * Control characters (C0 and DEL): a browser drops tab, line feed and carriage return from a URL before it parses it,
+ * so `/\t/other.example/` would leave the app's origin. A link or path with one is not taken.
+ */
+const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/;
+
+/** A positive id given as a number or as digits; `undefined` when absent, `null` when present but no such id. */
+const positiveIdOf = (value: unknown): number | null | undefined => {
+  if (value === undefined || value === null) return undefined;
+  const id = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+/**
+ * Reads a `DriveLocation` block (JSON fields `driveSpaceId`, `driveNodeId`, `path`, `query`, `title`, `adminLink`).
+ * Text of a model: no object, no positive space id, or a node id that is present but no positive id answers `null`
+ * (a link must not land elsewhere than the card says); a text field of another type counts as absent, every text is
+ * cut, unknown fields are ignored. An `adminLink` with a control character counts as absent (before the check of
+ * `safeDriveFileOpenLink`, which does not reject them in every release of ddd-agents).
+ */
+export const parseDriveLocationWidgetPayload = (payload: string | null | undefined): DriveLocationWidgetFields | null => {
+  let fields: unknown;
+  try {
+    fields = JSON.parse(payload ?? '');
+  } catch {
+    return null;
+  }
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) return null;
+  const record = fields as Record<string, unknown>;
+  const driveSpaceId = positiveIdOf(record.driveSpaceId);
+  const driveNodeId = positiveIdOf(record.driveNodeId);
+  if (driveSpaceId === undefined || driveSpaceId === null || driveNodeId === null) return null;
+  const path = textOf(record.path).replace(/^\/+|\/+$/g, '');
+  const wholePath = typeof record.path === 'string' ? record.path.trim().replace(/^\/+|\/+$/g, '') : '';
+  const isWholePathUsable = wholePath !== '' && wholePath.length < MAX_LOCATION_LINK_LENGTH && !CONTROL_CHARACTER_PATTERN.test(wholePath);
+  const rawAdminLink = typeof record.adminLink === 'string' ? record.adminLink : '';
+  const adminLink = CONTROL_CHARACTER_PATTERN.test(rawAdminLink.trim()) ? '' : rawAdminLink.trim();
+  return {
+    driveSpaceId,
+    driveNodeId: driveNodeId ?? null,
+    path: path === '' ? null : path,
+    folderPath: isWholePathUsable ? `/${wholePath}` : null,
+    folderName: path.split('/').filter(Boolean).pop() ?? null,
+    query: textOf(record.query) || null,
+    title: textOf(record.title) || null,
+    adminLink: adminLink === '' || adminLink.length > MAX_LOCATION_LINK_LENGTH ? null : adminLink,
+  };
+};
+
+/**
+ * Where the card of a `DriveLocation` block leads, before the caller's safety check (`safeDriveFileOpenLink`):
+ *  - `document`: the host's `adminLink`, a path of the browser (with the app's base path, as the template is written)
+ *    or a URL; it is followed as it is, never through the router's link (which would add the base path again),
+ *  - `route`: the drive screen under `screenRoute` (a route without the base path, for the router's link) with the
+ *    space, the folder as the screen's `path` (its whole path: the screen opens that folder; the node only when the
+ *    block has no usable path) and the search. A folder is never put into `file` (that opens a file drawer).
+ * A search always takes the route: the template carries no search, its link would open the folder without it. `null`
+ * when no link says what the card says (a search without a `screenRoute`, no link at all).
+ */
+export const driveLocationLinkOf = (
+  location: DriveLocationWidgetFields,
+  screenRoute: string | null,
+): { kind: 'document' | 'route'; href: string } | null => {
+  if (location.query === null && location.adminLink !== null) return { kind: 'document', href: location.adminLink };
+  if (screenRoute === null) return null;
+  return {
+    kind: 'route',
+    href: buildDriveScreenHref(
+      {
+        space: location.driveSpaceId,
+        path: location.folderPath,
+        node: location.folderPath === null ? location.driveNodeId : null,
+        search: location.query,
+      },
+      screenRoute
+    ),
   };
 };
 

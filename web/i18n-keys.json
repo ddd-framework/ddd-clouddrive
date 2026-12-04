@@ -475,10 +475,11 @@
       "key": "Drive",
       "text": "Drive",
       "files": [
+        "canvas/DriveLocationConversationWidget.tsx",
         "screen/CloudDriveScreen.tsx",
         "screen/cloudDriveAreaHead.tsx"
       ],
-      "hint": "Drive screen (cloud drive of the admin): page title of the file storage screen."
+      "hint": "Drive screen (cloud drive of the admin): page title of the file storage screen; also the name of a drive place in the agent chat whose space name is not loaded."
     },
     {
       "key": "Error__external-drive-status",
@@ -868,6 +869,23 @@
       "hint": "Drive screen: error when a new version of a file cannot be uploaded because the file's details are not loaded; the user should reopen the file."
     },
     {
+      "key": "Open “%name%” in the drive",
+      "text": "Open “%name%” in the drive",
+      "files": [
+        "canvas/DriveLocationConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, row of a drive place the agent links to: screen-reader label of the open button; %name% is the place's title or folder name (e.g. \"Reports\")."
+    },
+    {
+      "key": "Open__drive-location",
+      "text": "Open",
+      "context": "drive-location",
+      "files": [
+        "canvas/DriveLocationConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, row of a drive place the agent links to (a folder or a search in the drive, the file storage): button that opens that place in the drive screen. German: \"Öffnen\"."
+    },
+    {
       "key": "Original name__file-origin",
       "text": "Original name",
       "context": "file-origin",
@@ -1026,6 +1044,14 @@
         "screen/CloudDriveSpacePicker.tsx"
       ],
       "hint": "Drive screen, space picker: placeholder of the search field."
+    },
+    {
+      "key": "Search: “%query%”",
+      "text": "Search: “%query%”",
+      "files": [
+        "canvas/DriveLocationConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, row of a drive place the agent links to: second line when the link opens a search in the drive; %query% is the searched text (e.g. \"Logo\"). German: \"Suche: „%query%“\"."
     },
     {
       "key": "Searched by name only: the content of these files cannot be searched.",

@@ -128,7 +128,8 @@ class DriveHostUrlsService extends Service
     /**
      * The host's deep link into its drive screen (`CloudDrive.settings.adminLinkTemplate`: `{spaceId}`, `{nodeId}`,
      * `{folderNodeId}`, `{path}`); null without a template. A file links to its folder with the file opened
-     * (`{folderNodeId}` its parent folder, empty when unknown).
+     * (`{folderNodeId}` its parent folder, empty when unknown); a folder (`$folderNodeId` = `$driveNodeId`) opens as the
+     * folder ({@see fillAdminLinkTemplate()}).
      */
     public function buildAdminLink(int $driveSpaceId, ?int $driveNodeId, ?int $folderNodeId, string $path): ?string
     {
@@ -136,15 +137,35 @@ class DriveHostUrlsService extends Service
         if ($adminLinkTemplate === null) {
             return null;
         }
+        return static::fillAdminLinkTemplate($adminLinkTemplate, $driveSpaceId, $driveNodeId, $folderNodeId, $path);
+    }
+
+    /**
+     * Fills a link template: `{spaceId}`, `{nodeId}`, `{folderNodeId}` (empty when unknown) and `{path}` (the path with
+     * a leading slash, URL-encoded as one value). The one rule of every deep link: a FOLDER (its node is its own
+     * folder, `$folderNodeId` = `$driveNodeId`) fills `{nodeId}` empty, since a template's `{nodeId}` opens a file
+     * (`file={nodeId}` would open the folder as a file that is not found); it is reached by `{folderNodeId}` and
+     * `{path}`. A file fills all three.
+     */
+    public static function fillAdminLinkTemplate(string $adminLinkTemplate, int $driveSpaceId, ?int $driveNodeId, ?int $folderNodeId, string $path): string
+    {
+        $isFolder = $driveNodeId !== null && $driveNodeId === $folderNodeId;
         return strtr($adminLinkTemplate, [
             '{spaceId}' => (string)$driveSpaceId,
-            '{nodeId}' => $driveNodeId !== null ? (string)$driveNodeId : '',
+            '{nodeId}' => $driveNodeId !== null && !$isFolder ? (string)$driveNodeId : '',
             '{folderNodeId}' => $folderNodeId !== null ? (string)$folderNodeId : '',
             '{path}' => rawurlencode('/' . ltrim($path, '/')),
         ]);
     }
 
-    /** The deep link of a list item (a file links to its parent folder) */
+    /** The deep link of a node (a file opens in its folder, a folder as the folder); null without a template */
+    public function buildAdminLinkOfNode(DriveNode $driveNode, string $path): ?string
+    {
+        $folderNodeId = $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null);
+        return $this->buildAdminLink((int)$driveNode->driveSpaceId, (int)$driveNode->id, $folderNodeId, $path);
+    }
+
+    /** The deep link of a list item (a file links to its parent folder, a folder opens as the folder) */
     public function buildAdminLinkOfListItem(DriveNodeListItem $driveNodeListItem, string $path): ?string
     {
         $isFolder = $driveNodeListItem->nodeType === DriveNode::NODE_TYPE_FOLDER;

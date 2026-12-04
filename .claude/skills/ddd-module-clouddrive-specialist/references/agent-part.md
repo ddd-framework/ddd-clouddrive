@@ -122,6 +122,26 @@ and `Agent.Connections.Files`.
 The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
 skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.
 
+## The composed-node schema part
+
+The widget types of this package (`DriveFolder`, `DriveLocation`; `src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/`,
+owned through `CloudDriveModule::OWNED_NAMESPACES`) are not in ddd-agents' `composed-node-schema.json`: the package
+ships its own part, `web/src/composed-node-schema-part.json` (`ComposedViewNodeSchemaFilePaths::PACKAGE_SCHEMA_PART_FILE_RELATIVE_PATH`
+of ddd-agents), built by `ComposedViewNodeSchemaParts::buildPackageSchemaPart(CloudDriveModule::class)`: `version`,
+`generatedBy`, and the five type sections (`nodeTypes`, `embeddableWidgets`, `widgetTypes`, `dataSources`,
+`entityTypes`).
+
+- **Pinned by** `tests/Unit/Agents/ComposedNodeSchemaTest.php` (a `ComposedNodeSchemaTestCase` of ddd-agents; the
+  suite boots no kernel, so the test reads this package's and ddd-agents' source directories, `buildPackageSourceRoots()`).
+  It fails on any difference.
+- **Regenerate** after a widget class of the package changed or was added:
+  `REGENERATE_COMPOSED_NODE_SCHEMA=1 vendor/bin/phpunit --filter ComposedNodeSchemaTest` (in place inside a host's
+  vendor: the host's `vendor/bin/phpunit -c phpunit.xml.dist`), then commit the file.
+- **In a host** `app:agent:export-composed-view-node-schema` (also `--check`) compares the installed part and never
+  writes it: "… of mgamadeus/ddd-clouddrive matches the registered classes."; a missing or differing part fails the run
+  and names this package.
+- The frontend registers the part with ddd-agents' `registerComposedNodeSchemaPart(part)` (follows with the web step).
+
 ## Traps
 
 - An agent that should rename a file of a connected drive uses `renameFile` / `moveItem` of the connection tools,

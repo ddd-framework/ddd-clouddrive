@@ -1,0 +1,12 @@
+{
+    "version": 1,
+    "generatedBy": "A package's part of the ComposedView node schema (the node types, widgets, data sources and entity types its classes declare), written by the package's composed-node-schema test with REGENERATE_COMPOSED_NODE_SCHEMA=1 — never edit by hand",
+    "nodeTypes": {},
+    "embeddableWidgets": {},
+    "widgetTypes": [
+        "DriveFolder",
+        "DriveLocation"
+    ],
+    "dataSources": {},
+    "entityTypes": []
+}

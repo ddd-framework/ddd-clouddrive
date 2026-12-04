@@ -19,7 +19,8 @@ import { cloudDriveNavigatorOf, cloudDrivePlacesOf } from './cloudDriveNavigator
 import { CloudDriveOverview, ExternalDrivePlaceLock } from './CloudDriveOverview.tsx';
 import { CloudDriveSpacePicker } from './CloudDriveSpacePicker.tsx';
 import { type CloudDriveAreaSearchContext, createCloudDriveAreaSearchHook } from './useCloudDriveAreaSearch.ts';
-import { DRIVE_EVENT_LABELS, driveFolderIdOf } from './driveFileMapping.ts';
+import { DRIVE_EVENT_LABELS } from './driveFileMapping.ts';
+import { driveDeepLinkWritesOf, isDriveDeepLinkPending } from './driveDeepLink.ts';
 import { externalDriveDeleteConfirmOf } from './externalDriveActions.ts';
 import { EXTERNAL_DRIVE_GROUP_LABEL, driveAreaRefsOf, externalDriveProviderNameOf, isExternalDriveSpace, mergeDriveSpaceItems } from './externalDriveMapping.ts';
 import { type ExternalDriveConnectionHrefBuilder, ExternalDriveProviderIcon, type ExternalDriveReconnectHrefBuilder, ExternalDriveSpaceBanner } from './ExternalDriveSpaceBanner.tsx';
@@ -345,29 +346,33 @@ export const CloudDriveScreen = ({
   // A deep link by node (`?node=<id>`, `initialNodeId` / `initialFolderNodeId`): its space, folder and (for a file)
   // the details drawer, once the node is known; the `node` parameter is then replaced by `space` + `path` + `file`.
   const urlNode = Number(listUrl.get(CLOUD_DRIVE_NODE_KEY));
-  const deepLinkNodeId = Number.isInteger(urlNode) && urlNode > 0 ? urlNode : (initialNodeId ?? initialFolderNodeId);
-  const deepLinkPending = deepLinkNodeId !== undefined && appliedNodeId !== deepLinkNodeId;
-  const deepLinkQuery = api.useDriveNodeQuery({ driveNodeId: deepLinkNodeId ?? 0 }, { skip: !deepLinkPending });
+  const urlNodeId = Number.isInteger(urlNode) && urlNode > 0 ? urlNode : null;
+  const deepLinkNodeId = urlNodeId ?? initialNodeId ?? initialFolderNodeId;
+  // waiting covers the write too: until the address no longer names the node, the manager is not drawn (no root first)
+  const deepLinkPending = isDriveDeepLinkPending(deepLinkNodeId, appliedNodeId, urlNodeId);
+  const deepLinkUnresolved = deepLinkNodeId !== undefined && appliedNodeId !== deepLinkNodeId;
+  const deepLinkQuery = api.useDriveNodeQuery({ driveNodeId: deepLinkNodeId ?? 0 }, { skip: !deepLinkUnresolved });
   const deepLinkSpace = spaceItems?.find(item => item.id === deepLinkQuery.data?.driveNode.driveSpaceId);
   useEffect(() => {
-    if (!deepLinkPending || deepLinkNodeId === undefined) return;
-    if (deepLinkQuery.isError) {
+    if (!deepLinkUnresolved || deepLinkNodeId === undefined) return;
+    // a node that cannot be read, or whose space is not among the reader's spaces: the link is dropped, nothing waits
+    if (deepLinkQuery.isError || (deepLinkQuery.data && spaceItems !== undefined && !deepLinkSpace)) {
       setAppliedNodeId(deepLinkNodeId);
       listUrl.replace({ [CLOUD_DRIVE_NODE_KEY]: null });
       return;
     }
     if (!deepLinkQuery.data || !deepLinkSpace) return;
-    const { driveNode } = deepLinkQuery.data;
-    const isFolder = driveNode.nodeType === 'FOLDER';
-    const folderId = isFolder ? driveFolderIdOf(driveNode.id, deepLinkSpace.rootNodeId) : driveFolderIdOf(driveNode.parentNodeId, deepLinkSpace.rootNodeId);
+    const deepLinkWrites = driveDeepLinkWritesOf(deepLinkQuery.data.driveNode, deepLinkSpace.rootNodeId);
+    // one write of the list's address (the place and `node` removed); the drawer's file goes through the drawer's
+    // adapter in the same tick (the host's URL writer merges same-tick writes into one)
     listUrl.replace({
-      [CLOUD_DRIVE_NODE_KEY]: null,
-      [CLOUD_DRIVE_URL_KEYS.area]: String(driveNode.driveSpaceId),
-      [CLOUD_DRIVE_URL_KEYS.folder]: folderId === null ? null : String(folderId),
+      [CLOUD_DRIVE_NODE_KEY]: deepLinkWrites.list.node,
+      [CLOUD_DRIVE_URL_KEYS.area]: deepLinkWrites.list.space,
+      [CLOUD_DRIVE_URL_KEYS.folder]: deepLinkWrites.list.path,
     });
-    if (!isFolder) drawerUrl.replace({ [CLOUD_DRIVE_URL_KEYS.file]: String(driveNode.id) });
+    if (deepLinkWrites.file !== null) drawerUrl.replace({ [CLOUD_DRIVE_URL_KEYS.file]: deepLinkWrites.file });
     setAppliedNodeId(deepLinkNodeId);
-  }, [deepLinkPending, deepLinkNodeId, deepLinkQuery.data, deepLinkQuery.isError, deepLinkSpace, listUrl, drawerUrl]);
+  }, [deepLinkUnresolved, deepLinkNodeId, deepLinkQuery.data, deepLinkQuery.isError, deepLinkSpace, spaceItems, listUrl, drawerUrl]);
 
   // With the navigator the screen always opens a space: while the address names
   // none, the host's initial space, else the last one used, else the start group's; the overview only when there is
@@ -375,7 +380,7 @@ export const CloudDriveScreen = ({
   // drives are listed: an address naming one of them would else be replaced by the start space.
   const spaceListsComplete = !(listsExternalDrives && externalSpacesQuery.isLoading);
   const startSpaceId =
-    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && !trashWithoutSpace && !isOpeningOffer && deepLinkNodeId === undefined && recentAtStart !== null
+    placeNavigator && spaceItems && spaceListsComplete && urlSpaceId === null && !trashWithoutSpace && !isOpeningOffer && deepLinkNodeId === undefined && !deepLinkPending && recentAtStart !== null
       ? (initialSpace ??
         startDriveSpaceIdOf(spaceItems, recentAtStart, { startDisplayGroup: placeNavigator.startDisplayGroup, pinnedDisplayGroups: placeNavigator.pinnedDisplayGroups }))
       : null;
@@ -474,7 +479,7 @@ export const CloudDriveScreen = ({
   );
 
   // the connected drives are awaited too: a link into one must not open another space first
-  if (spacesQuery.isLoading || (listsExternalDrives && externalSpacesQuery.isLoading) || (deepLinkPending && deepLinkQuery.isLoading) || awaitsStartSpace || isOpeningOffer) {
+  if (spacesQuery.isLoading || (listsExternalDrives && externalSpacesQuery.isLoading) || deepLinkPending || awaitsStartSpace || isOpeningOffer) {
     // with the navigator no page title: the place's head takes its spot once a place is open
     return placeNavigator ? (
       <div className={cn('flex flex-col gap-3', PAGE_INSET_CLASS)} aria-busy="true">

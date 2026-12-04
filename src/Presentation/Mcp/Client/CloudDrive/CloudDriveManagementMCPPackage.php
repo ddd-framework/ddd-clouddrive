@@ -314,15 +314,15 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * Shows the owner a link that opens a folder or a search in the drive screen. Use it when the owner should look
-     * at files themselves; never write a URL.
+     * Shows the owner a link that opens a place in the drive screen: a folder, a space or a search. Use it whenever the
+     * owner asks for a link to a place (single files as cards are `showFiles`); never write a URL.
      *
      * @example {"path": "reports"}
      * @example {"path": "drivespaces/library", "query": "Logo", "title": "Logos in the library"}
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::READ)]
-    #[MCPToolSummary('Shows a link that opens a drive folder or search in the drive screen.')]
+    #[MCPToolSummary('Shows a link to a place in the drive (a folder, a space, a search); single files as cards are showFiles.')]
     public function showDriveLocation(
         DriveLocationShowRequestDto $requestDto,
         AgentDriveStoresService $agentDriveStoresService,
@@ -823,16 +823,16 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         return null;
     }
 
-    /** The host's deep link of a node into its drive screen (a file opens in its folder); null without a template */
+    /** The host's deep link of a node into its drive screen ({@see DriveHostUrlsService::buildAdminLinkOfNode()}) */
     protected static function buildAdminLinkOfNode(DriveNode $driveNode, string $path): ?string
+    {
+        return static::getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $path);
+    }
+
+    protected static function getDriveHostUrlsService(): DriveHostUrlsService
     {
         /** @var DriveHostUrlsService $driveHostUrlsService */
         $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
-        return $driveHostUrlsService->buildAdminLink(
-            (int)$driveNode->driveSpaceId,
-            (int)$driveNode->id,
-            $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
-            $path
-        );
+        return $driveHostUrlsService;
     }
 }

@@ -689,12 +689,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($this->getDriveHostUrlsService()->getAdminLinkTemplate() === null) {
             return;
         }
-        $agentDriveFile->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLink(
-            (int)$driveNode->driveSpaceId,
-            (int)$driveNode->id,
-            $driveNode->isFolder() ? (int)$driveNode->id : ($driveNode->parentNodeId !== null ? (int)$driveNode->parentNodeId : null),
-            $this->getDriveNodesService()->buildPath($driveNode)
-        ));
+        $agentDriveFile->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $this->getDriveNodesService()->buildPath($driveNode)));
     }
 
     /**
