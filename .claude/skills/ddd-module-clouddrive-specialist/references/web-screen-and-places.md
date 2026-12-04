@@ -6,9 +6,9 @@ canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.13 (the list's `FileLis
 `useTypeCounts`, `fileTypeCountsOf`, `fileAreaMarkOf` and `FILE_NAVIGATOR_ROW_CLASS` since 0.13; the file manager's
 `navigator`, `renderOverview`,
 `renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
-viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.15 (`useCanvasTitleSlot()` since
-0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import; 0.15 is
-the floor of this release, together with the Composer side).
+viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.17 (`useCanvasTitleSlot()` since
+0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import; `registerComposedNodeSchemaPart()` since 0.17, the floor of this
+release, together with the Composer side).
 
 ## API client
 
@@ -159,7 +159,15 @@ the file drawer "not found"); `search` is the file list's `q`. Every template fi
 (`DriveHostUrlsService::fillAdminLinkTemplate()`, one rule for tools, cards and node details). An `adminLink` with a control character is dropped by the parser (a browser strips tab,
 line feed and carriage return into another origin). `screenRoute: null` and a search: no
 "Open", the search shows as text. Every link passes ddd-agents' `safeDriveFileOpenLink()`. A block without a positive
-`driveSpaceId`, or with a `driveNodeId` that is no positive id, draws nothing.
+`driveSpaceId`, or with a `driveNodeId` that is no positive id, draws nothing. Exports of `./canvas`:
+`createDriveLocationConversationWidget` (options `DriveLocationConversationWidgetOptions`), `parseDriveLocationWidgetPayload`
+(type `DriveLocationWidgetFields`), `driveLocationLinkOf`, `DRIVE_LOCATION_WIDGET_NAME`, `CLOUD_DRIVE_CHAT_WIDGET_NAMES`
+(type `CloudDriveChatWidgetName`).
+
+The screen's `?node=<id>` deep link (`web/src/screen/driveDeepLink.ts`, internal) writes space, folder and `node`
+removed in one write; the screen keeps its skeleton until the node is resolved AND the address no longer names it (the
+router's write lands a tick later; a manager drawn in between would start in the space's root), and the start-space
+effect writes nothing meanwhile. A node whose space is not among the reader's spaces drops the link.
 
 ## Every export
 

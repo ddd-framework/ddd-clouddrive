@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+Needs `mgamadeus/ddd` ^3.54.0 and, beside ddd-agents, `mgamadeus/ddd-agents` 0.17.0 (Composer `conflict` `<0.17.0`; the web
+peer `@mgamadeus/ddd-agents` `>=0.17.0`, which `registerCloudDriveCanvases()` imports `registerComposedNodeSchemaPart`
+from). After the deploy run `app:mcp:clear-cache --onlyPackageCaches` (tool descriptions changed).
+
 - **Fixed:** the upload byte routes of the host (`PUT …/uploads/{driveBlobId}/content` and
   `…/uploads/{driveBlobId}/parts/{partNumber}`, own drives and connected drives) read a body sent without
   `Content-Type: application/octet-stream` as JSON: a file holding only a JSON number or `true` answered 500, and a
   JSON object naming `driveBlobId` or `partNumber` overrode the path. `DriveUploadContentPutRequestDto` and
   `DriveUploadPartPutRequestDto` carry Core's `#[RawRequestBody]`: the body is the file's bytes whatever type arrives.
-  **Requires the mgamadeus/ddd release that ships `RawRequestBody`** (require floor set by the maintainer; with an
-  older Core the attribute is inert).
+  Needs `mgamadeus/ddd` 3.54.0 (the require floor is `^3.54.0`).
 
 - **Fixed:** the chat widget `DriveLocation` of `showDriveLocation` had no renderer in the npm package, so the chat
   dropped it and the owner saw nothing although the tool said the link was shown. `registerCloudDriveCanvases()` now
@@ -46,13 +49,12 @@
   `ComposedNodeSchemaTestCase` of ddd-agents; rewrite with `REGENERATE_COMPOSED_NODE_SCHEMA=1` and that test). A host's
   `app:agent:export-composed-view-node-schema --check` compares it and no longer fails on the drive's widget types.
   Needs the ddd-agents release with `ComposedViewNodeSchemaParts::buildPackageSchemaPart()` and
-  `ComposedNodeSchemaTestCase` (require-dev floor of `mgamadeus/ddd-agents` to that release; set by the maintainer).
+  `ComposedNodeSchemaTestCase`, 0.17.0 (require-dev floor and `conflict` `<0.17.0`).
   On the web, `registerCloudDriveCanvases()` registers the part with `registerComposedNodeSchemaPart()` of
   `@mgamadeus/ddd-agents/renderer` (the JSON is bundled into `./canvas`), so a `Widget` node `DriveFolder` inside a
   `ComposedView` is drawn instead of dropped. `DriveLocation` stays in the part (ddd-agents keeps its tool-only widgets
   in the schema too), but the model cannot place it as a `Widget` node: the server removes it. A node test holds the
-  part's `widgetTypes` equal to the widgets the package registers (`CLOUD_DRIVE_CHAT_WIDGET_NAMES`), both ways. Needs the `@mgamadeus/ddd-agents` release with that export (peer floor set by the
-  maintainer).
+  part's `widgetTypes` equal to the widgets the package registers (`CLOUD_DRIVE_CHAT_WIDGET_NAMES`), both ways. Needs `@mgamadeus/ddd-agents` 0.17.0 with that export (peer `>=0.17.0`).
 
 ## 0.11.4
 

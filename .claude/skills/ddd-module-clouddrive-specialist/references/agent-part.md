@@ -140,7 +140,7 @@ of ddd-agents), built by `ComposedViewNodeSchemaParts::buildPackageSchemaPart(Cl
 - **In a host** `app:agent:export-composed-view-node-schema` (also `--check`) compares the installed part and never
   writes it: "… of mgamadeus/ddd-clouddrive matches the registered classes."; a missing or differing part fails the run
   and names this package.
-- The frontend registers the part with ddd-agents' `registerComposedNodeSchemaPart(part)` (follows with the web step).
+- The frontend registers the part with ddd-agents' `registerComposedNodeSchemaPart(part)` (`registerCloudDriveCanvases()` does it; needs `@mgamadeus/ddd-agents` ≥ 0.17.0).
 
 ## Traps
 

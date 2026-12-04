@@ -74,7 +74,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    to the service's `/drive-content/`, sets the credential, redacts the token in its log.
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
 8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.13, for `./canvas`
-   `@mgamadeus/ddd-agents` 0.15): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
+   `@mgamadeus/ddd-agents` 0.17): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
    `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource`
    ([references/web-screen-and-places.md](references/web-screen-and-places.md)).
 9. **With ddd-agents:** `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in

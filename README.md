@@ -121,8 +121,8 @@ keys and credentials, workers, monitoring, commands) and its skill `ddd-module-c
 composer require mgamadeus/ddd-clouddrive
 ```
 
-Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.53.0, `symfony/http-client`; beside the agent
-`mgamadeus/ddd-agents` 0.15 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
+Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.54.0, `symfony/http-client`; beside the agent
+`mgamadeus/ddd-agents` 0.17 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
 archive routes E5–E7 and K18, the copy G6); its lists sort names with its `drive_natural` collation.
 
@@ -213,7 +213,9 @@ A content URL of a connected drive's item resolves the external blob first
 `PUT …/uploads/{driveBlobId}/parts/{partNumber}`); the host streams the body to the service with a fresh upload token
 (`DriveUploadBytesService::sendRequestBody()`, the one place upload bytes leave the host). A reservation answer to a
 browser never carries `uploadToken`, `uploadUrl` or `partUploadUrlPrefix` (`DriveUploadBytesService::stripHostOnlyFields()`).
-`Content-Length` is required. The part size comes from the service's settings. A PUT on an upload that is already
+The body is the file's bytes whatever `Content-Type` arrives (`DriveUploadContentPutRequestDto` and
+`DriveUploadPartPutRequestDto` carry Core's `#[RawRequestBody]`: a JSON-looking body is never parsed, never overrides
+`driveBlobId` / `partNumber`). `Content-Length` is required. The part size comes from the service's settings. A PUT on an upload that is already
 completed (or given up) answers 409 `UPLOAD_COMPLETED` (`DriveServiceConflictException::REASON_UPLOAD_COMPLETED`; the
 host reads the state first): read the blob, do not send the bytes again.
 
@@ -324,7 +326,10 @@ audience only): [External drives](#external-drives-in-the-file-manager-with-agen
 
 Grants (`DriveContentGrant`), file cards and list items carry the host's URLs, never the service's; `adminLink` comes from
 `CloudDrive.settings.adminLinkTemplate` (placeholders `{spaceId}`, `{nodeId}`, `{folderNodeId}`, `{path}`), also on
-file cards, the `DriveLocation` widget and resolved locations.
+file cards, the `DriveLocation` widget and resolved locations. One rule fills every template,
+`DriveHostUrlsService::fillAdminLinkTemplate()` (`buildAdminLinkOfNode()` for a node; `DriveNodesService::fillAdminLinkTemplate()`
+delegates): a folder fills `{nodeId}` empty and is reached by `{path}` / `{folderNodeId}` (a folder in `{nodeId}` would
+open the screen's file drawer "not found"); a file fills all four.
 
 ## Hooks of the host
 
