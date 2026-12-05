@@ -17,6 +17,11 @@ use DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceTitlesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DelayStamp;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 
 /**
@@ -188,6 +193,59 @@ class DriveSpaceTitlesAndOrphansTest extends TestCase
                 return $driveSpaces;
             }
         };
+    }
+
+    public function testARenameIsDispatchedOnTheDefaultBusOfAContainerWhoseBusInterfaceAliasIsPrivate(): void
+    {
+        $recordingMessageBus = new class implements MessageBusInterface {
+            /** @var Envelope[] */
+            public array $envelopes = [];
+
+            public function dispatch(object $message, array $stamps = []): Envelope
+            {
+                return $this->envelopes[] = new Envelope($message, $stamps);
+            }
+        };
+        $containerBuilder = new ContainerBuilder();
+        $containerBuilder->register(DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID)->setSynthetic(true)->setPublic(true);
+        $containerBuilder->setAlias(MessageBusInterface::class, DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID)->setPublic(false);
+        $containerBuilder->compile();
+        $containerBuilder->set(DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID, $recordingMessageBus);
+        $this->assertFalse($containerBuilder->has(MessageBusInterface::class), 'precondition: no public interface alias, as in a compiled application');
+
+        $anchorsStandIn = new class extends DriveSpaceAnchorsService {
+            public function mayAnchorNameSpaces(string $anchorKind, int $anchorId): bool
+            {
+                return true;
+            }
+        };
+        $defaultContainerProperty = new ReflectionProperty(\DDD\DDDBundle::class, 'defaultContainer');
+        $previousContainer = $defaultContainerProperty->getValue();
+        $defaultContainerProperty->setValue(null, $containerBuilder);
+        try {
+            $this->driveSpaceTitlesServiceWith($this->driveSpacesServiceStandIn(), $anchorsStandIn)->dispatchTitleRefresh('CAMPAIGN', 12);
+        } finally {
+            $defaultContainerProperty->setValue(null, $previousContainer);
+        }
+        $this->assertCount(1, $recordingMessageBus->envelopes);
+        $this->assertInstanceOf(RefreshDriveSpaceTitlesMessage::class, $recordingMessageBus->envelopes[0]->getMessage());
+        $this->assertSame(DriveSpaceTitlesService::REFRESH_DELAY_MILLISECONDS, $recordingMessageBus->envelopes[0]->last(DelayStamp::class)?->getDelay());
+    }
+
+    public function testATranslatableNameWrittenBackInAnotherKeyOrderIsNoRename(): void
+    {
+        $this->assertSame(
+            DriveSpaceTitlesService::buildComparableLabelColumns(['{"de::FORMAL": "Sommer", "en::FORMAL": "Summer"}', 4]),
+            DriveSpaceTitlesService::buildComparableLabelColumns(['{"en::FORMAL":"Summer","de::FORMAL":"Sommer"}', 4])
+        );
+        $this->assertNotSame(
+            DriveSpaceTitlesService::buildComparableLabelColumns(['{"de::FORMAL": "Sommer"}', 4]),
+            DriveSpaceTitlesService::buildComparableLabelColumns(['{"de::FORMAL": "Winter"}', 4])
+        );
+        $this->assertNotSame(
+            DriveSpaceTitlesService::buildComparableLabelColumns(['Zur Linde', 4]),
+            DriveSpaceTitlesService::buildComparableLabelColumns(['Zur Linde', 5])
+        );
     }
 
     protected function anchorsStandIn(): DriveSpaceAnchorsService

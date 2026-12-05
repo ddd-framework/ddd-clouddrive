@@ -46,6 +46,12 @@ class DriveSpaceTitlesService extends Service
      */
     public const int REFRESH_DELAY_MILLISECONDS = 10000;
 
+    /**
+     * @var string The bus a refresh is dispatched on: the service id AppMessage::dispatch() uses (public in every
+     * application's container; the MessageBusInterface alias is private there)
+     */
+    public const string MESSAGE_BUS_SERVICE_ID = 'messenger.default_bus';
+
     /** @var string The SYSTEM job of the title writes */
     public const string SYSTEM_JOB = 'space-titles';
 
@@ -72,15 +78,25 @@ class DriveSpaceTitlesService extends Service
         if ($anchorKind === '' || $anchorId === null || $anchorId <= 0 || !$this->getDriveSpaceAnchorsService()->mayAnchorNameSpaces($anchorKind, $anchorId)) {
             return;
         }
+        $this->getMessageBus()->dispatch(new RefreshDriveSpaceTitlesMessage($anchorKind, $anchorId), [new DelayStamp(static::REFRESH_DELAY_MILLISECONDS)]);
+    }
+
+    /**
+     * The message bus of the application ({@see self::MESSAGE_BUS_SERVICE_ID}).
+     */
+    protected function getMessageBus(): MessageBusInterface
+    {
         /** @var MessageBusInterface $messageBus */
-        $messageBus = DDDService::instance()->getService(MessageBusInterface::class);
-        $messageBus->dispatch(new RefreshDriveSpaceTitlesMessage($anchorKind, $anchorId), [new DelayStamp(static::REFRESH_DELAY_MILLISECONDS)]);
+        $messageBus = DDDService::instance()->getService(static::MESSAGE_BUS_SERVICE_ID);
+        return $messageBus;
     }
 
     /**
      * The columns a label reads of a stored record, as one comparable text (e.g. the name of a World; the name and the
      * World of a campaign): read before and after a save, a difference means the label of its spaces changed. Null for
-     * a record not stored yet. Identifiers are quoted for the connection's database (MariaDB or PostgreSQL).
+     * a record not stored yet. Identifiers are quoted for the connection's database (MariaDB or PostgreSQL). A JSON
+     * value (a Translatable name) is compared by content: key order and spacing as the database writes them back do
+     * not count as a change.
      *
      * @param string[] $columnNames
      */
@@ -95,7 +111,38 @@ class DriveSpaceTitlesService extends Service
             'SELECT ' . $quotedColumnNames . ' FROM ' . $connection->quoteIdentifier($tableName) . ' WHERE ' . $connection->quoteIdentifier('id') . ' = :recordId',
             ['recordId' => $recordId]
         );
-        return $row === false ? null : (string)json_encode(array_values($row), JSON_UNESCAPED_UNICODE);
+        return $row === false ? null : static::buildComparableLabelColumns(array_values($row));
+    }
+
+    /**
+     * The values of the label columns as one text: a value that is a JSON object or list is decoded and its keys
+     * sorted at every level, so the same content gives the same text however the database stored it.
+     *
+     * @param array $columnValues Scalars of one row, in column order (method-local, wrapped at once)
+     */
+    public static function buildComparableLabelColumns(array $columnValues): string
+    {
+        $comparableValues = [];
+        foreach ($columnValues as $columnValue) {
+            $decodedValue = is_string($columnValue) && $columnValue !== '' && ($columnValue[0] === '{' || $columnValue[0] === '[')
+                ? json_decode($columnValue, true)
+                : null;
+            $comparableValues[] = is_array($decodedValue) ? static::sortKeysRecursively($decodedValue) : $columnValue;
+        }
+        return (string)json_encode($comparableValues, JSON_UNESCAPED_UNICODE);
+    }
+
+    protected static function sortKeysRecursively(array $value): array
+    {
+        if (!array_is_list($value)) {
+            ksort($value, SORT_STRING);
+        }
+        foreach ($value as $key => $element) {
+            if (is_array($element)) {
+                $value[$key] = static::sortKeysRecursively($element);
+            }
+        }
+        return $value;
     }
 
     /**

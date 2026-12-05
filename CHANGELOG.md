@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: renaming a record that names drive spaces threw after the save.** `DriveSpaceTitlesService::dispatchTitleRefresh()`
+  fetched the bus as `MessageBusInterface`, an alias that is private in an application's compiled container, so the
+  save of a campaign, World or person whose label columns changed ended in `ServiceNotFoundException` (the record was
+  stored, the caller saw an error, no title refresh was sent). It now dispatches on `messenger.default_bus`
+  (`DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID`, the bus `AppMessage::dispatch()` uses; seam `getMessageBus()`).
+  An application that added a public alias for `MessageBusInterface` as a workaround can remove it.
+- **Fixed: a save that only wrote a Translatable name back in another key order counted as a rename.**
+  `readLabelColumnsOfRecord()` compares JSON values by content (`buildComparableLabelColumns()`, keys sorted at every
+  level), so a status change of a record no longer sends a title refresh.
+
 ## 0.12.0
 
 Needs `mgamadeus/ddd` ^3.54.0 and, beside ddd-agents, `mgamadeus/ddd-agents` 0.17.0 (Composer `conflict` `<0.17.0`; the web

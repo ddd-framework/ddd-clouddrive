@@ -24,7 +24,10 @@ spaces".
 6. Renames: in the record's service, `readLabelColumnsOfRecord(table, id, columns)` before the save,
    `dispatchTitleRefreshIfLabelColumnsChanged(kind, id, before, table, columns)` after it (or
    `dispatchTitleRefresh(kind, id)`). Route `DDD\Domain\CloudDrive\MessageHandlers\Anchors\RefreshDriveSpaceTitlesMessage`
-   to a transport of small jobs.
+   to a transport of small jobs; it is dispatched on `messenger.default_bus` (`MESSAGE_BUS_SERVICE_ID`; 0.12.0 asked
+   for the private `MessageBusInterface` alias and threw `ServiceNotFoundException` after the save). The comparison
+   reads a JSON column (a Translatable name) by content, so a save that writes it back in another key order is no
+   rename (`buildComparableLabelColumns()`).
 7. New spaces of the host's own kinds take `DriveSpacesService::buildStoredTitleOfSpaceKey(kind, key)` as title; own
    drives of agent spaces get it from `DriveSpaceMountResolverService::buildOwnDriveSpaceTitle()`.
 8. After connecting: `app:clouddrive:spaces:backfill-titles --dryRun`, then without; `app:clouddrive:spaces:purge-orphans
