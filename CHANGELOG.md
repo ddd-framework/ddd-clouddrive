@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
 
 - **Fixed: renaming a record that names drive spaces threw after the save.** `DriveSpaceTitlesService::dispatchTitleRefresh()`
   fetched the bus as `MessageBusInterface`, an alias that is private in an application's compiled container, so the
