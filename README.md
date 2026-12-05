@@ -509,7 +509,7 @@ trash has no content). At most 200 ids per facts call. Audience per file, by the
 
 | Where the file lies | Audience |
 |---|---|
-| below a root folder named in `CloudDrive.settings.personalFolders` | `PERSONAL` (never copied into another store, never kept for a model) |
+| below a root folder named in `CloudDrive.settings.personalFolders` | `PERSONAL` (never kept for a model; copied into another store only where the application's flow rule allows it — Core's default allows it from ddd 3.55.0, its audience rule `decideFileFlowWithinItsAudience()` does not) |
 | in a shared space | `SHARED` |
 | anywhere else | `INTERNAL` |
 
