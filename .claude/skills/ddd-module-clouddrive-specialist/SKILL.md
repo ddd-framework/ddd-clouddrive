@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs, operates and extends mgamadeus/ddd-clouddrive, the host's client of the drive service ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes through the host (stream, x-accel), imports, personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters, ZIP, copy to, connected drives as places, search over every space, name check before an upload, trash over every space, version trash, change feed, outbox, the npm screen, the agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 400, 401, 403, 404 or 409, a download fails, a space shows a raw title, an upload asks when a name is taken, trash over every space, delete an old version, personal folders, an uploader shows as account:<id>, the feed halts after a restore, a space should show before anything is stored in it, a file stays BLOCKED, or wiring the drive for the agent or browser."
+description: "Installs and extends mgamadeus/ddd-clouddrive, the host's client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes through the host (stream, x-accel), imports, personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters, ZIP, copy to, connected drives as places, search over every space, name check before an upload, trash over every space, version trash, change feed, outbox, the npm screen, the agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, trash over every space, delete an old version, personal folders, an uploader shows as account:<id>, the feed halts after a restore, a space should show before anything is stored in it, a file stays BLOCKED, or wiring the drive for the agent or browser."
 metadata:
   author: mgamadeus
   version: 0.12.0
@@ -140,7 +140,7 @@ folder's audience (`requiresOwnerConsent` without `hasOwnerConsent` → `needsOw
 | Case | Result |
 |---|---|
 | allowed, copied | `importedFiles` has the file (`drive/<nodeId>`), `refusedLines` empty |
-| a PERSONAL file into a shared space | a refused line with the rule's reason |
+| the flow rule refuses the file (a PERSONAL file into a shared space under Core's audience rule `decideFileFlowWithinItsAudience()`; Core's default allows it from ddd 3.55.0) | a refused line with the rule's reason |
 | the rule asks for consent, no `hasOwnerConsent` | `needsOwnerConsent = true`, a refused line |
 | the space is read-only for the caller | `ForbiddenException` for the whole call |
 | the scan blocks the copy | a refused line ("copied to …, but the drive did not release its content") |
@@ -193,6 +193,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
 | a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |
 | partners still see a moved record's space | the host's save does not call `DriveSpaceTitlesService::alignAccessOfAnchor()` for the column that moves the record (the asynchronous title refresh aligns only later), or `findScopeKeysOfAnchoredSpace()` answers null |
+| saving a renamed record throws `ServiceNotFoundException` for `MessageBusInterface` (the record is stored) | clouddrive 0.12.0 fetched the private alias; from 0.12.1 the title refresh is dispatched on `messenger.default_bus` (`DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID`, seam `getMessageBus()`); a public alias added as a workaround can go. A status change that sends a refresh: compare with `buildComparableLabelColumns()` (JSON by content): [anchored-spaces.md](references/anchored-spaces.md) |
 | an offered space never opens (404) | the host's `createOfferedSpace()` throws, or the key is not in `findSpaceOffers()` for that audience (and `findSpaceOfferOfKey()` answers null) |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
