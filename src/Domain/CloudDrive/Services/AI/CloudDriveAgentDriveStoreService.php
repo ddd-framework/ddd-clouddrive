@@ -108,7 +108,9 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             if ($driveSpaceMount->driveSpace === null || ($ownDriveSpace !== null && $driveSpaceMount->driveSpace->id === $ownDriveSpace->id)) {
                 continue;
             }
-            $agentDriveMounts->add($this->buildSpaceMountOfCall($callProvenance, $driveSpaceMount, $scratchDriveSpace));
+            // ObjectSet::add() takes its elements by reference: a call result passed directly is a notice (an exception in debug)
+            $agentDriveMount = $this->buildSpaceMountOfCall($callProvenance, $driveSpaceMount, $scratchDriveSpace);
+            $agentDriveMounts->add($agentDriveMount);
         }
     }
 

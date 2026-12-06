@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** 0.13.0 mounted nothing of the drive in a debug kernel ("(no drive mounted)"): `CloudDriveAgentDriveStoreService::addSpaceMountsOfCall()` passed a call result to `ObjectSet::add()`, which takes its elements by reference; the notice became an exception and the agent's store registry left the whole store out. Production kernels only logged a notice. A source test now refuses a call result or a `new` expression as an argument of `->add(`.
+
 ## 0.13.0
 
 - **Host steps.** Nothing breaks for a host that does none of these; each one adopts a feature:
