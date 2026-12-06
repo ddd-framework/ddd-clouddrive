@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.1
 
 - **Changed: the drive screen takes pasted files and whole folders** through `@mgamadeus/ddd-admin-ui`'s `FileManager`
   (paste with ⌘ / Ctrl+V, a dropped folder with its subfolders, "Upload folder"). No code of this package changes; the
