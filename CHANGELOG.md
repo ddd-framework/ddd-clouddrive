@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`findFiles` with `in` = a folder reference (`drive/<id>`) searches the folder's own space.** The reference arrives
+  with the own drive's mount, and the search ran there: every folder outside the own drive (a mounted space, a further
+  drive of a host store) was "no folder of this drive", while `listFiles` and `readDocument` read the same reference.
+  `CloudDriveAgentDriveFileFinderService` now resolves the folder like they do (new public
+  `CloudDriveAgentDriveStoreService::findNodeOfReference()` and `requireMountOfNodeOfCall()`, which the other tools
+  use too) and searches in that mount: its space's read right, its paths in the hits, its place line. An unknown,
+  unreadable or unmounted reference is not found; a file reference is refused as no folder. A path `in` is unchanged
+  (a multi-part path below a folder named `drive` is now a path, not a broken reference). No host change needed.
+
 ## 0.14.1
 
 - **Changed: the drive screen takes pasted files and whole folders** through `@mgamadeus/ddd-admin-ui`'s `FileManager`

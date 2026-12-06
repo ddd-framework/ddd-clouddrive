@@ -81,6 +81,14 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
+**`in`:** a path (`drivespaces/sales/Offers`, a folder of the own drive) is searched below that folder of the mount it
+names; a folder of another space is "no folder of this drive". A reference (`drive/<id>`, e.g. a folder the owner
+attached) arrives with the own drive's mount and is searched in the mount of the folder's space: the finder takes the
+node with `CloudDriveAgentDriveStoreService::findNodeOfReference()` and its mount with `requireMountOfNodeOfCall()`,
+the resolution `listFiles`, `readDocument` and the copies use (the mounts of `findMountsOfCall()`, so a host store
+that mounts further drives, e.g. the caller's personal drive, is searched there too). An unknown, unreadable or
+unmounted reference is not found; a file reference is refused ("is a file; `in` names a folder").
+
 **Extension words:** `*.pdf` words in the query are an extension search, several allowed (`offer *.pdf *.docx`):
 `DriveNameQuery::extractExtensions()` answers a `DriveExtensionQuery` (`nameQuery`, the rest of the words;
 `extensions`); one extension alone narrows the service's name search to `.pdf`, and every hit's exact ending is checked

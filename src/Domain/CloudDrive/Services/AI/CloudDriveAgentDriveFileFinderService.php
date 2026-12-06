@@ -10,6 +10,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
+use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
@@ -65,6 +66,14 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
 
     public function findFiles(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResult
     {
+        // `in` as a reference (`drive/<id>`) names a folder of any space: it arrives with the own drive's mount, the
+        // search runs in the mount of that folder's space (resolved like listFiles and readDocument resolve it)
+        $inFolderNode = null;
+        if (static::isReference($agentDriveFindRequest->pathInMount)) {
+            $driveMountedNode = $this->requireReferencedFolder($callProvenance, $agentDriveMount, $agentDriveFindRequest->pathInMount);
+            $agentDriveMount = $driveMountedNode->agentDriveMount;
+            $inFolderNode = $driveMountedNode->driveNode;
+        }
         if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
             /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
             $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
@@ -112,7 +121,9 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         // with words and no family the name search of every word stays (FILE / FOLDER are filtered here)
         $sendsKinds = $serviceKinds !== [] && ($serviceQuery === '' || $families !== []);
         $searchParameters['kinds'] = $sendsKinds ? implode(',', $serviceKinds) : null;
-        if ($agentDriveFindRequest->pathInMount !== '') {
+        if ($inFolderNode !== null) {
+            $searchParameters['inFolderId'] = (int)$inFolderNode->id;
+        } elseif ($agentDriveFindRequest->pathInMount !== '') {
             $searchParameters['inFolderId'] = (int)$this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount)->id;
         }
         $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
@@ -250,19 +261,50 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         return $driveSpacesService->requireSpaceWithRight($driveSpaceId, DriveScopeGrant::RIGHT_READ);
     }
 
-    /** @throws BadRequestException|NotFoundException */
+    /** Whether `in` arrived as a reference (`drive/<id>`, as ddd-agents resolves it), not as a path in the mount */
+    public static function isReference(string $pathInMount): bool
+    {
+        return preg_match('#^' . preg_quote(AgentDrivePath::REFERENCE_PREFIX, '#') . '[A-Za-z0-9_-]+$#', $pathInMount) === 1;
+    }
+
+    /**
+     * The folder a reference names and the mount of its space among the mounts of the call
+     * ({@see CloudDriveAgentDriveStoreService::requireMountOfNodeOfCall()}: the resolution of listFiles and readDocument,
+     * further drives of a host store included). An unknown, unreadable or unmounted node is not found; a file is refused.
+     *
+     * @throws BadRequestException|NotFoundException
+     */
+    protected function requireReferencedFolder(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, string $reference): DriveMountedNode
+    {
+        $agentDrivePath = new AgentDrivePath();
+        $agentDrivePath->argument = $reference;
+        $agentDrivePath->reference = $reference;
+        $agentDrivePath->agentDriveMount = $agentDriveMount;
+        $cloudDriveAgentDriveStoreService = $this->getCloudDriveAgentDriveStoreService();
+        $driveNode = $cloudDriveAgentDriveStoreService->findNodeOfReference($reference);
+        if ($driveNode === null) {
+            throw new NotFoundException(sprintf('"%s" does not exist (or you may not read it).', $reference));
+        }
+        $driveMountedNode = new DriveMountedNode();
+        $driveMountedNode->agentDriveMount = $cloudDriveAgentDriveStoreService->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
+        if (!$driveNode->isFolder()) {
+            throw new BadRequestException(sprintf('"%s" is a file; `in` names a folder.', $reference));
+        }
+        $driveMountedNode->driveNode = $driveNode;
+        return $driveMountedNode;
+    }
+
+    /**
+     * The folder a path names inside the mount it was resolved in
+     *
+     * @throws BadRequestException|NotFoundException
+     */
     protected function requireFolder(DriveSpace $driveSpace, AgentDriveMount $agentDriveMount, string $pathInMount): DriveNode
     {
         $agentDrivePath = new AgentDrivePath();
         $agentDrivePath->agentDriveMount = $agentDriveMount;
-        if (str_starts_with($pathInMount, AgentDrivePath::REFERENCE_PREFIX)) {
-            $agentDrivePath->reference = $pathInMount;
-        } else {
-            $agentDrivePath->pathInMount = $pathInMount;
-        }
-        /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
-        $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
-        $driveNode = $cloudDriveAgentDriveStoreService->findNodeOfPath($driveSpace, $agentDrivePath);
+        $agentDrivePath->pathInMount = $pathInMount;
+        $driveNode = $this->getCloudDriveAgentDriveStoreService()->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null || (int)$driveNode->driveSpaceId !== (int)$driveSpace->id) {
             throw new NotFoundException(sprintf('"%s" is no folder of this drive.', $pathInMount));
         }

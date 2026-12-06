@@ -209,7 +209,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($driveNode === null) {
             throw new NotFoundException(sprintf('"%s" does not exist (or you may not read it).', $agentDrivePath->argument));
         }
-        $agentDriveMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $agentDrivePath), $agentDrivePath, $driveNode);
+        $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
         $agentDriveListing = new AgentDriveListing();
         $agentDriveListing->agentDriveMount = $agentDriveMount;
         $agentDriveListing->agentDriveFiles = new AgentDriveFiles();
@@ -256,7 +256,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 $this->commitUncommittedSource($callProvenance, $agentDriveMount, $driveSpace, $agentDrivePath);
                 $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
                 if ($driveNode !== null) {
-                    $agentDriveMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $agentDrivePath), $agentDrivePath, $driveNode);
+                    $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
                 }
             } catch (NotFoundException|BadRequestException|ForbiddenException) {
                 continue;
@@ -320,7 +320,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 }
                 if ($sourcePath->reference !== null) {
                     // a reference names a node of any space: its own space decides whether the copy counts as third-party content
-                    $sourceMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $sourcePath), $sourcePath, $sourceNode);
+                    $sourceMount = $this->requireMountOfNodeOfCall($callProvenance, $sourcePath, $sourceNode);
                     $sourceSpace = $this->requireSpaceOfMount($sourceMount);
                 }
                 if ($sourceNode->currentVersionId === null) {
@@ -653,7 +653,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($driveNode === null) {
             throw new NotFoundException(sprintf('%s does not exist. Check the path with listFiles.', $agentDrivePath->getWorkspacePath()));
         }
-        $agentDriveMount = $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $agentDrivePath), $agentDrivePath, $driveNode);
+        $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
         if (!$driveNode->isFile()) {
             throw new NotFoundException(sprintf('%s is a folder; name a file in it (listFiles shows them).', $agentDrivePath->getWorkspacePath()));
         }
@@ -724,13 +724,22 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     public function findNodeOfPath(DriveSpace $driveSpace, AgentDrivePath $agentDrivePath): ?DriveNode
     {
         if ($agentDrivePath->reference !== null) {
-            if (preg_match('#^drive/(\d+)$#', $agentDrivePath->reference, $referenceMatches) !== 1) {
-                return null;
-            }
-            $driveNode = $this->getDriveNodesService()->findNodeDetails((int)$referenceMatches[1])?->driveNode;
-            return $driveNode instanceof DriveNode && !$driveNode->isTrashed() ? $driveNode : null;
+            return $this->findNodeOfReference($agentDrivePath->reference);
         }
         return $this->getDriveNodesService()->findNodeByPath($driveSpace, $agentDrivePath->pathInMount);
+    }
+
+    /**
+     * The live node a reference (`drive/<id>`) names, in any space the caller may read; null for an unknown, trashed or
+     * unreadable node and for anything that is no reference of the drive
+     */
+    public function findNodeOfReference(string $reference): ?DriveNode
+    {
+        if (preg_match('#^drive/(\d+)$#', $reference, $referenceMatches) !== 1) {
+            return null;
+        }
+        $driveNode = $this->getDriveNodesService()->findNodeDetails((int)$referenceMatches[1])?->driveNode;
+        return $driveNode instanceof DriveNode && !$driveNode->isTrashed() ? $driveNode : null;
     }
 
     /** One file or folder for the model and the cards: workspace path, facts, state */
@@ -837,6 +846,18 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             }
         }
         throw new NotFoundException(sprintf('%s is not in a mounted drive.', $agentDrivePath->reference ?? $agentDrivePath->argument));
+    }
+
+    /**
+     * The mount a node of the call belongs to, the one resolution every drive tool uses (listFiles, readDocument,
+     * findFiles `in`, copies): a path keeps its mount, a reference takes the mount of its node's space among the mounts
+     * of the call ({@see findMountsOfCall()}), so a host store that mounts further drives resolves references into them.
+     *
+     * @throws NotFoundException when the referenced node lies in no mounted space
+     */
+    public function requireMountOfNodeOfCall(AgentToolCallProvenance $callProvenance, AgentDrivePath $agentDrivePath, DriveNode $driveNode): AgentDriveMount
+    {
+        return $this->requireMountOfNode($this->findMountsOfReference($callProvenance, $agentDrivePath), $agentDrivePath, $driveNode);
     }
 
     /** Whether the call runs on an eval case's scratch drive (shared spaces then are mounted read-only) */
