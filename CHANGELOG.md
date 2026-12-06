@@ -6,9 +6,9 @@
   (paste with ⌘ / Ctrl+V, a dropped folder with its subfolders, "Upload folder"). No code of this package changes; the
   peer floor of `@mgamadeus/ddd-admin-ui` moves to the release that carries the feature. Folders are created through
   the existing `createFolder` of the drive adapter, files through the existing upload.
-- **Changed: `@mgamadeus/ddd-admin-ui` floor** (`web/package.json`): the peer range (today `>=0.14.0 <1`) and the
-  devDependency (today `^0.14.0`) move to the next `@mgamadeus/ddd-admin-ui` release, the one that carries the paste
-  and folder intake of `FileManager`. A host updates `@mgamadeus/ddd-admin-ui` together with this package.
+- **Changed: `@mgamadeus/ddd-admin-ui` floor** (`web/package.json`): the peer range is `>=0.15.0 <1` (was `>=0.14.0 <1`)
+  and the devDependency `^0.15.0` (was `^0.14.0`): 0.15.0 carries the paste and folder intake of `FileManager`. A host
+  updates `@mgamadeus/ddd-admin-ui` to 0.15.0 or newer together with this package.
 
 ## 0.14.0
 
