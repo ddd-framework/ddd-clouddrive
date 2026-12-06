@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.2
 
 - **Fixed (security): the default call context provider no longer gives every admin role every drive.** It asked
   `roles->isAdmin()`, which counts every role but the login role, so a tenant's own admin role (an agency's, a
