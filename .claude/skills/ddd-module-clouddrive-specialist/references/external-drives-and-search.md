@@ -182,7 +182,8 @@ which set filters it did not). Answer: `items` (each with `driveSpaceId`), `next
 
 ## Traps
 
-- A host whose admin role sees every space still sees only the external spaces its connections reach.
+- A caller with unrestricted rights (the default provider: SUPERADMIN or ADMIN) still sees only the external spaces
+  its connections reach.
 - The sandbox runner does not mount external drives; the agent reads them through the file tools (read-only mounts),
   writes through the connection tools.
 - `modifiedByName` stays null until the adapter of ddd-agents delivers it (Google: `lastModifyingUser`).

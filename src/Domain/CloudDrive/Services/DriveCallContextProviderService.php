@@ -64,7 +64,8 @@ class DriveCallContextProviderService extends Service implements DriveCallContex
      */
     protected function isAdminAccount(Account $authAccount): bool
     {
-        if (!isset($authAccount->roles)) {
+        // read, not isset(): roles is a lazy-loaded relation, isset() would never load it
+        if (($authAccount->roles ?? null) === null) {
             return false;
         }
         return $authAccount->isAdminWithAccessToAllResources();

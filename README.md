@@ -21,7 +21,7 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   `DriveServiceConflictException`, `DriveServiceUnavailableException`, each with `reasonCode`
   (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`. Their error answer shows
   the service's internals (its release, `serviceStatus`, `serviceRelease`, ids in its sentence) only to an administrator
-  in the INTERNAL audience (`DriveCallContextsService::mayExposeServiceInternals()`, host hook
+  (by default SUPERADMIN or ADMIN, as for the rights below) in the INTERNAL audience (`DriveCallContextsService::mayExposeServiceInternals()`, host hook
   `DriveCallContextProviderService::maySeeServiceInternals()`); a partner or a person of a client API gets the sentence
   without release and ids (`DriveServiceClient::applyAnswerAudience()`); the logs keep everything. The service's
   `objectType` values name its derived classes; `DriveServiceClient::mapObjectTypes()` maps them to this package's

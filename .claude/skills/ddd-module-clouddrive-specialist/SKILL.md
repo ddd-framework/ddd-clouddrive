@@ -59,8 +59,9 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
    `CloudDrive.settings.content.*` (the service API calls the latter `CloudDrive.content`).
 3. **Rights:** the default `DriveCallContextProviderService` (an administrator of every resource,
-   `Account::isAdminWithAccessToAllResources()` — SUPERADMIN or ADMIN, not a tenant's own admin role: READ, WRITE, MANAGE everywhere; other accounts
-   their own drive `agentDrive:account:<id>`), or a same-path override proven by a subclass of
+   `Account::isAdminWithAccessToAllResources()` — SUPERADMIN or ADMIN, not a tenant's own admin role: READ, WRITE,
+   MANAGE everywhere; other accounts their own drive `agentDrive:account:<id>`; a host whose own admins carry another
+   role overrides `isAdminAccount()`), or a same-path override proven by a subclass of
    `DriveCallContextProviderContractTestCase`.
 4. **Host tables** `DriveOutboxEntries`, `DriveFeedConsumerCursors` (+ the three `DriveExternal*` mirror tables with
    AgentConnections), schema diff; **two crons** every minute: `app:clouddrive:outbox:send`,
@@ -174,6 +175,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 |---|---|
 | every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
 | a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |
+| an admin sees only its own drive (from 0.12.2) | the default provider opens every drive only to `Account::isAdminWithAccessToAllResources()` (SUPERADMIN, ADMIN); a tenant's own admin role (an agency's, a partner's) gets its own drive. A host whose administrators carry another role overrides `isAdminAccount()` at the same path |
 | 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
 | content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
