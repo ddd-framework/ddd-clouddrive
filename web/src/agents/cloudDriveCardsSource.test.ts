@@ -3,11 +3,11 @@ import { describe, it } from 'node:test';
 
 import { configureStore } from '@reduxjs/toolkit';
 import { createApi } from '@reduxjs/toolkit/query/react';
-import { createCloudDriveCardsSource, translateDriveCardState } from './cloudDriveCardsSource.ts';
+import { type CreateCloudDriveCardsSourceOptions, createCloudDriveCardsSource, translateDriveCardState } from './cloudDriveCardsSource.ts';
 import { buildDriveScreenHref, nodeIdOfDriveReference } from './driveScreenHref.ts';
 
 /** A host api on RTK Query whose base query answers the cards and content routes from fixtures. */
-const setup = () => {
+const setup = (sourceOptions: Partial<CreateCloudDriveCardsSourceOptions> = {}) => {
   const requests: { url: string; method?: string; body?: unknown }[] = [];
   const baseApi = createApi({
     reducerPath: 'api',
@@ -28,6 +28,7 @@ const setup = () => {
             downloadUrl: null,
             urlsExpireAt: '2099-01-01 00:00:00',
             adminLink: reference === 'drive/1' ? '/admin/drive?space=3&file=1' : null,
+            state: reference === 'drive/7' ? 'pending scan' : null,
           }))
           .reverse();
         return { data: { cards: { elements: cards } } };
@@ -43,7 +44,7 @@ const setup = () => {
     reducer: { [baseApi.reducerPath]: baseApi.reducer },
     middleware: getDefault => getDefault().concat(baseApi.middleware),
   });
-  const source = createCloudDriveCardsSource({ baseApi, apiPrefix: '/api/drive' });
+  const source = createCloudDriveCardsSource({ baseApi, apiPrefix: '/api/drive', ...sourceOptions });
   return { store, source, requests };
 };
 
@@ -86,6 +87,71 @@ describe('createCloudDriveCardsSource', () => {
   });
 });
 
+describe('createCloudDriveCardsSource with host links and texts', () => {
+  const blockOf = (references: string[]) => ({ store: 'drive', references, title: null, widgetSelfHydrationKey: null });
+
+  it('builds the open link with the host builder instead of the server adminLink', async () => {
+    const seen: { reference: string; adminLink: string | null | undefined; driveSpaceId: number }[] = [];
+    const { store, source } = setup({
+      buildCardOpenLink: card => {
+        seen.push({ reference: card.reference, adminLink: card.adminLink, driveSpaceId: card.driveSpaceId });
+        return card.reference === 'drive/2' ? null : `/locations/9/files?node=${card.reference.replace('drive/', '')}`;
+      },
+    });
+    source.bindDispatch(store.dispatch);
+    const cards = await source.readFileCards(blockOf(['drive/1', 'drive/2']), new AbortController().signal);
+    assert.equal(cards[0]?.openLink, '/locations/9/files?node=1');
+    assert.equal(cards[1]?.openLink, null);
+    // the builder sees the drive's card, the server's adminLink included
+    assert.deepEqual(seen.find(entry => entry.reference === 'drive/1'), { reference: 'drive/1', adminLink: '/admin/drive?space=3&file=1', driveSpaceId: 3 });
+    // the screen link fallback is untouched
+    assert.equal(source.buildDriveScreenHref?.(cards[1]!), '/drive?space=3&node=2');
+  });
+
+  it('keeps the default screen route and the server link when the host passes nothing', async () => {
+    const { store, source } = setup();
+    source.bindDispatch(store.dispatch);
+    const cards = await source.readFileCards(blockOf(['drive/1', 'drive/2']), new AbortController().signal);
+    assert.equal(cards[0]?.openLink, '/admin/drive?space=3&file=1');
+    assert.equal(source.buildDriveScreenHref?.(cards[1]!), '/drive?space=3&node=2');
+  });
+
+  it('shows the host text of a state, else the host translation, else the package text', async () => {
+    const withTexts = setup({ texts: { pendingScan: 'Wird geprüft' } });
+    withTexts.source.bindDispatch(withTexts.store.dispatch);
+    const [checked] = await withTexts.source.readFileCards(blockOf(['drive/7']), new AbortController().signal);
+    assert.equal(checked?.state, 'Wird geprüft');
+
+    const calls: { text: string; context: string }[] = [];
+    const withTranslate = setup({ translate: (text, { context }) => { calls.push({ text, context }); return `[${text}]`; } });
+    withTranslate.source.bindDispatch(withTranslate.store.dispatch);
+    const [translated] = await withTranslate.source.readFileCards(blockOf(['drive/7']), new AbortController().signal);
+    assert.equal(translated?.state, '[Being checked]');
+    assert.deepEqual(calls, [{ text: 'Being checked', context: 'drive-card-state' }]);
+
+    const plain = setup();
+    plain.source.bindDispatch(plain.store.dispatch);
+    const [packaged] = await plain.source.readFileCards(blockOf(['drive/7']), new AbortController().signal);
+    assert.equal(packaged?.state, 'Being checked');
+  });
+
+  it('throws the host error texts', async () => {
+    const { store, source } = setup({ texts: { fileNoLongerReadable: 'Gone.', fileHasNoContentUrl: 'No URL.' } });
+    source.bindDispatch(store.dispatch);
+    await assert.rejects(source.readFileContent({ reference: 'drive/404', name: 'x', urlsExpireAt: null }, 'inline'), /^Error: Gone\.$/);
+    await assert.rejects(
+      source.readFileContent({ reference: 'other/x', name: 'x', urlsExpireAt: '2099-01-01 00:00:00' }, 'attachment'),
+      /^Error: No URL\.$/,
+    );
+  });
+
+  it('throws the package error texts by default', async () => {
+    const { store, source } = setup();
+    source.bindDispatch(store.dispatch);
+    await assert.rejects(source.readFileContent({ reference: 'drive/404', name: 'x', urlsExpireAt: null }, 'inline'), /The file is no longer readable\./);
+  });
+});
+
 describe('drive screen link', () => {
   it('builds the route with the non-empty parts of the place', () => {
     assert.equal(buildDriveScreenHref({}), '/drive');
@@ -112,5 +178,11 @@ describe('drive card state', () => {
     assert.equal(translateDriveCardState('archived'), 'archived');
     assert.equal(translateDriveCardState(null), null);
     assert.equal(translateDriveCardState(''), null);
+  });
+
+  it('takes the host texts and translation', () => {
+    assert.equal(translateDriveCardState('blocked', { blocked: 'Gesperrt' }), 'Gesperrt');
+    assert.equal(translateDriveCardState('written by a third party', {}, text => text.toUpperCase()), 'WRITTEN BY A THIRD PARTY');
+    assert.equal(translateDriveCardState('archived', { blocked: 'Gesperrt' }, () => 'never'), 'archived');
   });
 });

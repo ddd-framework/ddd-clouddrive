@@ -40,6 +40,10 @@
       "types": "./dist/canvas/index.d.ts",
       "import": "./dist/canvas/index.js"
     },
+    "./pure": {
+      "types": "./dist/pure/index.d.ts",
+      "import": "./dist/pure/index.js"
+    },
     "./i18n-keys.json": "./dist/i18n-keys.json",
     "./package.json": "./package.json"
   },

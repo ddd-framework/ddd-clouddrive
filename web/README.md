@@ -5,10 +5,11 @@ the Composer package `mgamadeus/ddd-clouddrive` (same repository, same version, 
 
 | Entry | What it holds | Peers |
 |---|---|---|
-| `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api — and the payload types | `@mgamadeus/ddd-admin-ui` |
+| `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api; `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })` — one injection for a prefix per scope, `forScope(scope)` answers each scope's api ([Prefix per scope](#prefix-per-scope)) — and the payload types | `@mgamadeus/ddd-admin-ui` |
 | `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui`, `react`, `lucide-react` ≥ 1.57.0 |
-| `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
+| `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute?, buildDriveScreenHref?, buildCardOpenLink?, texts?, translate? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
 | `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api, screenRoute?, fileHeaderVariant?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` | `@mgamadeus/ddd-agents` ≥ 0.17.0, `@mgamadeus/ddd-admin-ui` ≥ 0.11.0, `react`, `lucide-react` ≥ 1.57.0 |
+| `@mgamadeus/ddd-clouddrive/pure` | the request builders of every route (`buildCloudDriveRequests(apiPrefix, externalApiPrefix?)`, `defaultExternalApiPrefixOf`, type `CloudDriveRequest`), the upload sender (`sendDriveUpload`, `driveUploadIdempotencyKeyOf`, `DRIVE_UPLOAD_ATTEMPTS`, `DRIVE_UPLOAD_BODY_TYPE`, types `DriveUploadSender`, `DriveUploadProgress`, `DriveUploadIdentity`), `formatDriveSize`, `parseDriveTime` and the payload types — for a host that sends the requests itself ([Without React](#without-react-pure)) | none (no React, no RTK, no `@mgamadeus/ddd-admin-ui`) |
 
 ## Drive screen
 
@@ -51,6 +52,34 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
 - The texts are the keys of `@mgamadeus/ddd-admin-ui`'s translation store (English keys, the host translates).
 - Tailwind scans the class names in `dist`: add the package to the host's sources
   (`@source "../node_modules/@mgamadeus/ddd-clouddrive/dist";`) next to `@mgamadeus/ddd-admin-ui`.
+
+## Prefix per scope
+
+A host whose drive routes sit under a path parameter (`/api/cloudDrive/locations/{locationId}`) keeps one RTK store
+for every location: `apiPrefixOf` instead of `apiPrefix` injects the operations once, and `forScope(scope)` answers the
+`CloudDriveApi` of one scope.
+
+```tsx
+import { createCloudDriveApi } from '@mgamadeus/ddd-clouddrive';
+
+export const locationDriveApi = createCloudDriveApi({
+  baseApi: appApi,
+  apiPrefixOf: ({ locationId }: { locationId: number }) => `/api/cloudDrive/locations/${locationId}`,
+  externalApiPrefixOf: ({ locationId }) => `/api/cloudDrive/locations/${locationId}/external`, // optional
+});
+
+<CloudDriveScreen api={locationDriveApi.forScope({ locationId })} {/* … */} />
+```
+
+- Every hook of a scope hands the resolved prefixes to the operation with its argument (`{ cloudDriveScope: {
+  apiPrefix, externalApiPrefix }, arg }`), so RTK Query keys the cache by the resolved prefix: two locations never share
+  an entry, the same location twice shares one.
+- `forScope()` answers the same object for the same resolved prefixes (stable hooks across renders); its mutation
+  triggers are stable as RTK's are.
+- The scoped operations have endpoint names of their own (`…Scoped`): a fixed-prefix api and a scoped api live on one
+  host api. The cache tags are shared: a write in one location refetches the mounted drive queries of every location.
+- `apiPrefix` keeps working unchanged; `apiPrefix` and `apiPrefixOf` exclude each other. `createCloudDriveCardsSource`
+  and `registerCloudDriveCanvases` take an api of one prefix (`forScope(…)` for the canvas).
 
 ## Connected drives (a drive of another provider)
 
@@ -126,6 +155,24 @@ short-lived URLs (read again when they expired) or `GET {apiPrefix}/nodes/{id}/c
 (`CloudDrive.settings.adminLinkTemplate` on the server) becomes its link into the drive screen.
 `buildDriveScreenHref({ space, path, file, node, search }, route)` writes the screen's URL keys; `search` becomes the
 file list's search `q`, which the screen opens from the folder the link names.
+
+A host whose drive screen is not the admin screen the server links to, or that brings its own texts:
+
+```ts
+createCloudDriveCardsSource({
+  baseApi: appApi,
+  apiPrefix: '/api/cloudDrive/locations/9',
+  // the card's own link (default: the server's adminLink); null = none, the agents then ask buildDriveScreenHref
+  buildCardOpenLink: card => `/locations/9/files?node=${card.reference.replace('drive/', '')}`,
+  screenRoute: '/locations/9/files', // or buildDriveScreenHref: card => … | null
+  texts: { pendingScan: 'Wird geprüft' }, // pendingScan, blocked, writtenByThirdParty, fileNoLongerReadable, fileHasNoContentUrl
+  translate: (text, { context }) => i18n.t(text, { context }), // default: translateText of @mgamadeus/ddd-admin-ui/i18n
+});
+```
+
+A text in `texts` is used as it is; the others are the package's English texts through `translate` (the state lines,
+context `drive-card-state`; the two error texts stay English unless `texts` names them). Without these options the
+source behaves as before.
 
 ## Files and folders in the canvas beside the agent chat
 
@@ -213,6 +260,23 @@ the URL only of an inline `image/svg+xml` grant, and a file without such a copy 
 contains is executed. The canvases stay through the conversation
 (`pinned`) and come back after a reload. The canvas bodies run inside the host's Redux provider (the api's hooks) and
 inside `AdminUiProvider` (links, texts). Without the call nothing changes.
+
+## Without React (`./pure`)
+
+```ts
+import { buildCloudDriveRequests, sendDriveUpload } from '@mgamadeus/ddd-clouddrive/pure';
+
+const requests = buildCloudDriveRequests('/api/admin/common/cloudDrive');
+const { url, method, body } = requests.reserveUpload({ driveSpaceId: 3, fileName: 'Logo.svg', sizeBytes: file.size });
+// … send it with the host's own client, then:
+await sendDriveUpload(reservation, file, {
+  putContent: (driveBlobId, content, signal) => send(requests.putUploadContent({ driveBlobId, body: content }), signal),
+  putPart: (driveBlobId, partNumber, content, signal) => send(requests.putUploadPart({ driveBlobId, partNumber, body: content }), signal),
+});
+```
+
+The entry imports no package: no React, no RTK, no `@mgamadeus/ddd-admin-ui` (a test and `scripts/check-package.mjs`
+hold it so). The requests are the ones `createCloudDriveApi` injects; `.` exports the same `buildCloudDriveRequests`.
 
 ## Texts
 

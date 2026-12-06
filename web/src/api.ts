@@ -3,14 +3,12 @@ import {
   type ApiQueryHook,
   type InjectableBaseApi,
   type InjectedEndpointDefinition,
-  type InjectedRequest,
   injectEndpointsOnce,
   type StaticQueryFailure,
   staticMutationHook,
   staticQueryHook,
-  toQueryString,
-  trimApiPrefix,
 } from '@mgamadeus/ddd-admin-ui/logic/pure';
+import { buildCloudDriveRequests, type CloudDriveRequests, defaultExternalApiPrefixOf, trimDriveApiPrefix } from './requests.ts';
 import type {
   DriveChangeEventListItem,
   DriveChildrenArg,
@@ -89,6 +87,9 @@ import type {
   DriveCrossSpaceSearchArg,
   DriveCrossSpaceSearchResponse,
 } from './types.ts';
+
+export { buildCloudDriveRequests, defaultExternalApiPrefixOf } from './requests.ts';
+export type { CloudDriveRequest, CloudDriveRequests } from './requests.ts';
 
 /** The cache tag type of the cloud drive operations (ids `SPACES`, `NODES`, `EXTERNAL_ITEMS`). */
 export const CLOUD_DRIVE_TAG = 'AdminUiCloudDrive';
@@ -256,177 +257,41 @@ export interface CreateCloudDriveApiOptions {
    * the spaces. Absent: no request goes to those routes (their hooks exist, on `{apiPrefix}/external`).
    */
   externalApiPrefix?: string;
+  /** Not with `apiPrefix`: a resolver makes a scoped api (`CreateScopedCloudDriveApiOptions`). */
+  apiPrefixOf?: never;
 }
 
-const idOf = (id: number): string => encodeURIComponent(String(id));
+/**
+ * A cloud drive api whose prefix depends on a scope: one injection into the host's api serves every scope (every
+ * location of `/cloudDrive/locations/{locationId}`), so the host keeps one RTK store for all of them.
+ */
+export interface CreateScopedCloudDriveApiOptions<TScope> {
+  /** The host's RTK Query api (`createApi` with the React hooks module). */
+  baseApi: InjectableBaseApi;
+  /**
+   * The prefix of one scope, without a trailing slash (`scope => `/api/cloudDrive/locations/${scope.locationId}``).
+   * Called once per `forScope(scope)`; the resolved prefix is part of every request's argument, so it keys the cache.
+   */
+  apiPrefixOf: (scope: TScope) => string;
+  /**
+   * The prefix of the external drive routes of one scope. Set: the screen lists connected drives (`hasExternalDrives`);
+   * absent: no request goes to them (their hooks exist, on `{apiPrefixOf(scope)}/external`).
+   */
+  externalApiPrefixOf?: (scope: TScope) => string;
+  /** As `CreateCloudDriveApiOptions.audience`, for every scope. */
+  audience?: CloudDriveAudience;
+  /** Not with `apiPrefixOf`. */
+  apiPrefix?: never;
+}
 
-/** A JSON body without its `null` and `undefined` values (the external routes read an absent field as "not given"). */
-const withoutEmptyValues = <TBody extends object>(body: TBody): Partial<TBody> =>
-  Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null && value !== undefined)) as Partial<TBody>;
-
-/** `PDF,IMAGE` (the `families` parameter); none = absent. */
-const familiesParamOf = (families: readonly string[] | undefined): string | undefined => (families && families.length > 0 ? families.join(',') : undefined);
-
-/** Where the external drive routes are mounted when the host names no prefix. */
-export const defaultExternalApiPrefixOf = (apiPrefix: string): string => `${trimApiPrefix(apiPrefix)}/external`;
-
-/** The request of every operation, on `apiPrefix` (the external drive routes on `externalApiPrefix`). Pure: no RTK runtime. */
-export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: string) => {
-  const prefix = trimApiPrefix(apiPrefix);
-  const external = trimApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix));
-  return {
-    spaces: (arg?: DriveSpacesArg | void): InjectedRequest => ({
-      url: `${prefix}/spaces/list${toQueryString({ includeHiddenSpaces: arg && arg.includeHiddenSpaces ? true : undefined })}`,
-    }),
-    children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveChildrenArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/children${toQueryString({
-        folderNodeId, cursor, limit, includeSystem, recursive, query, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe,
-        updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
-      })}`,
-    }),
-    search: ({ driveSpaceId, query, cursor, limit, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveSearchArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${toQueryString({
-        query, cursor, limit, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
-      })}`,
-    }),
-    uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploaders${toQueryString({ folderNodeId, recursive, includeSystem })}`,
-    }),
-    familyCounts: ({ driveSpaceId, folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy }: DriveFamilyCountsArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/familyCounts${toQueryString({
-        folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy,
-      })}`,
-    }),
-    space: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}` }),
-    openSpaceOffer: ({ offerKey }: DriveSpaceOfferOpenArg): InjectedRequest => ({
-      url: `${prefix}/spaceOffers/${encodeURIComponent(offerKey)}/open`, method: 'POST', body: {},
-    }),
-    trashList: ({ driveSpaceId, cursor, limit }: DriveTrashArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/trash${toQueryString({ cursor, limit })}`,
-    }),
-    folders: ({ driveSpaceId, includeSystem }: DriveFoldersArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/folders${toQueryString({ includeSystem })}`,
-    }),
-    versions: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/versions` }),
-    events: ({ driveNodeId, limit, eventGroup, eventTypes }: DriveEventsArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/events${toQueryString({ limit, eventGroup, eventTypes })}`,
-    }),
-    resolve: ({ driveSpaceId, path }: DriveLocationResolveArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/resolve${toQueryString({ path })}`,
-    }),
-    restoreVersion: ({ driveNodeId, driveFileVersionId }: DriveVersionRestoreArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/versions/${idOf(driveFileVersionId)}/restore`, method: 'POST',
-    }),
-    metadata: ({ driveNodeId, ...body }: DriveNodeMetadataArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/metadata`, method: 'POST', body }),
-    bulkMove: ({ driveSpaceId, ...body }: DriveNodesBulkMoveArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/move`, method: 'POST', body }),
-    bulkCopy: ({ driveSpaceId, ...body }: DriveNodesCopyArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/copy`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    bulkTrash: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/trash`, method: 'POST', body }),
-    bulkRestore: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/restore`, method: 'POST', body }),
-    bulkPurge: ({ driveSpaceId, ...body }: DriveNodesBulkArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/nodes/purge`, method: 'POST', body }),
-    emptyTrash: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/trash/empty`, method: 'POST' }),
-    trashOverview: (arg?: DriveTrashOverviewArg | void): InjectedRequest => ({
-      url: `${prefix}/trash${toQueryString(arg ? { driveSpaceId: arg.driveSpaceId ?? undefined, limit: arg.limit, cursor: arg.cursor ?? undefined, limitPerSpace: arg.limitPerSpace } : {})}`,
-    }),
-    trashVersion: ({ driveNodeId, driveFileVersionId }: DriveVersionRestoreArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/versions/${idOf(driveFileVersionId)}/trash`, method: 'POST',
-    }),
-    restoreTrashedVersion: ({ driveNodeId, driveFileVersionId }: DriveVersionRestoreArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/versions/${idOf(driveFileVersionId)}/trash/restore`, method: 'POST',
-    }),
-    purgeVersions: ({ driveSpaceId, ...body }: DriveVersionsPurgeArg): InjectedRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}/versions/purge`, method: 'POST', body }),
-    node: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}` }),
-    createFolder: ({ driveSpaceId, ...body }: DriveFolderCreateArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/folders`, method: 'POST', body,
-    }),
-    reserveUpload: ({ driveSpaceId, ...body }: DriveUploadReserveArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploads`, method: 'POST', body,
-    }),
-    checkUploadNames: ({ driveSpaceId, ...body }: DriveUploadNameCheckArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploads/nameCheck`, method: 'POST', body,
-    }),
-    putUploadContent: ({ driveBlobId, body }: DriveUploadContentArg): InjectedRequest => ({
-      url: `${prefix}/uploads/${idOf(driveBlobId)}/content`, method: 'PUT', body,
-    }),
-    putUploadPart: ({ driveBlobId, partNumber, body }: DriveUploadPartArg): InjectedRequest => ({
-      url: `${prefix}/uploads/${idOf(driveBlobId)}/parts/${idOf(partNumber)}`, method: 'PUT', body,
-    }),
-    uploadState: ({ driveBlobId }: DriveUploadStateArg): InjectedRequest => ({
-      url: `${prefix}/uploads/${idOf(driveBlobId)}/parts`, method: 'POST', body: {},
-    }),
-    completeUpload: ({ driveBlobId, ...body }: DriveUploadCompleteArg): InjectedRequest => ({
-      url: `${prefix}/uploads/${idOf(driveBlobId)}/complete`, method: 'POST', body,
-    }),
-    content: ({ driveNodeId, purpose, versionId }: DriveContentArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/content${toQueryString({ purpose, versionId })}`,
-    }),
-    rendition: ({ driveNodeId, versionId }: DriveRenditionArg): InjectedRequest => ({
-      url: `${prefix}/nodes/${idOf(driveNodeId)}/rendition${toQueryString({ versionId })}`,
-    }),
-    move: ({ driveNodeId, ...body }: DriveNodeMoveArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/move`, method: 'POST', body }),
-    trash: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/trash`, method: 'POST' }),
-    restore: ({ driveNodeId }: DriveNodeIdArg): InjectedRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/restore`, method: 'POST' }),
-    cards: (body: DriveFileCardsArg): InjectedRequest => ({ url: `${prefix}/cards`, method: 'POST', body }),
-    externalSpaces: (): InjectedRequest => ({ url: `${external}/spaces/list` }),
-    externalSpace: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}` }),
-    externalChildren: ({ driveSpaceId, parentItemId, cursor, limit }: DriveExternalChildrenArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/children${toQueryString({ parentItemId, cursor, limit })}`,
-    }),
-    externalFolders: ({ driveSpaceId }: DriveSpaceIdArg): InjectedRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}/folders` }),
-    crossSpaceSearch: ({ query, continuation, limit, ...filters }: DriveCrossSpaceSearchArg): InjectedRequest => ({
-      url: `${prefix}/search${toQueryString({ query, continuation, limit, ...filters })}`,
-    }),
-    externalSearch: ({ driveSpaceId, query, continuation, limit, ...filters }: DriveExternalSearchArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/search${toQueryString({ query, continuation, limit, ...filters })}`,
-    }),
-    externalItem: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}` }),
-    externalContent: ({ driveExternalItemId, ...body }: DriveExternalContentArg): InjectedRequest => ({
-      url: `${external}/items/${idOf(driveExternalItemId)}/content`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalRendition: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}/rendition` }),
-    externalCreateFolder: ({ driveSpaceId, ...body }: DriveExternalFolderCreateArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/folders`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalReserveUpload: ({ driveSpaceId, ...body }: DriveUploadReserveArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/uploads`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalPutUploadContent: ({ driveBlobId, body }: DriveUploadContentArg): InjectedRequest => ({
-      url: `${external}/uploads/${idOf(driveBlobId)}/content`, method: 'PUT', body,
-    }),
-    externalPutUploadPart: ({ driveBlobId, partNumber, body }: DriveUploadPartArg): InjectedRequest => ({
-      url: `${external}/uploads/${idOf(driveBlobId)}/parts/${idOf(partNumber)}`, method: 'PUT', body,
-    }),
-    externalUploadState: ({ driveBlobId }: DriveUploadStateArg): InjectedRequest => ({
-      url: `${external}/uploads/${idOf(driveBlobId)}/parts`, method: 'POST', body: {},
-    }),
-    externalCompleteUpload: ({ driveBlobId, ...body }: DriveExternalUploadCompleteArg): InjectedRequest => ({
-      url: `${external}/uploads/${idOf(driveBlobId)}/complete`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalMove: ({ driveExternalItemId, ...body }: DriveExternalItemMoveArg): InjectedRequest => ({
-      url: `${external}/items/${idOf(driveExternalItemId)}/move`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalTrash: ({ driveExternalItemId }: DriveExternalItemIdArg): InjectedRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}/trash`, method: 'POST' }),
-    externalCopyToDrive: ({ driveExternalItemId, ...body }: DriveExternalCopyToDriveArg): InjectedRequest => ({
-      url: `${external}/items/${idOf(driveExternalItemId)}/copyToDrive`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    archive: ({ driveSpaceId, ...body }: DriveArchiveCreateArg): InjectedRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/archives`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalArchive: ({ driveSpaceId, ...body }: DriveExternalArchiveCreateArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/archives`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalBulkMove: ({ driveSpaceId, ...body }: DriveExternalItemsBulkArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/items/move`, method: 'POST', body: withoutEmptyValues(body),
-    }),
-    externalBulkCopy: ({ driveSpaceId, ...body }: DriveExternalItemsCopyArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/items/copy`, method: 'POST', body,
-    }),
-    externalBulkTrash: ({ driveSpaceId, driveExternalItemIds }: DriveExternalItemsBulkArg): InjectedRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/items/trash`, method: 'POST', body: { driveExternalItemIds },
-    }),
-  };
-};
+/** What `createCloudDriveApi({ apiPrefixOf })` returns: the `CloudDriveApi` of each scope, on one injection. */
+export interface ScopedCloudDriveApi<TScope> {
+  /**
+   * The api of one scope, for the screen (`<CloudDriveScreen api={scopedApi.forScope({ locationId })} />`), the canvas or
+   * the host's own hooks. The same resolved prefixes answer the same object, so its hooks stay stable across renders.
+   */
+  forScope: (scope: TScope) => CloudDriveApi;
+}
 
 const SPACES = { type: CLOUD_DRIVE_TAG, id: 'SPACES' } as const;
 const NODES = { type: CLOUD_DRIVE_TAG, id: 'NODES' } as const;
@@ -434,12 +299,11 @@ const NODES = { type: CLOUD_DRIVE_TAG, id: 'NODES' } as const;
 const EXTERNAL_ITEMS = { type: CLOUD_DRIVE_TAG, id: 'EXTERNAL_ITEMS' } as const;
 
 /**
- * The operations as injected. Every write invalidates `NODES` and `SPACES` (counters); content URLs are never cached.
- * A write in a connected drive invalidates `EXTERNAL_ITEMS` only; a copy into our drive `NODES` and `SPACES`.
+ * The operations on a set of request builders. Every write invalidates `NODES` and `SPACES` (counters); content URLs
+ * are never cached. A write in a connected drive invalidates `EXTERNAL_ITEMS` only; a copy into our drive `NODES` and
+ * `SPACES`.
  */
-export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPrefix?: string) => {
-  const requests = buildCloudDriveRequests(apiPrefix, externalApiPrefix);
-  return {
+const endpointDefinitionsOf = (requests: CloudDriveRequests) => ({
     adminUiDriveSpaces: { kind: 'query', request: requests.spaces, providesTags: [SPACES] },
     adminUiDriveChildren: { kind: 'query', request: requests.children, providesTags: [NODES] },
     adminUiDriveSearch: { kind: 'query', request: requests.search, providesTags: [NODES] },
@@ -503,17 +367,109 @@ export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPref
     adminUiDriveExternalItemsMove: { kind: 'mutation', request: requests.externalBulkMove, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalItemsCopy: { kind: 'mutation', request: requests.externalBulkCopy, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalItemsTrash: { kind: 'mutation', request: requests.externalBulkTrash, invalidatesTags: [EXTERNAL_ITEMS] },
-  } as const satisfies Record<string, InjectedEndpointDefinition<never>>;
-};
+}) as const satisfies Record<string, InjectedEndpointDefinition<never>>;
+
+/** The operations as injected, on `apiPrefix` (the external drive routes on `externalApiPrefix`). */
+export const cloudDriveEndpointDefinitions = (apiPrefix: string, externalApiPrefix?: string) =>
+  endpointDefinitionsOf(buildCloudDriveRequests(apiPrefix, externalApiPrefix));
+
+/** The endpoint names of the injected operations (`adminUiDriveSpaces`, …). */
+type CloudDriveEndpointName = keyof ReturnType<typeof cloudDriveEndpointDefinitions>;
+
+/** The hooks of a `CloudDriveApi` (without its flags `audience`, `hasExternalDrives`). */
+type CloudDriveHooks = Omit<Required<CloudDriveApi>, 'audience' | 'hasExternalDrives'>;
+
+/** The endpoint behind every hook of the api. */
+const CLOUD_DRIVE_HOOK_ENDPOINTS = {
+  useDriveSpacesQuery: 'adminUiDriveSpaces',
+  useDriveChildrenQuery: 'adminUiDriveChildren',
+  useDriveSearchQuery: 'adminUiDriveSearch',
+  useDriveUploadersQuery: 'adminUiDriveUploaders',
+  useDriveFamilyCountsQuery: 'adminUiDriveFamilyCounts',
+  useDriveNodeQuery: 'adminUiDriveNode',
+  useDriveFileCardsQuery: 'adminUiDriveFileCards',
+  useCreateDriveFolderMutation: 'adminUiDriveFolderCreate',
+  useReserveDriveUploadMutation: 'adminUiDriveUploadReserve',
+  useCheckDriveUploadNamesMutation: 'adminUiDriveUploadNameCheck',
+  usePutDriveUploadContentMutation: 'adminUiDriveUploadContent',
+  usePutDriveUploadPartMutation: 'adminUiDriveUploadPart',
+  useDriveUploadStateMutation: 'adminUiDriveUploadState',
+  useCompleteDriveUploadMutation: 'adminUiDriveUploadComplete',
+  useDriveContentMutation: 'adminUiDriveContent',
+  useDriveRenditionMutation: 'adminUiDriveRendition',
+  useMoveDriveNodeMutation: 'adminUiDriveNodeMove',
+  useTrashDriveNodeMutation: 'adminUiDriveNodeTrash',
+  useRestoreDriveNodeMutation: 'adminUiDriveNodeRestore',
+  useDriveSpaceQuery: 'adminUiDriveSpace',
+  useOpenDriveSpaceOfferMutation: 'adminUiDriveSpaceOfferOpen',
+  useDriveTrashQuery: 'adminUiDriveTrash',
+  useDriveFoldersQuery: 'adminUiDriveFolders',
+  useDriveVersionsQuery: 'adminUiDriveVersions',
+  useDriveEventsQuery: 'adminUiDriveEvents',
+  useRestoreDriveVersionMutation: 'adminUiDriveVersionRestore',
+  useUpdateDriveNodeMetadataMutation: 'adminUiDriveNodeMetadata',
+  useMoveDriveNodesMutation: 'adminUiDriveNodesMove',
+  useCopyDriveNodesMutation: 'adminUiDriveNodesCopy',
+  useTrashDriveNodesMutation: 'adminUiDriveNodesTrash',
+  useRestoreDriveNodesMutation: 'adminUiDriveNodesRestore',
+  usePurgeDriveNodesMutation: 'adminUiDriveNodesPurge',
+  useEmptyDriveTrashMutation: 'adminUiDriveTrashEmpty',
+  useDriveTrashOverviewQuery: 'adminUiDriveTrashOverview',
+  useTrashDriveVersionMutation: 'adminUiDriveVersionTrash',
+  useRestoreTrashedDriveVersionMutation: 'adminUiDriveVersionTrashRestore',
+  usePurgeDriveVersionsMutation: 'adminUiDriveVersionsPurge',
+  useResolveDriveLocationMutation: 'adminUiDriveResolve',
+  useExternalDriveSpacesQuery: 'adminUiDriveExternalSpaces',
+  useExternalDriveSpaceQuery: 'adminUiDriveExternalSpace',
+  useExternalDriveChildrenQuery: 'adminUiDriveExternalChildren',
+  useExternalDriveFoldersQuery: 'adminUiDriveExternalFolders',
+  useExternalDriveSearchQuery: 'adminUiDriveExternalSearch',
+  useFetchDriveCrossSpaceSearchMutation: 'adminUiDriveCrossSpaceSearchFetch',
+  useFetchExternalDriveSearchMutation: 'adminUiDriveExternalSearchFetch',
+  useExternalDriveItemQuery: 'adminUiDriveExternalItem',
+  useExternalDriveContentMutation: 'adminUiDriveExternalContent',
+  useExternalDriveRenditionMutation: 'adminUiDriveExternalRendition',
+  useCreateExternalDriveFolderMutation: 'adminUiDriveExternalFolderCreate',
+  useReserveExternalDriveUploadMutation: 'adminUiDriveExternalUploadReserve',
+  usePutExternalDriveUploadContentMutation: 'adminUiDriveExternalUploadContent',
+  usePutExternalDriveUploadPartMutation: 'adminUiDriveExternalUploadPart',
+  useExternalDriveUploadStateMutation: 'adminUiDriveExternalUploadState',
+  useCompleteExternalDriveUploadMutation: 'adminUiDriveExternalUploadComplete',
+  useMoveExternalDriveItemMutation: 'adminUiDriveExternalItemMove',
+  useTrashExternalDriveItemMutation: 'adminUiDriveExternalItemTrash',
+  useCopyExternalDriveItemToDriveMutation: 'adminUiDriveExternalCopyToDrive',
+  useCreateDriveArchiveMutation: 'adminUiDriveArchive',
+  useCreateExternalDriveArchiveMutation: 'adminUiDriveExternalArchive',
+  useMoveExternalDriveItemsMutation: 'adminUiDriveExternalItemsMove',
+  useCopyExternalDriveItemsMutation: 'adminUiDriveExternalItemsCopy',
+  useTrashExternalDriveItemsMutation: 'adminUiDriveExternalItemsTrash',
+} as const satisfies Record<keyof CloudDriveHooks, CloudDriveEndpointName>;
+
+const CLOUD_DRIVE_HOOK_NAMES = Object.keys(CLOUD_DRIVE_HOOK_ENDPOINTS) as (keyof CloudDriveHooks)[];
 
 /**
  * Injects the cloud drive operations into the host's RTK Query api and returns their hooks. Call it once at module
  * scope: `export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix: '/api/admin/common/cloudDrive' });`
+ *
+ * With `apiPrefixOf` instead of `apiPrefix` (a prefix that holds a path parameter, `/cloudDrive/locations/{locationId}`)
+ * one injection serves every scope: the result's `forScope(scope)` is the `CloudDriveApi` of one scope, its requests on
+ * `apiPrefixOf(scope)` and its cache entries keyed by that prefix.
  */
-export const createCloudDriveApi = ({ baseApi, apiPrefix, audience, externalApiPrefix }: CreateCloudDriveApiOptions): CloudDriveApi => {
+export function createCloudDriveApi(options: CreateCloudDriveApiOptions): CloudDriveApi;
+export function createCloudDriveApi<TScope>(options: CreateScopedCloudDriveApiOptions<TScope>): ScopedCloudDriveApi<TScope>;
+export function createCloudDriveApi<TScope>(
+  options: CreateCloudDriveApiOptions | CreateScopedCloudDriveApiOptions<TScope>,
+): CloudDriveApi | ScopedCloudDriveApi<TScope> {
+  if ('apiPrefixOf' in options && typeof options.apiPrefixOf === 'function') return createScopedCloudDriveApi(options);
+  const { baseApi, apiPrefix, audience, externalApiPrefix } = options as CreateCloudDriveApiOptions;
   const hooks = injectCloudDriveEndpoints(baseApi, apiPrefix, externalApiPrefix);
-  if (!audience && externalApiPrefix === undefined) return hooks;
-  return { ...hooks, ...(audience ? { audience } : {}), ...(externalApiPrefix === undefined ? {} : { hasExternalDrives: true }) };
+  return withCloudDriveFlags(hooks, audience, externalApiPrefix !== undefined);
+}
+
+/** The hooks with the api's flags; the hooks themselves when there is none. */
+const withCloudDriveFlags = (hooks: CloudDriveApi, audience: CloudDriveAudience | undefined, hasExternalDrives: boolean): CloudDriveApi => {
+  if (!audience && !hasExternalDrives) return hooks;
+  return { ...hooks, ...(audience ? { audience } : {}), ...(hasExternalDrives ? { hasExternalDrives: true } : {}) };
 };
 
 /**
@@ -522,73 +478,104 @@ export const createCloudDriveApi = ({ baseApi, apiPrefix, audience, externalApiP
  * inject the same endpoint names twice (RTK warns per endpoint "without overrideExisting").
  */
 const cloudDriveMemoKeyOf = (apiPrefix: string, externalApiPrefix?: string): string =>
-  `clouddrive:${trimApiPrefix(apiPrefix)}|${trimApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix))}`;
+  `clouddrive:${trimDriveApiPrefix(apiPrefix)}|${trimDriveApiPrefix(externalApiPrefix ?? defaultExternalApiPrefixOf(apiPrefix))}`;
 
 const injectCloudDriveEndpoints = (baseApi: InjectableBaseApi, apiPrefix: string, externalApiPrefix?: string): CloudDriveApi =>
-  injectEndpointsOnce(baseApi, cloudDriveMemoKeyOf(apiPrefix, externalApiPrefix), [CLOUD_DRIVE_TAG], cloudDriveEndpointDefinitions(apiPrefix, externalApiPrefix), hookOf => ({
-    useDriveSpacesQuery: hookOf('adminUiDriveSpaces') as CloudDriveApi['useDriveSpacesQuery'],
-    useDriveChildrenQuery: hookOf('adminUiDriveChildren') as CloudDriveApi['useDriveChildrenQuery'],
-    useDriveSearchQuery: hookOf('adminUiDriveSearch') as CloudDriveApi['useDriveSearchQuery'],
-    useDriveUploadersQuery: hookOf('adminUiDriveUploaders') as CloudDriveApi['useDriveUploadersQuery'],
-    useDriveFamilyCountsQuery: hookOf('adminUiDriveFamilyCounts') as CloudDriveApi['useDriveFamilyCountsQuery'],
-    useDriveNodeQuery: hookOf('adminUiDriveNode') as CloudDriveApi['useDriveNodeQuery'],
-    useDriveFileCardsQuery: hookOf('adminUiDriveFileCards') as CloudDriveApi['useDriveFileCardsQuery'],
-    useCreateDriveFolderMutation: hookOf('adminUiDriveFolderCreate') as CloudDriveApi['useCreateDriveFolderMutation'],
-    useReserveDriveUploadMutation: hookOf('adminUiDriveUploadReserve') as CloudDriveApi['useReserveDriveUploadMutation'],
-    useCheckDriveUploadNamesMutation: hookOf('adminUiDriveUploadNameCheck') as CloudDriveApi['useCheckDriveUploadNamesMutation'],
-    usePutDriveUploadContentMutation: hookOf('adminUiDriveUploadContent') as CloudDriveApi['usePutDriveUploadContentMutation'],
-    usePutDriveUploadPartMutation: hookOf('adminUiDriveUploadPart') as CloudDriveApi['usePutDriveUploadPartMutation'],
-    useDriveUploadStateMutation: hookOf('adminUiDriveUploadState') as CloudDriveApi['useDriveUploadStateMutation'],
-    useCompleteDriveUploadMutation: hookOf('adminUiDriveUploadComplete') as CloudDriveApi['useCompleteDriveUploadMutation'],
-    useDriveContentMutation: hookOf('adminUiDriveContent') as CloudDriveApi['useDriveContentMutation'],
-    useDriveRenditionMutation: hookOf('adminUiDriveRendition') as CloudDriveApi['useDriveRenditionMutation'],
-    useMoveDriveNodeMutation: hookOf('adminUiDriveNodeMove') as CloudDriveApi['useMoveDriveNodeMutation'],
-    useTrashDriveNodeMutation: hookOf('adminUiDriveNodeTrash') as CloudDriveApi['useTrashDriveNodeMutation'],
-    useRestoreDriveNodeMutation: hookOf('adminUiDriveNodeRestore') as CloudDriveApi['useRestoreDriveNodeMutation'],
-    useDriveSpaceQuery: hookOf('adminUiDriveSpace') as CloudDriveApi['useDriveSpaceQuery'],
-    useOpenDriveSpaceOfferMutation: hookOf('adminUiDriveSpaceOfferOpen') as NonNullable<CloudDriveApi['useOpenDriveSpaceOfferMutation']>,
-    useDriveTrashQuery: hookOf('adminUiDriveTrash') as CloudDriveApi['useDriveTrashQuery'],
-    useDriveFoldersQuery: hookOf('adminUiDriveFolders') as CloudDriveApi['useDriveFoldersQuery'],
-    useDriveVersionsQuery: hookOf('adminUiDriveVersions') as CloudDriveApi['useDriveVersionsQuery'],
-    useDriveEventsQuery: hookOf('adminUiDriveEvents') as CloudDriveApi['useDriveEventsQuery'],
-    useRestoreDriveVersionMutation: hookOf('adminUiDriveVersionRestore') as CloudDriveApi['useRestoreDriveVersionMutation'],
-    useUpdateDriveNodeMetadataMutation: hookOf('adminUiDriveNodeMetadata') as CloudDriveApi['useUpdateDriveNodeMetadataMutation'],
-    useMoveDriveNodesMutation: hookOf('adminUiDriveNodesMove') as CloudDriveApi['useMoveDriveNodesMutation'],
-    useCopyDriveNodesMutation: hookOf('adminUiDriveNodesCopy') as CloudDriveApi['useCopyDriveNodesMutation'],
-    useTrashDriveNodesMutation: hookOf('adminUiDriveNodesTrash') as CloudDriveApi['useTrashDriveNodesMutation'],
-    useRestoreDriveNodesMutation: hookOf('adminUiDriveNodesRestore') as CloudDriveApi['useRestoreDriveNodesMutation'],
-    usePurgeDriveNodesMutation: hookOf('adminUiDriveNodesPurge') as CloudDriveApi['usePurgeDriveNodesMutation'],
-    useEmptyDriveTrashMutation: hookOf('adminUiDriveTrashEmpty') as CloudDriveApi['useEmptyDriveTrashMutation'],
-    useDriveTrashOverviewQuery: hookOf('adminUiDriveTrashOverview') as CloudDriveApi['useDriveTrashOverviewQuery'],
-    useTrashDriveVersionMutation: hookOf('adminUiDriveVersionTrash') as CloudDriveApi['useTrashDriveVersionMutation'],
-    useRestoreTrashedDriveVersionMutation: hookOf('adminUiDriveVersionTrashRestore') as CloudDriveApi['useRestoreTrashedDriveVersionMutation'],
-    usePurgeDriveVersionsMutation: hookOf('adminUiDriveVersionsPurge') as CloudDriveApi['usePurgeDriveVersionsMutation'],
-    useResolveDriveLocationMutation: hookOf('adminUiDriveResolve') as CloudDriveApi['useResolveDriveLocationMutation'],
-    useExternalDriveSpacesQuery: hookOf('adminUiDriveExternalSpaces') as CloudDriveApi['useExternalDriveSpacesQuery'],
-    useExternalDriveSpaceQuery: hookOf('adminUiDriveExternalSpace') as CloudDriveApi['useExternalDriveSpaceQuery'],
-    useExternalDriveChildrenQuery: hookOf('adminUiDriveExternalChildren') as CloudDriveApi['useExternalDriveChildrenQuery'],
-    useExternalDriveFoldersQuery: hookOf('adminUiDriveExternalFolders') as CloudDriveApi['useExternalDriveFoldersQuery'],
-    useExternalDriveSearchQuery: hookOf('adminUiDriveExternalSearch') as CloudDriveApi['useExternalDriveSearchQuery'],
-    useFetchDriveCrossSpaceSearchMutation: hookOf('adminUiDriveCrossSpaceSearchFetch') as NonNullable<CloudDriveApi['useFetchDriveCrossSpaceSearchMutation']>,
-    useFetchExternalDriveSearchMutation: hookOf('adminUiDriveExternalSearchFetch') as NonNullable<CloudDriveApi['useFetchExternalDriveSearchMutation']>,
-    useExternalDriveItemQuery: hookOf('adminUiDriveExternalItem') as CloudDriveApi['useExternalDriveItemQuery'],
-    useExternalDriveContentMutation: hookOf('adminUiDriveExternalContent') as CloudDriveApi['useExternalDriveContentMutation'],
-    useExternalDriveRenditionMutation: hookOf('adminUiDriveExternalRendition') as CloudDriveApi['useExternalDriveRenditionMutation'],
-    useCreateExternalDriveFolderMutation: hookOf('adminUiDriveExternalFolderCreate') as CloudDriveApi['useCreateExternalDriveFolderMutation'],
-    useReserveExternalDriveUploadMutation: hookOf('adminUiDriveExternalUploadReserve') as CloudDriveApi['useReserveExternalDriveUploadMutation'],
-    usePutExternalDriveUploadContentMutation: hookOf('adminUiDriveExternalUploadContent') as CloudDriveApi['usePutExternalDriveUploadContentMutation'],
-    usePutExternalDriveUploadPartMutation: hookOf('adminUiDriveExternalUploadPart') as CloudDriveApi['usePutExternalDriveUploadPartMutation'],
-    useExternalDriveUploadStateMutation: hookOf('adminUiDriveExternalUploadState') as CloudDriveApi['useExternalDriveUploadStateMutation'],
-    useCompleteExternalDriveUploadMutation: hookOf('adminUiDriveExternalUploadComplete') as CloudDriveApi['useCompleteExternalDriveUploadMutation'],
-    useMoveExternalDriveItemMutation: hookOf('adminUiDriveExternalItemMove') as CloudDriveApi['useMoveExternalDriveItemMutation'],
-    useTrashExternalDriveItemMutation: hookOf('adminUiDriveExternalItemTrash') as CloudDriveApi['useTrashExternalDriveItemMutation'],
-    useCopyExternalDriveItemToDriveMutation: hookOf('adminUiDriveExternalCopyToDrive') as CloudDriveApi['useCopyExternalDriveItemToDriveMutation'],
-    useCreateDriveArchiveMutation: hookOf('adminUiDriveArchive') as CloudDriveApi['useCreateDriveArchiveMutation'],
-    useCreateExternalDriveArchiveMutation: hookOf('adminUiDriveExternalArchive') as CloudDriveApi['useCreateExternalDriveArchiveMutation'],
-    useMoveExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsMove') as CloudDriveApi['useMoveExternalDriveItemsMutation'],
-    useCopyExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsCopy') as CloudDriveApi['useCopyExternalDriveItemsMutation'],
-    useTrashExternalDriveItemsMutation: hookOf('adminUiDriveExternalItemsTrash') as CloudDriveApi['useTrashExternalDriveItemsMutation'],
-  }));
+  injectEndpointsOnce(baseApi, cloudDriveMemoKeyOf(apiPrefix, externalApiPrefix), [CLOUD_DRIVE_TAG], cloudDriveEndpointDefinitions(apiPrefix, externalApiPrefix), hookOf =>
+    Object.fromEntries(CLOUD_DRIVE_HOOK_NAMES.map(hookName => [hookName, hookOf(CLOUD_DRIVE_HOOK_ENDPOINTS[hookName])])) as unknown as CloudDriveApi);
+
+/** The resolved prefixes a scoped request carries: part of the argument, so part of RTK Query's cache key. */
+export interface CloudDriveScopePrefixes {
+  apiPrefix: string;
+  externalApiPrefix: string;
+}
+
+/** The argument of a scoped operation: the scope's resolved prefixes and the operation's own argument. */
+export interface CloudDriveScopedArg<TArg> {
+  cloudDriveScope: CloudDriveScopePrefixes;
+  arg: TArg;
+}
+
+/** The argument a scoped hook hands to the injected operation. */
+export const scopedCloudDriveArgOf = <TArg>(prefixes: CloudDriveScopePrefixes, arg: TArg): CloudDriveScopedArg<TArg> => ({
+  cloudDriveScope: prefixes,
+  arg,
+});
+
+/** The endpoint name of a scoped operation: its own names, so a fixed and a scoped api live on one base api. */
+const scopedEndpointNameOf = (endpointName: string): string => `${endpointName}Scoped`;
+
+/** The request builders of a scoped injection: each reads the prefixes from its argument. */
+const scopedCloudDriveRequests = (): CloudDriveRequests => {
+  const operationNames = Object.keys(buildCloudDriveRequests('')) as (keyof CloudDriveRequests)[];
+  return Object.fromEntries(
+    operationNames.map(operationName => [
+      operationName,
+      ({ cloudDriveScope, arg }: CloudDriveScopedArg<never>) =>
+        (buildCloudDriveRequests(cloudDriveScope.apiPrefix, cloudDriveScope.externalApiPrefix)[operationName] as (arg: unknown) => unknown)(arg),
+    ]),
+  ) as unknown as CloudDriveRequests;
+};
+
+/** The injected hooks of the scoped operations (their arguments are `CloudDriveScopedArg`), by hook name. */
+type ScopedCloudDriveHooks = Record<keyof CloudDriveHooks, (...args: unknown[]) => unknown>;
+
+const SCOPED_MEMO_KEY = 'clouddrive:scoped';
+
+const injectScopedCloudDriveEndpoints = (baseApi: InjectableBaseApi): ScopedCloudDriveHooks => {
+  const definitions = Object.fromEntries(
+    Object.entries(endpointDefinitionsOf(scopedCloudDriveRequests())).map(([endpointName, definition]) => [scopedEndpointNameOf(endpointName), definition]),
+  ) as Record<string, InjectedEndpointDefinition<never>>;
+  return injectEndpointsOnce(baseApi, SCOPED_MEMO_KEY, [CLOUD_DRIVE_TAG], definitions, hookOf =>
+    Object.fromEntries(CLOUD_DRIVE_HOOK_NAMES.map(hookName => [hookName, hookOf(scopedEndpointNameOf(CLOUD_DRIVE_HOOK_ENDPOINTS[hookName]))])) as ScopedCloudDriveHooks);
+};
+
+type MutationTrigger = (arg: unknown) => unknown;
+
+/**
+ * The hooks of one scope over the scoped injection: a query hook passes `{ cloudDriveScope, arg }` and its options; a
+ * mutation hook answers a trigger that wraps the argument the same way. A trigger is wrapped once (RTK's trigger is
+ * stable per component), so the wrapped one is stable too.
+ */
+const cloudDriveHooksOfScope = (scopedHooks: ScopedCloudDriveHooks, prefixes: CloudDriveScopePrefixes): CloudDriveApi => {
+  const wrappedTriggers = new WeakMap<MutationTrigger, MutationTrigger>();
+  const wrapTrigger = (trigger: MutationTrigger): MutationTrigger => {
+    let wrapped = wrappedTriggers.get(trigger);
+    if (!wrapped) {
+      wrapped = (arg: unknown) => trigger(scopedCloudDriveArgOf(prefixes, arg));
+      wrappedTriggers.set(trigger, wrapped);
+    }
+    return wrapped;
+  };
+  const hooks = CLOUD_DRIVE_HOOK_NAMES.map(hookName => {
+    const scopedHook = scopedHooks[hookName];
+    if (hookName.endsWith('Mutation')) {
+      return [hookName, () => {
+        const [trigger, state] = scopedHook() as [MutationTrigger, unknown];
+        return [wrapTrigger(trigger), state] as const;
+      }];
+    }
+    return [hookName, (arg: unknown, options?: unknown) => scopedHook(scopedCloudDriveArgOf(prefixes, arg), options)];
+  });
+  return Object.fromEntries(hooks) as unknown as CloudDriveApi;
+};
+
+const createScopedCloudDriveApi = <TScope>({ baseApi, apiPrefixOf, externalApiPrefixOf, audience }: CreateScopedCloudDriveApiOptions<TScope>): ScopedCloudDriveApi<TScope> => {
+  const scopedHooks = injectScopedCloudDriveEndpoints(baseApi);
+  const apisByPrefixes = new Map<string, CloudDriveApi>();
+  return {
+    forScope: scope => {
+      const apiPrefix = trimDriveApiPrefix(apiPrefixOf(scope));
+      const externalApiPrefix = trimDriveApiPrefix(externalApiPrefixOf ? externalApiPrefixOf(scope) : defaultExternalApiPrefixOf(apiPrefix));
+      const key = `${apiPrefix}|${externalApiPrefix}`;
+      const known = apisByPrefixes.get(key);
+      if (known) return known;
+      const api = withCloudDriveFlags(cloudDriveHooksOfScope(scopedHooks, { apiPrefix, externalApiPrefix }), audience, externalApiPrefixOf !== undefined);
+      apisByPrefixes.set(key, api);
+      return api;
+    },
+  };
+};
 
 /** Fixed answers of a `createStaticCloudDriveApi`; a query without one stays loading. */
 export interface StaticCloudDriveData {

@@ -3,7 +3,7 @@
 //   1. every `exports` target exists
 //   2. the main entry (`.`) and the agents entry (`./agents`) do not reach the screen (no React component code) and
 //      `./agents` loads `@mgamadeus/ddd-agents` for types only (nothing at runtime); the canvas entry (`./canvas`) is
-//      the one that loads both
+//      the one that loads both; the UI-free entry (`./pure`) loads no package at all (no React, no RTK, no admin-ui)
 //   3. every JavaScript file starts with the 'use client' directive
 //   4. no test file is in `dist`
 //
@@ -56,6 +56,15 @@ for (const entryName of ['.', './agents']) {
   );
   console.log(`${screenPackages.length === 0 ? 'ok     ' : 'FAILED '} ${entryName} loads no screen code and no ddd-agents at runtime`);
   if (screenPackages.length > 0) problems.push(`${entryName} loads ${screenPackages.join(', ')}`);
+}
+
+{
+  const entry = manifest.exports?.['./pure']?.import;
+  if (entry && fs.existsSync(path.join(packageDir, entry))) {
+    const packages = [...loadGraph(entry).packages];
+    console.log(`${packages.length === 0 ? 'ok     ' : 'FAILED '} ./pure loads no package (no react, lucide-react or @mgamadeus/ddd-admin-ui)`);
+    if (packages.length > 0) problems.push(`./pure loads ${packages.join(', ')}`);
+  }
 }
 
 const distDir = path.join(packageDir, 'dist');

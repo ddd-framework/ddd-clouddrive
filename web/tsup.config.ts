@@ -1,8 +1,9 @@
 import { defineConfig } from 'tsup';
 
-// Four entries built together, so what they share (the api, the payload types, the file adapter) lands in shared chunks
-// and exists once: `.` (client and types), `./screen` (the drive screen), `./agents` (the DriveFiles cards source) and
-// `./canvas` (the drive in the canvas beside the agent chat). Dependencies
+// Five entries built together, so what they share (the api, the payload types, the file adapter) lands in shared chunks
+// and exists once: `.` (client and types), `./screen` (the drive screen), `./agents` (the DriveFiles cards source),
+// `./canvas` (the drive in the canvas beside the agent chat) and `./pure` (request builders and upload sender, no
+// React, no RTK, no admin-ui). Dependencies
 // and peer dependencies stay external. `scripts/check-package.mjs` verifies the split after every build.
 export default defineConfig({
   entry: {
@@ -10,6 +11,7 @@ export default defineConfig({
     'screen/index': 'src/screen/index.ts',
     'agents/index': 'src/agents/index.ts',
     'canvas/index': 'src/canvas/index.ts',
+    'pure/index': 'src/pure/index.ts',
   },
   format: ['esm'],
   dts: true,

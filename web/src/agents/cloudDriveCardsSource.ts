@@ -14,13 +14,43 @@ export interface CreateCloudDriveCardsSourceOptions {
   /** The prefix of the cloud drive routes, e.g. `/api/admin/common/cloudDrive`. */
   apiPrefix: string;
   /**
-   * The drive screen link of a card that carries no `adminLink`: by default `buildDriveScreenHref` under `screenRoute`
-   * (space + node); `null` shows no "show in the drive" action.
+   * The drive screen link of a card that carries no open link (`buildCardOpenLink`, default `adminLink`): by default
+   * `buildDriveScreenHref` under `screenRoute` (space + node); `null` shows no "show in the drive" action.
    */
   buildDriveScreenHref?: ((card: AgentDriveFileCard) => string | null) | null;
   /** The route the host mounted the drive screen at, for the default link; default `/drive`. */
   screenRoute?: string;
+  /**
+   * The card's own link (`openLink`, "show in the drive" before `buildDriveScreenHref`), built from the drive's card
+   * (`reference`, `driveSpaceId`, `path`, `isFolder`, the server's `adminLink`); `null` = none, so the agents fall back to
+   * `buildDriveScreenHref`. Default: the server's `adminLink` (`CloudDrive.settings.adminLinkTemplate`).
+   */
+  buildCardOpenLink?: (card: DriveFileCard) => string | null;
+  /** The host's own texts; a text left out is the package's (translated with `translate`). */
+  texts?: Partial<CloudDriveCardTexts>;
+  /**
+   * Translates the package's English texts (the state lines, with the context `drive-card-state`); default
+   * `translateText` of `@mgamadeus/ddd-admin-ui/i18n`. A text given in `texts` is used as it is.
+   */
+  translate?: CloudDriveCardTranslate;
 }
+
+/** The texts of the cards source a host may replace (`CreateCloudDriveCardsSourceOptions.texts`). */
+export interface CloudDriveCardTexts {
+  /** The state line of a file the scanner has not released yet (state `pending scan`); default "Being checked". */
+  pendingScan: string;
+  /** The state line of a file the scanner blocked (state `blocked`); default "Blocked". */
+  blocked: string;
+  /** The state line of a file written by a third party (state `written by a third party`); default "Written by a third party". */
+  writtenByThirdParty: string;
+  /** The error of a card whose URLs expired and which the server no longer answers; default "The file is no longer readable." */
+  fileNoLongerReadable: string;
+  /** The error of a card without a content URL and without a node id; default "The file has no content URL." */
+  fileHasNoContentUrl: string;
+}
+
+/** A translation function in the shape of admin-ui's `translateText(text, { context })`. */
+export type CloudDriveCardTranslate = (text: string, options: { context: string }) => string;
 
 /** The source of the `DriveFiles` cards on the cloud drive routes, plus the binding to the host's store. */
 export interface CloudDriveCardsSource extends DriveFileCardsSource {
@@ -37,26 +67,36 @@ type DriveCardOfAgents = AgentDriveFileCard & Pick<DriveFileCard, 'inlineUrl' | 
 
 /**
  * The state line of a card in the owner's language: the drive answers the model-facing English words ('pending scan',
- * 'blocked', 'written by a third party'); an unknown state is shown as it came.
+ * 'blocked', 'written by a third party'); the host's `texts` win, else the package's text through `t` (default
+ * admin-ui's `translateText`). An unknown state is shown as it came.
  */
-export const translateDriveCardState = (state: string | null | undefined): string | null => {
+export const translateDriveCardState = (
+  state: string | null | undefined,
+  texts: Partial<CloudDriveCardTexts> = {},
+  t: CloudDriveCardTranslate = translateText,
+): string | null => {
   switch (state) {
     case null:
     case undefined:
     case '':
       return null;
     case 'pending scan':
-      return translateText('Being checked', { context: 'drive-card-state' });
+      return texts.pendingScan ?? t('Being checked', { context: 'drive-card-state' });
     case 'blocked':
-      return translateText('Blocked', { context: 'drive-card-state' });
+      return texts.blocked ?? t('Blocked', { context: 'drive-card-state' });
     case 'written by a third party':
-      return translateText('Written by a third party', { context: 'drive-card-state' });
+      return texts.writtenByThirdParty ?? t('Written by a third party', { context: 'drive-card-state' });
     default:
       return state;
   }
 };
 
-const toAgentCard = (card: DriveFileCard): DriveCardOfAgents => ({
+/** The card as the agents draw it, with the state line and the open link the host chose. */
+const toAgentCard = (
+  card: DriveFileCard,
+  stateTextOf: (state: string | null | undefined) => string | null,
+  openLinkOf: (card: DriveFileCard) => string | null,
+): DriveCardOfAgents => ({
   reference: card.reference,
   name: card.name,
   path: card.path,
@@ -65,10 +105,10 @@ const toAgentCard = (card: DriveFileCard): DriveCardOfAgents => ({
   contentType: card.contentType ?? null,
   modifiedAt: card.modifiedAt ?? null,
   childCount: card.childCount ?? null,
-  state: translateDriveCardState(card.state),
+  state: stateTextOf(card.state),
   thumbnailUrl: card.thumbnailUrl ?? null,
   urlsExpireAt: card.urlsExpireAt ?? null,
-  openLink: card.adminLink ?? null,
+  openLink: openLinkOf(card),
   driveSpaceId: card.driveSpaceId,
   inlineUrl: card.inlineUrl ?? null,
   downloadUrl: card.downloadUrl ?? null,
@@ -107,7 +147,9 @@ interface InjectedEndpoints {
  * Register it once: `registerDriveFileCardsSource(cardsSource)`, and bind the store (`bindDispatch`).
  */
 export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSourceOptions): CloudDriveCardsSource => {
-  const { baseApi, apiPrefix, screenRoute = '/drive' } = options;
+  const { baseApi, apiPrefix, screenRoute = '/drive', texts = {}, translate = translateText } = options;
+  const stateTextOf = (state: string | null | undefined) => translateDriveCardState(state, texts, translate);
+  const openLinkOf = options.buildCardOpenLink ?? ((card: DriveFileCard) => card.adminLink ?? null);
   // the endpoints are injected once per api and prefix (the same injection `createCloudDriveApi` does)
   createCloudDriveApi({ baseApi, apiPrefix });
   const endpoints = (baseApi as unknown as InjectedEndpoints).endpoints;
@@ -139,7 +181,7 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
     return (response.cards.elements ?? [])
       .filter(card => position(card) >= 0)
       .sort((first, second) => position(first) - position(second))
-      .map(toAgentCard);
+      .map(card => toAgentCard(card, stateTextOf, openLinkOf));
   };
 
   const defaultHref = (card: AgentDriveFileCard): string | null => {
@@ -155,13 +197,13 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
       let current = card as DriveCardOfAgents;
       if (isExpired(current, Date.now())) {
         const [fresh] = await fetchCards([card.reference]);
-        if (!fresh) throw new Error('The file is no longer readable.');
+        if (!fresh) throw new Error(texts.fileNoLongerReadable ?? 'The file is no longer readable.');
         current = fresh;
       }
       const url = disposition === 'inline' ? current.inlineUrl : current.downloadUrl;
       if (url) return { url, fileName: current.name };
       const nodeId = Number(nodeIdOfDriveReference(current.reference));
-      if (!Number.isInteger(nodeId) || nodeId <= 0) throw new Error('The file has no content URL.');
+      if (!Number.isInteger(nodeId) || nodeId <= 0) throw new Error(texts.fileHasNoContentUrl ?? 'The file has no content URL.');
       const response = await run<DriveContentGrantResponse>('adminUiDriveContent', {
         driveNodeId: nodeId,
         purpose: disposition === 'inline' ? 'INLINE' : 'DOWNLOAD',
