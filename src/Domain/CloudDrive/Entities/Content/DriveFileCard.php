@@ -51,6 +51,12 @@ class DriveFileCard extends ValueObject
     /** @var bool `inlineUrl` serves the sanitised copy of this SVG as `image/svg+xml`, for an `<img>` only */
     public bool $hasSanitizedImage = false;
 
+    /** @var int|null The folder the item sits in (the space's root folder for a top-level item); null from an older server */
+    public ?int $parentNodeId = null;
+
+    /** @var string|null The AI mark of a picture (`AIImageDigitalSourceType`); null when it carries none or the server is older */
+    public ?string $aiImageKind = null;
+
     /** @var string|null The host's deep link into its drive screen (`CloudDrive.settings.adminLinkTemplate`); null without a template */
     public ?string $adminLink = null;
 

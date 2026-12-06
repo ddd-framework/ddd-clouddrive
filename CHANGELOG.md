@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added:** `DriveFileCard::$parentNodeId` and `$aiImageKind` (PHP and web `DriveFileCard`): the folder of a card and a picture's AI mark, filled by clouddrive-server from the release after 0.3.2 (null from an older server).
 - **Changed:** the refusal of a drive management tool for an item of a connected external drive names only the connection's write tools its FILES level allows for the call (READ: none, and that the owner raises the level; WRITE_WITH_APPROVAL: no `trashDriveItem`). New `ExternalDriveAgentStoreService::findFilesLevelOfMount()`, `ExternalDriveSpacesService::findFilesLevelOfSpace()`; `buildExternalItemRefusal()` takes the level as an optional third argument.
 - **Fixed (web):** `DriveExternalUnavailableReason` names the two codes the backend also answers: `ACCESS_DENIED_AT_PROVIDER` (403) and `PROVIDER_UNAVAILABLE` (502).
 - **Added (web):** `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })` — one injection for a prefix per scope (`/cloudDrive/locations/{locationId}`); `forScope(scope)` answers that scope's `CloudDriveApi` (stable per resolved prefix), the resolved prefix is part of every cache key, scoped endpoints have their own names (`…Scoped`) so they live beside a fixed-prefix api. Cache tags are shared across scopes (a write refetches the mounted drive queries of every scope). `createCloudDriveApi({ apiPrefix })` is unchanged. Types `CreateScopedCloudDriveApiOptions`, `ScopedCloudDriveApi`.

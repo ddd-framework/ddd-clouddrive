@@ -153,6 +153,10 @@ export interface DriveFileCard {
   hasPdfRendition?: boolean;
   /** `inlineUrl` serves the sanitised copy of this SVG as `image/svg+xml`, for an `<img>` only (ddd-clouddrive ≥ 0.4.1). */
   hasSanitizedImage?: boolean;
+  /** The folder the item sits in (the space's root folder for a top-level item); absent from an older server. */
+  parentNodeId?: number | null;
+  /** The AI mark of a picture; absent when it carries none or the server is older. */
+  aiImageKind?: DriveAIImageKind | null;
 }
 
 export interface DriveSpacesResponse {
