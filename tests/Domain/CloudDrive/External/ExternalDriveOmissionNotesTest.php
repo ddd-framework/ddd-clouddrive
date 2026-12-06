@@ -15,7 +15,7 @@ class ExternalDriveOmissionNotesTest extends TestCase
     protected function setUp(): void
     {
         if (!property_exists(AgentDriveMounts::class, 'omissionNotes')) {
-            self::markTestSkipped('ddd-agents below 0.22.0 has no omission notes on mounts');
+            self::markTestSkipped('ddd-agents below 0.21.6 has no omission notes on mounts');
         }
     }
 

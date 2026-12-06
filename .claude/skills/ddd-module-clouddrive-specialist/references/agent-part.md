@@ -102,7 +102,7 @@ it never fails the tool.
   reach again and goes to the provider through `ExternalDriveContentService`.
 - In a conversation others read, the account's own connections set "Only for me" do not mount; each one that holds a
   place is named in the mount list as an omission note (`addOmissionNotesOfOwnConnections()`,
-  `ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`; ddd-agents 0.22.0 `AgentDriveMounts::$omissionNotes`),
+  `ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`; ddd-agents 0.21.6 `AgentDriveMounts::$omissionNotes`),
   so the agent says why the drive is missing and what helps instead of answering "no such file".
 - The place line (`buildPlaceLine()`) names path, drive root, connection and account and says: read-only for the
   shell; create, rename, move, trash through `Agent.Connections.Files`.

@@ -109,7 +109,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
 
     /**
      * Names each own drive connection set "Only for me" that this conversation leaves out, so the agent can say why
-     * the drive is missing and what helps (ddd-agents 0.22.0 prints the notes; an older version has no such list)
+     * the drive is missing and what helps (ddd-agents 0.21.6 prints the notes; an older version has no such list)
      */
     protected function addOmissionNotesOfOwnConnections(AgentDriveMounts $agentDriveMounts, int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider): void
     {
