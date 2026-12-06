@@ -231,8 +231,10 @@ class DriveHostBytePathIntegrationTest extends PresentationDriveTestCase
         $completeRequestDto->name = $name;
         $completeRequestDto->replaceExisting = true;
         $completeRequestDto->scanWaitSeconds = 5;
+        $completeRequestDto->fileWrite = ['origin' => 'AGENT'];
         $nodeResponseDto = $this->controller->completeDriveUpload($completeRequestDto);
         $this->assertSame('CLEAN', $nodeResponseDto->item->scanStatus);
+        $this->assertSame('UPLOAD', $nodeResponseDto->item->currentVersionOrigin, 'a browser cannot label its own upload AGENT');
         return (int)$nodeResponseDto->driveNode->id;
     }
 

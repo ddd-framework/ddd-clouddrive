@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changed:** the browser upload route (`POST …/uploads/{id}/complete`) records every version as `UPLOAD`: the `fileWrite.origin` a client names is ignored, so a browser cannot label its own upload AGENT, COPY, IMPORT or MIGRATED (those come from server-side writers only). A host that needs another value overrides `CloudDriveControllerTrait::findOriginOfPersonUpload()`.
 - **Added: file origins on list items, and an `origin` filter.** `DriveNodeListItem::$origin` (the file's
   `DriveNode::ORIGIN_*`, set by its first write) and `$currentVersionOrigin` (the shown version's), the same on
   `DriveTrashEntry` (copied by `DriveTrashOverviewService::addNodeEntries()`); null for folders, links, connected

@@ -490,6 +490,11 @@ trait CloudDriveControllerTrait
     public function completeDriveUpload(DriveUploadCompleteRequestDto $requestDto): DriveNodeGetResponseDto
     {
         $this->prepareCloudDriveAction();
+        // a browser's upload is a person's: the origin a client names is replaced (AGENT, COPY, IMPORT and MIGRATED
+        // come only from server-side writers)
+        $fileWrite = $requestDto->fileWrite ?? [];
+        $fileWrite['origin'] = $this->findOriginOfPersonUpload(isset($fileWrite['origin']) && is_string($fileWrite['origin']) ? $fileWrite['origin'] : null);
+        $requestDto->fileWrite = $fileWrite;
         $responseDto = $this->forwardDriveNodeRequest('POST', '/uploads/' . $requestDto->driveBlobId . '/complete', $requestDto, true, ['agentConversationId']);
         // the file is open beside an agent conversation: its next turn learns that a person wrote a version
         if ($requestDto->agentConversationId !== null && !$responseDto->isConflict && DriveAgentConversationNotesService::isAvailable()) {
@@ -498,6 +503,16 @@ trait CloudDriveControllerTrait
             $driveAgentConversationNotesService->noteVersionWrittenByPerson($requestDto->agentConversationId, $this->buildDriveFileWriteResultOfResponse($responseDto));
         }
         return $responseDto;
+    }
+
+    /**
+     * The origin of a version a person uploads through this route: always UPLOAD. The origin the client named
+     * (`fileWrite.origin`) is ignored, so a browser cannot label its own upload AGENT, COPY, IMPORT or MIGRATED; a host
+     * whose browser route must keep another value overrides this method.
+     */
+    protected function findOriginOfPersonUpload(?string $requestedOrigin): string
+    {
+        return DriveNode::ORIGIN_UPLOAD;
     }
 
     /**
