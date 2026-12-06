@@ -869,7 +869,15 @@ export interface DriveExternalConnectionListItem {
 }
 
 /** Why a read of a connected drive was refused before the provider was asked (`DriveExternalSpaceUnavailableException`). */
-export type DriveExternalUnavailableReason = 'CONNECTION_EXPIRED' | 'CONNECTION_PAUSED' | 'CONNECTION_ERROR' | 'ROOT_GONE';
+export type DriveExternalUnavailableReason =
+  | 'CONNECTION_EXPIRED'
+  | 'CONNECTION_PAUSED'
+  | 'CONNECTION_ERROR'
+  | 'ROOT_GONE'
+  /** 403: the provider refuses the connected account there */
+  | 'ACCESS_DENIED_AT_PROVIDER'
+  /** 502: the provider failed or did not answer; try again later */
+  | 'PROVIDER_UNAVAILABLE';
 
 /** An external space as the picker and the file manager read it (`ExternalSpaceItem`): a space list item with `external`. */
 export interface DriveExternalSpaceListItem extends DriveSpaceListItem {
