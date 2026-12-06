@@ -41,6 +41,14 @@ export interface DriveNode {
   sizeBytes?: number | null;
   contentType?: string | null;
   sha256?: string | null;
+  /**
+   * The newest version's picture size in pixels, measured by the drive service from the bytes of a raster picture
+   * (ddd-clouddrive-server with picture facts); absent for other files and files written before it measured.
+   */
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  /** The AI mark of the newest version's picture (see `DriveNodeListItem.aiImageKind`). */
+  aiImageKind?: DriveAIImageKind | null;
   versionNumber?: number | null;
   currentVersionId?: number | null;
   latestVersionId?: number | null;
@@ -353,6 +361,9 @@ export type DriveFileFamily = 'PDF' | 'SPREADSHEET' | 'DOCUMENT' | 'PRESENTATION
 /** `BLOCKED` (ddd-clouddrive ≥ rc.12): refused by the space's type policy; `INFECTED`: malware. */
 export type DriveScanStatus = 'UPLOADING' | 'PENDING' | 'CLEAN' | 'INFECTED' | 'BLOCKED' | 'FAILED' | 'PURGING';
 
+/** How AI took part in a picture (Core's `AIImageKind`); the drive answers only the two marked kinds. */
+export type DriveAIImageKind = 'GENERATED' | 'EDITED' | 'NOT_AI';
+
 /** One file or folder as the lists draw it (`DriveNodeListItem`); null values are left out of the JSON. */
 export interface DriveNodeListItem {
   id: number;
@@ -376,6 +387,12 @@ export interface DriveNodeListItem {
   latestVersionScanStatus?: DriveScanStatus | null;
   latestVersionStateReason?: string | null;
   hasWorkingCopyChanges?: boolean;
+  /**
+   * The AI mark of the file's picture, read by the drive service from its bytes (`GENERATED`: made by a generative
+   * model, `EDITED`: a real picture edited with one); absent for other files, pictures without a mark, pictures above
+   * 25 MB and files written before the service read marks. A screen shows its AI badge from it.
+   */
+  aiImageKind?: DriveAIImageKind | null;
   isContentUntrusted?: boolean;
   isSystem?: boolean;
   /** Only for released JPEG, PNG, GIF or WebP. */

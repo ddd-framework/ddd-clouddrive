@@ -15,6 +15,7 @@ use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Repo\Remote\Nodes\RemoteDriveNode;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\Common\Entities\MediaItems\AIImageKind;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
@@ -120,6 +121,28 @@ class DriveNode extends Entity
     #[Length(max: 64)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $sha256 = null;
+
+    /**
+     * @var int|null The newest version's width in pixels: measured by the drive service from the bytes of a raster
+     *     picture (JPEG, PNG, GIF, WebP, HEIC; header only, first frame, as stored, before any EXIF rotation); null for
+     *     other files, a picture it could not measure, and files written before it measured
+     */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?int $imageWidth = null;
+
+    /** @var int|null The newest version's height in pixels (see {@see $imageWidth}) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?int $imageHeight = null;
+
+    /**
+     * @var string|null The AI mark the newest version's bytes carry (`AIImageKind::GENERATED` or `EDITED`: the IPTC
+     *     digital source type in its XMP), read by the drive service from pictures up to 25 MB; null = no mark found,
+     *     not read (a larger picture, another file) or written before it read marks
+     */
+    #[Choice(choices: AIImageKind::ALL_KINDS)]
+    #[Length(max: 16)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $aiImageKind = null;
 
     /** @var string|null Tags, lower case, wrapped in commas (`,report,q3,`) so `LIKE '%,q3,%'` finds one */
     #[Length(max: 1000)]

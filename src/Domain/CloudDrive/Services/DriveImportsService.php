@@ -108,7 +108,13 @@ class DriveImportsService extends Service
                 if ($fileFlowDecision === null) {
                     continue;
                 }
-                $fileContent = $this->getFileSourcesService()->readFileContent($fileReference, min($this->getMaxImportBytes(), $driveSpace->getEffectiveMaxFileSizeBytes()));
+                // a picture whose metadata goes is decoded: Core's pixel cap refuses one with too many pixels from its
+                // facts before the read; a plain copy of the bytes decodes nothing and stays uncapped
+                $fileContent = $this->getFileSourcesService()->readFileContent(
+                    $fileReference,
+                    min($this->getMaxImportBytes(), $driveSpace->getEffectiveMaxFileSizeBytes()),
+                    $fileFlowDecision->stripsMetadata ? $this->getMaxImportSourcePixels() : null
+                );
                 $folderNode ??= $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $normalizedFolderPath);
                 $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt, $driveImportOptions);
                 if ($driveImportedFile === null) {
@@ -471,6 +477,16 @@ class DriveImportsService extends Service
     {
         $maxImportBytes = Config::get('CloudDrive.settings.maxImportBytes');
         return is_int($maxImportBytes) && $maxImportBytes > 0 ? $maxImportBytes : static::DEFAULT_MAX_IMPORT_BYTES;
+    }
+
+    /**
+     * The most pixels a picture may have that an import decodes (its metadata removed): `CloudDrive.settings.maxImportSourcePixels`,
+     * else Core's {@see FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS} (50 megapixels)
+     */
+    public function getMaxImportSourcePixels(): int
+    {
+        $maxImportSourcePixels = Config::get('CloudDrive.settings.maxImportSourcePixels');
+        return is_int($maxImportSourcePixels) && $maxImportSourcePixels > 0 ? $maxImportSourcePixels : FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS;
     }
 
     protected function getFileSourcesService(): FileSourcesService

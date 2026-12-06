@@ -65,6 +65,13 @@ class DriveNodeListItem extends ValueObject
     /** @var string|null Why the newest version is not current (the scan's finding, the type policy's refusal), when known */
     public ?string $latestVersionStateReason = null;
 
+    /**
+     * @var string|null The AI mark of the file's picture (`AIImageKind::GENERATED` or `EDITED`), as the drive service
+     *     read it from the newest version's bytes; null for folders, other files, pictures without a mark or not read
+     *     (above 25 MB, or written before the service read marks). A screen shows its AI badge from it
+     */
+    public ?string $aiImageKind = null;
+
     /** @var bool A working copy (an agent sandbox) holds saved, uncommitted changes of this node */
     public bool $hasWorkingCopyChanges = false;
 

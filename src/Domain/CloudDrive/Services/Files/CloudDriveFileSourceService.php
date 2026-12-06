@@ -13,6 +13,7 @@ use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
+use DDD\Domain\Common\Entities\MediaItems\AIImageKind;
 use DDD\Domain\Common\Entities\Files\Sources\FileContent;
 use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
 use DDD\Domain\Common\Entities\Files\Sources\FileFactsSet;
@@ -30,6 +31,8 @@ use DDD\Infrastructure\Services\Service;
  * exists for a caller with the read right on its space; a folder, a trashed file and a file without a released
  * version (still in its scan, or refused by it) do not. Facts: C7 per id (at most 200) and B2 per space; the bytes:
  * D4 of the drive service ({@see DriveVersionsService::readVersionContent()}) after the same checks as a download; the client never reaches the store.
+ * A picture's width, height and AI mark come from the node (measured by the service at the ingest), so a reader's pixel
+ * cap refuses a huge picture before its bytes are read.
  */
 class CloudDriveFileSourceService extends Service implements FileSource
 {
@@ -143,6 +146,14 @@ class CloudDriveFileSourceService extends Service implements FileSource
         $fileFacts->family = FileFamily::fromContentType($driveNode->contentType, (string)$driveNode->name);
         $fileFacts->sizeBytes = $driveNode->sizeBytes;
         $fileFacts->sha256 = $driveNode->sha256;
+        // the picture facts the service measured from the newest version's bytes: they describe what is read only while
+        // the newest version is the released one (a newer version waiting for its scan leaves them unknown); with width
+        // and height Core's pixel cap refuses a huge picture before its bytes are read
+        if (static::isNewestVersionShown($driveNode)) {
+            $fileFacts->width = $driveNode->imageWidth ?? null;
+            $fileFacts->height = $driveNode->imageHeight ?? null;
+            $fileFacts->aiImageKind = AIImageKind::isKnownAIImageKind($driveNode->aiImageKind ?? null) ? $driveNode->aiImageKind : null;
+        }
         $fileFacts->audience = $this->findAudienceOfPath($driveSpace, $driveNodesService->buildPath($driveNode));
         $fileFacts->isContentUntrusted = (bool)$driveNode->isContentUntrusted || $driveSpace->isShared();
         $fileFacts->containerLabel = $driveSpace->buildDisplayTitle();
@@ -150,6 +161,13 @@ class CloudDriveFileSourceService extends Service implements FileSource
             $fileFacts->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $driveNodesService->buildPath($driveNode)));
         }
         return $fileFacts;
+    }
+
+    /** True when the node's newest version is the released one it shows: the node's facts then describe the bytes read */
+    public static function isNewestVersionShown(DriveNode $driveNode): bool
+    {
+        return $driveNode->currentVersionId !== null
+            && (int)$driveNode->currentVersionId === (int)($driveNode->latestVersionId ?? $driveNode->currentVersionId);
     }
 
     protected function getDriveNodesService(): DriveNodesService

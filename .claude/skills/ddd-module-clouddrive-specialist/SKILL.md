@@ -128,13 +128,17 @@ drives, queries over all spaces, purge without trash, erase a space, the status.
 `CloudDriveFileSourceService` implements Core's file source (skill `ddd-files-specialist`): reference `drive/<nodeId>`,
 facts and bytes under the reader's context, only the released current version, at most 200 ids per facts call.
 `findAudienceOfPath(DriveSpace $driveSpace, string $path): string` by the first path segment: below a root folder of
-`personalFolders` PERSONAL, in a shared space SHARED, else INTERNAL.
+`personalFolders` PERSONAL, in a shared space SHARED, else INTERNAL. Picture facts: `width`, `height`, `aiImageKind`
+come from the node (`DriveNode::$imageWidth`, `$imageHeight`, `$aiImageKind`, measured by the service at the ingest;
+list items carry `aiImageKind`) while its newest version is the released one (`isNewestVersionShown()`), so Core's pixel
+cap refuses a huge picture before the read; null for files written before the service measured.
 
 `DriveImportsService::importFiles(FileReferences $fileReferences, DriveSpace $driveSpace, string $folderPath,
 ?DriveImportOptions $driveImportOptions = null): DriveImportResult`, 1–50 files (`MAX_FILES_PER_IMPORT`): write right
 (403 for the call), path inside the space (400); facts under the caller's rights; the flow rule with the target
 folder's audience (`requiresOwnerConsent` without `hasOwnerConsent` → `needsOwnerConsent`); bytes within
-`maxImportBytes` (50 MB) and the space's largest file; metadata stripped when the rule says so
+`maxImportBytes` (50 MB) and the space's largest file, a decoded picture (metadata stripped) by `maxImportSourcePixels`
+(`getMaxImportSourcePixels()`, default 50 megapixels) from the facts before the read; metadata stripped when the rule says so
 (`adaptNameAndTypeToBytes()`); then an upload into the service with the import fields (`DriveFileWriteFields`), origin
 `IMPORT`, event `IMPORTED`, the service's scan inside the call for at most `scanWaitSeconds` (20). Same bytes =
 `isUnchanged`. One refused file never stops the others. `findImportRefusals()` runs only the checks before the bytes;
@@ -208,6 +212,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | `findSpacesByScopeKeys()` answers 400 "Name driveSpaceIds, spaceKeys or spaceKind." | the drive service is older than 0.3.2 (B4 / K5 without `scopeKeys`); update the service: [anchored-spaces.md](references/anchored-spaces.md) |
 | saving a renamed record throws `ServiceNotFoundException` for `MessageBusInterface` (the record is stored) | clouddrive 0.12.0 fetched the private alias; from 0.12.1 the title refresh is dispatched on `messenger.default_bus` (`DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID`, seam `getMessageBus()`); a public alias added as a workaround can go. A status change that sends a refresh: compare with `buildComparableLabelColumns()` (JSON by content): [anchored-spaces.md](references/anchored-spaces.md) |
 | an offered space never opens (404) | the host's `createOfferedSpace()` throws, or the key is not in `findSpaceOffers()` for that audience (and `findSpaceOfferOfKey()` answers null) |
+| a drive picture's facts have no `width` / `height` / `aiImageKind`, the pixel cap does not refuse before the read | the file was written before the service measured pictures (no backfill), a newer version waits for its scan, or the drive service is older than the release with picture facts (after clouddrive-server 0.3.2) |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 

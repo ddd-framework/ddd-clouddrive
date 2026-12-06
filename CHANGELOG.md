@@ -7,6 +7,21 @@
 - **Added (web):** `createCloudDriveCardsSource` takes `buildCardOpenLink(card)` (default the server's `adminLink`), `texts` (`pendingScan`, `blocked`, `writtenByThirdParty`, `fileNoLongerReadable`, `fileHasNoContentUrl`) and `translate(text, { context })` (default admin-ui's `translateText`); without them nothing changes. Types `CloudDriveCardTexts`, `CloudDriveCardTranslate`.
 - **Added (web):** entry `@mgamadeus/ddd-clouddrive/pure` — `buildCloudDriveRequests`, `defaultExternalApiPrefixOf`, `sendDriveUpload`, `driveUploadIdempotencyKeyOf`, `DRIVE_UPLOAD_ATTEMPTS`, `DRIVE_UPLOAD_BODY_TYPE`, `formatDriveSize`, `parseDriveTime` and the payload types, importing no package (no React, no RTK, no admin-ui); `.` exports the same request builders, now with the type `CloudDriveRequest`. Like every built file it starts with `'use client'`.
 - **Added:** a conversation others read names the account's own drive connections set "Only for me" that it leaves out (`ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`, `ExternalDriveAgentStoreService::addOmissionNotesOfOwnConnections()`): the agent tells the owner why the drive is missing and what helps (continue in their personal space, or set the connection to "For the space") instead of saying nothing. Needs ddd-agents 0.22.0 (omission notes on mounts); with an older one nothing changes.
+- **Added: picture facts on the drive.** `DriveNode` carries `imageWidth`, `imageHeight` and `aiImageKind` (the AI mark,
+  `AIImageKind::GENERATED` / `EDITED`) of its newest version, measured by the drive service at the ingest; `DriveBlob`
+  the same three; `DriveNodeListItem::$aiImageKind` lets a Files screen show the AI badge without reading bytes. The
+  file source `drive` hands them to Core (`FileFacts::$width`, `$height`, `$aiImageKind`) while the newest version is
+  the released one (`CloudDriveFileSourceService::isNewestVersionShown()`), so Core's pixel cap
+  (`FileSourcesService::readFileContent(…, $maxSourcePixels)`) refuses a huge drive picture before its bytes are read.
+  Web: `DriveNode.imageWidth` / `imageHeight` / `aiImageKind`, `DriveNodeListItem.aiImageKind`, type `DriveAIImageKind`.
+  Needs a drive service with picture facts (the release of `mgamadeus/ddd-clouddrive-server` after 0.3.2); with an older
+  one the fields stay null and nothing changes. Files written before stay null (no backfill).
+- **Changed: an import that removes a picture's metadata caps its pixels.** `DriveImportsService::importFiles()` passes
+  `getMaxImportSourcePixels()` (`CloudDrive.settings.maxImportSourcePixels`, default Core's
+  `FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS`, 50 megapixels) to `readFileContent()` when the flow decision strips
+  metadata (the picture is decoded): a picture whose facts name more pixels is a refused line before its bytes are read.
+  A plain copy of the bytes stays uncapped.
+- **Changed:** needs `mgamadeus/ddd` `^3.58.0` (`FileFacts::$aiImageKind`).
 
 ## 0.12.5
 

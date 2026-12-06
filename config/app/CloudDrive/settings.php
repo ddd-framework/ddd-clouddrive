@@ -67,6 +67,9 @@ return [
     'personalFolders' => [],
     // the largest file DriveImportsService copies in from another file source; null = the default of 50 MB
     'maxImportBytes' => null,
+    // the most pixels of a picture an import decodes (to remove its metadata), refused before the read from the source's
+    // facts; null = Core's FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS (50 megapixels). A plain byte copy is not capped
+    'maxImportSourcePixels' => null,
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings,
     // CLOUDDRIVE_ARCHIVE_MAX_FILES / CLOUDDRIVE_ARCHIVE_MAX_BYTES), which apply on top

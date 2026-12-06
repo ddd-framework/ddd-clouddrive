@@ -13,6 +13,7 @@ use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\CloudDrive\Repo\Remote\DriveRemoteRepo;
 use DDD\Domain\CloudDrive\Repo\Remote\Blobs\RemoteDriveBlob;
 use DDD\Domain\CloudDrive\Services\DriveBlobsService;
+use DDD\Domain\Common\Entities\MediaItems\AIImageKind;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use Symfony\Component\Validator\Constraints\Choice;
 use Symfony\Component\Validator\Constraints\Length;
@@ -136,6 +137,27 @@ class DriveBlob extends Entity
     #[Length(max: 255)]
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
     public ?string $contentType = null;
+
+    /**
+     * @var int|null Width in pixels of a released raster picture (JPEG, PNG, GIF, WebP, HEIC), measured by the ingest
+     *     from the stored bytes (header only, first frame, before any EXIF rotation); null for other files, a picture
+     *     that could not be measured, and blobs ingested before the drive measured
+     */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?int $imageWidth = null;
+
+    /** @var int|null Height in pixels (see {@see $imageWidth}) */
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?int $imageHeight = null;
+
+    /**
+     * @var string|null The AI mark of a released picture up to 25 MB (`AIImageKind::GENERATED` or `EDITED`), read by
+     *     the ingest from its XMP; null = no mark, not read (larger, no picture) or ingested before the drive read marks
+     */
+    #[Choice(choices: AIImageKind::ALL_KINDS)]
+    #[Length(max: 16)]
+    #[DatabaseIndex(indexType: DatabaseIndex::TYPE_NONE)]
+    public ?string $aiImageKind = null;
 
     /** @var string|null The multipart upload of the store, while one runs */
     #[Length(max: 255)]

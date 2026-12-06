@@ -154,7 +154,7 @@ names with its `drive_natural` collation.
    3, `retryBaseDelayMilliseconds` 200, `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
    `clientCertificatePath`, `clientKeyPath`), `content` (`deliveryMode`,
    `accelInternalPrefix`), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
-   `/api/public/drive/content`), `adminLinkTemplate`, `personalFolders`, `maxImportBytes`. Everything else of the 0.9
+   `/api/public/drive/content`), `adminLinkTemplate`, `personalFolders`, `maxImportBytes`, `maxImportSourcePixels`. Everything else of the 0.9
    file is the service's configuration now.
 4. **Host tables:** `DriveOutboxEntries` and `DriveFeedConsumerCursors` (always); with AgentConnections of ddd-agents
    the mirror tables `DriveExternalSpaces`, `DriveExternalItems`, `DriveExternalRenditions` (their `driveSpaceId` and
@@ -522,13 +522,23 @@ trash has no content). At most 200 ids per facts call. Audience per file, by the
 `personalFolders` is empty by default (`'personalFolders' => ['customer-files']`); `customer-files-old/x` is not below
 `customer-files`.
 
+**Picture facts.** The facts of a picture carry `width`, `height` and `aiImageKind` from the node (`DriveNode::$imageWidth`,
+`$imageHeight`, `$aiImageKind`: measured by the drive service at the ingest, the AI mark from pictures up to 25 MB),
+while the node's newest version is the released one (`isNewestVersionShown()`; a newer version still in its scan leaves
+them unknown). So a reader's pixel cap (`FileSourcesService::readFileContent(…, $maxSourcePixels)`,
+`requireSourcePixelsWithinCap()`) refuses a huge picture before its bytes are read. Files written before the service
+measured stay null: Core then lets the read pass and its decoder measures after it. List items carry `aiImageKind` for
+the AI badge of a Files screen.
+
 **`DriveImportsService::importFiles(FileReferences $fileReferences, DriveSpace $driveSpace, string $folderPath,
 ?DriveImportOptions $driveImportOptions = null): DriveImportResult`** copies 1 to 50 files (`MAX_FILES_PER_IMPORT`) of
 any source into a folder (created when missing). Per file: the write right (else 403 for the whole call) and a path
 inside the space (else 400); the source's facts under the caller's rights; the flow rule
 (`FileFlowPolicyService::decideFileFlow()`, the audience of the target folder above; `requiresOwnerConsent` without
 `DriveImportOptions::$hasOwnerConsent` stops the file and sets `DriveImportResult::$needsOwnerConsent`); the bytes,
-capped by `maxImportBytes` (default 50 MB) and the space's largest file; image metadata removed when the decision says
+capped by `maxImportBytes` (default 50 MB) and the space's largest file, and — when the decision strips metadata, so the
+picture is decoded — by `maxImportSourcePixels` (default 50 megapixels, `getMaxImportSourcePixels()`) from the source's
+facts before the read; image metadata removed when the decision says
 so (a HEIC becomes a JPEG, name and type follow the bytes, `adaptNameAndTypeToBytes()`); then an upload into the
 service (reserve, bytes, complete with the import fields of `DriveFileWriteFields`): a new file or a new version at its
 name (same bytes = `isUnchanged`), origin `IMPORT`, history event `IMPORTED`, the service's ingest and scan inside the
