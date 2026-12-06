@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.4
 
 - **Added: an eval case keeps the mounts it names writable.** In a case's own workspace every further mount was
   read-only, so a copy into a host space the eval world owns failed. The case key `writableMounts` of ddd-agents
