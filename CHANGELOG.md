@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.3
 
 - **Fixed: an eval case's scratch drive was unreachable for an eval owner without unrestricted rights.** The scratch
   space was created without scope keys; the agent's file tools call the drive as the conversation's account, so since
