@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - **Host steps.** Nothing breaks for a host that does none of these; each one adopts a feature:
   - **Composer:** `mgamadeus/ddd` `^3.58.0`. The fields below arrive from `mgamadeus/ddd-clouddrive-server` 0.4.0 on
