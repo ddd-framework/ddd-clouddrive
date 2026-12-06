@@ -19,7 +19,11 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `.`, `..`
 file fell back flat into the domain folder. `.agent` is a system folder of the service: hidden from the owner's lists,
 and its files ARE malware-scanned on ingest like any download: the service scans a system folder by its own `scan`
 option (`systemFolders.<name>.scan`, drive service 0.5.0: `.agent` true, `work` false). Never point the downloads root
-into `work/`: files there are released unscanned. A service before 0.5.0 scans no system folder, `.agent` included.
+into `work/`: files there are released unscanned. A service before 0.5.0 scans no system folder, `.agent` included. The
+sink checks the shape of a folder, not its place: it does not refuse a target below `work/` (nor below any other
+system folder whose `scan` is off), and a folder the agent names (ddd-agent-browser's `folder` argument) reaches it as
+named. Keeping web files out of unscanned folders is the configuration's job (`AI.Browser.downloads.rootFolder`, the
+service's `systemFolders`).
 
 ## Store everything, run nothing
 

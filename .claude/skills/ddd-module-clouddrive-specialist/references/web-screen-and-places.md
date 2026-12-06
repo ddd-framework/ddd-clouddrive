@@ -184,4 +184,7 @@ The connected-drive, navigator and search exports one by one (types, constants, 
 1. `createCloudDriveApi({ …, externalApiPrefix })` once the external controller is mounted.
 2. `placeNavigator`, `buildReconnectHref`, `connectDriveHref` on the screen.
 3. The texts are keys of admin-ui's translation store (`i18n-keys.json` of the package); export them with the host's
-   other package keys.
+   other package keys, and re-run the text export after every update of the package. The manifest is built by
+   `web/scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check` fails on a stale manifest, a key
+   without a hint, a hint without a key, and a text call it cannot read); it reads a `t()` nested in another call's
+   `replacements` as a key of its own (since 0.15.0, the reader of admin-ui 0.15.2).

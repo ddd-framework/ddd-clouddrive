@@ -297,6 +297,12 @@ package ships its text manifest `@mgamadeus/ddd-clouddrive/i18n-keys.json` (keys
 files that use them; the format of `@mgamadeus/ddd-admin-ui/i18n-keys.json`): a host's text export merges it next to
 admin-ui's. The package ships no translations; the host adds them to its translation store.
 
+The manifest is built from `src/` by `scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check`
+fails on a stale manifest, a key without a hint, a hint without a key, and a text call it cannot read: a template
+literal with a placeholder, a text inside a computed first argument, an options object that does not close). It skips
+comments and reads a call's options with balanced braces, so a `t()` nested in another call's `replacements` is a key
+of its own. After an update of the package, re-run the host's text export.
+
 ## Development
 
 ```bash

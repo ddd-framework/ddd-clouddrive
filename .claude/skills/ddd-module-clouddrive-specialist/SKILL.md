@@ -225,6 +225,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | `work/` scratch or `.agent/` files turn up in a search or `findFiles` | below drive service 0.5.0: the folder lacked `isSystem` (its maintenance marks it); from 0.5.0: a caller that sends no `includeSystem` and has MANAGE sees them. Client 0.15.0 sends it from the agent and the screen; a host's own call to `searchNodesByName()` / `DriveSearchRequest` sets `includeSystem` (`DriveNodesService::findChildren()` hides them by default since 0.15.0): [agent-part.md](references/agent-part.md) |
 | browser downloads land flat in `.agent/web/<domain>` | a client before 0.15.0 refused the dot segment of `AI.Browser.downloads.rootFolder`: [browser-file-sink.md](references/browser-file-sink.md) |
+| a text of the drive screen stays untranslated, its key is missing from the export | a `t()` nested in another call's `replacements` was not in `i18n-keys.json` before 0.15.0; update and re-run the host's text export; `pnpm i18n:check` in `web/` names calls it cannot read: [web-screen-and-places.md](references/web-screen-and-places.md) |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 
 ## Cross-reference

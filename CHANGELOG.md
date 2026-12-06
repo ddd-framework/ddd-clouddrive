@@ -5,7 +5,10 @@
 - **Changed (breaking for a host that relies on it): `DriveNodesService::findChildren()` hides system nodes by
   default.** `$includeSystem` defaults to `false` (was `true`); no caller in this package relied on true (the
   management tools pass false). A host that calls `findChildren($folderNode)` without the argument and wants
-  `work/` / `.agent/` listed passes `true`.
+  `work/` / `.agent/` listed passes `true`. What a host must change: every own call of `findChildren()` that should
+  list system folders (a maintenance or export walk over a whole drive) passes `$includeSystem: true`; a call that
+  lists for a person changes nothing. `searchNodesByName()` and `DriveNodeListQuery::$includeSystem` already defaulted
+  to false.
 - **Added: `includeSystem` on the searches.** `DriveSearchRequest::$includeSystem` (null = the service's rule),
   `DriveCrossSpaceSearchGetRequestDto` and `DriveSearchGetRequestDto` (forwarded by the admin routes `GET /search` and
   `…/spaces/{id}/search`); `DriveSearchService::searchReadableSpaces()` sends it when set. `searchNodesByName()` and the
@@ -37,7 +40,10 @@
 - **Upgrade order:** release and roll out this client (0.15.0) to every host BEFORE drive service 0.5.0, so every
   search names its `includeSystem`; with an older client a manager's search and the agent's `findFiles` show `work/`
   scratch on 0.5.0. With service 0.5.0 a file the agent moves out of `work/` or `.agent/` becomes an ordinary file
-  again (shown, not expired); what was never scanned is scanned first and is `scanPending` until then.
+  again (shown, not expired); what was never scanned is scanned first and is `scanPending` until then. With this
+  client on a service before 0.5.0, `findFiles` with `in` = a system folder finds nothing (the old service never
+  searches system nodes); `listFiles` of the folder works on both. `includeSystem` true is answered to any reader of
+  the space (visibility, not a right), as on the lists.
 
 ## 0.14.2
 
