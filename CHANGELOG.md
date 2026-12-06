@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** the host's content URLs (files, external items, ZIP downloads) are JWTs of Core's `JWTPayload` with
+  the purposes `clouddrive.content`, `clouddrive.external`, `clouddrive.archive` (HS256, key derived per purpose from
+  `JWT_HASH_KEY`). A host must:
+  - require `mgamadeus/ddd` `^3.59.0`;
+  - make sure `JWT_HASH_KEY` has at least 16 characters and is the same on every pod that mints or serves content
+    URLs (it already signs the logins); `CLOUDDRIVE_CONTENT_TOKEN_SECRET` is no longer read and can be removed;
+  - accept that content URLs minted before the switch (lifetime 10 minutes by default) answer 403 `TOKEN_INVALID` once.
+  A custom route requirement of `{contentToken}` takes three dot-separated segments now (the package's own does).
+  `DriveContentTokensService::SECRET_ENV_NAME`, `KEY_CONTEXT` and `MIN_SECRET_LENGTH` are gone; `MAX_TOKEN_LENGTH` is
+  2048; `setSecret()` is deprecated (a test hook that replaces `JWT_HASH_KEY` of the process).
+
 ## 0.13.1
 
 - **Fixed:** 0.13.0 mounted nothing of the drive in a debug kernel ("(no drive mounted)"): `CloudDriveAgentDriveStoreService::addSpaceMountsOfCall()` passed a call result to `ObjectSet::add()`, which takes its elements by reference; the notice became an exception and the agent's store registry left the whole store out. Production kernels only logged a notice. A source test now refuses a call result or a `new` expression as an argument of `->add(`.

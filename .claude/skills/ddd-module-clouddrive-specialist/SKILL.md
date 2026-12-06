@@ -47,13 +47,14 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 
 ## Host duties (installation in short)
 
-1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.58.0). The drive service
+1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.59.0). The drive service
    runs and knows the host (credential, host id, context public key).
 2. **Environment:** `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL` (base64url, 43 characters),
    `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID` (`[A-Za-z0-9._-]{1,64}`), `CLOUDDRIVE_CONTEXT_SIGNING_KEY` (Ed25519
    seed, 32 bytes standard base64, 44 characters), `CLOUDDRIVE_DELIVERY_MODE` (`stream` | `x-accel`),
-   `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX`, `CLOUDDRIVE_CONTENT_TOKEN_SECRET` (the host's content URLs; no `APP_SECRET`
-   fallback). Optional: `CLOUDDRIVE_RUNNER_BASE_URL` (the sandbox runner's base URL of the service, default the
+   `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX`, `JWT_HASH_KEY` (Core's JWT base key, at least 16 characters; the host's content
+   URLs are purpose JWTs `clouddrive.content` / `clouddrive.external` / `clouddrive.archive` keyed from it; no
+   `APP_SECRET` fallback). Optional: `CLOUDDRIVE_RUNNER_BASE_URL` (the sandbox runner's base URL of the service, default the
    service URL; `DriveServiceClient::buildRunnerUrl()`), `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object of headers for a
    gateway in front of the service; values never logged), `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY`
    (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
@@ -195,8 +196,8 @@ Details: [references/agent-part.md](references/agent-part.md).
 | 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
 | a writer may not empty the trash or purge (403, no "Empty") | emptying needs MANAGE, or WRITE with the grant `canEmptyTrash` from the host's provider (and clouddrive-server 0.4.0) |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
-| content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
-| the content URL answers 403 `TOKEN_INVALID` for every file | the secret differs between the pods that mint and serve it |
+| content URLs fail with an error naming `JWT_HASH_KEY` | Core's JWT base key is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
+| the content URL answers 403 `TOKEN_INVALID` for every file | `JWT_HASH_KEY` differs between the pods that mint and serve it, or the URL was minted before 0.14.0 (old token format) |
 | an `x-accel` download arrives as `image/png; charset=UTF-8` | the host's answer lost `Content-Type: application/octet-stream` (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`, e.g. in an override of `createDeliveryResponse()`); nginx keeps the charset of the kernel's `text/html` default |
 | a download works but seeking a video fails | `x-accel`: the nginx location does not pass `Range`; `stream`: buffering on the content route |
 | 401 at the service in `x-accel` mode | the nginx location does not set `Authorization` from `CLOUDDRIVE_SERVER_CREDENTIAL` |

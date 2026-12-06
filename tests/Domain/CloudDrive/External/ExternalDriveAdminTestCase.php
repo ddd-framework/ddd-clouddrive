@@ -30,7 +30,7 @@ use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveStepContentSourceService;
-use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
+use DDD\Infrastructure\Libs\JWTPayload;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveBlobsService;
 use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
@@ -117,12 +117,16 @@ abstract class ExternalDriveAdminTestCase extends TestCase
     /** @var object[] the container's instances before the test */
     protected array $containerInstancesBefore = [];
 
+    /** @var mixed `JWT_HASH_KEY` before the test (the base key of the content tokens) */
+    protected mixed $jwtHashKeyBefore = null;
+
     /** @var array<string, mixed> the config values before the test */
     protected array $configValuesBefore = [];
 
     protected function setUp(): void
     {
-        $_ENV[DriveContentTokensService::SECRET_ENV_NAME] = 'test-secret-of-the-external-drive-tests';
+        $this->jwtHashKeyBefore = $_ENV[JWTPayload::ENV_HASH_KEY] ?? null;
+        $_ENV[JWTPayload::ENV_HASH_KEY] = 'test-secret-of-the-external-drive-tests';
         $this->rootDirectory = sys_get_temp_dir() . '/clouddrive-external-' . bin2hex(random_bytes(4));
         mkdir($this->rootDirectory, 0700, true);
         $this->objectStorage = new FilesystemObjectStorage($this->rootDirectory . '/store');
@@ -222,7 +226,11 @@ abstract class ExternalDriveAdminTestCase extends TestCase
         (new ReflectionProperty($container, 'testInstances'))->setValue($container, $this->containerInstancesBefore);
         (new ReflectionProperty(Config::class, 'configTree'))->setValue(null, $this->configValuesBefore);
         FakeAgentConnectionAdapter::reset();
-        unset($_ENV[DriveContentTokensService::SECRET_ENV_NAME]);
+        if ($this->jwtHashKeyBefore === null) {
+            unset($_ENV[JWTPayload::ENV_HASH_KEY]);
+        } else {
+            $_ENV[JWTPayload::ENV_HASH_KEY] = $this->jwtHashKeyBefore;
+        }
         if (isset($this->rootDirectory)) {
             IsolatedProcess::removeWorkingDirectory($this->rootDirectory);
         }

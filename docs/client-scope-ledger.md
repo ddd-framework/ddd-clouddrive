@@ -172,6 +172,6 @@ ready, caller at host**.
 | `transfer.tokenLifetimeSeconds`, `transfer.contentUrlPrefix`, `adminLinkTemplate`, `personalFolders`, `maxImportBytes` | done (client) |
 | `CloudDrive.content.deliveryMode`, `accelInternalPrefix` | done as `CloudDrive.settings.content.*` (the service API names the block `CloudDrive.content`), env `CLOUDDRIVE_DELIVERY_MODE`, `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` |
 | `spaceKinds.php`, `typePolicies.php` | server (labels from L2) |
-| `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | done, no fallback |
+| `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | replaced in 0.14.0: purpose JWTs keyed from `JWT_HASH_KEY` (Core `JWTPayload`), no fallback |
 | service credential, signing key, service URL | done: `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID`, `CLOUDDRIVE_CONTEXT_SIGNING_KEY` |
 | `services.yaml` aliases, `messenger.yaml`, `workers.yaml` | caller at host / server |

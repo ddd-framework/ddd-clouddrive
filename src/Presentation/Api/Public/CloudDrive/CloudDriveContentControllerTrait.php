@@ -39,7 +39,7 @@ trait CloudDriveContentControllerTrait
      * @throws BadRequestException
      * @throws InternalErrorException
      */
-    #[Get('/{contentToken}', requirements: ['contentToken' => '[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+'])]
+    #[Get('/{contentToken}', requirements: ['contentToken' => '[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+'])]
     #[Summary('DriveContent Stream')]
     public function streamDriveContent(
         DriveContentStreamRequestDto $requestDto,

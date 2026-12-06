@@ -128,7 +128,7 @@ keys and credentials, workers, monitoring, commands) and its skill `ddd-module-c
 composer require mgamadeus/ddd-clouddrive
 ```
 
-Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.58.0, `symfony/http-client`; beside the agent
+Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.59.0, `symfony/http-client`; beside the agent
 `mgamadeus/ddd-agents` 0.17 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
 archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`, 0.4.0 for
@@ -153,7 +153,7 @@ collation.
    | `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY` | `service.clientCertificatePath` / `clientKeyPath` | PEM paths of a client certificate for such a gateway (`local_cert` / `local_pk`) |
    | `CLOUDDRIVE_DELIVERY_MODE` | `CloudDrive.settings.content.deliveryMode` | `stream` (default) or `x-accel` |
    | `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` | `content.accelInternalPrefix` | the internal nginx location for `x-accel`, default `/internal/drive` |
-   | `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | — | the secret of the host's own content URLs, at least 16 characters; no fallback to `APP_SECRET`: without it minting or reading a content URL fails |
+   | `JWT_HASH_KEY` | — | Core's JWT base key (already set for logins); the host's content URLs are JWTs signed with a key derived from it per purpose (`clouddrive.content`, `clouddrive.external`, `clouddrive.archive`). At least 16 characters, no fallback to `APP_SECRET`: without it minting or reading a content URL fails. Every pod that mints or serves content URLs needs the same value |
 
    `DriveServiceClient::ENVIRONMENT_VARIABLES` maps the `service` keys. The service API names the `content` block
    `CloudDrive.content`; in this package it lives in `CloudDrive.settings.content`.
@@ -198,8 +198,8 @@ service). The service's byte routes `/drive-content/*` are internal and take the
 their purpose.
 
 **Downloads.** A grant, file card or list item carries the host's content URL
-(`<contentUrlPrefix>/<payload>.<signature>`, `DriveContentTokensService`, lifetime `transfer.tokenLifetimeSeconds`,
-signed with `CLOUDDRIVE_CONTENT_TOKEN_SECRET`; minted by `DriveHostUrlsService::mintContentUrl()`). It needs no cookie
+(`<contentUrlPrefix>/<jwt>`, `DriveContentTokensService`, lifetime `transfer.tokenLifetimeSeconds`, a purpose JWT of
+Core's `JWTPayload` with a key derived from `JWT_HASH_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`). It needs no cookie
 or `Authorization`, so it works in `<img>`, `<video>` and links. On **every** request, every range request included,
 `DriveContentStreamsService::createContentStreamResponse()` reads the token, builds the token account's current call
 context and asks the service for a fresh 60-second delivery (a right withdrawn since the URL was made refuses the next
@@ -718,7 +718,8 @@ DDD_CLOUDDRIVE_SERVER_TEST_DB=1 php -d memory_limit=2G vendor/bin/phpunit tests/
    key, and a delete in the old table cascades away the mirror rows whose space id it happens to hold. A missing
    `storageKey` does no harm: the 0.9 column allows NULL.
 6. **Config:** keep only the client keys in `config/app/CloudDrive/settings.php` (above); `spaceKinds.php` and
-   `typePolicies.php` move to the service. `CLOUDDRIVE_CONTENT_TOKEN_SECRET` must be set (no `APP_SECRET` fallback).
+   `typePolicies.php` move to the service. The content URL key must be set (no `APP_SECRET` fallback): since 0.14.0
+   `JWT_HASH_KEY`, before `CLOUDDRIVE_CONTENT_TOKEN_SECRET`.
 7. **Frontend:** `@mgamadeus/ddd-clouddrive` of the same version (answers carry principal keys, `DriveSpace` gains
    `spaceKey`, `ownerPrincipalKey`, `changeSeq`; upload and download paths unchanged).
 8. **Beside the agent packages:** ddd-agent-sandbox in its release for ddd-clouddrive 0.10 (its own upgrade steps:

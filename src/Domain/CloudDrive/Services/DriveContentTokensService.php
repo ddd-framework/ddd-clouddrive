@@ -8,42 +8,52 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveArchiveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
+use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Libs\JWTPayload;
 use DDD\Infrastructure\Services\Service;
 
 /**
- * The host's own content tokens: the token in the host's content URL
- * (`<contentUrlPrefix>/<payload>.<signature>`, both base64url, the signature an HMAC-SHA256 over the payload with a key
- * derived from the host's secret `CLOUDDRIVE_CONTENT_TOKEN_SECRET`). The secret is the host's alone: never the drive
- * service's token secret and never `APP_SECRET` (no fallback; a missing secret refuses every token). A token names a
- * node, a version (0 = the current released one), a purpose, the account and audience that asked and an expiry; it
- * needs no `Authorization` header, so it works in `<img>`, `<video>` and a download link. On every fetch the host
- * builds the token account's current context and asks the service for a fresh delivery
+ * The host's own content tokens: the token in the host's content URL (`<contentUrlPrefix>/<jwt>`), a purpose token of
+ * Core's {@see JWTPayload} — HS256 with a key derived per purpose from the host's `JWT_HASH_KEY`, one purpose per kind
+ * ({@see self::PURPOSE_CONTENT}, {@see self::PURPOSE_EXTERNAL}, {@see self::PURPOSE_ARCHIVE}), so a token of one kind
+ * never reads as another and never as a login token. The key is the host's alone: never the drive service's token
+ * secret. A token names a node, a version (0 = the current released one), a purpose, the account and audience that
+ * asked and an expiry; it needs no `Authorization` header, so it works in `<img>`, `<video>` and a download link. On
+ * every fetch the host builds the token account's current context and asks the service for a fresh delivery
  * ({@see DriveContentStreamsService}); the token itself grants nothing the account cannot read any more.
  */
 class DriveContentTokensService extends Service
 {
-    public const string SECRET_ENV_NAME = 'CLOUDDRIVE_CONTENT_TOKEN_SECRET';
+    /** @var string JWT purpose of a node's content URL ({@see DriveContentToken}) */
+    public const string PURPOSE_CONTENT = 'clouddrive.content';
 
-    /** Context of the key derivation: a token of this module is never valid for anything else signed with the secret */
-    public const string KEY_CONTEXT = 'ddd-clouddrive-content-token-v1';
+    /** @var string JWT purpose of an external item's content URL ({@see DriveExternalContentToken}) */
+    public const string PURPOSE_EXTERNAL = 'clouddrive.external';
 
-    public const int MAX_TOKEN_LENGTH = 1024;
+    /** @var string JWT purpose of a ZIP download URL ({@see DriveArchiveContentToken}) */
+    public const string PURPOSE_ARCHIVE = 'clouddrive.archive';
 
-    public const int MIN_SECRET_LENGTH = 16;
+    /** @var int A longer token is refused unread (a content JWT is about 300 to 500 characters) */
+    public const int MAX_TOKEN_LENGTH = 2048;
 
-    /** @var int Default lifetime of a host content URL (`CloudDrive.settings.transfer.tokenLifetimeSeconds`) */
     public const int DEFAULT_TOKEN_LIFETIME_SECONDS = 600;
 
     public const string DEFAULT_CONTENT_URL_PREFIX = '/api/public/drive/content';
 
-    /** @var string|null The secret given by a test or a second host ({@see self::setSecret()}); null = the environment */
-    protected ?string $secret = null;
+    /** @var bool Whether {@see self::setSecret()} replaced the base key of this process */
+    protected bool $isSecretSet = false;
 
+    /** @var string|null `JWT_HASH_KEY` of the environment before {@see self::setSecret()} */
+    protected ?string $hashKeyBeforeSetSecret = null;
+
+    /**
+     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
+     */
     public function createToken(DriveContentToken $driveContentToken): string
     {
-        return $this->signPayload([
+        return $this->signPayload(self::PURPOSE_CONTENT, $driveContentToken->expiresAt, [
             'n' => $driveContentToken->driveNodeId,
             'v' => $driveContentToken->driveFileVersionId,
             'p' => $driveContentToken->purpose,
@@ -51,7 +61,6 @@ class DriveContentTokensService extends Service
             'u' => $driveContentToken->audience,
             'o' => $driveContentToken->onBehalfOfAccountId,
             'g' => $driveContentToken->actingAccountId,
-            'e' => $driveContentToken->expiresAt,
         ]);
     }
 
@@ -61,7 +70,7 @@ class DriveContentTokensService extends Service
      */
     public function readTokenIgnoringExpiry(string $token): ?DriveContentToken
     {
-        $decodedPayload = $this->verifyAndDecode($token);
+        $decodedPayload = $this->verifyAndDecode(self::PURPOSE_CONTENT, $token);
         if ($decodedPayload === null || !is_int($decodedPayload['n'] ?? null) || !is_int($decodedPayload['v'] ?? null) || !is_int($decodedPayload['e'] ?? null)
             || !in_array($decodedPayload['p'] ?? null, DriveContentGrant::PEOPLE_PURPOSES, true)
         ) {
@@ -87,27 +96,26 @@ class DriveContentTokensService extends Service
     }
 
     /**
-     * The token of an EXTERNAL item's content ({@see DriveExternalContentToken}): the same signature, its own payload
+     * The token of an EXTERNAL item's content ({@see DriveExternalContentToken}): its own JWT purpose `clouddrive.external` and payload
      * keys (`x` the mirror item, `r` the provider revision, `f` the stored form, `c` the converted PDF), so
      * {@see readToken()} never reads it as a node's token and {@see readExternalToken()} never reads a node's.
      */
     public function createExternalToken(DriveExternalContentToken $driveExternalContentToken): string
     {
-        return $this->signPayload([
+        return $this->signPayload(self::PURPOSE_EXTERNAL, $driveExternalContentToken->expiresAt, [
             'x' => $driveExternalContentToken->driveExternalItemId,
             'r' => $driveExternalContentToken->providerRevision,
             'f' => $driveExternalContentToken->format,
             'c' => $driveExternalContentToken->isOfficeRendition,
             'p' => $driveExternalContentToken->purpose,
             'a' => $driveExternalContentToken->accountId,
-            'e' => $driveExternalContentToken->expiresAt,
         ]);
     }
 
     /** The token of an external item's content URL with a valid signature, expired or not; null for anything else */
     public function readExternalTokenIgnoringExpiry(string $token): ?DriveExternalContentToken
     {
-        $decodedPayload = $this->verifyAndDecode($token);
+        $decodedPayload = $this->verifyAndDecode(self::PURPOSE_EXTERNAL, $token);
         if ($decodedPayload === null || !is_int($decodedPayload['x'] ?? null) || !is_string($decodedPayload['r'] ?? null) || !is_string($decodedPayload['f'] ?? null)
             || !is_int($decodedPayload['a'] ?? null) || !is_int($decodedPayload['e'] ?? null)
             || !in_array($decodedPayload['p'] ?? null, DriveContentGrant::PEOPLE_PURPOSES, true)
@@ -133,12 +141,12 @@ class DriveContentTokensService extends Service
     }
 
     /**
-     * The token of a ZIP download URL ({@see DriveArchiveContentToken}): the same signature, its own payload key `z`
-     * (the archive), so neither {@see readToken()} nor {@see readExternalToken()} reads it.
+     * The token of a ZIP download URL ({@see DriveArchiveContentToken}): its own JWT purpose `clouddrive.archive`
+     * (payload key `z`: the archive), so neither {@see readToken()} nor {@see readExternalToken()} reads it.
      */
     public function createArchiveToken(DriveArchiveContentToken $driveArchiveContentToken): string
     {
-        return $this->signPayload([
+        return $this->signPayload(self::PURPOSE_ARCHIVE, $driveArchiveContentToken->expiresAt, [
             'z' => $driveArchiveContentToken->driveArchiveId,
             's' => $driveArchiveContentToken->driveSpaceId,
             'k' => $driveArchiveContentToken->isExternal,
@@ -146,14 +154,13 @@ class DriveContentTokensService extends Service
             'u' => $driveArchiveContentToken->audience,
             'o' => $driveArchiveContentToken->onBehalfOfAccountId,
             'g' => $driveArchiveContentToken->actingAccountId,
-            'e' => $driveArchiveContentToken->expiresAt,
         ]);
     }
 
     /** The token of a ZIP download URL with a valid signature, expired or not; null for anything else */
     public function readArchiveTokenIgnoringExpiry(string $token): ?DriveArchiveContentToken
     {
-        $decodedPayload = $this->verifyAndDecode($token);
+        $decodedPayload = $this->verifyAndDecode(self::PURPOSE_ARCHIVE, $token);
         if ($decodedPayload === null || !is_int($decodedPayload['z'] ?? null) || !is_int($decodedPayload['s'] ?? null) || !is_int($decodedPayload['e'] ?? null)) {
             return null;
         }
@@ -189,53 +196,62 @@ class DriveContentTokensService extends Service
         return max(60, is_numeric($tokenLifetimeSeconds) ? (int)$tokenLifetimeSeconds : self::DEFAULT_TOKEN_LIFETIME_SECONDS);
     }
 
-    /** A test or a second host sets its secret here; null = `CLOUDDRIVE_CONTENT_TOKEN_SECRET` of the environment */
+    /**
+     * Test hook: replaces the base key of THIS PROCESS (`JWT_HASH_KEY` in `$_ENV`, which signs every JWT of the
+     * process, login tokens included); null puts the key of the environment back.
+     *
+     * @deprecated since 0.14.0: content tokens derive their key from `JWT_HASH_KEY` ({@see JWTPayload}); set that in
+     *     the environment. Kept for tests.
+     */
     public function setSecret(?string $secret): void
     {
-        $this->secret = $secret;
-    }
-
-    /** @param array<string, mixed> $payload */
-    protected function signPayload(array $payload): string
-    {
-        $encodedPayload = static::encodeBase64Url((string)json_encode($payload, JSON_THROW_ON_ERROR));
-        return $encodedPayload . '.' . static::encodeBase64Url(hash_hmac('sha256', $encodedPayload, $this->getSigningKey(), true));
-    }
-
-    /** @return array<string, mixed>|null the payload of a token with a valid signature */
-    protected function verifyAndDecode(string $token): ?array
-    {
-        if ($token === '' || strlen($token) > self::MAX_TOKEN_LENGTH || substr_count($token, '.') !== 1) {
-            return null;
+        if ($secret === null) {
+            if ($this->isSecretSet) {
+                if ($this->hashKeyBeforeSetSecret === null) {
+                    unset($_ENV[JWTPayload::ENV_HASH_KEY]);
+                } else {
+                    $_ENV[JWTPayload::ENV_HASH_KEY] = $this->hashKeyBeforeSetSecret;
+                }
+                $this->isSecretSet = false;
+                $this->hashKeyBeforeSetSecret = null;
+            }
+            return;
         }
-        [$encodedPayload, $signature] = explode('.', $token);
-        $expectedSignature = static::encodeBase64Url(hash_hmac('sha256', $encodedPayload, $this->getSigningKey(), true));
-        if (!hash_equals($expectedSignature, $signature)) {
-            return null;
+        if (!$this->isSecretSet) {
+            $hashKeyBefore = $_ENV[JWTPayload::ENV_HASH_KEY] ?? null;
+            $this->hashKeyBeforeSetSecret = $hashKeyBefore === null ? null : (string)$hashKeyBefore;
+            $this->isSecretSet = true;
         }
-        $decodedPayload = json_decode((string)static::decodeBase64Url($encodedPayload), true);
-        return is_array($decodedPayload) ? $decodedPayload : null;
+        $_ENV[JWTPayload::ENV_HASH_KEY] = $secret;
     }
 
     /**
-     * @throws InternalErrorException without the host's secret (no fallback to `APP_SECRET`)
+     * @param string $purpose One of the PURPOSE_* constants
+     * @param int $expiresAt Unix seconds
+     * @param array<string, int|string|bool|null> $claims The token's own short claims
+     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
      */
-    protected function getSigningKey(): string
+    protected function signPayload(string $purpose, int $expiresAt, array $claims): string
     {
-        $secret = $this->secret ?? (string)(Config::getEnv(self::SECRET_ENV_NAME) ?: '');
-        if (strlen($secret) < self::MIN_SECRET_LENGTH) {
-            throw new InternalErrorException(sprintf('The cloud drive signs its content URLs with %s: set it (at least %d characters; it is the host\'s own secret, never APP_SECRET).', self::SECRET_ENV_NAME, self::MIN_SECRET_LENGTH));
+        return JWTPayload::createJWTFromParameters($claims, expiresAt: DateTime::fromTimestamp($expiresAt), purpose: $purpose);
+    }
+
+    /**
+     * @return array<string, mixed>|null the claims of a token of $purpose with a valid signature, expired or not, with
+     *     the expiry under `e`; null for anything else
+     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
+     */
+    protected function verifyAndDecode(string $purpose, string $token): ?array
+    {
+        if ($token === '' || strlen($token) > self::MAX_TOKEN_LENGTH) {
+            return null;
         }
-        return hash_hmac('sha256', self::KEY_CONTEXT, $secret, true);
-    }
-
-    protected static function encodeBase64Url(string $bytes): string
-    {
-        return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
-    }
-
-    protected static function decodeBase64Url(string $encoded): string|false
-    {
-        return base64_decode(strtr($encoded, '-_', '+/'), true);
+        $parameters = JWTPayload::getParametersFromJWTIgnoringExpiry($token, $purpose);
+        if ($parameters === false) {
+            return null;
+        }
+        $parameters['e'] = $parameters['expiresAt'];
+        unset($parameters['expiresAt']);
+        return $parameters;
     }
 }

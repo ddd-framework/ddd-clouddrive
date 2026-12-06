@@ -34,8 +34,8 @@ updates `web/src/types.ts` and `web/src/api.ts` in the same commit. Checks: `pnp
 
 ## Bytes
 
-Downloads: the host's content URL (`DriveContentTokensService`, secret `CLOUDDRIVE_CONTENT_TOKEN_SECRET`, no
-fallback), a fresh delivery per request, then `DriveContentStreamsService::createDeliveryResponse()` (`stream` or
+Downloads: the host's content URL (`DriveContentTokensService`, purpose JWTs of Core's `JWTPayload` keyed from
+`JWT_HASH_KEY`, no `APP_SECRET` fallback), a fresh delivery per request, then `DriveContentStreamsService::createDeliveryResponse()` (`stream` or
 `x-accel`). Uploads: `DriveUploadBytesService::sendRequestBody()`; a reservation answer to a browser never carries
 `uploadToken`, `uploadUrl`, `partUploadUrlPrefix`. No URL or token of the service reaches a browser.
 

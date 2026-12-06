@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Tests\CloudDrive\Unit\Presentation;
 
+use DDD\Domain\CloudDrive\Entities\Content\DriveArchiveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceRequestParts;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
@@ -17,6 +18,7 @@ use DDD\Domain\CloudDrive\Services\Content\DriveUploadBytesService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Libs\JWTPayload;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Presentation\Api\Admin\CloudDrive\CloudDriveControllerTrait;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
@@ -45,17 +47,41 @@ class DriveHostContentUnitTest extends TestCase
         parent::tearDown();
     }
 
-    public function testATokenWithoutTheHostsSecretIsRefusedAndNeverFallsBackToAppSecret(): void
+    public function testATokenWithoutABaseKeyIsRefusedAndNeverFallsBackToAppSecret(): void
     {
         $driveContentTokensService = new DriveContentTokensService();
         $previousAppSecret = getenv('APP_SECRET');
         putenv('APP_SECRET=an-app-secret-long-enough-for-a-key');
+        $_ENV['APP_SECRET'] = 'an-app-secret-long-enough-for-a-key';
+        $driveContentTokensService->setSecret('');
         try {
             $this->expectException(InternalErrorException::class);
+            $this->expectExceptionMessage(JWTPayload::ENV_HASH_KEY);
             $driveContentTokensService->createToken($this->buildToken(time() + 60));
         } finally {
+            $driveContentTokensService->setSecret(null);
+            unset($_ENV['APP_SECRET']);
             putenv($previousAppSecret === false ? 'APP_SECRET' : 'APP_SECRET=' . $previousAppSecret);
         }
+    }
+
+    public function testEveryKindIsAPurposeJwtThatNeverPassesAsAPlainOrAnotherKindsToken(): void
+    {
+        $driveContentTokensService = $this->getDriveContentTokensService();
+        $contentToken = $driveContentTokensService->createToken($this->buildToken(time() + 60));
+        $driveArchiveContentToken = new DriveArchiveContentToken();
+        $driveArchiveContentToken->driveArchiveId = 12;
+        $driveArchiveContentToken->driveSpaceId = 3;
+        $driveArchiveContentToken->expiresAt = time() + 60;
+        $archiveToken = $driveContentTokensService->createArchiveToken($driveArchiveContentToken);
+
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$/', $contentToken, 'the route requirement of the content token');
+        $this->assertLessThanOrEqual(DriveContentTokensService::MAX_TOKEN_LENGTH, strlen($contentToken));
+        $this->assertFalse(JWTPayload::getParametersFromJWT($contentToken), 'never a login token');
+        $this->assertSame(5, JWTPayload::getParametersFromJWT($contentToken, DriveContentTokensService::PURPOSE_CONTENT)['n'] ?? null);
+        $this->assertFalse(JWTPayload::getParametersFromJWT($contentToken, DriveContentTokensService::PURPOSE_ARCHIVE));
+        $this->assertSame(12, JWTPayload::getParametersFromJWT($archiveToken, DriveContentTokensService::PURPOSE_ARCHIVE)['z'] ?? null);
+        $this->assertNull($driveContentTokensService->readTokenIgnoringExpiry(str_repeat('a', DriveContentTokensService::MAX_TOKEN_LENGTH + 1)));
     }
 
     public function testAnExpiredTokenIsToldApartFromAForgedOneAndKindsDoNotMix(): void
