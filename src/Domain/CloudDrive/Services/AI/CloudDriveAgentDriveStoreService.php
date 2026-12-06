@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI;
 
+use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveSpaceMount;
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\AI\Entities\AgentSpaces\AgentSpace;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFileContent;
@@ -71,14 +73,30 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     {
         $agentDriveMounts = new AgentDriveMounts();
         $agentSpace = $callProvenance->agentSpace;
-        if ($agentSpace === null) {
-            return $agentDriveMounts;
+        // without an agent space (an old conversation, a run without a space) there is no own drive and no mounted
+        // space; the external drives of the acting account still mount below
+        if ($agentSpace !== null) {
+            $this->addSpaceMountsOfCall($callProvenance, $agentSpace, $agentDriveMounts);
         }
+        // the external drives the acting account reaches through its drive connections: read-only, checked per call
+        // (only beside AgentConnections of ddd-agents)
+        if (class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
+            foreach ($this->getExternalDriveAgentStoreService()->buildMountsOfCall($callProvenance)->getElements() as $externalDriveMount) {
+                $agentDriveMounts->add($externalDriveMount);
+            }
+        }
+        return $agentDriveMounts;
+    }
+
+    /** The own drive (or an eval case's scratch drive) and the drive spaces the agent space mounts */
+    protected function addSpaceMountsOfCall(AgentToolCallProvenance $callProvenance, AgentSpace $agentSpace, AgentDriveMounts $agentDriveMounts): void
+    {
         $driveSpaceMountResolverService = $this->getDriveSpaceMountResolverService();
         // the agent acts as the audience the host names for the call (the staff by default) for the rest of the job
         // or request: its rights, the type policy and the variant rule of that audience apply to every drive tool
         $this->getDriveCallContextsService()->setCurrentAudience($driveSpaceMountResolverService->findAgentAudienceOfCall($callProvenance));
-        // an eval case with a scratch drive: that space is the own drive and every further mount is read-only
+        // an eval case with a scratch drive: that space is the own drive and every further mount is read-only, except
+        // the ones the case names in `writableMounts`
         $scratchDriveSpace = $this->findScratchDriveSpaceOfCall($callProvenance);
         $ownDriveSpace = $scratchDriveSpace ?? $driveSpaceMountResolverService->findOrCreateOwnDriveSpace($agentSpace);
         if ($ownDriveSpace !== null) {
@@ -90,7 +108,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             if ($driveSpaceMount->driveSpace === null || ($ownDriveSpace !== null && $driveSpaceMount->driveSpace->id === $ownDriveSpace->id)) {
                 continue;
             }
-            $mountMode = $scratchDriveSpace !== null ? AgentDriveMount::MODE_READ_ONLY : $driveSpaceMount->mode;
+            $mountMode = $driveSpaceMount->mode;
+            if ($scratchDriveSpace !== null && !$this->isMountWritableInEvalCase($callProvenance, $driveSpaceMount)) {
+                $mountMode = AgentDriveMount::MODE_READ_ONLY;
+            }
             // a space the agent's audience may not write (write-locked for it) is mounted read-only
             if ($mountMode !== AgentDriveMount::MODE_READ_ONLY
                 && !$this->getDriveSpacesService()->isWriteAllowedForAudience($driveSpaceMount->driveSpace, $this->getDriveCallContextsService()->getCurrentAudience())
@@ -105,14 +126,18 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             );
             $agentDriveMounts->add($agentDriveMount);
         }
-        // the external drives the acting account reaches through its drive connections: read-only, checked per call
-        // (only beside AgentConnections of ddd-agents)
-        if (class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
-            foreach ($this->getExternalDriveAgentStoreService()->buildMountsOfCall($callProvenance)->getElements() as $externalDriveMount) {
-                $agentDriveMounts->add($externalDriveMount);
-            }
+    }
+
+    /**
+     * Whether an eval case keeps a further mount writable in its workspace: its `writableMounts` name the mount or the
+     * space key (`AgentToolCallProvenance::isMountWritableInEvalWorkspace()`, ddd-agents 0.21.2); read-only otherwise
+     */
+    protected function isMountWritableInEvalCase(AgentToolCallProvenance $callProvenance, DriveSpaceMount $driveSpaceMount): bool
+    {
+        if (!method_exists($callProvenance, 'isMountWritableInEvalWorkspace')) {
+            return false;
         }
-        return $agentDriveMounts;
+        return $callProvenance->isMountWritableInEvalWorkspace($driveSpaceMount->mountName, (string)($driveSpaceMount->driveSpace?->spaceKey ?? ''));
     }
 
     public function listDriveFiles(AgentToolCallProvenance $callProvenance, AgentDrivePath $agentDrivePath, ?string $cursor, int $limit): AgentDriveListing

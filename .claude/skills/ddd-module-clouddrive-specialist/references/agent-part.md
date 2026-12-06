@@ -35,7 +35,7 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
 
 `CloudDriveEvalWorkspaceParticipantService` (port `AgentEvalWorkspaceParticipant` of ddd-agents) gives every eval case
 a throwaway own drive `evalScratch:<workspaceKey>` (`DriveSpaceMountResolverService::buildScratchSpaceKey()`), created
-and seeded with the case's `scratchFiles` as SYSTEM `system:eval`; further mounts are read-only during the case; the
+and seeded with the case's `scratchFiles` as SYSTEM `system:eval`; further mounts are read-only during the case, except those the case names in `writableMounts` (mount name or space key, `*` wildcard; `isMountWritableInEvalCase()`, ddd-agents 0.21.2; the audience's write lock still applies); the
 space is erased at the case's end (`--keepWorkspace` keeps it). The agent's file tools call the scratch drive as the
 conversation's account (USER), so the space gets scope keys (`buildScratchSpaceScopeKeys()`, protected seam): those
 of the agent space's own drive (`findOwnDriveScopeKeysOfAgentSpace()`) and the own-drive key of the eval's owner

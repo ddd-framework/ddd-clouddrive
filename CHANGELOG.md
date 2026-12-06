@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Added: an eval case keeps the mounts it names writable.** In a case's own workspace every further mount was
+  read-only, so a copy into a host space the eval world owns failed. The case key `writableMounts` of ddd-agents
+  0.21.2 (mount name or space key, `*` wildcard) now keeps those mounts writable
+  (`CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()`); the audience's write lock still applies, and
+  external drives stay read-only and FAKE-only in an eval.
+- **Fixed: a conversation without an agent space mounted no drive at all.** `findMountsOfCall()` returned before the
+  external drives of the acting account; they now mount without an agent space too (no own drive there; the space
+  part is the seam `addSpaceMountsOfCall()`).
+
 ## 0.12.3
 
 - **Fixed: an eval case's scratch drive was unreachable for an eval owner without unrestricted rights.** The scratch
