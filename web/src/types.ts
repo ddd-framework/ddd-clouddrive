@@ -868,7 +868,7 @@ export interface DriveExternalConnectionListItem {
   placeCount: number;
 }
 
-/** Why a read of a connected drive was refused before the provider was asked (`DriveExternalSpaceUnavailableException`). */
+/** Why a read of a connected drive was refused: before the provider was asked (`DriveExternalSpaceUnavailableException`), or by the provider (`ACCESS_DENIED_AT_PROVIDER`, `PROVIDER_UNAVAILABLE`). */
 export type DriveExternalUnavailableReason =
   | 'CONNECTION_EXPIRED'
   | 'CONNECTION_PAUSED'
