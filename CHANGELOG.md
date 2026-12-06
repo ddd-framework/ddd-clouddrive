@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** a conversation others read names the account's own drive connections set "Only for me" that it leaves out (`ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`, `ExternalDriveAgentStoreService::addOmissionNotesOfOwnConnections()`): the agent tells the owner why the drive is missing and what helps (continue in their personal space, or set the connection to "For the space") instead of saying nothing. Needs ddd-agents 0.22.0 (omission notes on mounts); with an older one nothing changes.
+
 ## 0.12.5
 
 - **Fixed:** the npm peer range of `lucide-react` started at 0.550.0, but the screen imports `FolderUser`, which lucide-react exports only from 1.57.0: a host inside the old range failed its build (`"FolderUser" is not exported by lucide-react`). The range is now `>=1.57.0 <2`.

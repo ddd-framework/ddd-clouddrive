@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Services\AI\External;
 
 use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
+use DDD\Domain\AI\Services\Connections\AgentConnectionsService;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFileContent;
@@ -54,6 +55,7 @@ use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use Throwable;
 
 /**
  * The EXTERNAL spaces inside the agent's drive mounts: one read-only mount per space the acting account reaches through
@@ -101,7 +103,40 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $agentDriveMount->audienceDescription = 'a connected external drive: read here; edit native documents with the document tools of the connection';
             $agentDriveMounts->add($agentDriveMount);
         }
+        $this->addOmissionNotesOfOwnConnections($agentDriveMounts, $accountId, AgentConnectionReach::ofCall($callProvenance), $onlyProvider);
         return $agentDriveMounts;
+    }
+
+    /**
+     * Names each own drive connection set "Only for me" that this conversation leaves out, so the agent can say why
+     * the drive is missing and what helps (ddd-agents 0.22.0 prints the notes; an older version has no such list)
+     */
+    protected function addOmissionNotesOfOwnConnections(AgentDriveMounts $agentDriveMounts, int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider): void
+    {
+        if (!property_exists($agentDriveMounts, 'omissionNotes') || $agentConnectionReach->aIConversationId === null) {
+            return;
+        }
+        try {
+            $leftOutConnections = $this->getSpacesService()->findOwnConnectionsLeftOutOfConversation($accountId, $agentConnectionReach, $onlyProvider);
+            if ($leftOutConnections->count() === 0) {
+                return;
+            }
+            $agentConnectionsService = $this->getAgentConnectionsService();
+            $audienceDescription = $agentConnectionsService->isSharedChatThread($agentConnectionReach->aIConversationId)
+                ? 'a chat thread others read'
+                : $agentConnectionsService->describeConversationAudience($agentConnectionReach->aIConversationId);
+            foreach ($leftOutConnections->getElements() as $agentConnection) {
+                $agentDriveMounts->addOmissionNote(sprintf(
+                    'the connected drive "%s" — its connection is "%s" and this conversation is in %s. If the owner asks for its files, tell them exactly this and what helps: continue in their personal space, or set the connection to "%s" in the connection settings.',
+                    (string)($agentConnection->displayName ?? $agentConnection->provider),
+                    $agentConnectionsService->getOwnerFacingText('visibility.ownerOnly', 'Only for me'),
+                    $audienceDescription,
+                    $agentConnectionsService->getOwnerFacingText('visibility.agentSpace', 'For the space')
+                ));
+            }
+        } catch (Throwable $throwable) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] omission notes of own connections failed', ['reason' => $throwable->getMessage()]);
+        }
     }
 
     /** @var string[] Names an external mount never takes (other mounts of the conversation) */
@@ -787,6 +822,13 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     {
         $authAccountId = AuthService::instance()->getAccount()?->id;
         return $callProvenance->getConversationOwnerAccountIdOrAuthAccountId($authAccountId !== null ? (int)$authAccountId : null);
+    }
+
+    protected function getAgentConnectionsService(): AgentConnectionsService
+    {
+        /** @var AgentConnectionsService $agentConnectionsService */
+        $agentConnectionsService = DDDService::instance()->getService(AgentConnectionsService::class);
+        return $agentConnectionsService;
     }
 
     protected function getSpacesService(): ExternalDriveSpacesService

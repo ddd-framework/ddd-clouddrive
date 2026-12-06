@@ -252,6 +252,36 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     }
 
     /**
+     * The account's own drive connections a call leaves out because its conversation is read by others (visibility
+     * "Only for me"): usable for the account outside that conversation, not in it, and holding at least one place.
+     * Empty for a reach without a conversation.
+     */
+    public function findOwnConnectionsLeftOutOfConversation(int $accountId, AgentConnectionReach $agentConnectionReach, ?string $onlyProvider = null): AgentConnections
+    {
+        $leftOutConnections = AgentConnections::newInstance();
+        if ($agentConnectionReach->aIConversationId === null || !AgentConnectionsConfiguration::current()->isEnabled()) {
+            return $leftOutConnections;
+        }
+        $agentConnectionsService = $this->getAgentConnectionsService();
+        $reachOutsideConversation = AgentConnectionReach::inSpace($agentConnectionReach->agentSpaceId);
+        $usableInConversationIds = [];
+        foreach ($agentConnectionsService->findUsableConnectionsOfAccount($accountId, $agentConnectionReach)->getElements() as $agentConnection) {
+            $usableInConversationIds[(int)$agentConnection->id] = true;
+        }
+        foreach ($agentConnectionsService->findUsableConnectionsOfAccount($accountId, $reachOutsideConversation)->getElements() as $agentConnection) {
+            if (isset($usableInConversationIds[(int)$agentConnection->id]) || (int)$agentConnection->accountId !== $accountId || $agentConnection->isAgentOwned()) {
+                continue;
+            }
+            $singleConnection = AgentConnections::newInstance();
+            $singleConnection->add($agentConnection);
+            if ($this->findSpacesOfConnections($singleConnection, $accountId, $reachOutsideConversation, $onlyProvider)->count() > 0) {
+                $leftOutConnections->add($agentConnection);
+            }
+        }
+        return $leftOutConnections;
+    }
+
+    /**
      * The EXTERNAL spaces a person's list shows ({@see AgentConnectionsService::findListedConnectionsOfAccount()}):
      * those of {@see findReachableSpacesOfAccount()} and also the places of a connection in ERROR, listed with its
      * state (nothing of them is read). Only for lists: the agent and every read ask
