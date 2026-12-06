@@ -117,6 +117,14 @@ class AgentDriveClientLogicTest extends TestCase
             ['spaceKind' => 'agentSpace', 'audience' => 'INTERNAL', 'title' => 'Agent space 3', 'scopeKeys' => ['a', 'b']],
             AgentDriveServiceCallsService::buildSpaceEnsureBody($driveSpace, ['a', 'b', 'a'])
         );
+        $driveSpace->quotaBytes = 50 * 1024 * 1024;
+        $driveSpace->maxFileSizeBytes = 10 * 1024 * 1024;
+        $driveSpace->isAudienceWriteLocked = true;
+        self::assertSame(
+            ['spaceKind' => 'agentSpace', 'audience' => 'INTERNAL', 'title' => 'Agent space 3', 'quotaBytes' => 52428800, 'maxFileSizeBytes' => 10485760, 'isAudienceWriteLocked' => true, 'scopeKeys' => ['a']],
+            AgentDriveServiceCallsService::buildSpaceEnsureBody($driveSpace, ['a']),
+            'a space created by the call gets its limits in the same call'
+        );
     }
 
     public function testACopyIsWrittenAsACopyAndKeepsThirdPartyContentUntrusted(): void

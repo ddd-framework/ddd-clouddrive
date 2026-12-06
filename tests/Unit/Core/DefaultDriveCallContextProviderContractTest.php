@@ -11,7 +11,8 @@ use DDD\Domain\Common\Entities\Roles\Role;
 use DDD\Domain\Common\Entities\Roles\Roles;
 
 /**
- * The package's default provider against the contract (1.6): an admin (`roles->isAdmin()`) holds every right
+ * The package's default provider against the contract (1.6): an administrator of every resource
+ * (`isAdminWithAccessToAllResources()`: SUPERADMIN, or ADMIN) holds every right
  * unrestricted, any other account the own drive `agentDrive:account:<id>` with WRITE, nobody nothing.
  */
 class DefaultDriveCallContextProviderContractTest extends DriveCallContextProviderContractTestCase
@@ -74,14 +75,24 @@ class DefaultDriveCallContextProviderContractTest extends DriveCallContextProvid
         self::assertSame(['READ', 'WRITE'], $ownerContext->scopeGrants->first()->rights);
     }
 
-    public static function buildAccount(int $accountId, bool $isAdmin): Account
+    public function testAnAdminRoleOfATenantIsNoAdministratorOfEveryDrive(): void
+    {
+        $tenantAdminContext = $this->buildContextOf(static::buildAccount(self::OWNER_ACCOUNT_ID, false, 'AGENCY_ADMIN'));
+        self::assertSame([], $tenantAdminContext->unrestrictedRights, 'an admin role that is not ADMIN or SUPERADMIN opens no other drive');
+        self::assertSame(['agentDrive:account:' . self::OWNER_ACCOUNT_ID], $tenantAdminContext->scopeGrants->first()?->scopeKeys);
+        $superadminContext = $this->buildContextOf(static::buildAccount(self::ADMIN_ACCOUNT_ID, true, Role::SUPERADMIN));
+        self::assertSame(['READ', 'WRITE', 'MANAGE'], $superadminContext->unrestrictedRights);
+    }
+
+    /** @param string|null $adminRoleName an admin role's name (default ADMIN); with `$isAdmin` false and a name, a tenant's own admin role */
+    public static function buildAccount(int $accountId, bool $isAdmin, ?string $adminRoleName = null): Account
     {
         $account = new Account();
         $account->id = $accountId;
         $roles = new Roles();
         $role = new Role();
-        $role->name = $isAdmin ? Role::ADMIN : Role::LOGIN;
-        $role->isAdminRole = $isAdmin;
+        $role->name = $adminRoleName ?? ($isAdmin ? Role::ADMIN : Role::LOGIN);
+        $role->isAdminRole = $isAdmin || $adminRoleName !== null;
         $roles->add($role);
         $account->roles = $roles;
         return $account;

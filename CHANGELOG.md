@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed (security): the default call context provider no longer gives every admin role every drive.** It asked
+  `roles->isAdmin()`, which counts every role but the login role, so a tenant's own admin role (an agency's, a
+  partner's) held READ, WRITE and MANAGE on every space of every tenant. It now asks
+  `Account::isAdminWithAccessToAllResources()` (SUPERADMIN, or ADMIN); `maySeeServiceInternals()` follows. **For
+  applications:** a host that relies on the default provider and gives its own admins a role other than ADMIN or
+  SUPERADMIN overrides `isAdminAccount()` at the same path; a host with its own provider is unchanged.
+- **Fixed: a space created through the agent part gets its limits in the same call.** `buildSpaceEnsureBody()` sends
+  the template's `quotaBytes`, `maxFileSizeBytes` and `isAudienceWriteLocked` (K1 sets them on a space it creates; an
+  existing space keeps its own, K4 changes them). A second SYSTEM call after the creation is no longer needed.
+
 ## 0.12.1
 
 - **Fixed: renaming a record that names drive spaces threw after the save.** `DriveSpaceTitlesService::dispatchTitleRefresh()`

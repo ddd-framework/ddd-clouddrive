@@ -14,7 +14,7 @@ use DDD\Infrastructure\Services\Service;
  *
  * | Caller | Context |
  * |---|---|
- * | an account with an admin role | `unrestrictedRights` READ, WRITE, MANAGE |
+ * | an administrator of every resource (`Account::isAdminWithAccessToAllResources()`: SUPERADMIN, or ADMIN) | `unrestrictedRights` READ, WRITE, MANAGE |
  * | any other account | the own-drive grant `agentDrive:account:<id>` with READ, WRITE |
  * | nobody | no grants |
  *
@@ -57,8 +57,16 @@ class DriveCallContextProviderService extends Service implements DriveCallContex
         return $this->isAdminAccount($authAccount);
     }
 
+    /**
+     * Whether the account administers every resource of the host: SUPERADMIN, or ADMIN
+     * ({@see Account::isAdminWithAccessToAllResources()}). Not `roles->isAdmin()`: every role but the login role counts
+     * there (an agency's or a partner's own admin role too) and would open every tenant's drive.
+     */
     protected function isAdminAccount(Account $authAccount): bool
     {
-        return (bool)($authAccount->roles?->isAdmin() ?? false);
+        if (!isset($authAccount->roles)) {
+            return false;
+        }
+        return $authAccount->isAdminWithAccessToAllResources();
     }
 }

@@ -49,8 +49,9 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   lacks WRITE or MANAGE. A space has a unique `spaceKey` and scope keys; a grant matches a scope key (a key ending in
   `:*` by prefix). The host decides that a space exists (`DriveSpacesService::findOrCreateSpaceByKey()`, SYSTEM) and
   which keys it carries (`replaceScopeKeys()`, SYSTEM).
-- **The default provider** (`DriveCallContextProviderService`): an account with an admin role holds READ, WRITE and
-  MANAGE on every space; any other account READ and WRITE on its own drive's scope key
+- **The default provider** (`DriveCallContextProviderService`): an administrator of every resource
+  (`Account::isAdminWithAccessToAllResources()`: SUPERADMIN, or ADMIN; not a tenant's own admin role) holds READ, WRITE
+  and MANAGE on every space; any other account READ and WRITE on its own drive's scope key
   (`buildOwnDriveScopeKey()`, `agentDrive:account:<id>`); nobody signed in holds nothing. A host overrides the service
   at the same path (`App\Domain\CloudDrive\Services\DriveCallContextProviderService`) and runs a subclass of
   `DriveCallContextProviderContractTestCase` against it (no database, no service needed).

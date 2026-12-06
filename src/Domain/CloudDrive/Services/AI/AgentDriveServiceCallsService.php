@@ -83,6 +83,10 @@ class AgentDriveServiceCallsService extends Service
             'audience' => (string)($driveSpace->audience ?? DriveSpace::AUDIENCE_INTERNAL),
             'title' => $driveSpace->title ?? null,
             'ownerPrincipalKey' => $driveSpace->ownerPrincipalKey ?? null,
+            // limits of a space the call creates; an existing space keeps its own (K4 changes them)
+            'quotaBytes' => isset($driveSpace->quotaBytes) && $driveSpace->quotaBytes > 0 ? $driveSpace->quotaBytes : null,
+            'maxFileSizeBytes' => isset($driveSpace->maxFileSizeBytes) && $driveSpace->maxFileSizeBytes > 0 ? $driveSpace->maxFileSizeBytes : null,
+            'isAudienceWriteLocked' => ($driveSpace->isAudienceWriteLocked ?? false) ? true : null,
             'scopeKeys' => array_values(array_unique(array_map('strval', $scopeKeys))),
         ]);
     }

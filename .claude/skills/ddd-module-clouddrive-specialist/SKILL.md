@@ -58,7 +58,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    gateway in front of the service; values never logged), `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY`
    (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
    `CloudDrive.settings.content.*` (the service API calls the latter `CloudDrive.content`).
-3. **Rights:** the default `DriveCallContextProviderService` (admin: READ, WRITE, MANAGE everywhere; other accounts
+3. **Rights:** the default `DriveCallContextProviderService` (an administrator of every resource,
+   `Account::isAdminWithAccessToAllResources()` — SUPERADMIN or ADMIN, not a tenant's own admin role: READ, WRITE, MANAGE everywhere; other accounts
    their own drive `agentDrive:account:<id>`), or a same-path override proven by a subclass of
    `DriveCallContextProviderContractTestCase`.
 4. **Host tables** `DriveOutboxEntries`, `DriveFeedConsumerCursors` (+ the three `DriveExternal*` mirror tables with
@@ -90,7 +91,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 | entity rights switched off (`deactivateEntityRightsRestrictions()`) | SYSTEM `system:host` |
 | inside `runWithContext($context, fn)` | exactly that context (the innermost of nested calls wins) |
 
-SYSTEM-only on the service: create or find a space by `spaceKey`, set scope keys and limits, the feed, connected
+SYSTEM-only on the service: create or find a space by `spaceKey` (a space it creates gets the template's `quotaBytes`,
+`maxFileSizeBytes` and `isAudienceWriteLocked` in the same call), set scope keys and limits, the feed, connected
 drives, queries over all spaces, purge without trash, erase a space, the status. A USER call answers 403
 `SYSTEM_ONLY`. A worker calls `DriveCallContextsService::reset()` between jobs.
 
