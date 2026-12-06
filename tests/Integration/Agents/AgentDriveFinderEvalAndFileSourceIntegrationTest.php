@@ -11,6 +11,7 @@ use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFile;
 use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFiles;
 use DDD\Domain\AI\Interfaces\AIConversationProgressReporterInterface;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Domain\CloudDrive\Services\AI\Eval\CloudDriveEvalWorkspaceParticipantService;
@@ -77,8 +78,10 @@ class AgentDriveFinderEvalAndFileSourceIntegrationTest extends AgentDriveServerT
             {
             }
         };
-        /** @var AgentEvalScope $agentEvalScope */
-        $agentEvalScope = (new ReflectionClass(AgentEvalScope::class))->newInstanceWithoutConstructor();
+        /** @var Account $ownerAccount */
+        $ownerAccount = (new ReflectionClass(Account::class))->newInstanceWithoutConstructor();
+        $ownerAccount->id = $this->accountId;
+        $agentEvalScope = AgentEvalScope::forAgentSpace(null, $ownerAccount);
         $participant = new CloudDriveEvalWorkspaceParticipantService();
 
         $preparedLines = $participant->prepareWorkspaceOfCase($agentEvalScope, $workspaceKey, $scratchFiles, $progressReporter);

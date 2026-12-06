@@ -126,7 +126,7 @@ class DriveFeedAndOutboxIntegrationTest extends DriveServerTestCase
         $driveFeedConsumerService->consume('gap', 2, 1000);
         self::assertSame([], $driveFeedConsumerService->handledEventKeys, 'a caught-up consumer reads nothing again');
         $epoch = (string)$driveFeedConsumerService->cursorRowsByConsumerName['gap']->epoch;
-        self::assertMatchesRegularExpression('/^\d+\.\d+$/', $epoch, 'the cursor keeps the epoch of the service\'s feed');
+        self::assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', $epoch, 'the cursor keeps the epoch of the service\'s feed (<system identifier>.<timeline>.<restore generation>)');
 
         // a cursor in the database's future (a restored service): the service refuses it, the consumer halts
         $driveFeedConsumerService->storeCursorOfConsumer('restored', '999999999999:1');

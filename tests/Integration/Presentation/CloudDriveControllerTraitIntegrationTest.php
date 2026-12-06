@@ -22,6 +22,7 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesTransferRequestDto;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSearchGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpaceGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSpacesListGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveTrashGetRequestDto;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Services\DDDService;
@@ -40,7 +41,7 @@ class CloudDriveControllerTraitIntegrationTest extends PresentationDriveTestCase
         $this->asOwner($scopeKey, function () use ($driveSpaceId): void {
             /** @var DriveSpacesService $driveSpacesService */
             $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
-            $listResponseDto = $this->controller->listDriveSpaces($driveSpacesService);
+            $listResponseDto = $this->controller->listDriveSpaces(new DriveSpacesListGetRequestDto(), $driveSpacesService);
             $listedSpaceIds = array_map(static fn($driveSpaceListItem): int => $driveSpaceListItem->id, $listResponseDto->items->getElements());
             $this->assertContains($driveSpaceId, $listedSpaceIds);
             $requestDto = new DriveSpaceGetRequestDto();
