@@ -33,7 +33,7 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   agent's audience, the own drive or the eval case's scratch drive, the agent space's further mounts) runs only with
   an agent space; the external drives of the acting account mount with or without one (a call without an agent space
   has no own drive).
-- A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
+- A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`). The web app registers it as owing no work: `registerSignalSourcesThatOweNoWork(...CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK)` (`./agents` of the web package).
 
 ## Eval scratch drives
 

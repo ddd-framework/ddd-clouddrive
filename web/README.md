@@ -246,6 +246,9 @@ screen (`saveText`, `saveTextAsCopy` of `createDriveFileManagerActions`).
 **The agent learns of it.** The canvas sends the conversation's id with the save (`agentConversationId` of
 `POST {apiPrefix}/uploads/{id}/complete`); the server writes the note `DRIVE_FILE_CHANGED_BY_PERSON` into that
 conversation when the caller may read it ("version 3 → 4, read it again"). The client never writes the note itself.
+The note owes the agent no answer: register it once in the chat app so the chat does not show it as an unanswered
+message — `registerSignalSourcesThatOweNoWork(...CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK)` (the constant from
+`@mgamadeus/ddd-clouddrive/agents`, the function from `@mgamadeus/ddd-agents/chat` ≥ 0.21.1).
 
 **Office documents.** With Office renditions switched on in the drive service (its `CloudDrive.Server.settings`) the list item and the card carry
 `hasPdfRendition`; the viewer asks `GET {apiPrefix}/nodes/{id}/rendition` (`useDriveRenditionMutation`), shows

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added (web):** `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` from `./agents` (`DRIVE_FILE_CHANGED_BY_PERSON`): a host registers it with `registerSignalSourcesThatOweNoWork(...)` of `@mgamadeus/ddd-agents/chat` (≥ 0.21.1) or `furtherSignalSourcesThatOweNoWork`, so a drive note is not shown as an unanswered message.
 - **Added:** `DriveFileCard::$parentNodeId` and `$aiImageKind` (PHP and web `DriveFileCard`): the folder of a card and a picture's AI mark, filled by clouddrive-server from the release after 0.3.2 (null from an older server).
 - **Changed:** the refusal of a drive management tool for an item of a connected external drive names only the connection's write tools its FILES level allows for the call (READ: none, and that the owner raises the level; WRITE_WITH_APPROVAL: no `trashDriveItem`). New `ExternalDriveAgentStoreService::findFilesLevelOfMount()`, `ExternalDriveSpacesService::findFilesLevelOfSpace()`; `buildExternalItemRefusal()` takes the level as an optional third argument.
 - **Fixed (web):** `DriveExternalUnavailableReason` names the two codes the backend also answers: `ACCESS_DENIED_AT_PROVIDER` (403) and `PROVIDER_UNAVAILABLE` (502).

@@ -10,4 +10,5 @@ export type {
   CreateCloudDriveCardsSourceOptions,
 } from './cloudDriveCardsSource.ts';
 export { buildDriveScreenHref, nodeIdOfDriveReference } from './driveScreenHref.ts';
+export { CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK } from './signalSources.ts';
 export type { DriveScreenPlace } from './driveScreenHref.ts';
