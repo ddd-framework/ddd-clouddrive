@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Breaking: content URLs are purpose JWTs of Core's `JWTPayload`.** The host's content URLs (files, external items,
   ZIP downloads) are JWTs with the purposes `clouddrive.content`, `clouddrive.external`, `clouddrive.archive` (HS256,
