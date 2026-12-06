@@ -125,7 +125,8 @@ composer require mgamadeus/ddd-clouddrive
 Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.54.0, `symfony/http-client`; beside the agent
 `mgamadeus/ddd-agents` 0.17 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
-archive routes E5–E7 and K18, the copy G6); its lists sort names with its `drive_natural` collation.
+archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`; its lists sort
+names with its `drive_natural` collation.
 
 1. **The drive service runs** (package `mgamadeus/ddd-clouddrive-server`, deployed on its own). It hands the host a
    credential, registers the host's context public key under its key id and knows the host's id.
@@ -400,6 +401,10 @@ Commands (both default to the CLI account of `getDefaultAccountForCliOperations(
   (K8 as SYSTEM) empty spaces whose anchor is gone and eval scratch spaces older than the age; a gone space with files
   is only listed (KEEP_HAS_CONTENT), a space whose record exists or that has no anchor is not listed; one failing erase
   never stops the others (ERROR, exit 1).
+
+A record erased while its space still holds files: find its drives with
+`DriveSpacesService::findSpacesByScopeKeys(['agentDrive:location:42'])` in a SYSTEM call (K5 only; a USER call answers
+400; clouddrive-server 0.3.2) and erase each (`DriveOutboxService::enqueueSpaceErase()`).
 
 Minimal host (a person's own space per agent space; the agent space's operator is the record):
 

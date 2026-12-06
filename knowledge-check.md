@@ -1,31 +1,29 @@
-# Knowledge check 0.12.4
+# Knowledge check 0.12.5
 
-Version: 0.12.4
-Since: v0.12.3
+Version: 0.12.5
+Since: v0.12.4
 
 ## Changelog entries
 
-- **Added: an eval case keeps the mounts it names writable** (the case key `writableMounts` of ddd-agents 0.21.2, mount name or space key with `*` wildcard; `CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()` over `AgentToolCallProvenance::isMountWritableInEvalWorkspace()`, `false` on an older ddd-agents; the audience's write lock still applies; external drives stay read-only and FAKE-only in an eval) — README.md "Agent part" › "Evals"; SKILL.md "The agent part — short" (Evals bullet) and troubleshooting row "an eval case's copy or save into a host space fails as read-only"; references/agent-part.md "Eval scratch drives" and traps; the method's docblock; composer.json `suggest` names ^0.21.2
-- **Fixed: a conversation without an agent space mounted no drive at all** (`findMountsOfCall()` now mounts the external drives of the acting account without an agent space; the space part is the protected seam `addSpaceMountsOfCall()`) — README.md "Agent part" › "Store and mounts"; SKILL.md "The agent part — short" (external bullet); references/agent-part.md "Drive store and mounts" (`findMountsOfCall()` bullet), "External drives for the agent" and traps; the seam's docblock
+- **Fixed: the npm peer range of `lucide-react` started at 0.550.0, but the screen imports `FolderUser`** (exported from lucide-react 1.57.0 on; checked against the 1.56.0 and 1.57.0 tarballs): the range is now `>=1.57.0 <2` — `web/package.json` `peerDependencies`; `web/README.md` entries table (`/screen` and `/canvas` peers `lucide-react` ≥ 1.57.0); SKILL.md troubleshooting row "`FolderUser` is not exported by lucide-react"
+- **Added: `DriveSpacesService::findSpacesByScopeKeys()`** — the spaces that carry one of these scope keys (SYSTEM calls only, K5; B4 answers 400), so an erasure finds the drive of a record whose host row is gone (`enqueueSpaceErase()`); needs clouddrive-server 0.3.2, an older server answers 400 — README.md "Install" (server 0.3.2 for this method) and "Anchored spaces" › commands (erasing a record whose space holds files); SKILL.md description ("erasing a deleted record's drive"), task row "Anchored spaces" and troubleshooting row (400 from an older server); references/anchored-spaces.md step 9 (SYSTEM call, server 0.3.2, `enqueueSpaceErase()` or `DriveMaintenanceService::eraseSpace()`, whole-key match ignoring case and accents, a USER call answers 400); the method's docblock
 
 ## New symbols
 
 | Symbol | Where its knowledge lives |
 |---|---|
-| `CloudDriveAgentDriveStoreService::addSpaceMountsOfCall()` (protected seam) | README.md "Store and mounts"; SKILL.md agent part; references/agent-part.md "Drive store and mounts"; its docblock |
-| `CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()` (protected seam) | README.md "Evals"; SKILL.md agent part and troubleshooting; references/agent-part.md "Eval scratch drives" and traps; its docblock |
+| `DriveSpacesService::findSpacesByScopeKeys()` | README.md "Install" and "Anchored spaces"; SKILL.md description, task row "Anchored spaces" and troubleshooting; references/anchored-spaces.md step 9; its docblock |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — description unchanged (its last trigger "wiring the drive for the agent, browser or evals" already covers both entries); "The agent part — short" gains the `writableMounts` sentence in the Evals bullet and the no-agent-space note in the external bullet; new troubleshooting row for an eval case's read-only copy
-- References and READMEs updated: references/agent-part.md (eval section names `writableMounts`, the ddd-agents method, the mode kept per mount, FAKE-only external drives and that writes stay after the case; new `findMountsOfCall()` bullet; external drives mount without an agent space; two traps); README.md "Store and mounts" (call without an agent space, seam) and "Evals" (reflowed, external drives in an eval); references/external-drives-and-search.md names the agent mounts only as read-only, unaffected (checked); references/browser-file-sink.md and anchored-spaces.md carry no mount-mode rule (checked); `web/README.md` carries no eval or mount rule (checked)
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): "further mounts are read-only during the case" without exception is now qualified in README.md, SKILL.md and agent-part.md; no doc claimed a call without an agent space mounts nothing; no symbol renamed or removed
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — description gains "erasing a deleted record's drive" (the duplicate trigger "trash over every space" in the Use-when list dropped; it stays in the capability list; 1007 characters); task row "Anchored spaces" names `findSpacesByScopeKeys()`; two troubleshooting rows (lucide-react `FolderUser` build error; 400 from a server older than 0.3.2)
+- References and READMEs updated: references/anchored-spaces.md step 9 (server version corrected from 0.4.0 to 0.3.2, erase paths, match semantics, SYSTEM only); README.md "Install" (server 0.3.2 for the method) and the commands list of "Anchored spaces" (a gone record with files); `web/README.md` came with the change (peers ≥ 1.57.0); references/web-screen-and-places.md carries no peer range (checked)
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): CHANGELOG.md and references/anchored-spaces.md named clouddrive-server 0.4.0 — corrected to 0.3.2 (the server release that adds `scopeKeys` to K5); the method's docblock corrected before the tag; no symbol renamed or removed
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "Our agent eval copies a file into the campaign drive and gets 'read-only'; how does the case allow that write?" picks `ddd-module-clouddrive-specialist`
-  - "An old agent conversation without an agent space sees none of the connected Google Drive folders; which drive class builds those mounts?" picks `ddd-module-clouddrive-specialist`
+  - "A location was deleted; its drive still holds files and purge-orphans keeps it — how do we find and erase the drive with scope key `agentDrive:location:42`?" picks `ddd-module-clouddrive-specialist`
+  - "After updating `@mgamadeus/ddd-clouddrive`, our Vite build fails: `\"FolderUser\" is not exported by lucide-react`" picks `ddd-module-clouddrive-specialist`
 
 ## Open points
 
-- `writableMounts` writes land in the real host space and are not reverted at the case's end (only the scratch space is erased); a case author must pick a space the eval world owns. Documented in agent-part.md, not enforced.
-- `require-dev` is raised to ddd-agents ^0.21.2, while `conflict` stays `<0.17.0`; on 0.17–0.21.1 the method_exists fallback keeps every further mount read-only in an eval (no test runs against an older ddd-agents).
-- The mount-mode loop of `addSpaceMountsOfCall()` (writable mount, then the audience's write lock) is covered through `isMountWritableInEvalCase()` only; the combined mode decision has no unit test.
+- A scope key matches under the service's `ddd_ci_ai` collation (case and accents ignored): `agentDrive:Location:42` finds the space of `agentdrive:location:42`; an erasure by key can reach a space of a differently-cased key. Documented, not enforced.
+- The method is covered by a unit test of the request body only; no test runs it against a server (the server's integration test covers K5 and the 400 of B4).

@@ -427,9 +427,9 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
     }
 
     /**
-     * The spaces that carry one of these exact scope keys (`agentDrive:location:42`): B4 under the caller's rights, K5
-     * over all spaces in a SYSTEM call. Finds the drive of a scope whose host row is already gone (an erasure that
-     * then erases it with `DriveMaintenanceService::eraseSpace()` or `DriveOutboxService::enqueueSpaceErase()`). Needs clouddrive-server 0.4.0; an older server answers 400.
+     * The spaces that carry one of these exact scope keys (`agentDrive:location:42`): SYSTEM calls only (K5, over all spaces; a
+     * USER call answers 400). Finds the drive of a scope whose host row is already gone (an erasure that
+     * then erases it with `DriveMaintenanceService::eraseSpace()` or `DriveOutboxService::enqueueSpaceErase()`). Needs clouddrive-server 0.3.2; an older server answers 400.
      *
      * @param string[] $scopeKeys
      * @throws Exception
