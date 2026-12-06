@@ -372,7 +372,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
         // a folder of a connected external drive has no node of ours: the folder view is ours only (drive lane)
-        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveStoresService->findMountsOfCall($callProvenance), (string)($requestDto->path ?? ''));
+        // the call is passed for ddd-agents' named mounts (an older ddd-agents ignores the argument)
+        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveStoresService->findMountsOfCall($callProvenance), (string)($requestDto->path ?? ''), $callProvenance);
         if (ExternalDriveAgentStoreService::isExternalMount($agentDrivePath->agentDriveMount)) {
             throw new BadRequestException(sprintf('showDriveFolder opens folders of our drives only; %s lies in a connected external drive: list it with listFiles, show single files with showFiles.', $agentDrivePath->getWorkspacePath()));
         }
@@ -618,7 +619,15 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     protected function requireMountOfSpaceArgument(AgentDriveStoresService $agentDriveStoresService, AgentToolCallProvenance $callProvenance, string $spaceArgument): AgentDriveMount
     {
         $spaceArgument = trim($spaceArgument);
-        $agentDriveMount = $spaceArgument !== '' ? $this->findCloudDriveMounts($agentDriveStoresService->findMountsOfCall($callProvenance), $spaceArgument)->first() : null;
+        $agentDriveMounts = $spaceArgument !== '' ? $agentDriveStoresService->findMountsOfCall($callProvenance) : null;
+        $agentDriveMount = $agentDriveMounts !== null ? $this->findCloudDriveMounts($agentDriveMounts, $spaceArgument)->first() : null;
+        if (!$agentDriveMount instanceof AgentDriveMount && $agentDriveMounts !== null && $spaceArgument !== self::OWN_SPACE_FILTER
+            && method_exists($agentDriveStoresService, 'findNamedMountOfCall')
+        ) {
+            // a space the call did not mount, opened by name where the host allows it (ddd-agents with named mounts)
+            $namedMount = $agentDriveStoresService->findNamedMountOfCall($agentDriveMounts, $callProvenance, $spaceArgument);
+            $agentDriveMount = $namedMount !== null ? $this->findCloudDriveMounts($agentDriveMounts, $namedMount->mountName)->first() : null;
+        }
         if (!$agentDriveMount instanceof AgentDriveMount) {
             throw new BadRequestException(sprintf('"%s" is no mounted drive space: use `own` or a mount name driveStatus lists.', $spaceArgument));
         }
@@ -668,7 +677,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         string $argument
     ): DriveMountedNode {
         $agentDriveMounts = $agentDriveStoresService->findMountsOfCall($callProvenance);
-        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveMounts, $argument);
+        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveMounts, $argument, $callProvenance);
         $agentDriveMount = $agentDrivePath->agentDriveMount;
         if ($agentDriveMount === null || $agentDriveMount->storeName !== CloudDriveAgentDriveStoreService::STORE_NAME) {
             throw new BadRequestException(sprintf('"%s" is no path of the drive.', $argument));

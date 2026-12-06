@@ -33,6 +33,25 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   agent's audience, the own drive or the eval case's scratch drive, the agent space's further mounts) runs only with
   an agent space; the external drives of the acting account mount with or without one (a call without an agent space
   has no own drive).
+- A further space mount runs through `buildSpaceMountOfCall()` (protected): in an eval case with a scratch drive
+  read-only unless `writableMounts` name it, read-only for an audience the space is write-locked for, a shared space
+  with consent (`buildMount()`). `addSpaceMountsOfCall()` and the named mounts below use it; a host override of
+  `addSpaceMountsOfCall()` calls it for its own mounts.
+- **Named mounts:** a call that names `drivespaces/<name>/…` the agent space does not mount (a record's space never
+  opened, one beyond what the host mounts wholesale) reaches `findNamedMountOfCall()` (ddd-agents'
+  `AgentDriveNamedMountFinder`, asked by `AgentDriveStoresService::resolveDrivePath()` before it refuses the name; a
+  ddd-agents without it never asks, the store implements the method without naming the interface so it loads beside
+  any ddd-agents). It sets the call's audience, asks the host hook `findNamedDriveSpaceMountOfCall($callProvenance,
+  $agentSpace, $mountName): ?DriveSpaceMount` (protected, **null by default: nothing opens**) and builds the answer with
+  `buildSpaceMountOfCall()`, so title, mode, audience and `isOutwardVisible` match the other space mounts. An own
+  drive or a scratch drive answered there is ignored. A host decides rights and opening, e.g. checks the acting
+  account's offer of the record's space and opens it with `DriveSpacesService::openOfferedSpace($offerKey)` (created on
+  first use; `NotFoundException` when not offered → answer null), then returns a `DriveSpaceMount` with the space, the
+  mode it grants and `audienceDescription` (the mount name may stay empty: the name asked for is used). The mount
+  holds for the rest of the tool call; the next call asks again. A connected drive is never opened by name
+  (`ExternalDriveAgentStoreService::findNamedMountOfCall()` answers null). The Management tools that take a `space`
+  (`requireMountOfSpaceArgument()`) ask it too, beside a ddd-agents that has it. This replaces a host override of
+  `addSpaceMountsOfCall()` that scanned the call's arguments for `drivespaces/<name>`.
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`). The web app registers it as owing no work: `registerSignalSourcesThatOweNoWork(...CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK)` (`./agents` of the web package).
 
 ## Eval scratch drives

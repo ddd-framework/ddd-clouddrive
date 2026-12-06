@@ -90,6 +90,15 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         return $this->getSpacesService()->findFilesLevelOfSpace((int)$driveSpaceId, $accountId, AgentConnectionReach::ofCall($callProvenance));
     }
 
+    /**
+     * A connected drive is never opened by name: its mounts are the ones {@see buildMountsOfCall()} gives for the
+     * acting account's connections, checked per call. Always null.
+     */
+    public function findNamedMountOfCall(AgentToolCallProvenance $callProvenance, string $mountName): ?AgentDriveMount
+    {
+        return null;
+    }
+
     /** One read-only mount per reachable EXTERNAL space of the acting account; none without an account */
     public function buildMountsOfCall(AgentToolCallProvenance $callProvenance): AgentDriveMounts
     {

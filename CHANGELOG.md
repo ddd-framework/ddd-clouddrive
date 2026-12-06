@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Added: a space the agent names opens through a host hook.** `CloudDriveAgentDriveStoreService::findNamedMountOfCall()`
+  answers ddd-agents' named-mount port (`AgentDriveNamedMountFinder`; an older ddd-agents never asks): it asks the new
+  protected hook `findNamedDriveSpaceMountOfCall($callProvenance, $agentSpace, $mountName): ?DriveSpaceMount`, null by
+  default (nothing opens). A host decides rights and opening (e.g. its offer of the record's space, then
+  `DriveSpacesService::openOfferedSpace()`). The mount is built like every further space mount by the new protected
+  `buildSpaceMountOfCall()` (eval `writableMounts`, the audience write lock, consent for a shared space), which
+  `addSpaceMountsOfCall()` now uses too. An own or scratch drive answered by the hook is ignored;
+  `ExternalDriveAgentStoreService::findNamedMountOfCall()` answers null (a connected drive never opens by name). The
+  Management tools pass the call to `resolveDrivePath()` and `requireMountOfSpaceArgument()` asks the port beside a
+  ddd-agents that has it. A host that overrode `addSpaceMountsOfCall()` to scan the call's arguments for
+  `drivespaces/<name>` moves that logic into the hook.
+
 - **Changed:** the browser upload route (`POST …/uploads/{id}/complete`) records every version as `UPLOAD`: the `fileWrite.origin` a client names is ignored, so a browser cannot label its own upload AGENT, COPY, IMPORT or MIGRATED (those come from server-side writers only). A host that needs another value overrides `CloudDriveControllerTrait::findOriginOfPersonUpload()`.
 - **Added: file origins on list items, and an `origin` filter.** `DriveNodeListItem::$origin` (the file's
   `DriveNode::ORIGIN_*`, set by its first write) and `$currentVersionOrigin` (the shown version's), the same on

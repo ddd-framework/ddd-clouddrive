@@ -108,24 +108,80 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             if ($driveSpaceMount->driveSpace === null || ($ownDriveSpace !== null && $driveSpaceMount->driveSpace->id === $ownDriveSpace->id)) {
                 continue;
             }
-            $mountMode = $driveSpaceMount->mode;
-            if ($scratchDriveSpace !== null && !$this->isMountWritableInEvalCase($callProvenance, $driveSpaceMount)) {
-                $mountMode = AgentDriveMount::MODE_READ_ONLY;
-            }
-            // a space the agent's audience may not write (write-locked for it) is mounted read-only
-            if ($mountMode !== AgentDriveMount::MODE_READ_ONLY
-                && !$this->getDriveSpacesService()->isWriteAllowedForAudience($driveSpaceMount->driveSpace, $this->getDriveCallContextsService()->getCurrentAudience())
-            ) {
-                $mountMode = AgentDriveMount::MODE_READ_ONLY;
-            }
-            $agentDriveMount = $this->buildMount(
-                $driveSpaceMount->driveSpace,
-                $driveSpaceMount->mountName,
-                $mountMode,
-                $driveSpaceMount->audienceDescription
-            );
-            $agentDriveMounts->add($agentDriveMount);
+            $agentDriveMounts->add($this->buildSpaceMountOfCall($callProvenance, $driveSpaceMount, $scratchDriveSpace));
         }
+    }
+
+    /**
+     * The agent's mount of a further drive space, with the mode rules of the call: in an eval case with a scratch drive
+     * read-only unless the case's `writableMounts` name it, read-only where the agent's audience may not write (the
+     * audience write lock), and a shared space only with consent ({@see buildMount()}). Every further space mount runs
+     * through here: the spaces of {@see addSpaceMountsOfCall()} and the space a call names ({@see findNamedMountOfCall()}).
+     */
+    protected function buildSpaceMountOfCall(AgentToolCallProvenance $callProvenance, DriveSpaceMount $driveSpaceMount, ?DriveSpace $scratchDriveSpace): AgentDriveMount
+    {
+        $mountMode = $driveSpaceMount->mode;
+        if ($scratchDriveSpace !== null && !$this->isMountWritableInEvalCase($callProvenance, $driveSpaceMount)) {
+            $mountMode = AgentDriveMount::MODE_READ_ONLY;
+        }
+        // a space the agent's audience may not write (write-locked for it) is mounted read-only
+        if ($mountMode !== AgentDriveMount::MODE_READ_ONLY
+            && !$this->getDriveSpacesService()->isWriteAllowedForAudience($driveSpaceMount->driveSpace, $this->getDriveCallContextsService()->getCurrentAudience())
+        ) {
+            $mountMode = AgentDriveMount::MODE_READ_ONLY;
+        }
+        return $this->buildMount(
+            $driveSpaceMount->driveSpace,
+            $driveSpaceMount->mountName,
+            $mountMode,
+            $driveSpaceMount->audienceDescription
+        );
+    }
+
+    /**
+     * The mount of a space the call names by `drivespaces/<mountName>/` although {@see findMountsOfCall()} did not
+     * mount it (ddd-agents' `AgentDriveNamedMountFinder`, asked before a mount name is refused; ddd-agents without it
+     * never calls this): the space {@see findNamedDriveSpaceMountOfCall()} answers, built like every other space mount
+     * ({@see buildSpaceMountOfCall()}). A connected drive is never opened by name
+     * ({@see ExternalDriveAgentStoreService::findNamedMountOfCall()}). Null by default.
+     */
+    public function findNamedMountOfCall(AgentToolCallProvenance $callProvenance, string $mountName): ?AgentDriveMount
+    {
+        $agentSpace = $callProvenance->agentSpace;
+        if ($agentSpace !== null) {
+            $driveSpaceMountResolverService = $this->getDriveSpaceMountResolverService();
+            // the audience of the call, as for its other mounts (the rights, the write lock and the policy of that audience)
+            $this->getDriveCallContextsService()->setCurrentAudience($driveSpaceMountResolverService->findAgentAudienceOfCall($callProvenance));
+            $driveSpaceMount = $this->findNamedDriveSpaceMountOfCall($callProvenance, $agentSpace, $mountName);
+            $driveSpace = $driveSpaceMount?->driveSpace;
+            // an own drive or a scratch drive is never a further mount
+            if ($driveSpace !== null
+                && DriveSpaceMountResolverService::parseAgentSpaceIdOfSpaceKey($driveSpace->spaceKey ?? null) === null
+                && !str_starts_with((string)($driveSpace->spaceKey ?? ''), DriveSpaceMountResolverService::SCRATCH_SPACE_KEY_PREFIX)
+            ) {
+                if (trim($driveSpaceMount->mountName) === '') {
+                    $driveSpaceMount->mountName = $mountName;
+                }
+                return $this->buildSpaceMountOfCall($callProvenance, $driveSpaceMount, $this->findScratchDriveSpaceOfCall($callProvenance));
+            }
+        }
+        if (class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
+            return $this->getExternalDriveAgentStoreService()->findNamedMountOfCall($callProvenance, $mountName);
+        }
+        return null;
+    }
+
+    /**
+     * Host hook: the drive space a call names by `drivespaces/<mountName>/` although the agent space does not mount it
+     * (a record's space that was never opened, one beyond the spaces the host mounts wholesale). Null by default:
+     * nothing opens by name. A host decides rights and opening, e.g. it checks that the acting account is offered the
+     * record's space and opens it with {@see DriveSpacesService::openOfferedSpace()} (created on first use, the audience
+     * of the call applies), and answers the space with the mount name (the name asked for when left empty), the mode it
+     * grants and who sees the space. The mode rules of every space mount apply on top ({@see buildSpaceMountOfCall()}).
+     */
+    protected function findNamedDriveSpaceMountOfCall(AgentToolCallProvenance $callProvenance, AgentSpace $agentSpace, string $mountName): ?DriveSpaceMount
+    {
+        return null;
     }
 
     /**

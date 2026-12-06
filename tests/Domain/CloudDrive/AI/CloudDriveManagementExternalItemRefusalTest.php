@@ -35,7 +35,7 @@ class CloudDriveManagementExternalItemRefusalTest extends TestCase
                 return $agentDriveMounts;
             }
 
-            public function resolveDrivePath(AgentDriveMounts $agentDriveMounts, string $argument): AgentDrivePath
+            public function resolveDrivePath(AgentDriveMounts $agentDriveMounts, string $argument, ?AgentToolCallProvenance $callProvenance = null): AgentDrivePath
             {
                 $agentDrivePath = new AgentDrivePath();
                 $agentDrivePath->agentDriveMount = $this->externalMount;
