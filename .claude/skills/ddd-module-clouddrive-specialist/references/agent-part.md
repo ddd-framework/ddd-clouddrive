@@ -144,7 +144,9 @@ with it in `config/app/AI/skillRequirements.php` of ddd-agents. Binding: `'Cloud
 'agent.files']`. It manages our drive (facts, versions, history, commit, organize, folders, trash and restore, quota,
 write lock, a failed scan again, a folder beside the chat); finding, listing, reading, copying and showing files are
 `Agent.Files`. An `external/<id>` item or a path below an external mount is refused with a pointer to the read tools
-and `Agent.Connections.Files`.
+and `Agent.Connections.Files` (`CloudDriveManagementMCPPackage::buildExternalItemRefusal()`): it names only the
+connection's write tools its FILES level allows for the call (`ExternalDriveAgentStoreService::findFilesLevelOfMount()`,
+`ExternalDriveSpacesService::findFilesLevelOfSpace()`); below the write level it says the drive is read-only here.
 
 The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
 skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.

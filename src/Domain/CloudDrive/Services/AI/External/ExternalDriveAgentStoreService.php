@@ -73,6 +73,23 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         return $agentDriveMount !== null && str_starts_with($agentDriveMount->spaceKey, static::SPACE_KEY_PREFIX);
     }
 
+    /**
+     * The effective FILES level of the call's account for an EXTERNAL mount (AgentConnectionPermission::LEVEL_*); null
+     * for another mount, without an account, or when the call does not reach the space
+     */
+    public function findFilesLevelOfMount(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount): ?string
+    {
+        $accountId = $this->findActingAccountId($callProvenance);
+        if ($accountId === null || !static::isExternalMount($agentDriveMount)) {
+            return null;
+        }
+        $driveSpaceId = substr($agentDriveMount->spaceKey, strlen(static::SPACE_KEY_PREFIX));
+        if (preg_match('/^[1-9][0-9]{0,17}$/', $driveSpaceId) !== 1) {
+            return null;
+        }
+        return $this->getSpacesService()->findFilesLevelOfSpace((int)$driveSpaceId, $accountId, AgentConnectionReach::ofCall($callProvenance));
+    }
+
     /** One read-only mount per reachable EXTERNAL space of the acting account; none without an account */
     public function buildMountsOfCall(AgentToolCallProvenance $callProvenance): AgentDriveMounts
     {

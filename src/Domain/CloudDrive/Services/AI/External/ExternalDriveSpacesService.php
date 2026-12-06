@@ -467,6 +467,27 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     }
 
     /**
+     * The effective FILES level of the account for an EXTERNAL space in that reach (AgentConnectionPermission::LEVEL_*);
+     * null when the space is no external drive, its connection is not usable or the account does not reach it there.
+     */
+    public function findFilesLevelOfSpace(int $driveSpaceId, int $accountId, AgentConnectionReach $agentConnectionReach): ?string
+    {
+        $driveExternalSpace = $this->findBindingOfSpace($driveSpaceId);
+        if ($driveExternalSpace === null) {
+            return null;
+        }
+        $agentConnectionsService = $this->getAgentConnectionsService();
+        $agentConnection = $agentConnectionsService->findIgnoringRights((int)$driveExternalSpace->agentConnectionId);
+        if (!$agentConnection instanceof AgentConnection || !$agentConnection->isUsable()) {
+            return null;
+        }
+        if ($agentConnectionsService->getAccessOfAccount($agentConnection, $accountId, $agentConnectionReach, AgentConnectionPermission::CAPABILITY_FILES) === null) {
+            return null;
+        }
+        return $agentConnectionsService->getEffectiveLevel($agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $accountId, $agentConnectionReach);
+    }
+
+    /**
      * A connection with a rule root follows the provider: when this process has no resolution of its rules yet (a new
      * worker) or an old one, its spaces are synced first, so a new shared drive gets its space and a gone one turns
      * dormant before a space list or an access is answered. Nothing for a connection without a rule root.

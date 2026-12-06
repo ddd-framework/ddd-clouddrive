@@ -36,6 +36,7 @@ use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
 use DDD\Domain\CloudDrive\Services\AI\FileChanges\CloudDriveAgentFileChangesService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
@@ -673,7 +674,13 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             throw new BadRequestException(sprintf('"%s" is no path of the drive.', $argument));
         }
         if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
-            throw new BadRequestException(static::buildExternalItemRefusal($argument, $agentDrivePath->getWorkspacePath()));
+            /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+            $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+            throw new BadRequestException(static::buildExternalItemRefusal(
+                $argument,
+                $agentDrivePath->getWorkspacePath(),
+                $externalDriveAgentStoreService->findFilesLevelOfMount($callProvenance, $agentDriveMount)
+            ));
         }
         /** @var DriveSpacesService $driveSpacesService */
         $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
@@ -695,13 +702,30 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * tools manage our drive only; the item is read and shown with the base file tools and changed with the tools of
      * its connection.
      */
-    public static function buildExternalItemRefusal(string $argument, string $workspacePath): string
+    /**
+     * The refusal for an item of a connected external drive. It names only the connection's write tools that its FILES
+     * level allows (`$filesLevel`, AgentConnectionPermission::LEVEL_*): below the write level it says the drive is
+     * read-only here instead of offering tools the call cannot use. A null level (not known) names them all.
+     */
+    public static function buildExternalItemRefusal(string $argument, string $workspacePath, ?string $filesLevel = null): string
     {
-        return sprintf(
-            '"%s" (%s) lies in a connected external drive: the drive management tools work on our drive only. Read or show it with readDocument / showFiles (Agent.Files); change it with the tools of its connection (Agent.Connections.Files): renameFile, moveItem (into another folder of the same drive), trashDriveItem, createFile (a new text file); a copy into it with copyFiles (Agent.Files).',
+        $refusal = sprintf(
+            '"%s" (%s) lies in a connected external drive: the drive management tools work on our drive only. Read or show it with readDocument / showFiles (Agent.Files)',
             $argument,
             $workspacePath
         );
+        $writeTools = [];
+        if ($filesLevel === null || AgentConnectionPermission::rankOfLevel($filesLevel) >= AgentConnectionPermission::rankOfLevel(AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL)) {
+            $writeTools = ['renameFile', 'moveItem (into another folder of the same drive)'];
+            if ($filesLevel === null || AgentConnectionPermission::rankOfLevel($filesLevel) >= AgentConnectionPermission::rankOfLevel(AgentConnectionPermission::LEVEL_DELETE_WITH_APPROVAL)) {
+                $writeTools[] = 'trashDriveItem';
+            }
+            $writeTools[] = 'createFile (a new text file)';
+        }
+        if ($writeTools === []) {
+            return $refusal . '. The connection allows reading only here: changing it needs a higher file level of the connection, which its owner sets in the connection settings.';
+        }
+        return $refusal . sprintf('; change it with the tools of its connection (Agent.Connections.Files): %s; a copy into it with copyFiles (Agent.Files).', implode(', ', $writeTools));
     }
 
     /**
