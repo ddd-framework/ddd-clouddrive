@@ -32,6 +32,10 @@ spaces".
    drives of agent spaces get it from `DriveSpaceMountResolverService::buildOwnDriveSpaceTitle()`.
 8. After connecting: `app:clouddrive:spaces:backfill-titles --dryRun`, then without; `app:clouddrive:spaces:purge-orphans
    --dryRun`, then without.
+9. Erasing a record (an account, a location): find its drives by scope key in a SYSTEM call —
+   `DriveSpacesService::findSpacesByScopeKeys(['agentDrive:location:42'])` (clouddrive-server 0.4.0) — and erase each
+   (`DriveOutboxService::enqueueSpaceErase()`). This works when the host's own row of the scope is already gone; the
+   orphan purge would keep such a space while it holds files (KEEP_HAS_CONTENT).
 
 ## Values the package builds
 

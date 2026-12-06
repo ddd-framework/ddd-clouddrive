@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** `DriveSpacesService::findSpacesByScopeKeys()` — the spaces that carry one of these exact scope keys (B4, or K5 in a SYSTEM call), so an erasure finds the drive of a record whose host row is already gone and erases it (`enqueueSpaceErase()`). Needs clouddrive-server 0.4.0 (an older server answers 400).
+
 ## 0.12.4
 
 - **Added: an eval case keeps the mounts it names writable.** In a case's own workspace every further mount was
