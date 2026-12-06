@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- **Changed (breaking for a host that relies on it): `DriveNodesService::findChildren()` hides system nodes by
+  default.** `$includeSystem` defaults to `false` (was `true`); no caller in this package relied on true (the
+  management tools pass false). A host that calls `findChildren($folderNode)` without the argument and wants
+  `work/` / `.agent/` listed passes `true`.
+- **Added: `includeSystem` on the searches.** `DriveSearchRequest::$includeSystem` (null = the service's rule),
+  `DriveCrossSpaceSearchGetRequestDto` and `DriveSearchGetRequestDto` (forwarded by the admin routes `GET /search` and
+  `…/spaces/{id}/search`); `DriveSearchService::searchReadableSpaces()` sends it when set. `searchNodesByName()` and the
+  search route of `findNodeListPage()` always send their choice (`includeSystem` / `DriveNodeListQuery::$includeSystem`,
+  default false). Drive service 0.5.0 shows system nodes to a caller with MANAGE when the parameter is missing (the
+  rule of the lists); an older service never answers them and ignores the parameter.
+- **Changed: the agent never finds system folders unless it names one.** `findFiles` sends `includeSystem` false for
+  a whole mount or an ordinary folder and true when `in` is a folder inside `work/` or `.agent/`
+  (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`); `listFiles` lists the inside of a system
+  folder it names in the own drive (the root still hides them). Choice: the agent's own scratch in `work/` is not
+  found by a plain search (it would list the scratch of every conversation; the shell sees its own folder); naming
+  `work/<conversation>` finds it.
+- **Changed: the drive screen's search over our spaces sends `includeSystem: false`** (web `DriveCrossSpaceSearchArg`
+  and `DriveSearchArg` take `includeSystem`), as its lists do.
+- **Fixed: the browser sink keeps folders below a dot folder.** `CloudDriveBrowserFileSinkService::isSafeFolder()`
+  accepts a segment starting with a dot (`FOLDER_SEGMENT_PATTERN`), still refusing `.`, `..`, empty and other unsafe
+  segments, and `buildTargetFolder()` ignores a trailing slash: with ddd-agent-browser's
+  `AI.Browser.downloads.rootFolder` = `.agent/web`, a page's files go to `.agent/web/<domain>/pages/<page>/` instead of
+  falling back flat into the domain folder. Files there are system files of the service (hidden, not scanned).
+- **Upgrade order:** update hosts to this client before (or with) drive service 0.5.0, so every search names its
+  `includeSystem`; with an older client a manager's search and the agent's `findFiles` show `work/` scratch on 0.5.0.
+
 ## 0.14.2
 
 ### Fixed

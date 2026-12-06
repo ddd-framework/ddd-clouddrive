@@ -27,7 +27,8 @@ use DDD\Infrastructure\Services\Service;
 /**
  * `findFiles` in the mounts of the drive store: a space of ours through the service's node search (C3: name, family,
  * change date, size, below a folder, the service's continuation; kinds and tags filtered here, the stem matches of a
- * name merged here), an
+ * name merged here; system folders `work/` and `.agent/` only when `in` names a folder inside one, see
+ * {@see includesSystemNodesBelow()}), an
  * external mount through {@see ExternalDriveAgentStoreService::findFiles()} (the provider's name and content search
  * inside the space's root).
  */
@@ -121,11 +122,15 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         // with words and no family the name search of every word stays (FILE / FOLDER are filtered here)
         $sendsKinds = $serviceKinds !== [] && ($serviceQuery === '' || $families !== []);
         $searchParameters['kinds'] = $sendsKinds ? implode(',', $serviceKinds) : null;
+        if ($inFolderNode === null && $agentDriveFindRequest->pathInMount !== '') {
+            $inFolderNode = $this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount);
+        }
         if ($inFolderNode !== null) {
             $searchParameters['inFolderId'] = (int)$inFolderNode->id;
-        } elseif ($agentDriveFindRequest->pathInMount !== '') {
-            $searchParameters['inFolderId'] = (int)$this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount)->id;
         }
+        // system nodes (the sandbox's scratch in work/, the agent's material in .agent/) only when asked for by `in`;
+        // always sent, so a service that would show them to a manager by default never does here
+        $searchParameters['includeSystem'] = static::includesSystemNodesBelow($inFolderNode);
         $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
         $searchParameters['continuation'] = $continuation;
         $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
@@ -169,6 +174,16 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveSpaceId, $searchParameters);
         $candidateNodes = $driveNodeListPage->driveNodes;
         return $candidateNodes;
+    }
+
+    /**
+     * Whether a search below this folder takes system nodes in: only below a system folder (`in` = `work/<key>`,
+     * `.agent/pages`), never for a whole mount or an ordinary folder. A search of the whole own drive would otherwise
+     * answer the scratch of every conversation; the agent reaches its own scratch by naming its folder.
+     */
+    public static function includesSystemNodesBelow(?DriveNode $inFolderNode): bool
+    {
+        return $inFolderNode !== null && (bool)($inFolderNode->isSystem ?? false);
     }
 
     /**

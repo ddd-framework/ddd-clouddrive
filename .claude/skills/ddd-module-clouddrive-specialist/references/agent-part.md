@@ -81,6 +81,16 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
+**System folders** (`work/`: the sandbox's scratch of every conversation, 7 days; `.agent/`: the agent's hidden
+material such as saved web pages, no expiry; the service's `systemFolders`): `findFiles` over a whole mount or below an
+ordinary folder never answers them; with `in` naming a folder inside one (`work/<conversation>`, `.agent/web`) it
+searches there (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`). The choice is always sent as
+`includeSystem` (a service from 0.5.0 would otherwise show them to a caller with MANAGE). Choice: the agent does not
+find its own scratch by a plain search, because a whole-drive search would list the scratch of every conversation and
+the shell already sees its own folder (cwd `work/<conversation>/`); it finds it by naming that folder. `listFiles`
+hides them at the own drive's root and lists the inside of a system folder it names; in a mounted space it shows them
+(unchanged). A service before 0.5.0 never searches system nodes, `in` = a system folder then finds nothing.
+
 **`in`:** a path (`drivespaces/sales/Offers`, a folder of the own drive) is searched below that folder of the mount it
 names; a folder of another space is "no folder of this drive". A reference (`drive/<id>`, e.g. a folder the owner
 attached) arrives with the own drive's mount and is searched in the mount of the folder's space: the finder takes the

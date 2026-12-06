@@ -172,9 +172,10 @@ class DriveNodesService extends EntitiesService
 
     /**
      * One page of a folder's live children (C1): folders first, then files, by name; `$cursor` continues after the
-     * last name of the previous page. System folders are left out unless `$includeSystem`.
+     * last name of the previous page. System nodes (`work/`, `.agent/`) are left out unless `$includeSystem` (default
+     * false since 0.15.0; before, true showed them to every caller).
      */
-    public function findChildren(DriveNode $folderNode, ?string $cursor = null, int $limit = 100, bool $includeSystem = true): DriveNodes
+    public function findChildren(DriveNode $folderNode, ?string $cursor = null, int $limit = 100, bool $includeSystem = false): DriveNodes
     {
         return $this->requestNodeListPage((int)$folderNode->driveSpaceId, [
             'folderNodeId' => (int)$folderNode->id,
@@ -264,7 +265,8 @@ class DriveNodesService extends EntitiesService
 
     /**
      * Live nodes of the given spaces whose name contains every word of the query, files before folders, then by name
-     * (C3 per space, at most `$limit` over all)
+     * (C3 per space, at most `$limit` over all); system nodes (`work/`, `.agent/`) only with `$includeSystem`, which
+     * is sent to the service (a service from 0.5.0 applies it, an older one never answers system nodes)
      *
      * @param int[] $driveSpaceIds
      */
@@ -280,7 +282,7 @@ class DriveNodesService extends EntitiesService
                 break;
             }
             try {
-                $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/search', ['query' => $query, 'limit' => max(1, min(200, $remaining))]);
+                $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/search', ['query' => $query, 'limit' => max(1, min(200, $remaining)), 'includeSystem' => $includeSystem]);
             } catch (DriveServiceNotFoundException) {
                 continue;
             }
@@ -343,6 +345,8 @@ class DriveNodesService extends EntitiesService
                 'maxSizeBytes' => $driveNodeListQuery->maxSizeBytes,
                 'inFolderId' => $driveNodeListQuery->belowFolderNodeId,
                 'kinds' => $driveNodeListQuery->kinds !== [] ? implode(',', $driveNodeListQuery->kinds) : null,
+                // always sent: a service from 0.5.0 shows system nodes to a manager when it is not given
+                'includeSystem' => $driveNodeListQuery->includeSystem,
             ];
         } else {
             $query += [

@@ -12,8 +12,12 @@ operator of the context (`BrowserFileSinkContext::$accountId`, the context the h
 e.g. the own-drive grant `agentDrive:account:<id>`); only an eval case's scratch drive runs SYSTEM
 `system:browser-sink`. An operator that does not resolve to an account is refused (`ForbiddenException`,
 `CloudDriveBrowserFileSinkService::buildOperatorContext()`): the sink never writes as nobody. The own drive is found or created by the mount resolver. Folders: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
-named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FOLDER_SEGMENT_PATTERN`, at most
-`MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`.
+named. A folder that is not safe (`isSafeFolder()`: plain segments, no `.`, `..` or empty segment, `FOLDER_SEGMENT_PATTERN`, at most
+`MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`. A segment may start with a dot
+(since 0.15.0), so the browser's downloads root `AI.Browser.downloads.rootFolder` = `.agent/web` keeps its
+`.agent/web/<domain>/pages/<page>/` folders (a trailing slash is ignored); before, the dot segment was refused and every
+file fell back flat into the domain folder. `.agent` is a system folder of the service: hidden from the owner's lists,
+and its files are not malware-scanned on ingest (the service's rule for system folders).
 
 ## Store everything, run nothing
 

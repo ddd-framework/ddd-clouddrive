@@ -91,3 +91,13 @@ describe('the origin filter of the lists', () => {
     assert.equal(requests.children({ driveSpaceId: 3, origins: [] }).url, '/api/drive/spaces/3/children');
   });
 });
+
+describe('system folders in the searches', () => {
+  it('sends includeSystem on search and the search over every space only when it is given', () => {
+    const requests = buildCloudDriveRequests('/api/drive');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', includeSystem: false }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=false');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan' }).url, '/api/drive/spaces/3/search?query=plan');
+    assert.equal(requests.crossSpaceSearch({ query: 'plan', spaceIds: '3', includeSystem: false }).url, '/api/drive/search?query=plan&spaceIds=3&includeSystem=false');
+    assert.equal(requests.crossSpaceSearch({ query: 'plan' }).url, '/api/drive/search?query=plan');
+  });
+});

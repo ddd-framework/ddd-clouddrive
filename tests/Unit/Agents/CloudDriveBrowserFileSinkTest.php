@@ -100,17 +100,27 @@ class CloudDriveBrowserFileSinkTest extends TestCase
     public function testTheBrowsersFoldersAreKeptWhenTheyAreSafePaths(): void
     {
         $browserFileSinkService = new CloudDriveBrowserFileSinkService();
-        foreach (['web/example.com', 'web/example.com/pages/about-us', 'web/example.com/files', 'research/Förderung 2027'] as $safeFolder) {
+        foreach (['web/example.com', 'web/example.com/pages/about-us', 'web/example.com/files', 'research/Förderung 2027', 'web/.hidden', '.agent/web/example.com/pages/about-us'] as $safeFolder) {
             $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
             $browserFileToStore->targetFolder = $safeFolder;
             self::assertSame($safeFolder, $browserFileSinkService->buildTargetFolder($browserFileToStore));
         }
-        foreach (['../etc', 'web/../../etc', '/etc', 'web//x', 'web/.hidden', 'web/..', ''] as $unsafeFolder) {
+        foreach (['../etc', 'web/../../etc', '/etc', 'web//x', 'web/..', 'web/.', '.', '...', '.agent/../etc', 'web/ x', "web/a\nb", ''] as $unsafeFolder) {
             $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
             $browserFileToStore->targetFolder = $unsafeFolder;
             $browserFileToStore->pageUrl = 'https://www.Shop.example.org/about';
             self::assertSame('web/shop.example.org', $browserFileSinkService->buildTargetFolder($browserFileToStore), 'unsafe: ' . $unsafeFolder);
         }
+    }
+
+    public function testAFolderBelowADotFolderKeepsItsPageSubfolders(): void
+    {
+        $browserFileSinkService = new CloudDriveBrowserFileSinkService();
+        $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
+        $browserFileToStore->targetFolder = '.agent/web/example.com/pages/about-us/';
+        $browserFileToStore->pageUrl = 'https://example.com/about-us';
+        self::assertSame('.agent/web/example.com/pages/about-us', $browserFileSinkService->buildTargetFolder($browserFileToStore), 'the downloads root of the browser (`AI.Browser.downloads.rootFolder`) with its page folder, not flattened');
+        self::assertSame('.agent/web/example.com/pages/about-us/a.pdf', $browserFileSinkService->buildDrivePath($browserFileToStore, 'application/pdf'));
     }
 
     public function testANameIsMadeSafeAndGetsTheExtensionOfItsType(): void

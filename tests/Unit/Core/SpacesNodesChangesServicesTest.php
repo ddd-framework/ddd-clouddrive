@@ -223,6 +223,57 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
         $this->assertSame('100', $query['minSizeBytes']);
     }
 
+    public function testSystemNodesAreAskedForExplicitlyAndFindChildrenHidesThemByDefault(): void
+    {
+        $emptyPage = '{"driveNodes":{"elements":[]},"items":{"elements":[]}}';
+        $this->queueJson($emptyPage, $emptyPage, $emptyPage, $emptyPage, $emptyPage);
+        $driveNodesService = static::getDriveNodesService();
+        $folderNode = DriveNode::newInstance();
+        $folderNode->id = 20;
+        $folderNode->driveSpaceId = 5;
+        $driveSpace = new DriveSpace();
+        $driveSpace->id = 5;
+
+        $driveNodesService->findChildren($folderNode);
+        $driveNodesService->findChildren($folderNode, null, 100, true);
+        $driveNodesService->searchNodesByName([5], 'plan');
+        $driveNodeListQuery = new DriveNodeListQuery();
+        $driveNodeListQuery->nameQuery = 'plan';
+        $driveNodeListQuery->minSizeBytes = 1;
+        $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery);
+        $driveNodeListQuery->includeSystem = true;
+        $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery);
+
+        $sentIncludeSystem = [];
+        foreach ($this->requests as $request) {
+            parse_str((string)parse_url($request['url'], PHP_URL_QUERY), $query);
+            $sentIncludeSystem[] = (string)strtok((string)parse_url($request['url'], PHP_URL_PATH), '?') . ' ' . ($query['includeSystem'] ?? 'not sent');
+        }
+        $this->assertSame([
+            '/api/drive/spaces/5/children false',
+            '/api/drive/spaces/5/children true',
+            '/api/drive/spaces/5/search false',
+            '/api/drive/spaces/5/search false',
+            '/api/drive/spaces/5/search true',
+        ], $sentIncludeSystem, 'findChildren() hides system nodes unless asked; every search names its choice (a service from 0.5.0 shows them to a manager when not given)');
+    }
+
+    public function testCrossSpaceSearchSendsIncludeSystemOnlyWhenSet(): void
+    {
+        $emptyAnswer = '{"items":{"elements":[]}}';
+        $this->queueJson($emptyAnswer, $emptyAnswer);
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = 'plan';
+        static::getDriveSearchService()->searchReadableSpaces($driveSearchRequest);
+        $driveSearchRequest->includeSystem = false;
+        static::getDriveSearchService()->searchReadableSpaces($driveSearchRequest);
+
+        parse_str((string)parse_url($this->requests[0]['url'], PHP_URL_QUERY), $firstQuery);
+        parse_str((string)parse_url($this->requests[1]['url'], PHP_URL_QUERY), $secondQuery);
+        $this->assertArrayNotHasKey('includeSystem', $firstQuery, 'not set: the service\'s rule');
+        $this->assertSame('false', $secondQuery['includeSystem']);
+    }
+
     public function testNodeWritesCallTheirRoutes(): void
     {
         $nodeAnswer = '{"driveNode":{"id":30,"driveSpaceId":5,"parentNodeId":20,"nodeType":"FOLDER","name":"new"},"path":"new"}';

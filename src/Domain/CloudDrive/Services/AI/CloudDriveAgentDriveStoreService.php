@@ -220,13 +220,14 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             return $agentDriveListing;
         }
         $agentDriveListing->totalCount = (int)$driveNode->childCount;
-        // C1: one page of the folder with the service's cursor (system folders shown in mounted spaces only)
+        // C1: one page of the folder with the service's cursor (system folders shown in mounted spaces, and inside a
+        // system folder the agent lists by name, e.g. `work/<key>` or `.agent`; the own drive's root hides them)
         $driveNodeListPage = $this->getAgentDriveServiceCallsService()->findChildrenPage(
             (int)$driveNode->driveSpaceId,
             (int)$driveNode->id,
             $cursor,
             $limit,
-            !$agentDriveMount->isOwnDrive
+            !$agentDriveMount->isOwnDrive || (bool)($driveNode->isSystem ?? false)
         );
         $childNodes = $driveNodeListPage->driveNodes;
         $nextCursor = $driveNodeListPage->nextCursor;

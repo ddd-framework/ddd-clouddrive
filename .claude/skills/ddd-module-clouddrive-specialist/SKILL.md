@@ -176,7 +176,8 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
   SYSTEM) with the scope keys of the agent space's own drive and the eval owner's own-drive key
   (`buildScratchSpaceScopeKeys()`), so the agent's tools reach it as the conversation's account. Further mounts are
   read-only there unless the case names them in `writableMounts` (ddd-agents ≥ 0.21.2, `isMountWritableInEvalCase()`).
-- `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces), `CloudDriveAgentFileChangesService`
+- `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces; system folders `work/`,
+  `.agent/` only when `in` names a folder inside one), `CloudDriveAgentFileChangesService`
   records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
 - External spaces are read-only mounts `external/<space id>`, also for a call without an agent space (the space part
   is the seam `addSpaceMountsOfCall()`); writes go through `Agent.Connections.Files`.
@@ -222,6 +223,8 @@ Details: [references/agent-part.md](references/agent-part.md).
 | an offered space never opens (404) | the host's `createOfferedSpace()` throws, or the key is not in `findSpaceOffers()` for that audience (and `findSpaceOfferOfKey()` answers null) |
 | a drive picture's facts have no `width` / `height` / `aiImageKind`, the pixel cap does not refuse before the read | the file was written before the service measured pictures (no backfill), a newer version waits for its scan, or the drive service is older than clouddrive-server 0.4.0 |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
+| `work/` scratch or `.agent/` files turn up in a search or `findFiles` | below drive service 0.5.0: the folder lacked `isSystem` (its maintenance marks it); from 0.5.0: a caller that sends no `includeSystem` and has MANAGE sees them. Client 0.15.0 sends it from the agent and the screen; a host's own call to `searchNodesByName()` / `DriveSearchRequest` sets `includeSystem` (`DriveNodesService::findChildren()` hides them by default since 0.15.0): [agent-part.md](references/agent-part.md) |
+| browser downloads land flat in `.agent/web/<domain>` | a client before 0.15.0 refused the dot segment of `AI.Browser.downloads.rootFolder`: [browser-file-sink.md](references/browser-file-sink.md) |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 
 ## Cross-reference

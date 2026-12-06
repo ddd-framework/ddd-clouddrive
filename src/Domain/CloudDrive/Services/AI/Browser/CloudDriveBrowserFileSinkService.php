@@ -48,7 +48,8 @@ use Throwable;
  * and programs are stored; the type is read from the bytes and is the type the drive keeps. The drive delivers such
  * files only through the backend as a download (attachment, nosniff), never inline, and nothing parses them with a
  * script engine. What stays:
- * 1. a safe path in the own drive (plain segments, no `..`); a folder that is not one falls back to `web/<domain>`;
+ * 1. a safe path in the own drive (plain segments, a leading dot allowed as in `.agent/web/<domain>`, never `.` or
+ *    `..`); a folder that is not one falls back to `web/<domain>`;
  * 2. the bytes go to the drive service as an upload does (F1 reserve, F3/F4 bytes, F5 complete with origin AGENT, as
  *    an agent run saved it, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when
  *    the reservation asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
@@ -70,8 +71,12 @@ use Throwable;
  */
 class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSink
 {
-    /** @var string One folder segment of a target folder: letters, digits, space, dot, dash, underscore; no leading dot */
-    public const string FOLDER_SEGMENT_PATTERN = '/^[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,119}$/u';
+    /**
+     * @var string One folder segment of a target folder: letters, digits, space, dot, dash, underscore; it may start
+     *     with a dot (`.agent`, a name the drive allows), never with a space; a segment of dots only (`.`, `..`) is
+     *     refused by {@see isSafeFolder()}
+     */
+    public const string FOLDER_SEGMENT_PATTERN = '/^[\p{L}\p{N}._-][\p{L}\p{N} ._-]{0,119}$/u';
 
     /** @var int Characters of a target folder */
     public const int MAX_FOLDER_CHARACTERS = 1024;
@@ -399,7 +404,8 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
      */
     public function buildTargetFolder(BrowserFileToStore $browserFileToStore): string
     {
-        $targetFolder = trim((string)$browserFileToStore->targetFolder);
+        // a trailing slash (`.agent/web/<domain>/pages/<page>/`) names the same folder
+        $targetFolder = rtrim(trim((string)$browserFileToStore->targetFolder), '/');
         if ($this->isSafeFolder($targetFolder)) {
             return $targetFolder;
         }
@@ -408,7 +414,7 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return $browserFileSinksService->buildWebFolder($browserFileToStore->pageUrl ?? $browserFileToStore->sourceUrl);
     }
 
-    /** Whether the folder is plain segments without `.` and `..`, no leading slash */
+    /** Whether the folder is plain segments (a leading dot allowed) without `.`, `..` or empty ones, no leading slash */
     public function isSafeFolder(string $folder): bool
     {
         if ($folder === '' || mb_strlen($folder) > self::MAX_FOLDER_CHARACTERS || str_starts_with($folder, '/')) {

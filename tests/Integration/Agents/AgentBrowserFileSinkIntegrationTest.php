@@ -56,6 +56,20 @@ class AgentBrowserFileSinkIntegrationTest extends AgentDriveServerTestCase
         self::assertSame('web/example.com/files/report.pdf', $storedFiles->first()?->path);
     }
 
+    public function testAPageBelowTheHiddenDownloadsRootKeepsItsFolders(): void
+    {
+        $bytes = '<html>about ' . bin2hex(random_bytes(4)) . '</html>';
+        $browserFileToStore = $this->createFile('index.html', $bytes);
+        $browserFileToStore->targetFolder = '.agent/web/example.com/pages/about-us/';
+        $storedFile = $this->sinkService->storeFile($browserFileToStore, $this->createContext());
+
+        self::assertSame('.agent/web/example.com/pages/about-us/index.html', $storedFile->path, (string)$storedFile->refusalReason);
+        $ownDriveSpace = $this->findOwnDriveSpace();
+        $storedNode = $this->asAgent(fn() => $this->sinkService->findNodeOfPath($ownDriveSpace, '.agent/web/example.com/pages/about-us/index.html'));
+        self::assertNotNull($storedNode, 'the page folder exists below the dot folder');
+        self::assertTrue((bool)$storedNode->isSystem, '.agent is a system folder of the service: hidden from the owner\'s lists');
+    }
+
     public function testAFailedSendGivesTheUploadUpAndNothingIsStored(): void
     {
         $this->sinkService->reservationChanger = static function ($reservation): void {

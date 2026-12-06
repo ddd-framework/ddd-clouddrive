@@ -55,6 +55,7 @@ class DriveSearchService extends Service
             'continuation' => $driveSearchRequest->continuation,
             'limit' => max(1, min(static::MAX_LIMIT, $driveSearchRequest->limit ?? static::DEFAULT_LIMIT)),
             'spaceIds' => $onlySpaceIds !== [] ? implode(',', $onlySpaceIds) : null,
+            'includeSystem' => $driveSearchRequest->includeSystem,
         ]);
         $driveSearchResult = new DriveSearchResult();
         $driveSearchResult->items = $driveServiceResponse->hydrate('items', DriveNodeListItems::class) ?? new DriveNodeListItems();

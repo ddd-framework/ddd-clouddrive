@@ -52,6 +52,10 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $spaceIds = null;
 
+    /** @var bool|null System nodes (`work/`, `.agent/`): true shows them, false hides them; not given, only where the caller has MANAGE (the rule of the lists; a service before 0.5.0 never shows them) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $includeSystem = null;
+
     /**
      * @throws BadRequestException
      */
@@ -67,6 +71,7 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
         $driveSearchRequest->inContent = $this->inContent;
         $driveSearchRequest->continuation = $this->continuation;
         $driveSearchRequest->limit = $this->limit;
+        $driveSearchRequest->includeSystem = $this->includeSystem;
         return $driveSearchRequest;
     }
 

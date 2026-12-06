@@ -66,7 +66,9 @@ export const createCloudDriveAreaSearchHook = (api: CloudDriveApi, contextRef: {
       (filters, key) => {
         if (key === CLOUD_DRIVE_OWN_SEARCH_KEY) {
           const ownIds = cloudDriveSearchPlanOf(contextRef.current.spaces, 'own').ownSpaceIds;
-          const started = fetchOwn({ ...filters, spaceIds: ownIds.join(',') });
+          // the screen never shows system folders (work/, .agent/), as its lists: said explicitly, because the service
+          // shows them to a manager when it is not given
+          const started = fetchOwn({ ...filters, spaceIds: ownIds.join(','), includeSystem: false });
           return {
             abort: started.abort,
             unwrap: () => started.unwrap().then(answer => ({ ...answer, hits: (answer.items?.elements ?? []).map(item => ({ source: 'own' as const, item })) })),
