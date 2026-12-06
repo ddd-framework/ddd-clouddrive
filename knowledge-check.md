@@ -1,29 +1,29 @@
-# Knowledge check 0.12.2
+# Knowledge check 0.12.3
 
-Version: 0.12.2
-Since: v0.12.1
+Version: 0.12.3
+Since: v0.12.2
 
 ## Changelog entries
 
-- **Fixed (security): the default call context provider no longer gives every admin role every drive** (`DriveCallContextProviderService::isAdminAccount()` asks `Account::isAdminWithAccessToAllResources()`, SUPERADMIN or ADMIN, instead of `roles->isAdmin()`; `maySeeServiceInternals()` follows) — README.md "What the client is" (the default provider; internals only to an administrator, by default SUPERADMIN or ADMIN); SKILL.md host duty 3 "Rights" (incl. the `isAdminAccount()` override for hosts whose administrators carry another role) and troubleshooting row "an admin sees only its own drive (from 0.12.2)"; references/external-drives-and-search.md traps; docblocks of `DriveCallContextProvider` and `DriveCallContextProviderService`
-- **Fixed: a space created through the agent part gets its limits in the same call** (`AgentDriveServiceCallsService::buildSpaceEnsureBody()` sends `quotaBytes`, `maxFileSizeBytes`, `isAudienceWriteLocked` of the template; an existing space keeps its own) — SKILL.md "Call contexts: SYSTEM vs USER" (create or find a space by `spaceKey`)
+- **Fixed: an eval case's scratch drive was unreachable for an eval owner without unrestricted rights** (the scratch space `evalScratch:<workspaceKey>` now gets the scope keys of the agent space's own drive, `DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`, and the eval owner's own-drive key; seam `CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()`) — README.md "Agent part" › "Evals"; SKILL.md "The agent part — short" (Evals bullet) and troubleshooting row "an eval case's `listFiles` answers Drive space … not found"; references/agent-part.md "Eval scratch drives", the mount resolver's override points and traps; docblocks of `CloudDriveEvalWorkspaceParticipantService` (class and seam) and `DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`
 
 ## New symbols
 
 | Symbol | Where its knowledge lives |
 |---|---|
-| none (the change alters the behaviour of `isAdminAccount()` and `buildSpaceEnsureBody()`, both documented above) | — |
+| `DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()` | README.md "Evals"; references/agent-part.md "Drive store and mounts" and "Eval scratch drives"; its docblock |
+| `CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()` (protected seam) | README.md "Evals"; SKILL.md agent part and troubleshooting; references/agent-part.md "Eval scratch drives" and traps; its docblock |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — description unchanged ("granting a team or partner access", "a drive call answers 4xx" already route the symptom); host duty 3 names the default provider's administrator rule and the `isAdminAccount()` override; new troubleshooting row "an admin sees only its own drive (from 0.12.2)"; "Call contexts" names the limits sent with a created space
-- References and READMEs updated: README.md "What the client is" (the default provider: `Account::isAdminWithAccessToAllResources()`; error-answer internals by default only for SUPERADMIN or ADMIN); references/external-drives-and-search.md traps ("a caller with unrestricted rights", not "a host whose admin role sees every space"); `web/README.md` carries no admin rule (checked, unchanged)
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the docblock of `DriveCallContextProvider` said "an admin holds every right" and now names SUPERADMIN or ADMIN and the tenant's own admin role; the contract test case `DriveCallContextProviderContractTestCase` states no admin rule (checked, unchanged); no doc still names `roles->isAdmin()` as the default's rule (only the changelog and the docblock that explains why it is not used)
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — the description's last trigger now reads "wiring the drive for the agent, browser or evals" (990 → 997 characters); "The agent part — short" gains an Evals bullet; new troubleshooting row for the eval symptom
+- References and READMEs updated: references/agent-part.md (new section "Eval scratch drives", contents line, `findOwnDriveScopeKeysOfAgentSpace()` among the mount resolver's methods, a trap for the eval symptom); README.md "Evals" already named both symbols (checked); references/browser-file-sink.md names the scratch drive only as the sink's target in an eval (SYSTEM), unaffected (checked); references/anchored-spaces.md names eval scratch spaces only as hidden spaces (checked); `web/README.md` carries no eval rule (checked)
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no doc said the scratch space had no scope keys; no symbol renamed or removed; the docblock of `buildOwnDriveScopeKeys()` ("A host … overrides this") now also governs the scratch drive, named in agent-part.md
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "After the drive update our agency admins see only their own drive, the other teams' spaces are gone" picks `ddd-module-clouddrive-specialist`
-  - "A space the agent creates from a template ignores the quota and the maximum file size until a second call" picks `ddd-module-clouddrive-specialist`
+  - "In our agent evals listFiles says 'Drive space … not found' for the scratch drive, but only when a non-admin runs the eval" picks `ddd-module-clouddrive-specialist`
+  - "Our own drives belong to a team, not an account; which scope keys does an eval case's scratch drive get?" picks `ddd-module-clouddrive-specialist`
 
 ## Open points
 
-- `isAdminAccount()` checks `isset($authAccount->roles)`; `Account::$roles` is `#[LazyLoad]`, and `isset()` never triggers the load. An ADMIN whose roles were not loaded yet gets the own-drive context (fails closed). The previous `roles?->isAdmin()` read loaded them. Code question for the maintainer, not a docs change.
-- The ensure call sends the limits on every call; the service is said to apply them only to a space it creates (K1) — checked in the client only, not against the server.
+- `findOrCreateSpaceByKey()` sends the scope keys on every ensure; whether the service applies them to an EXISTING space (a scratch space kept with `--keepWorkspace` from before 0.12.3 and reused under the same workspace key) or only to a space it creates is checked in the client only, not against the server. If only on creation, such a kept space stays unreachable until erased.
+- The unit test covers the default provider's keys only; a host override of `buildOwnDriveScopeKeys()` reaching the scratch drive is covered by the code path (the public method calls the protected one), not by a test.

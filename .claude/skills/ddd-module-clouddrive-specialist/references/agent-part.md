@@ -1,6 +1,6 @@
 # The agent part (with mgamadeus/ddd-agents)
 
-Contents: the drive store and mounts · findFiles in the drive (stem search) · imports for the agent · the save
+Contents: the drive store and mounts · eval scratch drives · findFiles in the drive (stem search) · imports for the agent · the save
 precheck · file changes of a call · external drives for the agent · the bytes of a connection step · the Management
 skill · traps.
 
@@ -26,8 +26,21 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   below `drivespaces/<name>/`. `AgentSpaceDriveSpacesService` reads the agent space of a drive from its key (the 0.9
   link table and the own-drive rights extension are gone). Override points: `findOrCreateOwnDriveSpace()`,
   `buildOwnDriveScopeKeys()` (e.g. a team's drive under `agentDrive:team:<id>`), `findAgentAudienceOfCall()`,
-  `findWorkingCopyKeyOfCall()`.
+  `findWorkingCopyKeyOfCall()`. `findOwnDriveScopeKeysOfAgentSpace()` answers the scope keys an own drive of an agent
+  space gets (through `buildOwnDriveScopeKeys()`, a host's override included), for another space the same callers
+  must reach (an eval case's scratch drive).
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
+
+## Eval scratch drives
+
+`CloudDriveEvalWorkspaceParticipantService` (port `AgentEvalWorkspaceParticipant` of ddd-agents) gives every eval case
+a throwaway own drive `evalScratch:<workspaceKey>` (`DriveSpaceMountResolverService::buildScratchSpaceKey()`), created
+and seeded with the case's `scratchFiles` as SYSTEM `system:eval`; further mounts are read-only during the case; the
+space is erased at the case's end (`--keepWorkspace` keeps it). The agent's file tools call the scratch drive as the
+conversation's account (USER), so the space gets scope keys (`buildScratchSpaceScopeKeys()`, protected seam): those
+of the agent space's own drive (`findOwnDriveScopeKeysOfAgentSpace()`) and the own-drive key of the eval's owner
+account (`buildOwnDriveScopeKey()` of the provider). A host whose own drives are reached through other grants
+overrides `buildOwnDriveScopeKeys()` (both spaces follow) or the seam.
 
 ## `findFiles` in the drive
 
@@ -146,4 +159,8 @@ of ddd-agents), built by `ComposedViewNodeSchemaParts::buildPackageSchemaPart(Cl
 
 - An agent that should rename a file of a connected drive uses `renameFile` / `moveItem` of the connection tools,
   never the Management tools (refused) and never the shell (read-only mount).
+- An eval case whose `listFiles` answers "Drive space … not found" (or whose `findFiles` finds nothing) while the eval
+  owner holds no unrestricted rights: the scratch drive lacks a scope key the owner's context grants. Since 0.12.3 it
+  gets the own drive's keys and the owner's own-drive key; a host with its own grants overrides
+  `buildScratchSpaceScopeKeys()`.
 - Stem search runs only on the first page and only in our spaces; external search is the provider's.

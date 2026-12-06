@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs and extends mgamadeus/ddd-clouddrive, the host's client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes through the host (stream, x-accel), imports, personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters, ZIP, copy to, connected drives as places, search over every space, name check before an upload, trash over every space, version trash, change feed, outbox, the npm screen, the agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, trash over every space, delete an old version, personal folders, an uploader shows as account:<id>, the feed halts after a restore, a space should show before anything is stored in it, a file stays BLOCKED, or wiring the drive for the agent or browser."
+description: "Installs and extends mgamadeus/ddd-clouddrive, the host's client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes through the host (stream, x-accel), imports, personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters, ZIP, copy to, connected drives as places, search over every space, name check before an upload, trash over every space, version trash, change feed, outbox, the npm screen, the agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, trash over every space, delete an old version, personal folders, an uploader shows as account:<id>, the feed halts after a restore, a space should show before anything is stored in it, a file stays BLOCKED, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
   version: 0.12.2
@@ -162,6 +162,9 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
 - `CloudDriveAgentDriveStoreService` is the drive store behind `agent.files`; the own drive is the space
   `agentSpace:<agentSpaceId>` with the provider's own-drive scope key (`DriveSpaceMountResolverService`, created as
   SYSTEM on first use; library spaces mounted read-only). No link table and no rights extension any more.
+- Evals: every case gets a scratch drive `evalScratch:<workspaceKey>` (`CloudDriveEvalWorkspaceParticipantService`,
+  SYSTEM) with the scope keys of the agent space's own drive and the eval owner's own-drive key
+  (`buildScratchSpaceScopeKeys()`), so the agent's tools reach it as the conversation's account.
 - `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces), `CloudDriveAgentFileChangesService`
   records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
 - External spaces are read-only mounts `external/<space id>`; writes go through `Agent.Connections.Files`.
@@ -176,6 +179,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
 | a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |
 | an admin sees only its own drive (from 0.12.2) | the default provider opens every drive only to `Account::isAdminWithAccessToAllResources()` (SUPERADMIN, ADMIN); a tenant's own admin role (an agency's, a partner's) gets its own drive. A host whose administrators carry another role overrides `isAdminAccount()` at the same path |
+| an eval case's `listFiles` answers "Drive space … not found" / `findFiles` finds nothing (eval owner without unrestricted rights) | the scratch drive's scope keys vs the owner's grants: since 0.12.3 it gets the own drive's keys and the owner's own-drive key (`CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()`); a host with other grants overrides it or `buildOwnDriveScopeKeys()`: [agent-part.md](references/agent-part.md) |
 | 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
 | content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
