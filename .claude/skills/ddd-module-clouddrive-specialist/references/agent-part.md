@@ -51,7 +51,9 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   holds for the rest of the tool call; the next call asks again. A connected drive is never opened by name
   (`ExternalDriveAgentStoreService::findNamedMountOfCall()` answers null). The Management tools that take a `space`
   (`requireMountOfSpaceArgument()`) ask it too, beside a ddd-agents that has it. This replaces a host override of
-  `addSpaceMountsOfCall()` that scanned the call's arguments for `drivespaces/<name>`.
+  `addSpaceMountsOfCall()` that scanned the call's arguments for `drivespaces/<name>`. Needs ddd-agents 0.22.0; a host subclass
+  that overrides `AgentDriveStoresService::resolveDrivePath()` adds its third parameter
+  `?AgentToolCallProvenance $callProvenance = null` (the drive tools pass the call).
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`). The web app registers it as owing no work: `registerSignalSourcesThatOweNoWork(...CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK)` (`./agents` of the web package).
 
 ## Eval scratch drives

@@ -87,7 +87,7 @@ class DriveChildrenGetRequestDto extends RequestDto
 
     /**
      * @var string|null Only files of these node origins, one or a comma list: UPLOAD, AGENT, COPY, IMPORT, MIGRATED (an
-     *     unknown value answers 400; a service before 0.13 ignores it); a recursive list then leaves folders out, a folder
+     *     unknown value answers 400; a service before 0.4.0 ignores it); a recursive list then leaves folders out, a folder
      *     listing keeps its folders. The list then carries no `approximateTotalCount`
      */
     #[Parameter(in: Parameter::QUERY, required: false)]

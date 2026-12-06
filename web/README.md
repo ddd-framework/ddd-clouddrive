@@ -80,6 +80,8 @@ export const locationDriveApi = createCloudDriveApi({
   host api. The cache tags are shared: a write in one location refetches the mounted drive queries of every location.
 - `apiPrefix` keeps working unchanged; `apiPrefix` and `apiPrefixOf` exclude each other. `createCloudDriveCardsSource`
   and `registerCloudDriveCanvases` take an api of one prefix (`forScope(…)` for the canvas).
+- Types: `CreateScopedCloudDriveApiOptions<TScope>` (`baseApi`, `apiPrefixOf`, `externalApiPrefixOf?`, `audience?`) is
+  the argument, `ScopedCloudDriveApi<TScope>` (`forScope(scope): CloudDriveApi`) the answer.
 
 ## Connected drives (a drive of another provider)
 
@@ -172,7 +174,8 @@ createCloudDriveCardsSource({
 
 A text in `texts` is used as it is; the others are the package's English texts through `translate` (the state lines,
 context `drive-card-state`; the two error texts stay English unless `texts` names them). Without these options the
-source behaves as before.
+source behaves as before. Types: `CloudDriveCardTexts` (the five texts, each optional in `texts`), `CloudDriveCardTranslate`
+(`(text, { context }) => string`).
 
 ## Files and folders in the canvas beside the agent chat
 
@@ -280,6 +283,8 @@ await sendDriveUpload(reservation, file, {
 
 The entry imports no package: no React, no RTK, no `@mgamadeus/ddd-admin-ui` (a test and `scripts/check-package.mjs`
 hold it so). The requests are the ones `createCloudDriveApi` injects; `.` exports the same `buildCloudDriveRequests`.
+`CloudDriveRequests` is the type of its answer (one builder per route), `CloudDriveRequest` one request (`url` with
+the query string, `method`, `body`).
 
 ## Texts
 

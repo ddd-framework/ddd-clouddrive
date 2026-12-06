@@ -58,9 +58,9 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   purging trashed entries need MANAGE; a host lets a writer do it without MANAGE with the grant
   `DriveScopeGrant::create([$scopeKey], [DriveScopeGrant::RIGHT_WRITE], canEmptyTrash: true)` (or
   `DriveScopeGrant::RIGHT_EMPTY_TRASH` in the rights), per scope key: it travels as `canEmptyTrash` in the context and
-  opens nothing else of MANAGE (settings, limits, version purges of live files). The space item answers it as
-  `canEmptyTrash` (`DriveSpaceListItem::canEmptyTrash()` also true with `canManage`). Needs clouddrive-server after
-  0.3.2; an older service ignores the key and keeps needing MANAGE.
+  opens nothing else of MANAGE (space settings, limits, `includeSystem`'s default). The space item answers it as
+  `canEmptyTrash` (`DriveSpaceListItem::canEmptyTrash()` also true with `canManage`). Needs clouddrive-server
+  0.4.0; an older service ignores the key and keeps needing MANAGE.
 - **Remote repositories.** The drive's entities bind `LazyLoadRepo` with `DriveRemoteRepo::TYPE` (`'REMOTE'`, equal to
   Core's REMOTE type of mgamadeus/ddd 3.53.0) and a repository below `Repo\Remote\` (`DriveRemoteEntity`,
   `DriveRemoteEntitySet`, e.g. `RemoteDriveNode`). Loading by id and lazy relations go through Core's normal path to
@@ -128,11 +128,13 @@ keys and credentials, workers, monitoring, commands) and its skill `ddd-module-c
 composer require mgamadeus/ddd-clouddrive
 ```
 
-Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.54.0, `symfony/http-client`; beside the agent
+Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.58.0, `symfony/http-client`; beside the agent
 `mgamadeus/ddd-agents` 0.17 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
-archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`; its lists sort
-names with its `drive_natural` collation.
+archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`, 0.4.0 for
+picture facts, file origins and the `origin` filter, `canEmptyTrash` and a card's `parentNodeId` / `aiImageKind` (an
+older one leaves them null and keeps needing MANAGE to empty the trash); its lists sort names with its `drive_natural`
+collation.
 
 1. **The drive service runs** (package `mgamadeus/ddd-clouddrive-server`, deployed on its own). It hands the host a
    credential, registers the host's context public key under its key id and knows the host's id.
@@ -292,7 +294,9 @@ forwards to the service route of the same shape under the caller's context and a
 - Uploads: `POST /spaces/{id}/uploads` (reserve), `PUT /uploads/{driveBlobId}/content` or
   `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST /uploads/{driveBlobId}/parts` (resume),
   `POST /uploads/{driveBlobId}/complete` (`folderPath`, `fileWrite` as `DriveFileWriteFields`, `expiresAt`,
-  `scanWaitSeconds`, `agentConversationId`; a conflict answers `isConflict`).
+  `scanWaitSeconds`, `agentConversationId`; a conflict answers `isConflict`). The browser's upload is recorded as
+  `UPLOAD` whatever `fileWrite.origin` it names (`CloudDriveControllerTrait::findOriginOfPersonUpload()`): AGENT,
+  COPY, IMPORT and MIGRATED come only from server-side writers.
 - Nodes: `GET /nodes/{id}` (`ancestors`, `copyOrigin`), `…/content` (`purpose` DOWNLOAD, INLINE, THUMBNAIL; byte
   answers carry `etag`), `…/rendition` (READY, PENDING, FAILED), `…/move`, `…/metadata`, `…/trash`, `…/restore`,
   `…/versions`, `…/versions/{versionId}/restore`, `…/events`; `POST /spaces/{id}/folders`; `POST /cards` (a POST that
@@ -367,6 +371,8 @@ beside them in one batch per answer.
 | `DriveSpacesService::findReadableSpaceByMountName()` | the host's mount names of `drivespaces/<mount>` |
 | `DriveSpacesService::isWriteAllowedForAudience()` | SHARED writes only where the space is not `isAudienceWriteLocked` |
 | `DriveSpaceMountResolverService` (with ddd-agents) | [Agent part](#agent-part-with-mgamadeusddd-agents) |
+| `CloudDriveControllerTrait::findOriginOfPersonUpload(?string $requestedOrigin): string` | `UPLOAD` for every browser upload; a host whose browser route must keep another origin overrides it in its controller |
+| `CloudDriveAgentDriveStoreService::findNamedDriveSpaceMountOfCall($callProvenance, $agentSpace, $mountName): ?DriveSpaceMount` (with ddd-agents) | null: a space the agent names by `drivespaces/<name>/` without a mount stays refused; [Agent part](#agent-part-with-mgamadeusddd-agents) |
 
 `DriveChangesService::findActingAccountIdOfCurrentCaller()` and `findOnBehalfOfAccountIdOfCurrentCaller()` only read
 the context now; override the provider or the context service instead. `DriveChangesService::recordHostEvent()`
@@ -628,6 +634,18 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   agent space (an old conversation, a run without a space) gets no own drive and no space mounts, only the external
   drives of the acting account; the space part is the protected seam
   `CloudDriveAgentDriveStoreService::addSpaceMountsOfCall()`.
+- **Named mounts:** a call that names `drivespaces/<name>/` the agent space does not mount reaches
+  `findNamedMountOfCall()` (ddd-agents 0.22.0 `AgentDriveNamedMountFinder`; an older ddd-agents never asks). It asks the host
+  hook `findNamedDriveSpaceMountOfCall($callProvenance, $agentSpace, $mountName): ?DriveSpaceMount` (null by default:
+  nothing opens); the host checks its rights and opens the space (e.g. `DriveSpacesService::openOfferedSpace()`), the
+  mode rules of every space mount apply on top (`buildSpaceMountOfCall()`). A connected drive never opens by name. A
+  host subclass that overrides `AgentDriveStoresService::resolveDrivePath()` adds its third parameter
+  `?AgentToolCallProvenance $callProvenance = null` (ddd-agents 0.22.0): the drive tools pass the call.
+- **Connected drives in a shared conversation:** the account's own drive connections set "Only for me" that a
+  conversation others read leaves out are named to the agent as omission notes
+  (`ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`; ddd-agents 0.21.6), so it tells the owner
+  why the drive is missing. A drive management tool refused for an item of a connected drive names only the write
+  tools the connection's FILES level allows (`ExternalDriveAgentStoreService::findFilesLevelOfMount()`).
 - **Tools** `cloudDrive.management` (`CloudDriveManagementMCPPackage`, skill `CloudDrive.Management`, right
   `CloudDriveAccountRights::USE_DRIVE`): `driveStatus`, `commitDriveChanges`, `getDriveFile`, `listDriveFileEvents`,
   `getDriveSpace`, `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles`, `restoreDriveFiles`,

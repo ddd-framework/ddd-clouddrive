@@ -129,7 +129,7 @@ class DriveNodeListItem extends ValueObject
     /**
      * @var string|null A file's origin (`DriveNode::ORIGIN_*`: UPLOAD, AGENT, COPY, IMPORT, MIGRATED): how the file came
      *     into being, set by its first write and never changed by later versions; null for folders, links and the files
-     *     of a connected drive (and from a service before 0.13)
+     *     of a connected drive (and from a service before 0.4.0)
      */
     public ?string $origin = null;
 

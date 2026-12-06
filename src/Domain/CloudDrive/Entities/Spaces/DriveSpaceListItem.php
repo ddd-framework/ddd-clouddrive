@@ -59,7 +59,7 @@ class DriveSpaceListItem extends ValueObject
 
     /**
      * @var bool The caller may empty the space's trash and purge its trashed entries: the manage right, or the write
-     *     right with the grant `canEmptyTrash`. A service before 0.13 does not send it: read it as `canManage` then
+     *     right with the grant `canEmptyTrash`. A service before 0.4.0 does not send it: read it as `canManage` then
      *     ({@see canEmptyTrash()})
      */
     public bool $canEmptyTrash = false;

@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs and extends mgamadeus/ddd-clouddrive, host client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes via the host (stream, x-accel), imports, personalFolders, copy origin, anchored spaces (labels, stored titles, offered spaces), list sort and filters (origin), ZIP, copy to, connected drives as places, search over every space, name check before an upload, trash over every space, version trash, change feed, outbox, npm screen, agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, delete an old version, a writer empties the trash, personal folders, an uploader shows as account:<id>, the feed halts after a restore, a space should show before it holds a file, a file stays BLOCKED, erasing a deleted record's drive, or wiring the drive for the agent, browser or evals."
+description: "Installs and extends mgamadeus/ddd-clouddrive, host client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes via the host (stream, x-accel), imports, picture facts, personalFolders, copy origin, anchored and offered spaces, list sort and filters (origin), ZIP, copy to, connected drives as places, search and trash over every space, version trash, change feed, outbox, npm screen (prefix per scope), agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, delete an old version, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a space should show before it holds a file, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
   version: 0.12.5
@@ -37,7 +37,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 | Error answers: internals only for administrators; codes of a connected drive's reads | README "What the client is", "External drives"; `DriveServiceClient::applyAnswerAudience()`, `DriveCallContextsService::mayExposeServiceInternals()`, `ExternalDriveAdminService::runPlaceRead()` |
 | Where a copy came from | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
 | Connected drives as places (root kinds, bulk move / trash / copy, ZIP, read refusals by `reasonCode`), one search over our spaces | [references/external-drives-and-search.md](references/external-drives-and-search.md); `CloudDriveExternalControllerTrait`, `ExternalDriveAdminService`, `ExternalDriveBlobsService`, `DriveSearchService` |
-| Agent part (store, mounts, `findFiles`, file changes, external mounts, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
+| Agent part (store, mounts, named mounts by the host hook `findNamedDriveSpaceMountOfCall()`, `findFiles`, file changes, external mounts and their omission notes, Management skill) | [references/agent-part.md](references/agent-part.md); `Services/AI/` |
 | Files from the agent's browser | [references/browser-file-sink.md](references/browser-file-sink.md); `CloudDriveBrowserFileSinkService` |
 | npm screen: places navigator (parents, roles, hidden spaces, area head and settings), overview, search over every place, lists, ZIP, copy and bulk in the file adapters, reason texts, canvas head, the chat widgets `DriveFolder` and `DriveLocation` (tool-only; link rule: `adminLink` as a plain anchor, else and for a search the screen route with the folder's path, never `file`) | [references/web-screen-and-places.md](references/web-screen-and-places.md); `web/README.md` |
 | Upload name question (`DriveUploadNameChecksService`: `DriveUploadNameChecks` of `DriveUploadNameCheck`), trash over every space (`DriveTrashOverviewService::compareEntries()`: `DriveTrashEntries` of `DriveTrashEntry` with a file's `origin`, `DriveTrashAreas` of `DriveTrashArea`, `canEmpty` from `DriveSpaceListItem::canEmptyTrash()`; `DriveServiceSettings::$trashAcrossSpacesEnabled`, else one call per space), version trash (`DriveFileVersion::$trashedAt`, `DriveTrashedVersions` of `DriveTrashedVersion`, `$versionTrashEnabled`, `DriveFileVersionListItem::$isTrashable`) | README "Routes"; [references/web-screen-and-places.md](references/web-screen-and-places.md); `CloudDriveControllerTrait` |
@@ -47,7 +47,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 
 ## Host duties (installation in short)
 
-1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.53.0). The drive service
+1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.58.0). The drive service
    runs and knows the host (credential, host id, context public key).
 2. **Environment:** `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL` (base64url, 43 characters),
    `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID` (`[A-Za-z0-9._-]{1,64}`), `CLOUDDRIVE_CONTEXT_SIGNING_KEY` (Ed25519
@@ -79,8 +79,11 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
 8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.13, for `./canvas`
    `@mgamadeus/ddd-agents` 0.17): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
-   `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource`
-   ([references/web-screen-and-places.md](references/web-screen-and-places.md)).
+   `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource` (`buildCardOpenLink`, `texts`,
+   `translate`) and `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` (register it in the chat app), `./pure` the request
+   builders without React; routes under a path parameter: `createCloudDriveApi({ baseApi, apiPrefixOf })` and
+   `forScope(scope)` ([references/web-screen-and-places.md](references/web-screen-and-places.md),
+   [references/web-exports.md](references/web-exports.md)).
 9. **With ddd-agents:** `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in
    `config/app/AI/skillPackages.php`; `app:agent:check-installation` reports `driveRenditions` (service status) and the
    mirror tables.
@@ -190,7 +193,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | an eval case's `listFiles` answers "Drive space … not found" / `findFiles` finds nothing (eval owner without unrestricted rights) | the scratch drive's scope keys vs the owner's grants: since 0.12.3 it gets the own drive's keys and the owner's own-drive key (`CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()`); a host with other grants overrides it or `buildOwnDriveScopeKeys()`: [agent-part.md](references/agent-part.md) |
 | an eval case's copy or save into a host space fails as read-only | further mounts are read-only during a case; name them in the case's `writableMounts` (mount name or space key, `*`; ddd-agents ≥ 0.21.2); a library mount or a write-locked space stays read-only: [agent-part.md](references/agent-part.md) |
 | 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
-| a writer may not empty the trash or purge (403, no "Empty") | emptying needs MANAGE, or WRITE with the grant `canEmptyTrash` from the host's provider (and a service after 0.3.2) |
+| a writer may not empty the trash or purge (403, no "Empty") | emptying needs MANAGE, or WRITE with the grant `canEmptyTrash` from the host's provider (and clouddrive-server 0.4.0) |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
 | content URLs fail with an error naming `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | the secret is missing or shorter than 16 characters (no `APP_SECRET` fallback) |
 | the content URL answers 403 `TOKEN_INVALID` for every file | the secret differs between the pods that mint and serve it |
@@ -215,7 +218,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | `findSpacesByScopeKeys()` answers 400 "Name driveSpaceIds, spaceKeys or spaceKind." | the drive service is older than 0.3.2 (B4 / K5 without `scopeKeys`); update the service: [anchored-spaces.md](references/anchored-spaces.md) |
 | saving a renamed record throws `ServiceNotFoundException` for `MessageBusInterface` (the record is stored) | clouddrive 0.12.0 fetched the private alias; from 0.12.1 the title refresh is dispatched on `messenger.default_bus` (`DriveSpaceTitlesService::MESSAGE_BUS_SERVICE_ID`, seam `getMessageBus()`); a public alias added as a workaround can go. A status change that sends a refresh: compare with `buildComparableLabelColumns()` (JSON by content): [anchored-spaces.md](references/anchored-spaces.md) |
 | an offered space never opens (404) | the host's `createOfferedSpace()` throws, or the key is not in `findSpaceOffers()` for that audience (and `findSpaceOfferOfKey()` answers null) |
-| a drive picture's facts have no `width` / `height` / `aiImageKind`, the pixel cap does not refuse before the read | the file was written before the service measured pictures (no backfill), a newer version waits for its scan, or the drive service is older than the release with picture facts (after clouddrive-server 0.3.2) |
+| a drive picture's facts have no `width` / `height` / `aiImageKind`, the pixel cap does not refuse before the read | the file was written before the service measured pictures (no backfill), a newer version waits for its scan, or the drive service is older than clouddrive-server 0.4.0 |
 | files in a customer folder are copied freely | `personalFolders` is not set for that root folder |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 

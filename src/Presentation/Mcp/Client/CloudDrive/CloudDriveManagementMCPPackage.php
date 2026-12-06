@@ -707,11 +707,6 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * The refusal for a file or folder of a connected external drive (`external/<id>` or a path below its mount): these
-     * tools manage our drive only; the item is read and shown with the base file tools and changed with the tools of
-     * its connection.
-     */
-    /**
      * The refusal for an item of a connected external drive. It names only the connection's write tools that its FILES
      * level allows (`$filesLevel`, AgentConnectionPermission::LEVEL_*): below the write level it says the drive is
      * read-only here instead of offering tools the call cannot use. A null level (not known) names them all.

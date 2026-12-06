@@ -1,7 +1,8 @@
 # Web: the exports of the connected drives, the places and the search
 
-What `@mgamadeus/ddd-clouddrive` (root entry) and `@mgamadeus/ddd-clouddrive/screen` export for connected drives,
-the places navigator and the search over every place. How the screen uses them:
+What `@mgamadeus/ddd-clouddrive` (root entry), `./pure`, `./agents` and `./screen` export: the scoped api, the request
+builders, the cards source and the payload types first, then connected drives, the places navigator and the search over
+every place. How the screen uses them:
 [web-screen-and-places.md](web-screen-and-places.md). A host that mounts `CloudDriveScreen` needs none of them
 directly; they serve a host that builds its own file manager page, its own picker or tests.
 
@@ -11,6 +12,19 @@ directly; they serve a host that builds its own file manager page, its own picke
 |---|---|
 | `DRIVE_EXTERNAL_SPACE_KIND` | `'externalDrive'`: the kind of a space list item that is a connected drive (PHP `DriveSpace::EXTERNAL_SPACE_KIND`) |
 | `defaultExternalApiPrefixOf(apiPrefix)` | where `createCloudDriveApi` expects the external routes when the host names no `externalApiPrefix`: `<apiPrefix>/external` |
+
+## Scoped api, request builders, cards source, payload types
+
+| Export | Entry | What it is |
+|---|---|---|
+| `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })`, types `CreateScopedCloudDriveApiOptions<TScope>`, `ScopedCloudDriveApi<TScope>` | `.` | one injection for a prefix per scope (`/cloudDrive/locations/{locationId}`); `forScope(scope)` answers the `CloudDriveApi` of a scope, the same object for the same resolved prefixes; the resolved prefix keys the cache, the endpoints are named `…Scoped` (`web/README.md` › Prefix per scope) |
+| `buildCloudDriveRequests(apiPrefix, externalApiPrefix?)`, types `CloudDriveRequests` (its answer: one builder per route), `CloudDriveRequest` (`url`, `method`, `body`) | `.` and `./pure` | the requests `createCloudDriveApi` injects, for a host that sends them itself |
+| `sendDriveUpload`, `driveUploadIdempotencyKeyOf`, `DRIVE_UPLOAD_ATTEMPTS`, `DRIVE_UPLOAD_BODY_TYPE`, `formatDriveSize`, `parseDriveTime` | `./pure` (and `./screen`) | the upload sender and helpers without React, RTK or admin-ui (`web/README.md` › Without React) |
+| `createCloudDriveCardsSource({ …, buildCardOpenLink?, texts?, translate? })`, types `CloudDriveCardTexts` (`pendingScan`, `blocked`, `writtenByThirdParty`, `fileNoLongerReadable`, `fileHasNoContentUrl`), `CloudDriveCardTranslate` (`(text, { context }) => string`) | `./agents` | a card's own link (default the server's `adminLink`), the host's texts and translator (default admin-ui's `translateText`) |
+| `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` | `./agents` | `['DRIVE_FILE_CHANGED_BY_PERSON']`: register it with `registerSignalSourcesThatOweNoWork(...)` of `@mgamadeus/ddd-agents/chat` (≥ 0.21.1) or `furtherSignalSourcesThatOweNoWork`, so a drive note is not shown as an unanswered message |
+| `DriveNodeOrigin`, `DriveAIImageKind` | `.` (types) | `UPLOAD` \| `AGENT` \| `COPY` \| `IMPORT` \| `MIGRATED` (`DriveNode.origin`, `DriveNodeListItem.origin` / `currentVersionOrigin`, `DriveTrashEntry` the same, `DriveListFilters.origins` sent as `origin`); the AI mark (`DriveNode.aiImageKind`, `DriveNodeListItem.aiImageKind`, `DriveFileCard.aiImageKind`; the drive answers `GENERATED` / `EDITED` only) |
+| `DriveExternalUnavailableReason` | `.` (type) | `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE` (refused before the provider was asked), `ACCESS_DENIED_AT_PROVIDER` (403), `PROVIDER_UNAVAILABLE` (502) |
+| `DriveSpaceListItem.canEmptyTrash`, `DriveFileCard.parentNodeId` | `.` (fields) | the grant that empties the trash without MANAGE (absent from an older service: read `canManage`); the folder a card's item sits in |
 
 ## Connected drives in the file manager
 

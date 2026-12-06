@@ -10,7 +10,7 @@ use DDD\Domain\Base\Entities\ValueObject;
  * Rights on every space that carries one of the scope keys (claim `scopeGrants`). A key ending in `:*` matches
  * by prefix. A right implies the lower ones (MANAGE ⊃ WRITE ⊃ READ); {@see self::withImpliedRights()} spells them out.
  * `canEmptyTrash` adds {@see self::RIGHT_EMPTY_TRASH} beside WRITE: empty the trash and purge trashed entries,
- * whoever trashed them, without anything else of MANAGE (settings, limits, version purges of live files).
+ * whoever trashed them, without anything else of MANAGE (space settings, title, limits).
  */
 class DriveScopeGrant extends ValueObject
 {
@@ -21,7 +21,7 @@ class DriveScopeGrant extends ValueObject
     /**
      * @var string Empty a space's trash and purge its trashed entries: implied by MANAGE, or given beside WRITE by
      *     `canEmptyTrash`. Not a rank of {@see self::RIGHTS_IN_ORDER}: a claim never names it in `rights` (a service
-     *     before 0.13 refuses an unknown right; it ignores the unknown key `canEmptyTrash` and keeps requiring MANAGE)
+     *     before 0.4.0 refuses an unknown right; it ignores the unknown key `canEmptyTrash` and keeps requiring MANAGE)
      */
     public const string RIGHT_EMPTY_TRASH = 'EMPTY_TRASH';
 

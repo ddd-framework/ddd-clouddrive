@@ -86,7 +86,7 @@ class DriveTrashEntry extends ValueObject
 
     /**
      * @var string|null A trashed file's origin (`DriveNode::ORIGIN_*`), set by its first write; null for folders, for
-     *     versions trashed on their own and from a service before 0.13
+     *     versions trashed on their own and from a service before 0.4.0
      */
     public ?string $origin = null;
 

@@ -54,7 +54,7 @@ class DriveFileCard extends ValueObject
     /** @var int|null The folder the item sits in (the space's root folder for a top-level item); null from an older server */
     public ?int $parentNodeId = null;
 
-    /** @var string|null The AI mark of a picture (`AIImageDigitalSourceType`); null when it carries none or the server is older */
+    /** @var string|null The AI mark of a picture (`AIImageKind`: GENERATED or EDITED); null when it carries none or the server is older */
     public ?string $aiImageKind = null;
 
     /** @var string|null The host's deep link into its drive screen (`CloudDrive.settings.adminLinkTemplate`); null without a template */

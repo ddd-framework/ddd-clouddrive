@@ -2,8 +2,29 @@
 
 ## Unreleased
 
+- **Host steps.** Nothing breaks for a host that does none of these; each one adopts a feature:
+  - **Composer:** `mgamadeus/ddd` `^3.58.0`. The fields below arrive from `mgamadeus/ddd-clouddrive-server` 0.4.0 on
+    (picture facts, origins and the `origin` filter, `canEmptyTrash`, a card's `parentNodeId` / `aiImageKind`); with an
+    older service they stay null and emptying the trash keeps needing MANAGE.
+  - **Emptying the trash without MANAGE:** the host's `DriveCallContextProviderService` gives the grant per scope key,
+    `DriveScopeGrant::create([$scopeKey], [DriveScopeGrant::RIGHT_WRITE], canEmptyTrash: true)`; the default provider
+    does not.
+  - **A space the agent names:** the host's `CloudDriveAgentDriveStoreService` overrides
+    `findNamedDriveSpaceMountOfCall()` to open a record's space by `drivespaces/<name>/` (needs ddd-agents 0.22.0). A
+    host that overrode `addSpaceMountsOfCall()` to scan the call's arguments for `drivespaces/<name>` moves that logic
+    into the hook.
+  - **`resolveDrivePath()` overrides:** a host subclass of ddd-agents' `AgentDriveStoresService` that overrides
+    `resolveDrivePath()` adds the third parameter `?AgentToolCallProvenance $callProvenance = null` (ddd-agents
+    0.22.0); the drive tools now pass the call.
+  - **Chat app:** register `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` (`@mgamadeus/ddd-clouddrive/agents`) with
+    `registerSignalSourcesThatOweNoWork(...)` of `@mgamadeus/ddd-agents/chat` (≥ 0.21.1), so a drive note is not shown as
+    an unanswered message.
+  - **Browser uploads:** a host whose frontend sent `fileWrite.origin` on `…/uploads/{id}/complete` gets `UPLOAD` now;
+    it overrides `CloudDriveControllerTrait::findOriginOfPersonUpload()` where another value must stay.
+  - Optional: `CloudDrive.settings.maxImportSourcePixels` (default 50 megapixels).
+
 - **Added: a space the agent names opens through a host hook.** `CloudDriveAgentDriveStoreService::findNamedMountOfCall()`
-  answers ddd-agents' named-mount port (`AgentDriveNamedMountFinder`; an older ddd-agents never asks): it asks the new
+  answers ddd-agents' named-mount port (`AgentDriveNamedMountFinder`, ddd-agents 0.22.0; an older ddd-agents never asks): it asks the new
   protected hook `findNamedDriveSpaceMountOfCall($callProvenance, $agentSpace, $mountName): ?DriveSpaceMount`, null by
   default (nothing opens). A host decides rights and opening (e.g. its offer of the record's space, then
   `DriveSpacesService::openOfferedSpace()`). The mount is built like every further space mount by the new protected
@@ -23,19 +44,19 @@
   sent by `DriveNodesService::findNodeListPage()`): a comma list of UPLOAD, AGENT, COPY, IMPORT, MIGRATED, 400 on an
   unknown value, a recursive list then holds files only. Web: `DriveNodeOrigin`, `origin` on `DriveNode`,
   `origin` / `currentVersionOrigin` on `DriveNodeListItem` and `DriveTrashEntry`, `DriveListFilters.origins` (sent as
-  `origin` by `children` and `search`). Needs clouddrive-server after 0.3.2 (an older one ignores the parameter).
+  `origin` by `children` and `search`). Needs clouddrive-server 0.4.0 (an older one ignores the parameter).
 - **Added: emptying the trash without MANAGE.** `DriveScopeGrant::$canEmptyTrash` (`create($scopeKeys, $rights,
   canEmptyTrash: true)`, or `RIGHT_EMPTY_TRASH` in the rights, which implies WRITE; claim key `canEmptyTrash` only when
   it adds to WRITE), `DriveScopeGrant::grantsEmptyTrash()`, `DriveCallContext::holdsRight(…, RIGHT_EMPTY_TRASH)`. A
   host gives it per scope key in its `DriveCallContextProviderService`; the default provider does not (emptying stays
   MANAGE). `DriveSpaceListItem::$canEmptyTrash` and `canEmptyTrash()` (also true with `canManage`, so an older
   service keeps working); the trash overview's `canEmpty` / `canPurge` follow it. Web: `DriveSpaceListItem.canEmptyTrash`,
-  `CloudDriveFileActionContext.canEmptyTrash` (purge and "Empty trash" offered with it). Needs clouddrive-server after
-  0.3.2; an older service ignores the key and keeps needing MANAGE.
+  `CloudDriveFileActionContext.canEmptyTrash` (purge and "Empty trash" offered with it). Needs clouddrive-server
+  0.4.0; an older service ignores the key and keeps needing MANAGE.
 - **Fixed:** a saved browser download is written with the origin AGENT (`CloudDriveBrowserFileSinkService`; it was
   UPLOAD, as if a person had uploaded it).
 - **Added (web):** `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` from `./agents` (`DRIVE_FILE_CHANGED_BY_PERSON`): a host registers it with `registerSignalSourcesThatOweNoWork(...)` of `@mgamadeus/ddd-agents/chat` (≥ 0.21.1) or `furtherSignalSourcesThatOweNoWork`, so a drive note is not shown as an unanswered message.
-- **Added:** `DriveFileCard::$parentNodeId` and `$aiImageKind` (PHP and web `DriveFileCard`): the folder of a card and a picture's AI mark, filled by clouddrive-server from the release after 0.3.2 (null from an older server).
+- **Added:** `DriveFileCard::$parentNodeId` and `$aiImageKind` (PHP and web `DriveFileCard`): the folder of a card and a picture's AI mark, filled by clouddrive-server from 0.4.0 on (null from an older server).
 - **Changed:** the refusal of a drive management tool for an item of a connected external drive names only the connection's write tools its FILES level allows for the call (READ: none, and that the owner raises the level; WRITE_WITH_APPROVAL: no `trashDriveItem`). New `ExternalDriveAgentStoreService::findFilesLevelOfMount()`, `ExternalDriveSpacesService::findFilesLevelOfSpace()`; `buildExternalItemRefusal()` takes the level as an optional third argument.
 - **Fixed (web):** `DriveExternalUnavailableReason` names the two codes the backend also answers: `ACCESS_DENIED_AT_PROVIDER` (403) and `PROVIDER_UNAVAILABLE` (502).
 - **Added (web):** `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })` — one injection for a prefix per scope (`/cloudDrive/locations/{locationId}`); `forScope(scope)` answers that scope's `CloudDriveApi` (stable per resolved prefix), the resolved prefix is part of every cache key, scoped endpoints have their own names (`…Scoped`) so they live beside a fixed-prefix api. Cache tags are shared across scopes (a write refetches the mounted drive queries of every scope). `createCloudDriveApi({ apiPrefix })` is unchanged. Types `CreateScopedCloudDriveApiOptions`, `ScopedCloudDriveApi`.
@@ -49,7 +70,7 @@
   the released one (`CloudDriveFileSourceService::isNewestVersionShown()`), so Core's pixel cap
   (`FileSourcesService::readFileContent(…, $maxSourcePixels)`) refuses a huge drive picture before its bytes are read.
   Web: `DriveNode.imageWidth` / `imageHeight` / `aiImageKind`, `DriveNodeListItem.aiImageKind`, type `DriveAIImageKind`.
-  Needs a drive service with picture facts (the release of `mgamadeus/ddd-clouddrive-server` after 0.3.2); with an older
+  Needs a drive service with picture facts (`mgamadeus/ddd-clouddrive-server` 0.4.0); with an older
   one the fields stay null and nothing changes. Files written before stay null (no backfill).
 - **Changed: an import that removes a picture's metadata caps its pixels.** `DriveImportsService::importFiles()` passes
   `getMaxImportSourcePixels()` (`CloudDrive.settings.maxImportSourcePixels`, default Core's
