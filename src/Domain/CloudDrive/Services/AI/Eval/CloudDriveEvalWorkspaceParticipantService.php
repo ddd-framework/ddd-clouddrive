@@ -25,7 +25,8 @@ use Throwable;
  * `evalScratch:<workspaceKey>`, decision 11), seeded with the case's `scratchFiles`; while the case runs the agent's
  * own drive is that space and every further mount is read-only; at the case's end the space is erased (kept with
  * `--keepWorkspace`). Every call runs as SYSTEM `system:eval`: K1/K2, the seed files F1/F3/F5 with origin
- * MIGRATED, K8.
+ * MIGRATED, K8. The scratch space gets the scope keys of the agent space's own drive and of the eval owner's own
+ * drive ({@see buildScratchSpaceScopeKeys()}), so the agent's tools reach it without unrestricted rights.
  */
 class CloudDriveEvalWorkspaceParticipantService extends Service implements AgentEvalWorkspaceParticipant
 {
@@ -47,7 +48,7 @@ class CloudDriveEvalWorkspaceParticipantService extends Service implements Agent
         $driveSpace = $this->getAgentDriveServiceCallsService()->findOrCreateSpaceByKey(
             DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey),
             $driveSpace,
-            [],
+            $this->buildScratchSpaceScopeKeys($agentEvalScope),
             static::SYSTEM_JOB
         );
         $preparedLines = [sprintf('drive: scratch space %d for %s', (int)$driveSpace->id, $workspaceKey)];
@@ -70,6 +71,26 @@ class CloudDriveEvalWorkspaceParticipantService extends Service implements Agent
             }
         }
         return $preparedLines;
+    }
+
+    /**
+     * The scope keys of a case's scratch drive: those the own drive of the scope's agent space gets, and the own-drive
+     * key of the eval's owner account. The agent's file tools call the drive as the conversation's account, so a
+     * caller without unrestricted rights reaches the scratch drive through the same grants as its own drive.
+     *
+     * @return string[]
+     */
+    protected function buildScratchSpaceScopeKeys(AgentEvalScope $agentEvalScope): array
+    {
+        $scopeKeys = [];
+        $agentSpace = $agentEvalScope->getAgentSpace();
+        if ($agentSpace !== null) {
+            /** @var DriveSpaceMountResolverService $driveSpaceMountResolverService */
+            $driveSpaceMountResolverService = DDDService::instance()->getService(DriveSpaceMountResolverService::class);
+            $scopeKeys = $driveSpaceMountResolverService->findOwnDriveScopeKeysOfAgentSpace($agentSpace);
+        }
+        $scopeKeys[] = $this->getDriveCallContextsService()->getDriveCallContextProvider()->buildOwnDriveScopeKey($agentEvalScope->getOwnerAccountId());
+        return array_values(array_unique($scopeKeys));
     }
 
     public function cleanUpWorkspaceOfCase(string $workspaceKey, AIConversationProgressReporterInterface $progressReporter): array

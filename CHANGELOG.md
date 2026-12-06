@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: an eval case's scratch drive was unreachable for an eval owner without unrestricted rights.** The scratch
+  space was created without scope keys; the agent's file tools call the drive as the conversation's account, so since
+  0.12.2 (only SUPERADMIN or ADMIN hold every right) `listFiles` answered "Drive space … not found" and `findFiles`
+  found nothing. The space now gets the scope keys of the agent space's own drive
+  (`DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`, a host's `buildOwnDriveScopeKeys()` override
+  included) and the own-drive key of the eval owner (seam `CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()`).
+
 ## 0.12.2
 
 - **Fixed (security): the default call context provider no longer gives every admin role every drive.** It asked

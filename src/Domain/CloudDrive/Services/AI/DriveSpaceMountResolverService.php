@@ -139,6 +139,18 @@ class DriveSpaceMountResolverService extends Service
     }
 
     /**
+     * The scope keys an own drive of `$agentSpace` gets ({@see buildOwnDriveScopeKeys()}, a host's override included),
+     * for a space that has to be reached by the same callers (an eval case's scratch drive)
+     *
+     * @return string[]
+     */
+    public function findOwnDriveScopeKeysOfAgentSpace(AgentSpace $agentSpace): array
+    {
+        $ownerAccountId = isset($agentSpace->accountId) && (int)$agentSpace->accountId > 0 ? (int)$agentSpace->accountId : null;
+        return $this->buildOwnDriveScopeKeys($agentSpace, $ownerAccountId);
+    }
+
+    /**
      * The scope keys of a new own drive: the provider's own-drive key of the agent space's account (none without an
      * account: then only callers with unrestricted rights reach it). A host whose own drives belong to a World or a
      * campaign overrides this (e.g. `agentDrive:area:<id>`).
