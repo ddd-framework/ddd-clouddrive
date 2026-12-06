@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.5
 
 - **Fixed:** the npm peer range of `lucide-react` started at 0.550.0, but the screen imports `FolderUser`, which lucide-react exports only from 1.57.0: a host inside the old range failed its build (`"FolderUser" is not exported by lucide-react`). The range is now `>=1.57.0 <2`.
-- **Added:** `DriveSpacesService::findSpacesByScopeKeys()` — the spaces that carry one of these exact scope keys (B4, or K5 in a SYSTEM call), so an erasure finds the drive of a record whose host row is already gone and erases it (`enqueueSpaceErase()`). Needs clouddrive-server 0.4.0 (an older server answers 400).
+- **Added:** `DriveSpacesService::findSpacesByScopeKeys()` — the spaces that carry one of these scope keys (whole key, case and accents ignored; SYSTEM calls only, K5), so an erasure finds the drive of a record whose host row is already gone and erases it (`enqueueSpaceErase()`). Needs clouddrive-server 0.3.2 (an older server answers 400).
 
 ## 0.12.4
 
