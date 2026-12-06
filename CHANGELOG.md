@@ -27,6 +27,13 @@
   falling back flat into the domain folder. Files there are system files of the service: hidden, and malware-scanned
   (drive service 0.5.0 scans each system folder by its own `scan` option, `.agent` on, `work` off); the sink's class
   documentation and `references/browser-file-sink.md` state the rule.
+- **Fixed: the text manifest (`web/i18n-keys.json`) reads a `t()` nested in another call's options.** The generator
+  `web/scripts/build-i18n-manifest.mjs` read a call's options object only up to the first `}`, so a text call inside
+  another call's `replacements` was missed and a later `context:` was lost. It now reads the options with balanced
+  braces, skips comments and regular expression literals (a call in a comment is no key), and `--check` fails on a
+  text call it cannot read (a template literal with a placeholder, a text inside a computed first argument, an options
+  object that does not close). The reader is the one of `@mgamadeus/ddd-admin-ui` 0.15.2. The regenerated manifest of
+  this release has no new key (217 keys, unchanged); host step: re-run the text export after the update.
 - **Upgrade order:** release and roll out this client (0.15.0) to every host BEFORE drive service 0.5.0, so every
   search names its `includeSystem`; with an older client a manager's search and the agent's `findFiles` show `work/`
   scratch on 0.5.0. With service 0.5.0 a file the agent moves out of `work/` or `.agent/` becomes an ordinary file
