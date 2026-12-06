@@ -29,14 +29,23 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   `findWorkingCopyKeyOfCall()`. `findOwnDriveScopeKeysOfAgentSpace()` answers the scope keys an own drive of an agent
   space gets (through `buildOwnDriveScopeKeys()`, a host's override included), for another space the same callers
   must reach (an eval case's scratch drive).
+- `findMountsOfCall()` builds the mounts of a call: the space part (`addSpaceMountsOfCall()`, protected seam: sets the
+  agent's audience, the own drive or the eval case's scratch drive, the agent space's further mounts) runs only with
+  an agent space; the external drives of the acting account mount with or without one (a call without an agent space
+  has no own drive).
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`).
 
 ## Eval scratch drives
 
 `CloudDriveEvalWorkspaceParticipantService` (port `AgentEvalWorkspaceParticipant` of ddd-agents) gives every eval case
 a throwaway own drive `evalScratch:<workspaceKey>` (`DriveSpaceMountResolverService::buildScratchSpaceKey()`), created
-and seeded with the case's `scratchFiles` as SYSTEM `system:eval`; further mounts are read-only during the case, except those the case names in `writableMounts` (mount name or space key, `*` wildcard; `isMountWritableInEvalCase()`, ddd-agents 0.21.2; the audience's write lock still applies); the
-space is erased at the case's end (`--keepWorkspace` keeps it). The agent's file tools call the scratch drive as the
+and seeded with the case's `scratchFiles` as SYSTEM `system:eval`; further mounts are read-only during the case, except
+those the case names in `writableMounts` (ddd-agents ≥ 0.21.2,
+`AgentToolCallProvenance::isMountWritableInEvalWorkspace()`: the mount name or the space key, `*` as wildcard, case
+ignored; seam `isMountWritableInEvalCase()` of `CloudDriveAgentDriveStoreService`, `false` on an older ddd-agents).
+Such a mount keeps its own mode: a library mount stays read-only, a space write-locked for the agent's audience too.
+External drives stay read-only and only FAKE connections mount in an eval. Writes into a writable mount are real and
+stay after the case. The scratch space is erased at the case's end (`--keepWorkspace` keeps it). The agent's file tools call the scratch drive as the
 conversation's account (USER), so the space gets scope keys (`buildScratchSpaceScopeKeys()`, protected seam): those
 of the agent space's own drive (`findOwnDriveScopeKeysOfAgentSpace()`) and the own-drive key of the eval's owner
 account (`buildOwnDriveScopeKey()` of the provider). A host whose own drives are reached through other grants
@@ -112,6 +121,7 @@ it never fails the tool.
   space; the write right is checked), so both directions keep empty folders.
 - The mirror follows rename, move and trash of the connection tools (`ExternalDriveMirrorFollowService`,
   [external-drives-and-search.md](external-drives-and-search.md)).
+- They mount also for a call without an agent space (an old conversation, a run without a space).
 - The sandbox runner does not mount external drives.
 
 ## The bytes of a connection step
@@ -163,4 +173,9 @@ of ddd-agents), built by `ComposedViewNodeSchemaParts::buildPackageSchemaPart(Cl
   owner holds no unrestricted rights: the scratch drive lacks a scope key the owner's context grants. Since 0.12.3 it
   gets the own drive's keys and the owner's own-drive key; a host with its own grants overrides
   `buildScratchSpaceScopeKeys()`.
+- An eval case's copy into a host space fails as read-only: every further mount is read-only during a case unless the
+  case names it in `writableMounts` (ddd-agents ≥ 0.21.2); a library mount or a space write-locked for the agent's
+  audience stays read-only even then.
+- A conversation without an agent space mounted no drive before 0.12.4; since then its external drives mount (no own
+  drive there).
 - Stem search runs only on the first page and only in our spaces; external search is the provider's.

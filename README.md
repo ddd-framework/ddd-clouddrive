@@ -597,7 +597,10 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   space, scope key `DriveCallContextProvider::buildOwnDriveScopeKey()` of that account), created on first use as
   SYSTEM; every library space the caller reads is mounted read-only. `findAgentAudienceOfCall()` and
   `findWorkingCopyKeyOfCall()` are the further override points. `AgentSpaceDriveSpacesService` reads the agent space
-  from the space key. `AgentDriveServiceCallsService` holds the agent side's direct route calls.
+  from the space key. `AgentDriveServiceCallsService` holds the agent side's direct route calls. A call without an
+  agent space (an old conversation, a run without a space) gets no own drive and no space mounts, only the external
+  drives of the acting account; the space part is the protected seam
+  `CloudDriveAgentDriveStoreService::addSpaceMountsOfCall()`.
 - **Tools** `cloudDrive.management` (`CloudDriveManagementMCPPackage`, skill `CloudDrive.Management`, right
   `CloudDriveAccountRights::USE_DRIVE`): `driveStatus`, `commitDriveChanges`, `getDriveFile`, `listDriveFileEvents`,
   `getDriveSpace`, `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles`, `restoreDriveFiles`,
@@ -610,10 +613,14 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
 - **Browser file sink** (with ddd-agent-browser): `CloudDriveBrowserFileSinkService` writes as the operator through the
   service's upload routes (bulk ingest, untrusted); SYSTEM only on an eval scratch drive.
 - **Evals:** every case gets a throwaway own drive `evalScratch:<workspaceKey>` seeded from its `scratchFiles`
-  (`CloudDriveEvalWorkspaceParticipantService`, SYSTEM); further mounts are read-only during the case, except those the case names in `writableMounts` (mount name or space key, `*` wildcard; `isMountWritableInEvalCase()`, ddd-agents 0.21.2; the audience's write lock still applies); the space is
-  erased at the end (`--keepWorkspace` keeps it). The space gets the scope keys of the agent space's own drive
-  (`DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`) and the eval owner's own-drive key
-  (seam `buildScratchSpaceScopeKeys()`): the agent's tools call it as the conversation's account, without unrestricted rights.
+  (`CloudDriveEvalWorkspaceParticipantService`, SYSTEM); further mounts are read-only during the case, except those
+  the case names in `writableMounts` (ddd-agents ≥ 0.21.2; mount name or space key, `*` as wildcard; seam
+  `CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()`; the audience's write lock still applies, external
+  drives stay read-only and only FAKE connections mount); the space is erased at the end (`--keepWorkspace` keeps it).
+  The space gets the scope keys of the agent space's own drive
+  (`DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`) and the eval owner's own-drive key (seam
+  `buildScratchSpaceScopeKeys()`): the agent's tools call it as the conversation's account, without unrestricted
+  rights.
 
 ## Tests
 
