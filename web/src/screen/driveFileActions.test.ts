@@ -347,3 +347,15 @@ describe('uploads whose name is taken (the conflict question)', () => {
     assert.equal(recorded.completed[0]?.replaceExisting, false);
   });
 });
+
+describe('purge and empty trash without the manage right', () => {
+  it('are offered with the grant that empties the trash, and only then', () => {
+    const { triggers } = fakeTriggers(() => response());
+    const withoutRight = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() });
+    assert.equal(withoutRight.purgeFiles, undefined);
+    assert.equal(withoutRight.emptyTrash, undefined);
+    const withGrant = buildCloudDriveFileActions(triggers, { spaceId: 3, rootNodeId: 1, canManage: false, canEmptyTrash: true, nodeFacts: nodeFacts() });
+    assert.equal(typeof withGrant.purgeFiles, 'function');
+    assert.equal(typeof withGrant.emptyTrash, 'function');
+  });
+});

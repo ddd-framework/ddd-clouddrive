@@ -19,6 +19,10 @@ use DDD\Infrastructure\Services\Service;
  * | nobody | no grants |
  *
  * A host overrides this service at the same path (`App\Domain\CloudDrive\Services\DriveCallContextProviderService`).
+ * Emptying the trash (and purging trashed entries, whoever trashed them) needs MANAGE by default; a host that lets a
+ * caller do it without MANAGE gives the grant `canEmptyTrash` beside WRITE, per scope key:
+ * `DriveScopeGrant::create([$scopeKey], [DriveScopeGrant::RIGHT_WRITE], canEmptyTrash: true)` (or
+ * `[DriveScopeGrant::RIGHT_EMPTY_TRASH]` in the rights). It opens nothing else of MANAGE.
  */
 class DriveCallContextProviderService extends Service implements DriveCallContextProvider
 {

@@ -323,14 +323,15 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const [createArchive] = api.useCreateDriveArchiveMutation();
     const rootNodeId = space.item?.rootNodeId ?? null;
     const canManage = space.item?.canManage === true;
+    const canEmptyTrash = space.item?.canEmptyTrash === true;
 
     const triggers: CloudDriveFileActionTriggers = {
       reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes,
       purgeNodes, emptyTrash, restoreVersion, createArchive, trashVersion, restoreTrashedVersion, purgeVersions,
     };
     return useMemo(
-      () => buildCloudDriveFileActions(triggers, { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId: adapterContext.getAgentConversationId }),
-      [canManage, rootNodeId, reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive, trashVersion, restoreTrashedVersion, purgeVersions]
+      () => buildCloudDriveFileActions(triggers, { spaceId, rootNodeId, canManage, canEmptyTrash, nodeFacts, getAgentConversationId: adapterContext.getAgentConversationId }),
+      [canManage, canEmptyTrash, rootNodeId, reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive, trashVersion, restoreTrashedVersion, purgeVersions]
     );
   };
 

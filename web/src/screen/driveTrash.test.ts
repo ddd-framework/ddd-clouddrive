@@ -82,3 +82,12 @@ describe('drive trash over every space', () => {
     assert.equal(requests.trashOverview({ driveSpaceId: null, limit: 100 }).url, '/api/admin/common/cloudDrive/trash?limit=100');
   });
 });
+
+describe('the origin filter of the lists', () => {
+  it('sends the origins as one comma list `origin` on children and search, nothing without them', () => {
+    const requests = buildCloudDriveRequests('/api/drive');
+    assert.equal(requests.children({ driveSpaceId: 3, recursive: true, origins: ['AGENT', 'UPLOAD'] }).url, '/api/drive/spaces/3/children?recursive=true&origin=AGENT%2CUPLOAD');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', origins: ['COPY'] }).url, '/api/drive/spaces/3/search?query=plan&origin=COPY');
+    assert.equal(requests.children({ driveSpaceId: 3, origins: [] }).url, '/api/drive/spaces/3/children');
+  });
+});

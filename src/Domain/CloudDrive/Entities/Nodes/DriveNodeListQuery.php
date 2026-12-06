@@ -56,6 +56,17 @@ class DriveNodeListQuery extends ValueObject
     /** @var string|null Only nodes this principal created (the uploader filter; a principal key of the uploaders route) */
     public ?string $uploadedByPrincipalKey = null;
 
+    /**
+     * @var string[] Only files whose node origin is one of these ({@see ORIGINS}); empty = every origin. A recursive list
+     *     then leaves folders out, a folder listing keeps its folders
+     */
+    public array $origins = [];
+
+    /** @var string[] Every origin the `origin` filter takes ({@see DriveNode} `ORIGIN_*`) */
+    public const array ORIGINS = [
+        DriveNode::ORIGIN_UPLOAD, DriveNode::ORIGIN_AGENT, DriveNode::ORIGIN_COPY, DriveNode::ORIGIN_IMPORT, DriveNode::ORIGIN_MIGRATED,
+    ];
+
     /** @var Date|null Created on or after this day */
     public ?Date $createdFrom = null;
 
@@ -108,12 +119,12 @@ class DriveNodeListQuery extends ValueObject
     /** @var int Rows skipped (the page cursor of a filtered or reordered list) */
     public int $offset = 0;
 
-    /** True when nothing narrows the list (no name, family, window, creator or node ids): its size comes from counters */
+    /** True when nothing narrows the list (no name, family, window, creator, origin or node ids): its size comes from counters */
     public function isUnfiltered(): bool
     {
         return $this->nameQuery === null && $this->family === null && $this->createdFrom === null && $this->createdTo === null
             && $this->createdByPrincipalKey === null && $this->driveNodeIds === [] && !$this->hasSearchFilters()
-            && $this->families === [] && $this->uploadedByPrincipalKey === null;
+            && $this->families === [] && $this->uploadedByPrincipalKey === null && $this->origins === [];
     }
 
     /** True when a change window, a size range, a folder, tags or kinds narrow the list */
@@ -129,6 +140,6 @@ class DriveNodeListQuery extends ValueObject
         return !$this->isRecursive && $this->nameQuery === null && $this->family === null && $this->createdFrom === null
             && $this->createdTo === null && $this->createdByPrincipalKey === null && $this->driveNodeIds === []
             && !$this->hasSearchFilters() && $this->orderBy === self::ORDER_BY_NAME && $this->orderDirection === self::DIRECTION_ASC
-            && $this->families === [] && $this->uploadedByPrincipalKey === null;
+            && $this->families === [] && $this->uploadedByPrincipalKey === null && $this->origins === [];
     }
 }

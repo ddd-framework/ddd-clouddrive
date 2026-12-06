@@ -835,7 +835,8 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Deletes trashed files and folders of a space for good, now (at most 200; needs the manage right): their
+     * Deletes trashed files and folders of a space for good, now (at most 200; needs the manage right, or the write
+     * right with the grant `canEmptyTrash`): their
      * versions, their content in the store, and the quota they held. The application's links to them go with the
      * `PURGED` events of the change feed.
      *
@@ -852,7 +853,8 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Empties a space's trash for good (needs the manage right); at most 200 trashed nodes per call — `hasMore`
+     * Empties a space's trash for good (needs the manage right, or the write right with the grant `canEmptyTrash`); at
+     * most 200 trashed nodes per call — `hasMore`
      * asks for another call.
      *
      * @throws Exception
@@ -983,7 +985,7 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Deletes trashed versions of a space for good, now (at most 200; the manage right, like files); their bytes leave
+     * Deletes trashed versions of a space for good, now (at most 200; the manage right or the grant `canEmptyTrash`, like files); their bytes leave
      * the quota at once.
      *
      * @throws Exception

@@ -68,6 +68,14 @@ class DriveSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $uploaderOrder = null;
 
+    /**
+     * @var string|null Only files of these node origins, one or a comma list: UPLOAD, AGENT, COPY, IMPORT, MIGRATED (an
+     *     unknown value answers 400; a service before 0.13 ignores it); a recursive list then leaves folders out, a folder
+     *     listing keeps its folders. The list then carries no `approximateTotalCount`
+     */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $origin = null;
+
     /** @var string|null The `nextCursor` of the previous page (only with filters or an order) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $cursor = null;

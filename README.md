@@ -54,7 +54,13 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   and MANAGE on every space; any other account READ and WRITE on its own drive's scope key
   (`buildOwnDriveScopeKey()`, `agentDrive:account:<id>`); nobody signed in holds nothing. A host overrides the service
   at the same path (`App\Domain\CloudDrive\Services\DriveCallContextProviderService`) and runs a subclass of
-  `DriveCallContextProviderContractTestCase` against it (no database, no service needed).
+  `DriveCallContextProviderContractTestCase` against it (no database, no service needed). Emptying the trash and
+  purging trashed entries need MANAGE; a host lets a writer do it without MANAGE with the grant
+  `DriveScopeGrant::create([$scopeKey], [DriveScopeGrant::RIGHT_WRITE], canEmptyTrash: true)` (or
+  `DriveScopeGrant::RIGHT_EMPTY_TRASH` in the rights), per scope key: it travels as `canEmptyTrash` in the context and
+  opens nothing else of MANAGE (settings, limits, version purges of live files). The space item answers it as
+  `canEmptyTrash` (`DriveSpaceListItem::canEmptyTrash()` also true with `canManage`). Needs clouddrive-server after
+  0.3.2; an older service ignores the key and keeps needing MANAGE.
 - **Remote repositories.** The drive's entities bind `LazyLoadRepo` with `DriveRemoteRepo::TYPE` (`'REMOTE'`, equal to
   Core's REMOTE type of mgamadeus/ddd 3.53.0) and a repository below `Repo\Remote\` (`DriveRemoteEntity`,
   `DriveRemoteEntitySet`, e.g. `RemoteDriveNode`). Loading by id and lazy relations go through Core's normal path to
@@ -267,7 +273,12 @@ forwards to the service route of the same shape under the caller's context and a
   since 0.11, not TEXT; `text/plain` with a family's extension takes that family; between TEXT and CODE the extension
   decides (`DriveFileFamily::TEXTUAL_FAMILIES`): `notes.md` sniffed as `text/html` is TEXT, `app.py` as `text/markdown`
   CODE, a type of another family keeps it), `updatedFrom` / `updatedTo`,
-  `uploadedBy` (a principal key of `…/uploaders`). Folders first, stable pages (the id ends every order).
+  `uploadedBy` (a principal key of `…/uploaders`), `origin` (comma list of UPLOAD, AGENT, COPY, IMPORT, MIGRATED,
+  matched against the file's node origin; 400 on an unknown value; a recursive list then holds files only, a folder
+  listing keeps its folders; no `approximateTotalCount`, as with every filter; `DriveNodeListQuery::$origins`).
+  Folders first, stable pages (the id ends every order). Every file item carries `origin` (how the file came into
+  being, set by its first write) and `currentVersionOrigin` (the origin of the version it shows); null for folders,
+  links and connected drives, and from a service of 0.3.2 or older.
   `GET /spaces/{id}/familyCounts` takes the parameters of `…/children` and answers per family how many files the list
   holds under every filter except the families (`items` in the families' order, 0 included, `fileCount`, `folderCount`): the
   numbers of a type filter. The search kind `TEXT` (`DriveSearchRequest::FAMILIES_BY_KIND`, now lists) takes the
@@ -298,15 +309,16 @@ forwards to the service route of the same shape under the caller's context and a
   upload as its next version (`DriveUploadNameChecksService`).
 - Trash over every space: `GET /trash` (`DriveTrashOverviewService`): the trashed files, folders and (with a service
   that trashes versions, `DriveServiceSettings::$versionTrashEnabled`) older versions of every space the caller reads,
-  each with its original place (`originPath`, `isOriginFolderGone`), who and when, and per space `canRestore` /
-  `canEmpty`; newest first, `driveSpaceId` (one space, the areas stay all), `limit` (≤ 1000) and `cursor` →
+  each with its original place (`originPath`, `isOriginFolderGone`), who and when, a trashed file's `origin` /
+  `currentVersionOrigin`, and per space `canRestore` / `canEmpty` (MANAGE, or WRITE with the grant `canEmptyTrash`); newest first, `driveSpaceId` (one space, the areas stay all), `limit` (≤ 1000) and `cursor` →
   `nextCursor`. One call to the service's `GET /trash` (C20) when it says `$trashAcrossSpacesEnabled`, else one call
   per space.
 - Version trash: `POST /nodes/{id}/versions/{versionId}/trash` and `…/trash/restore` (the write right, like trashing
   the file; never the current or newest version: `DriveFileVersionListItem::$isTrashable`, `$trashRefusalCode`),
-  `POST /spaces/{id}/versions/purge` (MANAGE, like the final delete of files). A trashed version leaves the history,
+  `POST /spaces/{id}/versions/purge` (MANAGE or the grant `canEmptyTrash`, like the final delete of files). A trashed version leaves the history,
   keeps counting in the quota until it is purged (by hand, by emptying the trash, or after the space's trash retention).
-- Bulk: `POST /spaces/{id}/nodes/move|trash|restore`, `…/nodes/purge` and `…/trash/empty` (MANAGE),
+- Bulk: `POST /spaces/{id}/nodes/move|trash|restore`, `…/nodes/purge` and `…/trash/empty` (MANAGE, or WRITE with the
+  grant `canEmptyTrash`),
   `…/nodes/transfer/preview` and `…/nodes/transfer` (two steps in the service, `DriveSpaceTransfersService`; the
   synchronous transfer runs every `DriveSpaceTransferListener::onNodesTransferred()` in one host transaction: a
   listener that throws rolls the re-links back, the finalize is not sent, the transfer stays PREPARED and the error

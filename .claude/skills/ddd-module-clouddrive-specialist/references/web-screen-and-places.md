@@ -100,7 +100,9 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `trash.useTrashOverview` reads `useDriveTrashOverviewQuery` (`GET …/trash`: `driveSpaceId` from the area filter, a
   `limit` that grows by "more", `nextCursor`) and maps it with `driveTrashEntryViewOf()` / `driveTrashAreaViewOf()`
   (`screen/driveTrash.ts`) into the state the admin-ui file manager expects for its trash overview; `restoreDriveTrashEntries()` and
-  `purgeDriveTrashEntries()` act per entry kind through `DriveTrashEntryTriggers` (files, folders, versions). The
+  `purgeDriveTrashEntries()` act per entry kind through `DriveTrashEntryTriggers` (files, folders, versions). Purge
+  and "Empty trash" are offered with `canManage` or the space item's `canEmptyTrash` (the grant that empties the trash
+  without MANAGE; `CloudDriveFileActionContext.canEmptyTrash`). The
   navigator's Trash is always there, also without an open space and in a connected drive (filter "All areas").
   Older versions go to the trash on their own: the file actions offer `trashVersion`, `restoreTrashedVersion` and
   `purgeVersions` (`useTrashDriveVersionMutation`, `useRestoreTrashedDriveVersionMutation`,

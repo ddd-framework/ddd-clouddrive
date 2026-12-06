@@ -126,6 +126,19 @@ class DriveNodeListItem extends ValueObject
     /** @var string|null A copy from a connected drive: its provider (`AgentConnection::PROVIDER_*`), e.g. for "Kopie aus Google Drive" */
     public ?string $copyProvider = null;
 
+    /**
+     * @var string|null A file's origin (`DriveNode::ORIGIN_*`: UPLOAD, AGENT, COPY, IMPORT, MIGRATED): how the file came
+     *     into being, set by its first write and never changed by later versions; null for folders, links and the files
+     *     of a connected drive (and from a service before 0.13)
+     */
+    public ?string $origin = null;
+
+    /**
+     * @var string|null The origin of the version the file shows (`DriveFileVersion::$origin`: the current version, while
+     *     none is released the newest); null where `origin` is null
+     */
+    public ?string $currentVersionOrigin = null;
+
     public function uniqueKey(): string
     {
         return self::uniqueKeyStatic((string)$this->id);

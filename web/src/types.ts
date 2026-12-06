@@ -60,6 +60,8 @@ export interface DriveNode {
   trashedAt?: string | null;
   /** Who created the node, as a principal key (`account:12`; ddd-clouddrive ≥ 0.10.0, replaces `createdByAccountId`). */
   createdByPrincipalKey?: string | null;
+  /** How the file came into being, set by its first write and never changed by later versions (`DriveNodeOrigin`). */
+  origin?: DriveNodeOrigin | string | null;
   /** Who trashed the node, as a principal key (ddd-clouddrive ≥ 0.10.0, replaces `trashedByAccountId`). */
   trashedByPrincipalKey?: string | null;
   /** The transfer that holds the node while it is prepared (ddd-clouddrive ≥ 0.10.0); null otherwise. */
@@ -359,6 +361,12 @@ export interface DriveFileCardsArg {
 // ─── File manager payloads (mgamadeus/ddd-clouddrive ≥ 0.1.0-rc.10) ────────────────────────────────────────────────
 
 /** The file families of the drive (from the content type and the extension). */
+/**
+ * How a file came into being (`DriveNode::ORIGIN_*`): a person's upload, an agent run's write (file tools, sandbox
+ * commit, a saved browser download), a copy, an import (another file source, a connected drive), a migration.
+ */
+export type DriveNodeOrigin = 'UPLOAD' | 'AGENT' | 'COPY' | 'IMPORT' | 'MIGRATED';
+
 export type DriveFileFamily = 'PDF' | 'SPREADSHEET' | 'DOCUMENT' | 'PRESENTATION' | 'CODE' | 'TEXT' | 'IMAGE' | 'VECTOR' | 'VIDEO' | 'AUDIO' | 'ARCHIVE' | 'OTHER';
 
 /** The scan state a file shows (of its current version, else of its newest one). */
@@ -421,6 +429,13 @@ export interface DriveNodeListItem {
   /** A copy (ddd-clouddrive ≥ 0.7.1): its file source (`external` = a connected drive) and provider; else absent. */
   copySourceName?: string | null;
   copyProvider?: string | null;
+  /**
+   * A file's origin, set by its first write and never changed by later versions; null for folders, links and the
+   * files of a connected drive (ddd-clouddrive ≥ 0.13 with a drive service that sends it).
+   */
+  origin?: DriveNodeOrigin | string | null;
+  /** The origin of the version the file shows (the current one, while none is released the newest); null where `origin` is. */
+  currentVersionOrigin?: DriveNodeOrigin | string | null;
   /** Who trashed it, as a principal key (ddd-clouddrive ≥ 0.10.0, replaces `trashedByAccountId`). */
   trashedByPrincipalKey?: string | null;
   trashedByName?: string | null;
@@ -483,6 +498,11 @@ export interface DriveSpaceListItem {
   quota: DriveSpaceQuota;
   canWrite: boolean;
   canManage: boolean;
+  /**
+   * The viewer may empty the space's trash and purge its trashed entries: the manage right, or the write right with
+   * the grant `canEmptyTrash` (ddd-clouddrive ≥ 0.13; absent from an older service: read `canManage`).
+   */
+  canEmptyTrash?: boolean;
   /**
    * The offer that names this space for the viewer (`personal`: its own space): name and group are the offer's, the
    * space stands first in its group. Absent for every other space.
@@ -659,6 +679,11 @@ export interface DriveListFilters {
   updatedTo?: string;
   /** Uploaded by this principal (`account:7`; `DriveUploader.principalKey`). */
   uploadedBy?: string;
+  /**
+   * Only files of these origins (sent as the comma list `origin`; ddd-clouddrive ≥ 0.13): a recursive list then holds
+   * files only, a folder listing keeps its folders; the list carries no `approximateTotalCount`.
+   */
+  origins?: readonly DriveNodeOrigin[];
   orderBy?: DriveListOrder;
   orderDirection?: 'asc' | 'desc';
 }
@@ -667,7 +692,7 @@ export interface DriveListFilters {
  * `GET /spaces/{id}/familyCounts`: the same parameters as `children` (folder, `recursive`, `query`, dates, `uploadedBy`
  * …); `family`, `families`, order and paging are ignored (ddd-clouddrive ≥ 0.11).
  */
-export type DriveFamilyCountsArg = Omit<DriveChildrenArg, 'family' | 'families' | 'orderBy' | 'orderDirection' | 'cursor' | 'limit'>;
+export type DriveFamilyCountsArg = Omit<DriveChildrenArg, 'family' | 'families' | 'origins' | 'orderBy' | 'orderDirection' | 'cursor' | 'limit'>;
 
 /** How many files of one family the list holds. */
 export interface DriveFamilyCount {
@@ -1224,8 +1249,12 @@ export interface DriveTrashEntry {
   trashedByName?: string | null;
   purgeAfter?: string | null;
   canRestore: boolean;
-  /** Delete for good (the manage right). */
+  /** Delete for good (the manage right, or the write right with the grant `canEmptyTrash`). */
   canPurge: boolean;
+  /** A trashed file's origin (see `DriveNodeListItem.origin`); null for folders and versions (ddd-clouddrive ≥ 0.13). */
+  origin?: DriveNodeOrigin | string | null;
+  /** The origin of the version the trashed file shows; null where `origin` is. */
+  currentVersionOrigin?: DriveNodeOrigin | string | null;
 }
 
 /** One space of the trash over every space (`DriveTrashArea`): its count and what the viewer may do there. */
@@ -1237,7 +1266,7 @@ export interface DriveTrashArea {
   /** The space holds more in its trash than the overview lists. */
   isCut: boolean;
   canRestore: boolean;
-  /** Delete for good and empty (the manage right). */
+  /** Delete for good and empty (the manage right, or the write right with the grant `canEmptyTrash`). */
   canEmpty: boolean;
   trashRetentionDays: number;
 }

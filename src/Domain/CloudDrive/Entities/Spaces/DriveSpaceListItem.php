@@ -58,6 +58,19 @@ class DriveSpaceListItem extends ValueObject
     public bool $canManage = false;
 
     /**
+     * @var bool The caller may empty the space's trash and purge its trashed entries: the manage right, or the write
+     *     right with the grant `canEmptyTrash`. A service before 0.13 does not send it: read it as `canManage` then
+     *     ({@see canEmptyTrash()})
+     */
+    public bool $canEmptyTrash = false;
+
+    /** Whether the caller may empty the space's trash: `canEmptyTrash`, or `canManage` (which always does) */
+    public function canEmptyTrash(): bool
+    {
+        return $this->canEmptyTrash || $this->canManage;
+    }
+
+    /**
      * @var string|null The key of the offer that names this space for the caller (e.g. `personal`, the caller's own
      * space; {@see \DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffer}): the name and group are the offer's
      * and the space stands first in its group. Null for every other space.

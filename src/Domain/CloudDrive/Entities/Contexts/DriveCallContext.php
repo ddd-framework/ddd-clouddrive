@@ -79,7 +79,9 @@ class DriveCallContext extends ValueObject
         if ($this->isSystem()) {
             return true;
         }
-        if (in_array($right, DriveScopeGrant::withImpliedRights($this->unrestrictedRights), true)) {
+        // EMPTY_TRASH without a scope: through MANAGE only
+        $unrestrictedRight = $right === DriveScopeGrant::RIGHT_EMPTY_TRASH ? DriveScopeGrant::RIGHT_MANAGE : $right;
+        if (in_array($unrestrictedRight, DriveScopeGrant::withImpliedRights($this->unrestrictedRights), true)) {
             return true;
         }
         return $this->scopeGrants->grantsAny($scopeKeys, $right);

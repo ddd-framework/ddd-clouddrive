@@ -78,8 +78,20 @@ class DriveTrashEntry extends ValueObject
     /** @var bool The caller may restore it (write right on the space) */
     public bool $canRestore = false;
 
-    /** @var bool The caller may delete it for good (manage right on the space) */
+    /**
+     * @var bool The caller may delete it for good: the manage right on the space, or the write right with the grant
+     *     `canEmptyTrash` (see {@see \DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant::$canEmptyTrash})
+     */
     public bool $canPurge = false;
+
+    /**
+     * @var string|null A trashed file's origin (`DriveNode::ORIGIN_*`), set by its first write; null for folders, for
+     *     versions trashed on their own and from a service before 0.13
+     */
+    public ?string $origin = null;
+
+    /** @var string|null The origin of the version the trashed file shows; null where `origin` is null */
+    public ?string $currentVersionOrigin = null;
 
     public function uniqueKey(): string
     {

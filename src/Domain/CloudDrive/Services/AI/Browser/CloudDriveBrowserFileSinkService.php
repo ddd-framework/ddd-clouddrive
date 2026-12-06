@@ -49,9 +49,9 @@ use Throwable;
  * files only through the backend as a download (attachment, nosniff), never inline, and nothing parses them with a
  * script engine. What stays:
  * 1. a safe path in the own drive (plain segments, no `..`); a folder that is not one falls back to `web/<domain>`;
- * 2. the bytes go to the drive service as a person's upload does (F1 reserve, F3/F4 bytes, F5 complete with origin
- *    UPLOAD, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when the reservation
- *    asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
+ * 2. the bytes go to the drive service as an upload does (F1 reserve, F3/F4 bytes, F5 complete with origin AGENT, as
+ *    an agent run saved it, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when
+ *    the reservation asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
  *    released already is not fetched again (F6);
  * 3. the drive's ingest runs: hash, the space's type policy and quota, the malware scan; a file whose scan has not
  *    decided is `scanPending` (locked until released; {@see findFileStates()} answers the later state), a virus find
@@ -550,9 +550,9 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     }
 
     /**
-     * A person's upload from content the server holds (bytes or a file on the disk), under the current context:
+     * An upload from content the server holds (bytes or a file on the disk), under the current context:
      * F1 reserve (content the space holds released already is not sent again), F3 or F4 per part (from the disk, the
-     * parts the reservation names), F5 complete into the path (folders created, origin UPLOAD, marked untrusted,
+     * parts the reservation names), F5 complete into the path (folders created, origin AGENT, marked untrusted,
      * `isBulk` for the bulk ingest of the service, compare and set on the newest version read here). A failed send
      * gives the upload up at once (F8). Needs the context's write right on the space.
      *
@@ -589,7 +589,7 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
             $fileName,
             $comment,
             $previousVersionId,
-            ['origin' => DriveNode::ORIGIN_UPLOAD, 'isContentUntrusted' => true, 'isBulk' => true]
+            ['origin' => DriveNode::ORIGIN_AGENT, 'isContentUntrusted' => true, 'isBulk' => true]
         );
         $writtenNode = $driveNodeWriteAnswer->driveNode;
         $isConflict = $driveNodeWriteAnswer->isConflict;

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Added: file origins on list items, and an `origin` filter.** `DriveNodeListItem::$origin` (the file's
+  `DriveNode::ORIGIN_*`, set by its first write) and `$currentVersionOrigin` (the shown version's), the same on
+  `DriveTrashEntry` (copied by `DriveTrashOverviewService::addNodeEntries()`); null for folders, links, connected
+  drives and from a service of 0.3.2 or older. `DriveNodeListQuery::$origins` (`ORIGINS`) and the query parameter
+  `origin` of `…/children` and `…/search` (`DriveChildrenGetRequestDto`, `DriveSearchGetRequestDto`; forwarded as is,
+  sent by `DriveNodesService::findNodeListPage()`): a comma list of UPLOAD, AGENT, COPY, IMPORT, MIGRATED, 400 on an
+  unknown value, a recursive list then holds files only. Web: `DriveNodeOrigin`, `origin` on `DriveNode`,
+  `origin` / `currentVersionOrigin` on `DriveNodeListItem` and `DriveTrashEntry`, `DriveListFilters.origins` (sent as
+  `origin` by `children` and `search`). Needs clouddrive-server after 0.3.2 (an older one ignores the parameter).
+- **Added: emptying the trash without MANAGE.** `DriveScopeGrant::$canEmptyTrash` (`create($scopeKeys, $rights,
+  canEmptyTrash: true)`, or `RIGHT_EMPTY_TRASH` in the rights, which implies WRITE; claim key `canEmptyTrash` only when
+  it adds to WRITE), `DriveScopeGrant::grantsEmptyTrash()`, `DriveCallContext::holdsRight(…, RIGHT_EMPTY_TRASH)`. A
+  host gives it per scope key in its `DriveCallContextProviderService`; the default provider does not (emptying stays
+  MANAGE). `DriveSpaceListItem::$canEmptyTrash` and `canEmptyTrash()` (also true with `canManage`, so an older
+  service keeps working); the trash overview's `canEmpty` / `canPurge` follow it. Web: `DriveSpaceListItem.canEmptyTrash`,
+  `CloudDriveFileActionContext.canEmptyTrash` (purge and "Empty trash" offered with it). Needs clouddrive-server after
+  0.3.2; an older service ignores the key and keeps needing MANAGE.
+- **Fixed:** a saved browser download is written with the origin AGENT (`CloudDriveBrowserFileSinkService`; it was
+  UPLOAD, as if a person had uploaded it).
 - **Added (web):** `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` from `./agents` (`DRIVE_FILE_CHANGED_BY_PERSON`): a host registers it with `registerSignalSourcesThatOweNoWork(...)` of `@mgamadeus/ddd-agents/chat` (≥ 0.21.1) or `furtherSignalSourcesThatOweNoWork`, so a drive note is not shown as an unanswered message.
 - **Added:** `DriveFileCard::$parentNodeId` and `$aiImageKind` (PHP and web `DriveFileCard`): the folder of a card and a picture's AI mark, filled by clouddrive-server from the release after 0.3.2 (null from an older server).
 - **Changed:** the refusal of a drive management tool for an item of a connected external drive names only the connection's write tools its FILES level allows for the call (READ: none, and that the owner raises the level; WRITE_WITH_APPROVAL: no `trashDriveItem`). New `ExternalDriveAgentStoreService::findFilesLevelOfMount()`, `ExternalDriveSpacesService::findFilesLevelOfSpace()`; `buildExternalItemRefusal()` takes the level as an optional third argument.

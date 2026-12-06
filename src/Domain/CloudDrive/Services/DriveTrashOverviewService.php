@@ -57,7 +57,7 @@ class DriveTrashOverviewService extends Service
         $driveTrashArea->displayName = $driveSpaceListItem->displayName;
         $driveTrashArea->displayGroup = $driveSpaceListItem->displayGroup;
         $driveTrashArea->canRestore = $driveSpaceListItem->canWrite;
-        $driveTrashArea->canEmpty = $driveSpaceListItem->canManage;
+        $driveTrashArea->canEmpty = $driveSpaceListItem->canEmptyTrash();
         $driveTrashArea->trashRetentionDays = isset($driveSpaceListItem->quota) ? $driveSpaceListItem->quota->trashRetentionDays : 0;
         return $driveTrashArea;
     }
@@ -116,6 +116,8 @@ class DriveTrashOverviewService extends Service
             $driveTrashEntry->trashedByPrincipalKey = $trashedItem->trashedByPrincipalKey;
             $driveTrashEntry->trashedByName = $trashedItem->trashedByName;
             $driveTrashEntry->purgeAfter = $trashedItem->purgeAfter;
+            $driveTrashEntry->origin = $trashedItem->origin;
+            $driveTrashEntry->currentVersionOrigin = $trashedItem->currentVersionOrigin;
             $driveTrashEntries->add($driveTrashEntry);
             $driveTrashArea->entryCount++;
         }

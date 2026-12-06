@@ -110,6 +110,7 @@ const withoutEmptyValues = <TBody extends object>(body: TBody): Partial<TBody> =
   Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null && value !== undefined)) as Partial<TBody>;
 
 /** `PDF,IMAGE` (the `families` parameter); none = absent. */
+/** A list parameter as the comma list the drive takes (`families`, `origin`); absent when empty. */
 const familiesParamOf = (families: readonly string[] | undefined): string | undefined => (families && families.length > 0 ? families.join(',') : undefined);
 
 /** Where the external drive routes are mounted when the host names no prefix. */
@@ -123,15 +124,15 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     spaces: (arg?: DriveSpacesArg | void): CloudDriveRequest => ({
       url: `${prefix}/spaces/list${driveQueryStringOf({ includeHiddenSpaces: arg && arg.includeHiddenSpaces ? true : undefined })}`,
     }),
-    children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveChildrenArg): CloudDriveRequest => ({
+    children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection }: DriveChildrenArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/children${driveQueryStringOf({
         folderNodeId, cursor, limit, includeSystem, recursive, query, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe,
-        updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
+        updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
       })}`,
     }),
-    search: ({ driveSpaceId, query, cursor, limit, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection }: DriveSearchArg): CloudDriveRequest => ({
+    search: ({ driveSpaceId, query, cursor, limit, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection }: DriveSearchArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({
-        query, cursor, limit, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, orderBy, orderDirection,
+        query, cursor, limit, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
       })}`,
     }),
     uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): CloudDriveRequest => ({

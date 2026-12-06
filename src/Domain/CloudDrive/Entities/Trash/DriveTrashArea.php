@@ -25,7 +25,7 @@ class DriveTrashArea extends ValueObject
     /** @var bool The caller may restore (write right) */
     public bool $canRestore = false;
 
-    /** @var bool The caller may delete for good and empty this space's trash (manage right) */
+    /** @var bool The caller may delete for good and empty this space's trash (manage right, or write right with the grant `canEmptyTrash`) */
     public bool $canEmpty = false;
 
     /** @var int Days a trashed entry stays restorable */

@@ -92,6 +92,26 @@ class TrashOverviewServiceTest extends TestCase
         $this->assertFalse($area->canEmpty);
     }
 
+    public function testTheEmptyTrashGrantPurgesWithoutManageAndEntriesCarryTheFileOrigins(): void
+    {
+        $service = new DriveTrashOverviewService();
+        $spaceItem = $this->buildSpaceItem(7, 'Bibliothek', true, false);
+        $spaceItem->canEmptyTrash = true;
+        $area = $service->buildArea($spaceItem);
+        $this->assertTrue($area->canEmpty, 'write right plus the grant: empty without MANAGE');
+        $file = $this->buildItem(31, 3, 'plan.pdf', DriveNode::NODE_TYPE_FILE, '2026-12-01 10:00:00');
+        $file->origin = DriveNode::ORIGIN_UPLOAD;
+        $file->currentVersionOrigin = DriveNode::ORIGIN_AGENT;
+        $entries = new DriveTrashEntries();
+        $service->addNodeEntries($entries, $area, $this->itemsOf([$file, $this->buildItem(32, 3, 'Old', DriveNode::NODE_TYPE_FOLDER, '2026-12-02 10:00:00')]), [3 => 'Reports']);
+        [$fileEntry, $folderEntry] = $entries->getElements();
+        $this->assertTrue($fileEntry->canPurge);
+        $this->assertSame([DriveNode::ORIGIN_UPLOAD, DriveNode::ORIGIN_AGENT], [$fileEntry->origin, $fileEntry->currentVersionOrigin]);
+        $this->assertSame([null, null], [$folderEntry->origin, $folderEntry->currentVersionOrigin]);
+        // a service before the grant sends no canEmptyTrash: canManage alone decides, as before
+        $this->assertTrue($service->buildArea($this->buildSpaceItem(8, 'Team', true, true))->canEmpty);
+    }
+
     public function testVersionEntriesBelongToTheirFile(): void
     {
         $service = new DriveTrashOverviewService();

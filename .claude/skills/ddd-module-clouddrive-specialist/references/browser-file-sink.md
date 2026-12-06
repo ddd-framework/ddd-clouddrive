@@ -20,8 +20,8 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `..`, `FO
 - **No type refusals:** HTML, SVG as it came, PDF, Office files, archives and programs are stored; the type is read
   from the bytes. The drive delivers such files only through the backend as a download (attachment, nosniff), never
   inline; nothing runs them.
-- The bytes go to the drive service like a person's upload (reserve, the bytes to its byte routes, complete with
-  origin UPLOAD; a failed send gives the upload up at once), a file on disk is sent from disk,
+- The bytes go to the drive service like an upload (reserve, the bytes to its byte routes, complete with origin
+  AGENT — an agent run saved it, whatever account it acts for; a failed send gives the upload up at once), a file on disk is sent from disk,
   in parts when the reservation opened a multipart upload (part size `DriveBlobsService::findPartSizeBytes()`; up to `PART_MEMORY_BYTES` of a part are buffered in memory, the rest in a temporary file; retries `PART_RETRY_DELAYS_SECONDS`); equal bytes
   share the blob the space holds.
 - The ingest runs as a **bulk ingest** (`isBulk: true`): the service ingests it on its bulk transport

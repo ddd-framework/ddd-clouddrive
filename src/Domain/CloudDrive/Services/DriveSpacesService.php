@@ -564,8 +564,11 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         return $this->applyHostLabels($answeredSpaces, $driveSpaceListItems);
     }
 
-    /** One space as a picker shows it, built from the space's own fields (no call; the split from `$driveSpaceUsage`) */
-    public function buildSpaceListItem(DriveSpace $driveSpace, bool $canWrite, bool $canManage, ?DriveSpaceUsage $driveSpaceUsage = null): DriveSpaceListItem
+    /**
+     * One space as a picker shows it, built from the space's own fields (no call; the split from `$driveSpaceUsage`);
+     * `$canEmptyTrash` null = `$canManage`
+     */
+    public function buildSpaceListItem(DriveSpace $driveSpace, bool $canWrite, bool $canManage, ?DriveSpaceUsage $driveSpaceUsage = null, ?bool $canEmptyTrash = null): DriveSpaceListItem
     {
         $driveSpaceListItem = new DriveSpaceListItem();
         $driveSpaceListItem->id = (int)$driveSpace->id;
@@ -580,6 +583,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         $driveSpaceListItem->quota = $this->buildSpaceQuota($driveSpace, $driveSpaceUsage);
         $driveSpaceListItem->canWrite = $canWrite;
         $driveSpaceListItem->canManage = $canManage;
+        $driveSpaceListItem->canEmptyTrash = $canEmptyTrash ?? $canManage;
         return $driveSpaceListItem;
     }
 
@@ -1187,6 +1191,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         return match ($right) {
             DriveScopeGrant::RIGHT_WRITE => (bool)($driveSpaceListItem?->canWrite ?? false),
             DriveScopeGrant::RIGHT_MANAGE => (bool)($driveSpaceListItem?->canManage ?? false),
+            DriveScopeGrant::RIGHT_EMPTY_TRASH => (bool)($driveSpaceListItem?->canEmptyTrash() ?? false),
             default => false,
         };
     }

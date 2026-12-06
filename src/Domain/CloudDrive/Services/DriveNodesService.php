@@ -327,6 +327,7 @@ class DriveNodesService extends EntitiesService
             'createdByMe' => $driveNodeListQuery->createdByPrincipalKey !== null ? true : null,
             'families' => $driveNodeListQuery->families !== [] ? implode(',', $driveNodeListQuery->families) : null,
             'uploadedBy' => $driveNodeListQuery->uploadedByPrincipalKey,
+            'origin' => $driveNodeListQuery->origins !== [] ? implode(',', $driveNodeListQuery->origins) : null,
             'uploaderOrder' => $driveNodeListQuery->orderBy === DriveNodeListQuery::ORDER_BY_UPLOADER
                 ? implode(',', $this->findUploaderOrder((int)$driveSpace->id)) : null,
             'orderBy' => $driveNodeListQuery->orderBy,

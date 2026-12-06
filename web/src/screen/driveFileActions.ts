@@ -75,6 +75,8 @@ export interface CloudDriveFileActionContext {
   rootNodeId: number | null;
   /** The viewer may purge and empty the trash (the space's manage right). */
   canManage: boolean;
+  /** The viewer may purge and empty the trash without the manage right (the space item's `canEmptyTrash`). */
+  canEmptyTrash?: boolean;
   /** Facts of the nodes the lists showed, by id. */
   nodeFacts: Map<number, DriveNodeFact>;
   /**
@@ -222,8 +224,8 @@ export const rememberDriveNodes = (nodeFacts: Map<number, DriveNodeFact>, items:
 };
 
 /**
- * The writes of the drive's file manager. Purge and empty trash exist only with `canManage` (so the manager offers
- * them only to managers); every other write is offered and the server checks the space's write right.
+ * The writes of the drive's file manager. Purge and empty trash exist only with `canManage` or `canEmptyTrash` (so the
+ * manager offers them only to those who may); every other write is offered and the server checks the space's write right.
  */
 /**
  * The content purpose of a download request: a list picture is a `THUMBNAIL` (never recorded), a preview `INLINE`
@@ -259,7 +261,9 @@ const unwrapAbortable = <TResult>(request: { unwrap: () => Promise<TResult>; abo
 
 export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTriggers, context: CloudDriveFileActionContext): FileManagerActions => {
   const { reserveUpload, checkUploadNames, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveNode, updateMetadata, createFolder, moveNodes, copyNodes, trashNodes, restoreNodes, purgeNodes, emptyTrash, restoreVersion, createArchive } = triggers;
-  const { spaceId, rootNodeId, canManage, nodeFacts, getAgentConversationId } = context;
+  const { spaceId, rootNodeId, nodeFacts, getAgentConversationId } = context;
+  // purge and empty: the manage right, or the grant that empties the trash without it
+  const canPurgeAndEmptyTrash = context.canManage || context.canEmptyTrash === true;
   const rememberNodes = (items: readonly DriveNodeListItem[]) => rememberDriveNodes(nodeFacts, items);
   const folderNodeIdOf = (folderId: FileItemId | null): number | null => (folderId === null ? rootNodeId : Number(folderId));
   const fileViewOfResponse = (response: DriveNodeResponse): FileView => {
@@ -481,14 +485,14 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
     actions.restoreTrashEntries = entries => restoreDriveTrashEntries(trashEntryTriggers, entries);
     actions.purgeTrashEntries = entries => purgeDriveTrashEntries(trashEntryTriggers, entries);
   }
-  if (canManage || actions.purgeTrashEntries) {
+  if (canPurgeAndEmptyTrash || actions.purgeTrashEntries) {
     // with the trash over every space "Empty" acts per space (offered where the space says `canEmpty`)
     actions.emptyTrash = async areaKey => {
       const outcome = await emptyDriveTrashFully(async () => (await emptyTrash({ driveSpaceId: toSpaceId(areaKey) }).unwrap()).result);
       return { ...outcome, ...driveEntriesResultOf({ processedCount: outcome.processedCount, fileCount: outcome.fileCount, folderCount: outcome.folderCount, hasMore: outcome.hasMore, skipped: { elements: outcome.skipped } }) };
     };
   }
-  if (canManage) {
+  if (canPurgeAndEmptyTrash) {
     actions.purgeFiles = async fileIds => driveEntriesResultOf((await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result);
   }
   return actions;
