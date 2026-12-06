@@ -86,8 +86,14 @@ names; a folder of another space is "no folder of this drive". A reference (`dri
 attached) arrives with the own drive's mount and is searched in the mount of the folder's space: the finder takes the
 node with `CloudDriveAgentDriveStoreService::findNodeOfReference()` and its mount with `requireMountOfNodeOfCall()`,
 the resolution `listFiles`, `readDocument` and the copies use (the mounts of `findMountsOfCall()`, so a host store
-that mounts further drives, e.g. the caller's personal drive, is searched there too). An unknown, unreadable or
-unmounted reference is not found; a file reference is refused ("is a file; `in` names a folder").
+that mounts further drives, e.g. the caller's personal drive, is searched there too); the read right is then checked
+on that folder's space, not on the own drive. An unknown, unreadable or unmounted reference is not found
+(`NotFoundException`, reported as a note of the own drive); a file reference is refused ("is a file; `in` names a
+folder"). Whether `in` is a reference decides `CloudDriveAgentDriveFileFinderService::isReference()`, with the rule of
+ddd-agents' `resolveDrivePath()`: `drive/` and ONE segment of letters, digits, `_` or `-`. A multi-part path below a
+folder named `drive` (`drive/Offers/2027`) is a path of the mount (since 0.14.2; before, it was read as a broken
+reference); a one-part `drive/<name>` is always a reference, so a direct child of a folder `drive` cannot be named as
+`in` by its path (name its parent folder, or the child by its reference).
 
 **Extension words:** `*.pdf` words in the query are an extension search, several allowed (`offer *.pdf *.docx`):
 `DriveNameQuery::extractExtensions()` answers a `DriveExtensionQuery` (`nameQuery`, the rest of the words;

@@ -1,60 +1,74 @@
-# Knowledge check 0.14.1
+# Knowledge check 0.14.2
 
-Version: 0.14.1
-Since: v0.14.0
+Version: 0.14.2
+Since: v0.14.1
 
 ## Changelog entries
 
-- **Changed: the drive screen takes pasted files and whole folders** through `FileManager` of
-  `@mgamadeus/ddd-admin-ui` 0.15.0 (paste with ⌘ / Ctrl+V, a dropped folder with its subfolders, "Upload folder");
-  no code of this package changes, folders go through the adapter's existing `createFolder`, files through the
-  existing upload — CHANGELOG.md; web/README.md › Drive screen (new bullet); skill `ddd-module-clouddrive-specialist`
-  › references/web-screen-and-places.md (bullet "Pasted files and folders")
-- **Changed: `@mgamadeus/ddd-admin-ui` floor** (`web/package.json` peer `>=0.15.0 <1`, was `>=0.14.0 <1`;
-  devDependency `^0.15.0`, was `^0.14.0`; `web/pnpm-workspace.yaml` release-age exclusion adds 0.15.0) — CHANGELOG.md;
-  web/README.md entry table (`./screen` and `./canvas` peers ≥ 0.15.0); SKILL.md Host duties step 8 (admin-ui 0.15);
-  references/web-screen-and-places.md (Version floors 0.15)
-- **Tests:** three integration tests follow current APIs (eval scope with its owner account, the request DTO of
-  `listDriveSpaces()`, the three-part feed epoch) — CHANGELOG.md; no doc needed (test code only)
+- **Fixed: `findFiles` with `in` = a folder reference (`drive/<id>`) searches the folder's own space** (its mount
+  among the mounts of the call, its read right, its paths and place line); an unknown, unreadable or unmounted
+  reference is not found, a file reference is refused as no folder; a multi-part path below a folder named `drive` is
+  now a path — CHANGELOG.md; skill `ddd-module-clouddrive-specialist` › references/agent-part.md (section "`findFiles`
+  in the drive", paragraph "`in`"); SKILL.md Troubleshooting (new row "`findFiles` with `in` = an attached folder")
 
 ## New symbols
 
-None.
+- `CloudDriveAgentDriveStoreService::findNodeOfReference()` (public method; the live node of a `drive/<id>` reference)
+  — CHANGELOG.md; references/agent-part.md › `in`; SKILL.md Troubleshooting
+- `CloudDriveAgentDriveStoreService::requireMountOfNodeOfCall()` (public method; the mount of a node among the mounts
+  of the call, used by `listFiles`, `readDocument`, the copies and `findFiles` `in`) — CHANGELOG.md;
+  references/agent-part.md › `in`; SKILL.md Troubleshooting
+- `CloudDriveAgentDriveFileFinderService::isReference()` (public static; whether `in` arrived as a reference) —
+  CHANGELOG.md; references/agent-part.md › `in`
+- No new class (the knowledge check counts 0 new symbols; the three are methods of existing classes). The test
+  support classes below `tests/` are no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a session that did not build the change, reading `git diff v0.14.0..HEAD` (CHANGELOG.md, three
-  integration tests, web/package.json, web/pnpm-lock.yaml, web/pnpm-workspace.yaml) and grepping the repository
-  outside vendor/ and node_modules/ (README.md, web/README.md, AGENTS.md, `.claude/skills/` with its references, the
-  agent skill files under `config/app/AI/Skills/`, docs/) for the admin-ui floor and for paste / folder intake.
-- CHANGELOG against the diff: the two web entries match `web/package.json`; the integration-test fixes had no entry,
-  one added under `## Unreleased` ("Tests").
-- Stale knowledge: four fixed — SKILL.md step 8 and references/web-screen-and-places.md named the admin-ui floor 0.13;
-  web/README.md named no floor for `./screen` and ≥ 0.11.0 for `./canvas`; all now say 0.15. The paste and folder
-  intake was documented in the CHANGELOG only; web/README.md › Drive screen and references/web-screen-and-places.md
-  now describe it (folders through `createFolder` / `useCreateDriveFolderMutation`, files through the upload, folders
-  refused in a link tab, in a filtered list and beyond `maxFolderDepth`, as admin-ui 0.15.0 documents). Left as is on
-  purpose: web/README.md's "`FileViewer` … (≥ 0.13.0)" (the feature's own floor) and the CHANGELOG history.
-- Verified: admin-ui 0.15.0 changes nothing for an adapter (its CHANGELOG: folders use `createFolder`, uploads
-  `upload`); the installed web dependencies are admin-ui 0.15.0 and ddd-agents 0.17.0. ddd-agents 0.23.0 adds the web
-  icon name `folder` (breaking only for an `Icon` replacement that maps every `AgentsIconName` exhaustively): `web/src`
-  imports no `AgentsIconName`, `AGENTS_ICON_NAMES` or `Icon` of `@mgamadeus/ddd-agents` and keeps no
-  `Record<AgentsIconName, …>`; it uses `AgentsLink`, the renderer and widget helpers and the `DriveFileCard` types, so
-  the peer range `>=0.17.0 <1` stays correct beside 0.23.
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (step 8 floor, reference
-  bullet); no new trigger needed, "upload" and the drive screen already route here.
+- Checked by: a session that did not build the change, reading `git diff v0.14.1..HEAD` (CHANGELOG.md, the finder and
+  the store service, references/agent-part.md, `FindFilesInReferenceTest` and its three support classes) and the
+  ddd-agents side it relies on (`AgentDriveStoresService::resolveDrivePath()`, `AgentFilesMCPPackage` findFiles,
+  `AgentDriveFindService::findAcrossMounts()`), and grepping the repository outside vendor/ and node_modules/ for the
+  new method names.
+- CHANGELOG against the diff: the entry matches the code. Sharpened: the one-part `drive/<name>` rule and
+  `isReference()` named; the note that `requireMountOfNodeOfCall()` delegates to `requireMountOfNode()` (an override
+  of the latter still applies everywhere).
+- Stale knowledge: none found. Gaps filled: references/agent-part.md now names `isReference()` and its rule (the
+  ddd-agents regex), the read right on the folder's space, how a refusal reaches the model (a note of the own drive),
+  and that a direct child of a folder `drive` cannot be named as `in` by its path; SKILL.md got a Troubleshooting row.
+- Verified: the four switched call sites (`listFiles`, `findDriveFiles()`, the copy source of `saveDriveFiles()`, `readDocument`) call
+  `requireMountOfNodeOfCall()`, which is exactly the former `requireMountOfNode($this->findMountsOfReference(…), …)`:
+  no behaviour change. The read right of the found space is checked (`requireSpace()` with READ on the resolved
+  mount's space). `isReference()` matches ddd-agents' reference regex in `resolveDrivePath()` character for character.
+  `vendor/bin/phpunit`: 511 tests green (70 skipped, integration).
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (reference paragraph,
+  Troubleshooting row); no new trigger needed, "agent part" and the drive search already route here.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "Pasting a screenshot into the drive screen does nothing" picks `ddd-module-clouddrive-specialist`
-    (references/web-screen-and-places.md: needs admin-ui 0.15.0 and clouddrive 0.14.1)
-  - "Can I drop a whole folder with subfolders into the drive?" picks `ddd-module-clouddrive-specialist` (yes, from
-    0.14.1 with admin-ui 0.15.0; folders through `createFolder`)
-  - "pnpm reports an unmet peer @mgamadeus/ddd-admin-ui after the clouddrive update" picks
-    `ddd-module-clouddrive-specialist` (step 8: admin-ui 0.15)
+  - "findFiles with in set to the folder the owner attached says it is no folder of this drive" picks
+    `ddd-module-clouddrive-specialist` (Troubleshooting: fixed in 0.14.2, the reference is searched in its space's
+    mount)
+  - "findFiles in drive/900 answers 'is not in a mounted drive'" picks `ddd-module-clouddrive-specialist`
+    (references/agent-part.md: the folder's space is no mount of the call; a host store mounts further drives through
+    `findMountsOfCall()`)
+  - "Why is drive/Offers not treated as my folder named drive?" picks `ddd-module-clouddrive-specialist`
+    (references/agent-part.md: a one-part `drive/<name>` is always a reference, `isReference()`)
 
 ## Open points
 
-- The integration suite was not run in this pass (drive server and database needed); the three test fixes address
-  the stale tests named as open in the 0.14.0 pass.
+- `in` reaches the finder as one string (`AgentDriveFindRequest::$pathInMount` = reference or path), so a path
+  `drive/<x>` inside a NAMED mount (`drivespaces/sales/drive/5`) is read as the reference `drive/5`
+  (`CloudDriveAgentDriveFileFinderService.php:72`); before 0.14.2 it was refused unless node 5 lay in that space, now
+  it searches node 5's own space (read right and mount still checked, no rights leak). A separate reference field in
+  ddd-agents' `AgentDriveFindRequest` would remove the guess.
+- The refusals of a reference are distinguishable: "does not exist (or you may not read it)" (unknown, trashed or
+  refused by the drive service), "is not in a mounted drive" (readable, space not mounted), "No read right on drive
+  space N" (mounted, read right missing). The first message covers unreadable nodes only as far as the drive service
+  answers `GET /nodes/<id>` with 404 for them; the other two name nodes the caller can read. The same messages hold for
+  `listFiles` and `readDocument` (unchanged).
+- The provider-only early return (`kinds` only of provider documents, `CloudDriveAgentDriveFileFinderService.php:88`)
+  answers before the read right of the resolved space is checked (line 92); it returns no hits, only the place line
+  of a mount of the call (pre-existing for paths).
+- The integration suite was not run in this pass (drive server and database needed).
 - `DriveContentStreamsService::createContentStreamResponse()` turns a missing, short or public `JWT_HASH_KEY` into an
   `InternalErrorException` (500) on every content fetch; a health check of the key would surface it before the first
   download (carried over from 0.14.0).

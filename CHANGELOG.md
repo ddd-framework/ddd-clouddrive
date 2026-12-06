@@ -11,7 +11,10 @@
   `CloudDriveAgentDriveStoreService::findNodeOfReference()` and `requireMountOfNodeOfCall()`, which the other tools
   use too) and searches in that mount: its space's read right, its paths in the hits, its place line. An unknown,
   unreadable or unmounted reference is not found; a file reference is refused as no folder. A path `in` is unchanged
-  (a multi-part path below a folder named `drive` is now a path, not a broken reference). No host change needed.
+  (a multi-part path below a folder named `drive`, e.g. `drive/Offers/2027`, is now a path, not a broken reference; a
+  one-part `drive/<name>` stays a reference, the rule of ddd-agents' `resolveDrivePath()`, public as
+  `CloudDriveAgentDriveFileFinderService::isReference()`). No host change needed; a subclass that overrides
+  `requireMountOfNode()` still applies to every tool, `requireMountOfNodeOfCall()` delegates to it.
 
 ## 0.14.1
 
