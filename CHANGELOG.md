@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Changed: the drive screen takes pasted files and whole folders** through `@mgamadeus/ddd-admin-ui`'s `FileManager`
+  (paste with ⌘ / Ctrl+V, a dropped folder with its subfolders, "Upload folder"). No code of this package changes; the
+  peer floor of `@mgamadeus/ddd-admin-ui` moves to the release that carries the feature. Folders are created through
+  the existing `createFolder` of the drive adapter, files through the existing upload.
+
 ## 0.14.0
 
 - **Breaking: content URLs are purpose JWTs of Core's `JWTPayload`.** The host's content URLs (files, external items,
