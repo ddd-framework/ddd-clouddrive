@@ -9,6 +9,9 @@
 - **Changed: `@mgamadeus/ddd-admin-ui` floor** (`web/package.json`): the peer range is `>=0.15.0 <1` (was `>=0.14.0 <1`)
   and the devDependency `^0.15.0` (was `^0.14.0`): 0.15.0 carries the paste and folder intake of `FileManager`. A host
   updates `@mgamadeus/ddd-admin-ui` to 0.15.0 or newer together with this package.
+- **Tests:** three integration tests follow the current APIs (no code change): the eval scope carries its owner
+  account (`AgentEvalScope::forAgentSpace()`), `listDriveSpaces()` takes its `DriveSpacesListGetRequestDto`, and the
+  feed epoch has three parts (`<system identifier>.<timeline>.<restore generation>`, drive server 0.4.0).
 
 ## 0.14.0
 

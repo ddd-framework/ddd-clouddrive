@@ -2,7 +2,7 @@
 
 The npm package `@mgamadeus/ddd-clouddrive` (same version as the Composer package; `web/README.md` is the manual).
 This file covers the places navigator, the search over every place, connected drives in the screen and the file
-canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.13 (the list's `FileListFailure`, the filters'
+canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.15 (the file manager's paste and folder intake since 0.15; the list's `FileListFailure`, the filters'
 `useTypeCounts`, `fileTypeCountsOf`, `fileAreaMarkOf` and `FILE_NAVIGATOR_ROW_CLASS` since 0.13; the file manager's
 `navigator`, `renderOverview`,
 `renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
@@ -113,6 +113,9 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
 - **Name question before an upload:** `useCheckDriveUploadNamesMutation` (`POST …/spaces/{id}/uploads/nameCheck`) feeds
   `actions.checkUploadNames`; per conflict the screen asks "New version" (only where the viewer may change the file),
   "Keep both" or "Skip", with "apply to all"; without the trigger a taken name is refused as before.
+- **Pasted files and folders** (admin-ui 0.15.0 `FileManager`, no code of this package): ⌘ / Ctrl+V uploads pasted
+  files into the open folder; a dropped folder or "Upload folder" recreates its subfolders through `actions.createFolder`
+  (`useCreateDriveFolderMutation`) and uploads its files through the normal upload; no new route.
 - **Move and trash of several entries:** one bulk call (`moveEntries` / `trashEntries`; connected drives at most
   `EXTERNAL_DRIVE_BULK_LIMIT` 200), answered with what was skipped (`driveEntriesResultOf()`,
   `externalDriveEntriesResultOf()`); `emptyDriveTrashFully()` keeps the skipped nodes of every call.

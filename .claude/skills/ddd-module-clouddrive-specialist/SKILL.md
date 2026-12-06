@@ -78,7 +78,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 6. **x-accel only:** the internal nginx location described in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet: it proxies
    to the service's `/drive-content/`, sets the credential, redacts the token in its log.
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
-8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.13, for `./canvas`
+8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.15, for `./canvas`
    `@mgamadeus/ddd-agents` 0.17): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
    `./canvas` `registerCloudDriveCanvases()`, `./agents` `createCloudDriveCardsSource` (`buildCardOpenLink`, `texts`,
    `translate`) and `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK` (register it in the chat app), `./pure` the request

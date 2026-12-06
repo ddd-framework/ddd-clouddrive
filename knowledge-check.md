@@ -1,36 +1,64 @@
-# Knowledge check 0.14.0
+# Knowledge check 0.14.1
 
-Version: 0.14.0
-Since: v0.13.1
+Version: 0.14.1
+Since: v0.14.0
 
 ## Changelog entries
 
-- **Breaking: content URLs are purpose JWTs of Core's `JWTPayload`** (`DriveContentTokensService::PURPOSE_CONTENT`, `PURPOSE_EXTERNAL`, `PURPOSE_ARCHIVE`; `CLOUDDRIVE_CONTENT_TOKEN_SECRET` gone, base key `JWT_HASH_KEY`, route requirement of `{contentToken}` widened to three segments) — host steps in the CHANGELOG (Core 3.59.0, `JWT_HASH_KEY` at least 16 characters, the same on every pod, a secret and no public key, remove the old env, open links fail once); README › Configuration (env table row `JWT_HASH_KEY`) and › Downloads (`TOKEN_EXPIRED` vs `TOKEN_INVALID`), README › Upgrade from 0.9 step 6, AGENTS.md › Bytes, skill `ddd-module-clouddrive-specialist` › Host duties step 2 and two troubleshooting rows, docs/client-scope-ledger.md. The standard itself is Core's: skill `ddd-standards` › references/signed-tokens.md
+- **Changed: the drive screen takes pasted files and whole folders** through `FileManager` of
+  `@mgamadeus/ddd-admin-ui` 0.15.0 (paste with ⌘ / Ctrl+V, a dropped folder with its subfolders, "Upload folder");
+  no code of this package changes, folders go through the adapter's existing `createFolder`, files through the
+  existing upload — CHANGELOG.md; web/README.md › Drive screen (new bullet); skill `ddd-module-clouddrive-specialist`
+  › references/web-screen-and-places.md (bullet "Pasted files and folders")
+- **Changed: `@mgamadeus/ddd-admin-ui` floor** (`web/package.json` peer `>=0.15.0 <1`, was `>=0.14.0 <1`;
+  devDependency `^0.15.0`, was `^0.14.0`; `web/pnpm-workspace.yaml` release-age exclusion adds 0.15.0) — CHANGELOG.md;
+  web/README.md entry table (`./screen` and `./canvas` peers ≥ 0.15.0); SKILL.md Host duties step 8 (admin-ui 0.15);
+  references/web-screen-and-places.md (Version floors 0.15)
+- **Tests:** three integration tests follow current APIs (eval scope with its owner account, the request DTO of
+  `listDriveSpaces()`, the three-part feed epoch) — CHANGELOG.md; no doc needed (test code only)
 
 ## New symbols
 
-| Symbol | Where its knowledge lives |
-|---|---|
-| `DriveContentTokensService::PURPOSE_CONTENT` | CHANGELOG 0.14.0; README › Configuration; skill `ddd-module-clouddrive-specialist` › Host duties (as `clouddrive.content`) |
-| `DriveContentTokensService::PURPOSE_EXTERNAL` | CHANGELOG 0.14.0; README › Configuration; skill › Host duties (as `clouddrive.external`) |
-| `DriveContentTokensService::PURPOSE_ARCHIVE` | CHANGELOG 0.14.0; README › Configuration; skill › Host duties (as `clouddrive.archive`) |
-| removed: `DriveContentTokensService::SECRET_ENV_NAME`, `KEY_CONTEXT`, `MIN_SECRET_LENGTH` | CHANGELOG 0.14.0 (named as removed); no other doc names them |
+None.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (Host duties step 2: `JWT_HASH_KEY` a secret, never a public key, the same on every pod; troubleshooting: the key error also names a public key). The description needs no new trigger: "a download fails" already routes a broken content URL here; the token standard routes through Core's `ddd-standards`
-- References and READMEs updated: README env table (secret, no public key, rotation ends open links), README › Downloads (an expired link answers `TOKEN_EXPIRED`, anything else `TOKEN_INVALID`, a link minted before 0.14.0 included); CHANGELOG "Unreleased" rewritten as numbered host steps
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no doc names `CLOUDDRIVE_CONTENT_TOKEN_SECRET` any more except as the replaced name (CHANGELOG, README › Upgrade from 0.9, client-scope ledger); the old URL form `<payload>.<signature>` is gone from the README. Packages that sign drive content: ddd-agent-sandbox reads drive bytes through the service (`X-Drive-Token`, a protocol between deployments, not this token) and needs no change
+- Checked by: a session that did not build the change, reading `git diff v0.14.0..HEAD` (CHANGELOG.md, three
+  integration tests, web/package.json, web/pnpm-lock.yaml, web/pnpm-workspace.yaml) and grepping the repository
+  outside vendor/ and node_modules/ (README.md, web/README.md, AGENTS.md, `.claude/skills/` with its references, the
+  agent skill files under `config/app/AI/Skills/`, docs/) for the admin-ui floor and for paste / folder intake.
+- CHANGELOG against the diff: the two web entries match `web/package.json`; the integration-test fixes had no entry,
+  one added under `## Unreleased` ("Tests").
+- Stale knowledge: four fixed — SKILL.md step 8 and references/web-screen-and-places.md named the admin-ui floor 0.13;
+  web/README.md named no floor for `./screen` and ≥ 0.11.0 for `./canvas`; all now say 0.15. The paste and folder
+  intake was documented in the CHANGELOG only; web/README.md › Drive screen and references/web-screen-and-places.md
+  now describe it (folders through `createFolder` / `useCreateDriveFolderMutation`, files through the upload, folders
+  refused in a link tab, in a filtered list and beyond `maxFolderDepth`, as admin-ui 0.15.0 documents). Left as is on
+  purpose: web/README.md's "`FileViewer` … (≥ 0.13.0)" (the feature's own floor) and the CHANGELOG history.
+- Verified: admin-ui 0.15.0 changes nothing for an adapter (its CHANGELOG: folders use `createFolder`, uploads
+  `upload`); the installed web dependencies are admin-ui 0.15.0 and ddd-agents 0.17.0. ddd-agents 0.23.0 adds the web
+  icon name `folder` (breaking only for an `Icon` replacement that maps every `AgentsIconName` exhaustively): `web/src`
+  imports no `AgentsIconName`, `AGENTS_ICON_NAMES` or `Icon` of `@mgamadeus/ddd-agents` and keeps no
+  `Record<AgentsIconName, …>`; it uses `AgentsLink`, the renderer and widget helpers and the `DriveFileCard` types, so
+  the peer range `>=0.17.0 <1` stays correct beside 0.23.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (step 8 floor, reference
+  bullet); no new trigger needed, "upload" and the drive screen already route here.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "After the clouddrive 0.14.0 update every drive picture answers 403 `TOKEN_INVALID` on one of two pods" picks `ddd-module-clouddrive-specialist` (troubleshooting: `JWT_HASH_KEY` differs between pods)
-  - "Content URLs throw 'Purpose JWTs derive their keys from JWT_HASH_KEY, which holds a public key'" picks `ddd-module-clouddrive-specialist` (troubleshooting) and Core's `ddd-standards` (signed-tokens.md)
-  - "I need a signed download link for a new feature, do I add a `*_TOKEN_SECRET`?" picks Core's `ddd-standards` (no: `JWTPayload` with a purpose)
+  - "Pasting a screenshot into the drive screen does nothing" picks `ddd-module-clouddrive-specialist`
+    (references/web-screen-and-places.md: needs admin-ui 0.15.0 and clouddrive 0.14.1)
+  - "Can I drop a whole folder with subfolders into the drive?" picks `ddd-module-clouddrive-specialist` (yes, from
+    0.14.1 with admin-ui 0.15.0; folders through `createFolder`)
+  - "pnpm reports an unmet peer @mgamadeus/ddd-admin-ui after the clouddrive update" picks
+    `ddd-module-clouddrive-specialist` (step 8: admin-ui 0.15)
 
 ## Open points
 
-- Integration suite (drive server 0.4.0, PostgreSQL 18): 67 of 70 pass, every content, picture-facts and presentation test of the token switch included. Three tests are stale and unrelated to the switch: `AgentDriveFinderEvalAndFileSourceIntegrationTest::testAnEvalCaseGetsASeededScratchDriveThatIsErasedAtItsEnd` builds `AgentEvalScope` without its owner account, which `buildScratchSpaceScopeKeys()` reads since 0.12.3; `CloudDriveControllerTraitIntegrationTest::testSpacesAreListedWithTheHostsLabelsAndOneSpaceAnswersItsItem` calls `listDriveSpaces()` without the request DTO it takes now; `DriveFeedAndOutboxIntegrationTest::testAConsumerStartedInTheMiddleReadsEveryLaterEventOnceOverSeveralPages` expects a two-part epoch, the server 0.4.0 sends three parts (`<system identifier>.<timeline>.<restore generation>`).
-- `DriveContentStreamsService::createContentStreamResponse()` turns a missing, short or public `JWT_HASH_KEY` into an `InternalErrorException` (500) on every content fetch; documented, but a health check of the key (e.g. in `app:agent:check-installation`) would surface it before the first download.
-- The drive service (mgamadeus/ddd-clouddrive-server) still signs its own delivery and upload tokens with an own HMAC format and `CLOUDDRIVE_SERVER_TOKEN_SECRET` (its `DriveContentTokensService`, minted and checked by the service itself). Against `ddd-standards` that is the pattern to migrate; it supports a comma list of secrets for rotation, which `JWTPayload` lacks, so the migration needs that raised with Core first. Not part of this release.
-- Core: the class comment of `JWTPayload` still says a PEM key of an asymmetric `JWT_HASH_METHOD` works as base key, while `getPurposeSigningKey()` refuses a public key or certificate. A Core docs fix, not a clouddrive one.
-- Docblocks in `src/` name the server version as "before 0.13" (the client's version); the server that sends the fields is 0.4.0. Wording only (carried over from 0.13.0).
-- The origin filter is not offered by the npm screen's filter bar yet; `DriveListFilters.origins` is sent by `children` and `search` only (carried over from 0.13.0).
+- The integration suite was not run in this pass (drive server and database needed); the three test fixes address
+  the stale tests named as open in the 0.14.0 pass.
+- `DriveContentStreamsService::createContentStreamResponse()` turns a missing, short or public `JWT_HASH_KEY` into an
+  `InternalErrorException` (500) on every content fetch; a health check of the key would surface it before the first
+  download (carried over from 0.14.0).
+- The drive service (mgamadeus/ddd-clouddrive-server) still signs its own delivery and upload tokens with its own HMAC
+  format (carried over from 0.14.0).
+- The origin filter is not offered by the npm screen's filter bar yet; `DriveListFilters.origins` is sent by
+  `children` and `search` only (carried over from 0.13.0).
