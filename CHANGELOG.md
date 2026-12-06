@@ -2,16 +2,24 @@
 
 ## Unreleased
 
-- **Breaking:** the host's content URLs (files, external items, ZIP downloads) are JWTs of Core's `JWTPayload` with
-  the purposes `clouddrive.content`, `clouddrive.external`, `clouddrive.archive` (HS256, key derived per purpose from
-  `JWT_HASH_KEY`). A host must:
-  - require `mgamadeus/ddd` `^3.59.0`;
-  - make sure `JWT_HASH_KEY` has at least 16 characters and is the same on every pod that mints or serves content
-    URLs (it already signs the logins); `CLOUDDRIVE_CONTENT_TOKEN_SECRET` is no longer read and can be removed;
-  - accept that content URLs minted before the switch (lifetime 10 minutes by default) answer 403 `TOKEN_INVALID` once.
-  A custom route requirement of `{contentToken}` takes three dot-separated segments now (the package's own does).
-  `DriveContentTokensService::SECRET_ENV_NAME`, `KEY_CONTEXT` and `MIN_SECRET_LENGTH` are gone; `MAX_TOKEN_LENGTH` is
-  2048; `setSecret()` is deprecated (a test hook that replaces `JWT_HASH_KEY` of the process).
+- **Breaking: content URLs are purpose JWTs of Core's `JWTPayload`.** The host's content URLs (files, external items,
+  ZIP downloads) are JWTs with the purposes `clouddrive.content`, `clouddrive.external`, `clouddrive.archive` (HS256,
+  a key derived per purpose from `JWT_HASH_KEY`; a content token never passes as a login token or as another kind).
+  `CLOUDDRIVE_CONTENT_TOKEN_SECRET` is no longer read. A host must:
+  1. update `mgamadeus/ddd` to 3.59.0 or newer (`composer update mgamadeus/ddd mgamadeus/ddd-clouddrive -W`);
+  2. make sure `JWT_HASH_KEY` is set in every environment that mints or serves content URLs (web pods, workers,
+     the agent): at least 16 characters, the same value on every pod, and a secret (an HMAC secret or the private
+     key). A public key or certificate is refused: a host that only verifies RS256 logins with a public key needs a
+     secret there first. Without a valid key, minting or reading a content URL throws (no `APP_SECRET` fallback);
+  3. remove `CLOUDDRIVE_CONTENT_TOKEN_SECRET` from its env files and secret store;
+  4. expect content URLs minted before the deploy to answer 403 `TOKEN_INVALID` once (at most one
+     `transfer.tokenLifetimeSeconds`, 10 minutes by default); opening the file again mints a new one.
+     Rotating `JWT_HASH_KEY` later has the same effect and also ends the logins.
+  An expired link still answers 403 `TOKEN_EXPIRED` and a forged one `TOKEN_INVALID`. A custom route requirement of
+  `{contentToken}` must allow three dot-separated base64url segments (the package's own does). Removed:
+  `DriveContentTokensService::SECRET_ENV_NAME`, `KEY_CONTEXT`, `MIN_SECRET_LENGTH`; added `PURPOSE_CONTENT`,
+  `PURPOSE_EXTERNAL`, `PURPOSE_ARCHIVE`; `MAX_TOKEN_LENGTH` is 2048; `setSecret()` is deprecated (a test hook that
+  replaces `JWT_HASH_KEY` of the whole process).
 
 ## 0.13.1
 

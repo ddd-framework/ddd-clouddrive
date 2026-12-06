@@ -153,7 +153,7 @@ collation.
    | `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY` | `service.clientCertificatePath` / `clientKeyPath` | PEM paths of a client certificate for such a gateway (`local_cert` / `local_pk`) |
    | `CLOUDDRIVE_DELIVERY_MODE` | `CloudDrive.settings.content.deliveryMode` | `stream` (default) or `x-accel` |
    | `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` | `content.accelInternalPrefix` | the internal nginx location for `x-accel`, default `/internal/drive` |
-   | `JWT_HASH_KEY` | — | Core's JWT base key (already set for logins); the host's content URLs are JWTs signed with a key derived from it per purpose (`clouddrive.content`, `clouddrive.external`, `clouddrive.archive`). At least 16 characters, no fallback to `APP_SECRET`: without it minting or reading a content URL fails. Every pod that mints or serves content URLs needs the same value |
+   | `JWT_HASH_KEY` | — | Core's JWT base key (already set for logins); the host's content URLs are JWTs signed with a key derived from it per purpose (`clouddrive.content`, `clouddrive.external`, `clouddrive.archive`). At least 16 characters and a secret (an HMAC secret or the private key, never a public key or certificate: Core refuses one), no fallback to `APP_SECRET`: without it minting or reading a content URL fails. Every pod that mints or serves content URLs needs the same value; rotating it invalidates open content URLs with the logins |
 
    `DriveServiceClient::ENVIRONMENT_VARIABLES` maps the `service` keys. The service API names the `content` block
    `CloudDrive.content`; in this package it lives in `CloudDrive.settings.content`.
@@ -203,7 +203,8 @@ Core's `JWTPayload` with a key derived from `JWT_HASH_KEY`; minted by `DriveHost
 or `Authorization`, so it works in `<img>`, `<video>` and links. On **every** request, every range request included,
 `DriveContentStreamsService::createContentStreamResponse()` reads the token, builds the token account's current call
 context and asks the service for a fresh 60-second delivery (a right withdrawn since the URL was made refuses the next
-fetch); then `createDeliveryResponse()`:
+fetch). A correctly signed but expired token answers 403 `TOKEN_EXPIRED`, anything else (forged, altered, of another
+purpose, minted with another `JWT_HASH_KEY` or before 0.14.0) 403 `TOKEN_INVALID`; then `createDeliveryResponse()`:
 
 | `deliveryMode` | What the host does |
 |---|---|
