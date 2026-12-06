@@ -81,8 +81,10 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
-**System folders** (`work/`: the sandbox's scratch of every conversation, 7 days; `.agent/`: the agent's hidden
-material such as saved web pages, no expiry; the service's `systemFolders`): `findFiles` over a whole mount or below an
+**System folders** (`work/`: the sandbox's scratch of every conversation, 7 days, not malware-scanned; `.agent/`: the
+agent's hidden material such as saved web pages, no expiry, scanned; the service's `systemFolders` with `expiryDays`
+and `scan`; a file moved out of one becomes an ordinary file, and what was never scanned is scanned first, pending
+until then): `findFiles` over a whole mount or below an
 ordinary folder never answers them; with `in` naming a folder inside one (`work/<conversation>`, `.agent/web`) it
 searches there (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`). The choice is always sent as
 `includeSystem` (a service from 0.5.0 would otherwise show them to a caller with MANAGE). Choice: the agent does not

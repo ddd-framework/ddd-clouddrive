@@ -24,9 +24,13 @@
   accepts a segment starting with a dot (`FOLDER_SEGMENT_PATTERN`), still refusing `.`, `..`, empty and other unsafe
   segments, and `buildTargetFolder()` ignores a trailing slash: with ddd-agent-browser's
   `AI.Browser.downloads.rootFolder` = `.agent/web`, a page's files go to `.agent/web/<domain>/pages/<page>/` instead of
-  falling back flat into the domain folder. Files there are system files of the service (hidden, not scanned).
-- **Upgrade order:** update hosts to this client before (or with) drive service 0.5.0, so every search names its
-  `includeSystem`; with an older client a manager's search and the agent's `findFiles` show `work/` scratch on 0.5.0.
+  falling back flat into the domain folder. Files there are system files of the service: hidden, and malware-scanned
+  (drive service 0.5.0 scans each system folder by its own `scan` option, `.agent` on, `work` off); the sink's class
+  documentation and `references/browser-file-sink.md` state the rule.
+- **Upgrade order:** release and roll out this client (0.15.0) to every host BEFORE drive service 0.5.0, so every
+  search names its `includeSystem`; with an older client a manager's search and the agent's `findFiles` show `work/`
+  scratch on 0.5.0. With service 0.5.0 a file the agent moves out of `work/` or `.agent/` becomes an ordinary file
+  again (shown, not expired); what was never scanned is scanned first and is `scanPending` until then.
 
 ## 0.14.2
 

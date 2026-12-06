@@ -17,7 +17,9 @@ named. A folder that is not safe (`isSafeFolder()`: plain segments, no `.`, `..`
 (since 0.15.0), so the browser's downloads root `AI.Browser.downloads.rootFolder` = `.agent/web` keeps its
 `.agent/web/<domain>/pages/<page>/` folders (a trailing slash is ignored); before, the dot segment was refused and every
 file fell back flat into the domain folder. `.agent` is a system folder of the service: hidden from the owner's lists,
-and its files are not malware-scanned on ingest (the service's rule for system folders).
+and its files ARE malware-scanned on ingest like any download: the service scans a system folder by its own `scan`
+option (`systemFolders.<name>.scan`, drive service 0.5.0: `.agent` true, `work` false). Never point the downloads root
+into `work/`: files there are released unscanned. A service before 0.5.0 scans no system folder, `.agent` included.
 
 ## Store everything, run nothing
 

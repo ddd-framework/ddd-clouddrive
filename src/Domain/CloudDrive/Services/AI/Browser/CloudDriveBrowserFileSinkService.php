@@ -54,7 +54,9 @@ use Throwable;
  *    an agent run saved it, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when
  *    the reservation asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
  *    released already is not fetched again (F6);
- * 3. the drive's ingest runs: hash, the space's type policy and quota, the malware scan; a file whose scan has not
+ * 3. the drive's ingest runs: hash, the space's type policy and quota, the malware scan (also below `.agent/`: a
+ *    system folder whose `scan` is on in the service's `systemFolders`; drive service 0.5.0; only `work/`, the
+ *    sandbox's scratch, is released unscanned, and a downloads root there would skip the scan); a file whose scan has not
  *    decided is `scanPending` (locked until released; {@see findFileStates()} answers the later state), a virus find
  *    is a quarantined file nobody can read (`quarantined` with the reason), a refusal of the drive is the reason;
  * 4. the file is marked as written by a third party (`DriveNode::$isContentUntrusted`), its source is in the version
