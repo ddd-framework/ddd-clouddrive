@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.3
 
 - **Fixed: the feed consumer and the outbox sender hand their lock over on shutdown.** After a rollout,
   `app:clouddrive:feed:consume` (and `app:clouddrive:outbox:send`) of the new pod answered "runs elsewhere; nothing
