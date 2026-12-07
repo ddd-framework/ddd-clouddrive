@@ -85,7 +85,7 @@ describe('createCloudDriveApi with a fixed prefix', () => {
     assert.equal(api.hasExternalDrives, undefined);
     const endpoints = (baseApi as unknown as { endpoints: Record<string, { initiate: (arg: unknown) => never }> }).endpoints;
     await store.dispatch(endpoints.adminUiDriveChildren!.initiate({ driveSpaceId: 3 }));
-    assert.deepEqual(requests.map(request => request.url), ['/api/drive/spaces/3/children']);
+    assert.deepEqual(requests.map(request => request.url), ['/api/drive/spaces/3/children?includeSystem=false']);
   });
 });
 
@@ -107,8 +107,8 @@ describe('createCloudDriveApi with a prefix resolver', () => {
     await store.dispatch(children.initiate(scopedCloudDriveArgOf(prefixesOf(1), { driveSpaceId: 3 })));
 
     assert.deepEqual(requests.map(request => request.url), [
-      '/api/cloudDrive/locations/1/spaces/3/children',
-      '/api/cloudDrive/locations/2/spaces/3/children',
+      '/api/cloudDrive/locations/1/spaces/3/children?includeSystem=false',
+      '/api/cloudDrive/locations/2/spaces/3/children?includeSystem=false',
     ]);
     const cacheKeys = Object.keys((store.getState() as { api: { queries: Record<string, unknown> } }).api.queries);
     assert.equal(cacheKeys.length, 2);
@@ -136,7 +136,7 @@ describe('createCloudDriveApi with a prefix resolver', () => {
     secondLocation.useExternalDriveSpacesQuery();
 
     assert.deepEqual(calls.map(call => call.request.url), [
-      '/api/cloudDrive/locations/1/spaces/3/children?folderNodeId=8',
+      '/api/cloudDrive/locations/1/spaces/3/children?folderNodeId=8&includeSystem=false',
       '/api/cloudDrive/locations/2/spaces/list',
       '/api/cloudDrive/locations/2/external/spaces/list',
     ]);

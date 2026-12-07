@@ -274,7 +274,10 @@ trait CloudDriveControllerTrait
     {
         $this->prepareCloudDriveAction();
         /** @var DriveNodesGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/children', $requestDto, DriveNodesGetResponseDto::class, false, [], $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy));
+        // system nodes only when asked for (not given: hidden); always sent, so the service's own rule (shown to a
+        // manager when the parameter is absent) never applies
+        $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/children', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
@@ -343,7 +346,9 @@ trait CloudDriveControllerTrait
             $requestDto,
             DriveFamilyCountsGetResponseDto::class,
             false,
-            ['family', 'families', 'orderBy', 'orderDirection', 'uploaderOrder', 'cursor', 'limit']
+            ['family', 'families', 'orderBy', 'orderDirection', 'uploaderOrder', 'cursor', 'limit'],
+            // the counts of the list `children` shows: system nodes only when asked for, always sent
+            ['includeSystem' => $requestDto->includeSystem ?? false]
         );
         return $responseDto;
     }
@@ -691,8 +696,9 @@ trait CloudDriveControllerTrait
     public function listDriveFolders(DriveFoldersGetRequestDto $requestDto): DriveFoldersGetResponseDto
     {
         $this->prepareCloudDriveAction();
+        // system folders only when asked for (not given: hidden); always sent, like the searches and the children
         /** @var DriveFoldersGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/folders', $requestDto, DriveFoldersGetResponseDto::class);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/folders', $requestDto, DriveFoldersGetResponseDto::class, false, [], ['includeSystem' => $requestDto->includeSystem ?? false]);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }

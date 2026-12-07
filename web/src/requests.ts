@@ -126,7 +126,8 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     }),
     children: ({ driveSpaceId, folderNodeId, cursor, limit, includeSystem, recursive, query, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection }: DriveChildrenArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/children${driveQueryStringOf({
-        folderNodeId, cursor, limit, includeSystem, recursive, query, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe,
+        // always sent: the service shows system nodes to a manager when it is absent
+        folderNodeId, cursor, limit, includeSystem: includeSystem ?? false, recursive, query, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe,
         updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
       })}`,
     }),
@@ -137,11 +138,11 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
       })}`,
     }),
     uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): CloudDriveRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploaders${driveQueryStringOf({ folderNodeId, recursive, includeSystem })}`,
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/uploaders${driveQueryStringOf({ folderNodeId, recursive, includeSystem: includeSystem ?? false })}`,
     }),
     familyCounts: ({ driveSpaceId, folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy }: DriveFamilyCountsArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/familyCounts${driveQueryStringOf({
-        folderNodeId, includeSystem, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy,
+        folderNodeId, includeSystem: includeSystem ?? false, recursive, query, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy,
       })}`,
     }),
     space: ({ driveSpaceId }: DriveSpaceIdArg): CloudDriveRequest => ({ url: `${prefix}/spaces/${idOf(driveSpaceId)}` }),
@@ -152,7 +153,7 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/trash${driveQueryStringOf({ cursor, limit })}`,
     }),
     folders: ({ driveSpaceId, includeSystem }: DriveFoldersArg): CloudDriveRequest => ({
-      url: `${prefix}/spaces/${idOf(driveSpaceId)}/folders${driveQueryStringOf({ includeSystem })}`,
+      url: `${prefix}/spaces/${idOf(driveSpaceId)}/folders${driveQueryStringOf({ includeSystem: includeSystem ?? false })}`,
     }),
     versions: ({ driveNodeId }: DriveNodeIdArg): CloudDriveRequest => ({ url: `${prefix}/nodes/${idOf(driveNodeId)}/versions` }),
     events: ({ driveNodeId, limit, eventGroup, eventTypes }: DriveEventsArg): CloudDriveRequest => ({

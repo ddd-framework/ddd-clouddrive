@@ -265,7 +265,7 @@ forwards to the service route of the same shape under the caller's context and a
   `drivespaces/<mount>/…`, `/workspace/drive/…`; 404 with `missingSegment`, `path`, `deepestFolder`), `GET /search`
   over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`; both searches take `includeSystem`:
   true shows the system folders `work/`, `.agent/` (service 0.5.0), false or not given hides them, and the route always
-  sends its choice to the service, since 0.15.1 also `GET /search`; `DriveSearchRequest::$includeSystem`, default false; the screen and the web request builders `search` / `crossSpaceSearch` send false when the caller gives none), `…/uploaders` (who created the
+  sends its choice to the service, since 0.15.1 also `GET /search`; `DriveSearchRequest::$includeSystem`, default false; the screen and the web request builders `search` / `crossSpaceSearch` send false when the caller gives none; since 0.15.1 the lists `…/children`, `…/familyCounts` and `…/folders` send it the same way, false when not given, and the web builders `children`, `familyCounts`, `folders` and `uploaders` always send it; a manager who wants the system folders passes `includeSystem=true`), `…/uploaders` (who created the
   files, by name: the choice list of `uploadedBy`; SHARED gets names only; an account whose name no longer resolves
   is `isDeletedAccount`, named by `DriveNodesService::buildDeletedUploaderLabel()` ("Deleted account") and listed after
   the named creators, never by its `account:<id>`). `GET /spaces/list` also answers `offeredSpaces` (`DriveSpaceOfferListItems` of `DriveSpaceOfferListItem`: spaces offered

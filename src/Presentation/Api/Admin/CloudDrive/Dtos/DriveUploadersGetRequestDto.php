@@ -22,7 +22,7 @@ class DriveUploadersGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $recursive = null;
 
-    /** @var bool|null System folders (`work/`): true shows, false hides them; not given, a manager of the space sees them */
+    /** @var bool|null System folders (`work/`, `.agent/`): true shows them, false or not given hides them (always sent to the service) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $includeSystem = null;
 }

@@ -269,6 +269,7 @@ export interface DriveChildrenArg extends DriveListFilters {
   folderNodeId?: number | null;
   cursor?: string | null;
   limit?: number;
+  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
 
@@ -717,6 +718,7 @@ export interface DriveUploadersArg {
   driveSpaceId: number;
   folderNodeId?: number | null;
   recursive?: boolean;
+  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
 
@@ -745,6 +747,7 @@ export interface DriveTrashArg {
 
 export interface DriveFoldersArg {
   driveSpaceId: number;
+  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
 

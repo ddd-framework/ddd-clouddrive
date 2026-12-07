@@ -6,8 +6,11 @@ namespace DDD\Tests\CloudDrive\Unit\Presentation;
 
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Presentation\Api\Admin\CloudDrive\CloudDriveControllerTrait;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFoldersGetRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveFoldersGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveSearchGetRequestDto;
 use DDD\Presentation\Base\Dtos\RequestDto;
@@ -15,8 +18,9 @@ use DDD\Presentation\Base\Dtos\RestResponseDto;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Both search routes always send `includeSystem` to the service: the service shows system nodes (`work/`, `.agent/`)
- * to a MANAGE caller when the parameter is absent, so a missing flag must never reach it. Not given = false.
+ * The search routes and the list routes (`children`, `familyCounts`, `folders`) always send `includeSystem` to the
+ * service: the service shows system nodes (`work/`, `.agent/`) to a MANAGE caller when the parameter is absent, so a
+ * missing flag must never reach it. Not given = false.
  */
 class DriveSearchRoutesIncludeSystemUnitTest extends TestCase
 {
@@ -55,6 +59,45 @@ class DriveSearchRoutesIncludeSystemUnitTest extends TestCase
         $this->assertFalse($controller->forwardedQuery['includeSystem'] ?? null);
     }
 
+    public function testTheChildrenListSendsIncludeSystemFalseWhenNotGivenAndTheFlagWhenGiven(): void
+    {
+        $controller = $this->buildRecordingController();
+        $requestDto = new DriveChildrenGetRequestDto();
+        $requestDto->driveSpaceId = 3;
+        $controller->listDriveChildren($requestDto);
+        $this->assertSame('/spaces/3/children', $controller->forwardedPath);
+        $this->assertFalse($controller->forwardedQuery['includeSystem'] ?? null);
+        $requestDto->includeSystem = true;
+        $controller->listDriveChildren($requestDto);
+        $this->assertTrue($controller->forwardedQuery['includeSystem'] ?? null);
+    }
+
+    public function testTheFamilyCountsSendIncludeSystemFalseWhenNotGivenAndTheFlagWhenGiven(): void
+    {
+        $controller = $this->buildRecordingController();
+        $requestDto = new DriveChildrenGetRequestDto();
+        $requestDto->driveSpaceId = 3;
+        $controller->getDriveFamilyCounts($requestDto);
+        $this->assertSame('/spaces/3/familyCounts', $controller->forwardedPath);
+        $this->assertFalse($controller->forwardedQuery['includeSystem'] ?? null);
+        $requestDto->includeSystem = true;
+        $controller->getDriveFamilyCounts($requestDto);
+        $this->assertTrue($controller->forwardedQuery['includeSystem'] ?? null);
+    }
+
+    public function testTheFolderTreeSendsIncludeSystemFalseWhenNotGivenAndTheFlagWhenGiven(): void
+    {
+        $controller = $this->buildRecordingController();
+        $requestDto = new DriveFoldersGetRequestDto();
+        $requestDto->driveSpaceId = 3;
+        $controller->listDriveFolders($requestDto);
+        $this->assertSame('/spaces/3/folders', $controller->forwardedPath);
+        $this->assertFalse($controller->forwardedQuery['includeSystem'] ?? null);
+        $requestDto->includeSystem = true;
+        $controller->listDriveFolders($requestDto);
+        $this->assertTrue($controller->forwardedQuery['includeSystem'] ?? null);
+    }
+
     protected function buildRecordingController(): object
     {
         return new class {
@@ -88,7 +131,7 @@ class DriveSearchRoutesIncludeSystemUnitTest extends TestCase
                 $responseDto = new $responseDtoClass();
                 if ($responseDto instanceof DriveCrossSpaceSearchGetResponseDto) {
                     $responseDto->items = new DriveNodeListItems();
-                } elseif ($responseDto instanceof DriveNodesGetResponseDto) {
+                } elseif ($responseDto instanceof DriveNodesGetResponseDto || $responseDto instanceof DriveFoldersGetResponseDto) {
                     $responseDto->items = new DriveNodeListItems();
                 }
                 return $responseDto;

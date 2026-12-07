@@ -86,9 +86,9 @@ describe('drive trash over every space', () => {
 describe('the origin filter of the lists', () => {
   it('sends the origins as one comma list `origin` on children and search, nothing without them', () => {
     const requests = buildCloudDriveRequests('/api/drive');
-    assert.equal(requests.children({ driveSpaceId: 3, recursive: true, origins: ['AGENT', 'UPLOAD'] }).url, '/api/drive/spaces/3/children?recursive=true&origin=AGENT%2CUPLOAD');
+    assert.equal(requests.children({ driveSpaceId: 3, recursive: true, origins: ['AGENT', 'UPLOAD'] }).url, '/api/drive/spaces/3/children?includeSystem=false&recursive=true&origin=AGENT%2CUPLOAD');
     assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', origins: ['COPY'] }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=false&origin=COPY');
-    assert.equal(requests.children({ driveSpaceId: 3, origins: [] }).url, '/api/drive/spaces/3/children');
+    assert.equal(requests.children({ driveSpaceId: 3, origins: [] }).url, '/api/drive/spaces/3/children?includeSystem=false');
   });
 });
 
@@ -108,5 +108,18 @@ describe('system folders in the searches', () => {
     const requests = buildCloudDriveRequests('/api/drive');
     assert.equal(requests.uploaders({ driveSpaceId: 3, folderNodeId: 7, includeSystem: false }).url, '/api/drive/spaces/3/uploaders?folderNodeId=7&includeSystem=false');
     assert.equal(requests.folders({ driveSpaceId: 3, includeSystem: false }).url, '/api/drive/spaces/3/folders?includeSystem=false');
+  });
+
+  // the service shows system nodes to a manager when includeSystem is absent: every list always sends it
+  it('sends includeSystem on children, familyCounts, folders and uploaders always, false when it is not given', () => {
+    const requests = buildCloudDriveRequests('/api/drive');
+    assert.equal(requests.children({ driveSpaceId: 3, folderNodeId: 7 }).url, '/api/drive/spaces/3/children?folderNodeId=7&includeSystem=false');
+    assert.equal(requests.children({ driveSpaceId: 3, includeSystem: true }).url, '/api/drive/spaces/3/children?includeSystem=true');
+    assert.equal(requests.familyCounts({ driveSpaceId: 3, recursive: true }).url, '/api/drive/spaces/3/familyCounts?includeSystem=false&recursive=true');
+    assert.equal(requests.familyCounts({ driveSpaceId: 3, includeSystem: true }).url, '/api/drive/spaces/3/familyCounts?includeSystem=true');
+    assert.equal(requests.folders({ driveSpaceId: 3 }).url, '/api/drive/spaces/3/folders?includeSystem=false');
+    assert.equal(requests.folders({ driveSpaceId: 3, includeSystem: true }).url, '/api/drive/spaces/3/folders?includeSystem=true');
+    assert.equal(requests.uploaders({ driveSpaceId: 3 }).url, '/api/drive/spaces/3/uploaders?includeSystem=false');
+    assert.equal(requests.uploaders({ driveSpaceId: 3, includeSystem: true }).url, '/api/drive/spaces/3/uploaders?includeSystem=true');
   });
 });
