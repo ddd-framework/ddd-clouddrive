@@ -341,7 +341,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const space = useSpaceItem(query?.areaKey);
     const folderNodeId = !query || query.folderId === undefined ? undefined : query.folderId === 'root' ? (space.item?.rootNodeId ?? undefined) : Number(query.folderId);
     const uploadersQuery = api.useDriveUploadersQuery(
-      { driveSpaceId, folderNodeId, recursive: query?.recursive || undefined },
+      { driveSpaceId, folderNodeId, recursive: query?.recursive || undefined, includeSystem: false },
       { skip: driveSpaceId === 0 || (query?.folderId === 'root' && space.item === undefined) }
     );
     const answer = uploadersQuery.data;

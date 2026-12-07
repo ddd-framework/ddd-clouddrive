@@ -31,6 +31,17 @@
   named by path or reference is listed.
 - **Changed: the drive screen's search over our spaces sends `includeSystem: false`** (web `DriveCrossSpaceSearchArg`
   and `DriveSearchArg` take `includeSystem`), as its lists do.
+- **Fixed: the list calls send `includeSystem=false` explicitly.** `DriveNodesService::findNodeListPage()` /
+  `findNodesByListQuery()` on the children route, `findFolderItemsOfSpace()` / `findFoldersOfSpace()`,
+  `isFolderTreeTruncated()`, `findUploaderPage()` / `findUploaders()` and `DriveArchivesService::prepareNodeArchive()`
+  sent nothing for false, so drive service 0.5.0 showed system folders to a caller with MANAGE (and put them into an
+  archive). The drive screen's uploader filter sends `includeSystem: false` like its other calls (before, a manager
+  saw the uploaders of `work/` files). No host change.
+- **Fixed: `listFiles` at a space's root never counts hidden system folders.** The listing's `totalCount` was the root's
+  `childCount`, which counts `work/` and `.agent/`, so ddd-agents announced "+N more" entries no page answers. At a
+  root that hides them the count is the page's entries when the page is the only one, else unknown (null; the cursor
+  still says that more follow); elsewhere `childCount` as before
+  (`CloudDriveAgentDriveStoreService::buildListingTotalCount()`).
 - **Fixed: the browser sink keeps folders below a dot folder.** `CloudDriveBrowserFileSinkService::isSafeFolder()`
   accepts a segment starting with a dot (`FOLDER_SEGMENT_PATTERN`), still refusing `.`, `..`, empty and other unsafe
   segments, and `buildTargetFolder()` ignores a trailing slash: with ddd-agent-browser's
@@ -45,8 +56,8 @@
   refusal on the file. Before, `work/<x>` put foreign web files into `work/`, which drive service 0.5.0 releases
   unscanned. The folders come from the service's settings (`DriveServiceSettingsService::getUnscannedSystemFolderNames()`,
   new `DriveSystemFolderSettings::$scan`): `scan` false; without `scan` (a service before 0.5.0) every system folder
-  except `.agent`; `work` always unless the service names it scanned; settings that cannot be read: `work`, asked again
-  after 30 s. No host change; a downloads root (`AI.Browser.downloads.rootFolder`) below `work/` now refuses every
+  except `.agent`; `work` always unless the service names it scanned; settings that cannot be read (a refresh after the
+  600 s cache included): the last list the process read, `work` only when it never read one, asked again after 30 s. No host change; a downloads root (`AI.Browser.downloads.rootFolder`) below `work/` now refuses every
   file: move it (default `web`, or `.agent/web`).
 - **Fixed: a folder segment of the browser sink never ends with a dot or a space.** `FOLDER_SEGMENT_PATTERN` follows
   ddd-agent-browser's web root rule (one leading dot, last character a letter, digit, dash or underscore, at most 120

@@ -100,4 +100,10 @@ describe('system folders in the searches', () => {
     assert.equal(requests.crossSpaceSearch({ query: 'plan', spaceIds: '3', includeSystem: false }).url, '/api/drive/search?query=plan&spaceIds=3&includeSystem=false');
     assert.equal(requests.crossSpaceSearch({ query: 'plan' }).url, '/api/drive/search?query=plan');
   });
+
+  it('sends includeSystem=false on the uploaders and folders lists the screen asks for', () => {
+    const requests = buildCloudDriveRequests('/api/drive');
+    assert.equal(requests.uploaders({ driveSpaceId: 3, folderNodeId: 7, includeSystem: false }).url, '/api/drive/spaces/3/uploaders?folderNodeId=7&includeSystem=false');
+    assert.equal(requests.folders({ driveSpaceId: 3, includeSystem: false }).url, '/api/drive/spaces/3/folders?includeSystem=false');
+  });
 });

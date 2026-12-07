@@ -219,15 +219,15 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             $agentDriveListing->agentDriveFiles->add($agentDriveFile);
             return $agentDriveListing;
         }
-        $agentDriveListing->totalCount = (int)$driveNode->childCount;
         // C1: one page of the folder with the service's cursor; system folders only inside one the agent lists by name
         // (`work/<key>`, `.agent`), the root of every mount hides them: the rule of findFiles
+        $includesSystemNodes = CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow($driveNode);
         $driveNodeListPage = $this->getAgentDriveServiceCallsService()->findChildrenPage(
             (int)$driveNode->driveSpaceId,
             (int)$driveNode->id,
             $cursor,
             $limit,
-            CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow($driveNode)
+            $includesSystemNodes
         );
         $childNodes = $driveNodeListPage->driveNodes;
         $nextCursor = $driveNodeListPage->nextCursor;
@@ -236,7 +236,22 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             $agentDriveListing->agentDriveFiles->add($agentDriveFile);
         }
         $agentDriveListing->nextCursor = $nextCursor;
+        $agentDriveListing->totalCount = static::buildListingTotalCount($driveNode, $includesSystemNodes, $cursor, $nextCursor, $childNodes->count());
         return $agentDriveListing;
+    }
+
+    /**
+     * The entry count of a listed folder: the folder's `childCount`, except at a space's root that hides its system
+     * folders (`work`, `.agent` are root folders only), where `childCount` counts them too and the service answers no
+     * count without them: the entries of the page when it is the only one, else null (unknown; the cursor still says
+     * that more follow). A count that includes hidden folders would promise entries ("+N more") no page answers.
+     */
+    public static function buildListingTotalCount(DriveNode $folderNode, bool $includesSystemNodes, ?string $cursor, ?string $nextCursor, int $pageEntryCount): ?int
+    {
+        if ($includesSystemNodes || !$folderNode->isRoot()) {
+            return (int)$folderNode->childCount;
+        }
+        return $cursor === null && $nextCursor === null ? $pageEntryCount : null;
     }
 
     public function findDriveFiles(AgentToolCallProvenance $callProvenance, array $agentDrivePaths): AgentDriveFiles

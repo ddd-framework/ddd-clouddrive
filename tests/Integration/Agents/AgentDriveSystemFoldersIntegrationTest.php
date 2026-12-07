@@ -78,6 +78,8 @@ class AgentDriveSystemFoldersIntegrationTest extends AgentDriveServerTestCase
         ));
 
         self::assertSame(['Docs'], $listNames(''), 'the root of a mounted space hides work/ and .agent/, as findFiles does');
+        $rootListing = $this->asAgent(fn() => static::getStore()->listDriveFiles($this->buildProvenance(), static::buildPath($libraryMount, ''), null, 50));
+        self::assertSame(1, $rootListing->totalCount, 'the count of a root hiding its system folders leaves them out');
         self::assertSame(['draft-scratch.txt'], $listNames('work/conversation-1'), 'a system folder named by path is listed');
         self::assertSame(['draft-page.html'], $listNames('.agent/pages'));
         self::assertSame(['draft-plan.txt'], $findNames(''), 'the whole mounted space: no system nodes');

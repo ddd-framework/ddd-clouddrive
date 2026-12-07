@@ -26,6 +26,12 @@ Since: v0.14.2
   `work/…` is refused")
 - **Changed: the drive screen's search over our spaces sends `includeSystem: false`** (web `DriveSearchArg`,
   `DriveCrossSpaceSearchArg`) — CHANGELOG.md; README.md (the screen sends false)
+- **Fixed: the list calls send `includeSystem=false` explicitly** (`DriveNodesService` children route,
+  `findFolderItemsOfSpace()`, `isFolderTreeTruncated()`, `findUploaderPage()`, `DriveArchivesService::prepareNodeArchive()`;
+  the screen's uploader filter sends `includeSystem: false`) — CHANGELOG.md; SKILL.md Troubleshooting (row "`work/`
+  scratch or `.agent/` files turn up in a search or `findFiles`")
+- **Fixed: `listFiles` at a space's root never counts hidden system folders** (`totalCount` the page's entries on a
+  single page, else null) — CHANGELOG.md; references/agent-part.md ("System folders")
 - **Fixed: the browser sink keeps folders below a dot folder** (`FOLDER_SEGMENT_PATTERN` takes one leading dot, never
   a trailing dot or space, at most 120 characters, the rule of ddd-agent-browser's web root; `isSafeFolder()` still
   refuses `.`, `..` and empty segments, `buildTargetFolder()` ignores a trailing slash) —
@@ -52,7 +58,10 @@ Since: v0.14.2
 - `DriveServiceSettingsService::getUnscannedSystemFolderNames()` and its constants `KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES`,
   `SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING`, `UNAVAILABLE_RETRY_SECONDS`; `DriveSystemFolderSettings::$scan`
   (`?bool`, null from a service before 0.5.0) — CHANGELOG.md; references/browser-file-sink.md;
-  references/scan-and-malware-scanners.md
+  references/scan-and-malware-scanners.md; after a failed refresh the last list read stays in force — CHANGELOG.md;
+  references/browser-file-sink.md
+- `CloudDriveAgentDriveStoreService::buildListingTotalCount()` (public static; the entry count of a listing without
+  hidden system folders) — CHANGELOG.md; references/agent-part.md
 - web: `includeSystem` on `DriveSearchArg` and `DriveCrossSpaceSearchArg` (optional fields of existing types) —
   CHANGELOG.md
 - Changed, not new: `CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN` (one leading dot, no trailing dot or
@@ -115,6 +124,14 @@ Since: v0.14.2
   the drive service's working tree: 75 errors, all one server-side cause (an uncommitted change there drops a
   `DriveBlobs` column and the schema step refuses the destructive diff); against an export of its committed HEAD:
   525 tests green. `web/`: typecheck and 259 tests green.
+- Fixes after the second pass (built by another session, the same release): the list calls send `includeSystem=false`
+  explicitly (unit test of the sent query of the children route, folders, folder-tree truncation, uploaders and the
+  archive body; web test of the uploaders and folders URLs), a failed settings refresh keeps the last known list of
+  unscanned system folders (unit test: `tmp` with `scan` false stays refused after the refresh fails, one ask per
+  30 s), `listFiles` at a root that hides system folders counts only what it shows (unit test of
+  `buildListingTotalCount()`, an integration assertion on a mounted space's root). `vendor/bin/phpunit` (unit; the
+  integration suite skipped, its drive service is being changed by another session): 528 tests, 75 skipped;
+  `web/`: typecheck and 260 tests green.
 - Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (agent-part.md,
   browser-file-sink.md, scan-and-malware-scanners.md, web-screen-and-places.md, two Troubleshooting rows from the
   change and one from the pass); no new trigger needed, "agent part", the drive search, the browser sink and the
@@ -153,14 +170,11 @@ Since: v0.14.2
   and the reason on each line instead of an early answer of the tool.
 - The scan rule of the browser sink is enforced by the client only: the drive service takes an untrusted write
   (`isContentUntrusted`) into a system folder whose `scan` is off. A refusal (or a forced scan) of such writes on the
-  service would close the 600 s window after a `scan` change, the stale fallback after a failed refresh
-  (`DriveServiceSettingsService.php:115`) and a folder taken out of `systemFolders`.
+  service would close the 600 s window after a `scan` change (a failed refresh keeps the last list read, so it lasts
+  until the service answers again) and a folder taken out of `systemFolders`.
 - With a service before 0.5.0 `.agent` counts as scanned (`DriveServiceSettingsService.php:30`); a host that named
   `.agent` in that service's `systemFolders` had it released unscanned there.
-- `listFiles` at a mount's root announces `totalCount` from `childCount`, hidden system folders included
-  (`CloudDriveAgentDriveStoreService.php:222`); ddd-agents' "+N more" may promise entries no page answers.
-- The list calls send nothing for `includeSystem` false (`DriveNodesService.php:356`, `:408`, `:570`, `:579`,
-  `DriveArchivesService.php:54`), so the service shows system nodes to a MANAGE caller; the screen's uploader filter
-  (`web/src/screen/useCloudDriveFileAdapter.ts:343`) does not set it and lists uploaders of `work/` files to a manager.
-- A host whose drive service is unreachable when the sink asks for the settings refuses only `work` for 30 s (a
-  further unscanned system folder of its own configuration is not known then); the write itself fails in that case.
+- `listFiles` at a root that hides system folders gives no count when the folder spans several pages (the service
+  answers no count without system nodes); ddd-agents then shows no "+N more", `nextCursor` still says more follow.
+- A process whose first settings read fails refuses only `work` for 30 s (a further unscanned system folder of the
+  host's configuration is not known then); the write itself fails in that case.

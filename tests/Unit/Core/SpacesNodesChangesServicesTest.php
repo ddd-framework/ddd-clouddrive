@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\CloudDrive\Unit\Core;
 
 use DDD\Domain\Base\Entities\StaticRegistry;
+use DDD\Domain\CloudDrive\Entities\Archives\DriveArchive;
 use DDD\Domain\CloudDrive\Entities\Changes\DriveChangeEvent;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
@@ -18,6 +19,7 @@ use DDD\Domain\CloudDrive\Entities\Settings\DriveSpaceKindSettings;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
+use DDD\Domain\CloudDrive\Services\DriveArchivesService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveChangesService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
@@ -256,6 +258,47 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
             '/api/drive/spaces/5/search false',
             '/api/drive/spaces/5/search true',
         ], $sentIncludeSystem, 'findChildren() hides system nodes unless asked; every search names its choice (a service from 0.5.0 shows them to a manager when not given)');
+    }
+
+    public function testListCallsAndTheArchiveSendIncludeSystemFalseExplicitly(): void
+    {
+        $emptyAnswer = '{"driveNodes":{"elements":[]},"items":{"elements":[]},"isTruncated":false}';
+        $this->queueJson($emptyAnswer, $emptyAnswer, $emptyAnswer, $emptyAnswer, $emptyAnswer, $emptyAnswer, '{"driveArchiveId":3,"fileName":"a.zip"}');
+        $driveNodesService = static::getDriveNodesService();
+        $driveSpace = new DriveSpace();
+        $driveSpace->id = 5;
+
+        $driveNodeListQuery = new DriveNodeListQuery();
+        $driveNodeListQuery->folderNodeId = 20;
+        $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery);
+        $driveNodeListQuery->includeSystem = true;
+        $driveNodesService->findNodesByListQuery($driveSpace, $driveNodeListQuery);
+        $this->asUser(fn() => $driveNodesService->findUploaderPage(5));
+        $driveNodesService->findFolderItemsOfSpace($driveSpace);
+        $driveNodesService->isFolderTreeTruncated($driveSpace);
+        $driveNodesService->findFoldersOfSpace($driveSpace, 10, true);
+        $driveArchivesService = new class () extends DriveArchivesService {
+            public function mintDownloadUrl(DriveArchive $driveArchive, int $driveSpaceId, bool $isExternal): string
+            {
+                return 'https://host.test/archive';
+            }
+        };
+        $driveArchivesService->prepareNodeArchive(5, [20]);
+
+        $sentIncludeSystem = [];
+        foreach (array_slice($this->requests, 0, 6) as $request) {
+            parse_str((string)parse_url($request['url'], PHP_URL_QUERY), $query);
+            $sentIncludeSystem[] = (string)parse_url($request['url'], PHP_URL_PATH) . ' ' . ($query['includeSystem'] ?? 'not sent');
+        }
+        $this->assertSame([
+            '/api/drive/spaces/5/children false',
+            '/api/drive/spaces/5/children true',
+            '/api/drive/spaces/5/uploaders false',
+            '/api/drive/spaces/5/folders false',
+            '/api/drive/spaces/5/folders false',
+            '/api/drive/spaces/5/folders true',
+        ], $sentIncludeSystem, 'a service from 0.5.0 shows system nodes to a manager when the parameter is missing');
+        $this->assertFalse($this->findRequestBody(6)['includeSystem'] ?? null, 'the archive body names false too');
     }
 
     public function testCrossSpaceSearchAlwaysSendsIncludeSystem(): void

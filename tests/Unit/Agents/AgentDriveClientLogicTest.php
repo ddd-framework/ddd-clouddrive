@@ -133,6 +133,21 @@ class AgentDriveClientLogicTest extends TestCase
         self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false], CloudDriveAgentDriveStoreService::buildCopyWriteFields(false, null));
     }
 
+    public function testTheListingCountNeverIncludesHiddenSystemFolders(): void
+    {
+        $rootNode = DriveNode::newInstance();
+        $rootNode->childCount = 5;
+        $subFolderNode = DriveNode::newInstance();
+        $subFolderNode->parentNodeId = 1;
+        $subFolderNode->childCount = 7;
+
+        self::assertSame(7, CloudDriveAgentDriveStoreService::buildListingTotalCount($subFolderNode, false, null, 'next', 3), 'below the root no system folder is hidden: the counter');
+        self::assertSame(5, CloudDriveAgentDriveStoreService::buildListingTotalCount($rootNode, true, null, 'next', 3), 'system nodes listed: the counter');
+        self::assertSame(3, CloudDriveAgentDriveStoreService::buildListingTotalCount($rootNode, false, null, null, 3), 'a root hiding them on one page: its entries, not the counter');
+        self::assertNull(CloudDriveAgentDriveStoreService::buildListingTotalCount($rootNode, false, null, 'next', 3), 'more pages: unknown, the cursor says more follow');
+        self::assertNull(CloudDriveAgentDriveStoreService::buildListingTotalCount($rootNode, false, 'previous', null, 3), 'a later page: unknown');
+    }
+
     public function testTheTransferSourceCarriesTheVersionAndTheBlobFactsOfD5(): void
     {
         $versionState = new stdClass();

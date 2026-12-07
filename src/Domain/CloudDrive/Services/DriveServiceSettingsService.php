@@ -40,6 +40,12 @@ class DriveServiceSettingsService extends Service
     protected int $unavailableUntil = 0;
 
     /**
+     * @var string[]|null The answer of {@see getUnscannedSystemFolderNames()} from the last settings read; kept when a
+     *     later refresh fails (null: never read in this process)
+     */
+    protected ?array $lastKnownUnscannedSystemFolderNames = null;
+
+    /**
      * @throws Exception when the service cannot be asked
      */
     public function getSettings(): DriveServiceSettings
@@ -58,6 +64,7 @@ class DriveServiceSettingsService extends Service
         $this->driveServiceSettings = $driveServiceSettings;
         $this->loadedAt = $driveServiceSettings !== null ? time() : 0;
         $this->unavailableUntil = 0;
+        $this->lastKnownUnscannedSystemFolderNames = null;
     }
 
     public function reset(): void
@@ -100,21 +107,22 @@ class DriveServiceSettingsService extends Service
      * The system folders whose files the service releases without a malware scan: each folder whose `scan` is false;
      * a folder without `scan` (a service before 0.5.0) except {@see SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING};
      * always {@see KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES} unless the service names `scan` true for it. When the settings
-     * cannot be read, the known ones (`work`), and the service is not asked again for
-     * {@see UNAVAILABLE_RETRY_SECONDS}. Never throws: a writer of foreign files refuses these folders.
+     * cannot be read (a refresh after {@see CACHE_SECONDS} included), the last answer of this process, or the known
+     * ones (`work`) when they were never read; the service is not asked again for {@see UNAVAILABLE_RETRY_SECONDS}.
+     * Never throws: a writer of foreign files refuses these folders.
      *
      * @return string[] folder names, exact (the drive compares a root folder's name exactly)
      */
     public function getUnscannedSystemFolderNames(): array
     {
         if ($this->unavailableUntil > time()) {
-            return static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
+            return $this->lastKnownUnscannedSystemFolderNames ?? static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
         }
         try {
             $driveSystemFolderSettingsList = $this->getSettings()->systemFolders;
         } catch (Throwable) {
             $this->unavailableUntil = time() + static::UNAVAILABLE_RETRY_SECONDS;
-            return static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
+            return $this->lastKnownUnscannedSystemFolderNames ?? static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
         }
         $unscannedFolderNames = [];
         $scannedFolderNames = [];
@@ -132,7 +140,8 @@ class DriveServiceSettingsService extends Service
                 $unscannedFolderNames[] = $knownFolderName;
             }
         }
-        return array_values(array_unique($unscannedFolderNames));
+        $this->lastKnownUnscannedSystemFolderNames = array_values(array_unique($unscannedFolderNames));
+        return $this->lastKnownUnscannedSystemFolderNames;
     }
 
     public function getDriveServiceClient(): DriveServiceClient

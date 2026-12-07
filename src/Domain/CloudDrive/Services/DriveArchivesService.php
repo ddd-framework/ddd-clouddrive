@@ -51,7 +51,7 @@ class DriveArchivesService extends Service
         $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/spaces/' . $driveSpaceId . '/archives', [], [
             'driveNodeIds' => array_values(array_map('intval', $driveNodeIds)),
             'fileName' => $fileName,
-            'includeSystem' => $includeSystem ? true : null,
+            'includeSystem' => $includeSystem,
         ]);
         $driveArchive = static::buildArchive($driveServiceResponse);
         $driveArchive->downloadUrl = $this->mintDownloadUrl($driveArchive, $driveSpaceId, false);

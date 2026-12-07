@@ -188,6 +188,29 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         self::assertNull($this->buildSinkWithSettings(static fn(): DriveServiceSettings => $workScannedSettings)->findUnscannedSystemFolderReason('work/x/a.pdf'), 'a service that scans work/ takes it');
     }
 
+    public function testAFailedRefreshKeepsTheLastKnownUnscannedSystemFolders(): void
+    {
+        $unscannedTmpSettings = new DriveServiceSettings();
+        $tmpFolderSettings = new DriveSystemFolderSettings();
+        $tmpFolderSettings->name = 'tmp';
+        $tmpFolderSettings->scan = false;
+        $unscannedTmpSettings->systemFolders->add($tmpFolderSettings);
+        $askedCount = 0;
+        $refreshFailingSink = $this->buildSinkWithSettings(static function () use (&$askedCount, $unscannedTmpSettings): DriveServiceSettings {
+            $askedCount++;
+            if ($askedCount > 1) {
+                throw new DriveServiceUnavailableException('the drive service does not answer');
+            }
+            return $unscannedTmpSettings;
+        });
+
+        self::assertNotNull($refreshFailingSink->findUnscannedSystemFolderReason('tmp/a.pdf'), 'read: tmp is not scanned');
+        self::assertNotNull($refreshFailingSink->findUnscannedSystemFolderReason('tmp/a.pdf'), 'the refresh fails: the last known list still refuses tmp');
+        self::assertNotNull($refreshFailingSink->findUnscannedSystemFolderReason('work/x/a.pdf'));
+        self::assertNull($refreshFailingSink->findUnscannedSystemFolderReason('web/example.com/a.pdf'));
+        self::assertSame(2, $askedCount, 'after the failure the service is not asked again within the retry window');
+    }
+
     public function testAFolderBelowADotFolderKeepsItsPageSubfolders(): void
     {
         $browserFileSinkService = new CloudDriveBrowserFileSinkService();

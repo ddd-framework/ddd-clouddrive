@@ -353,7 +353,7 @@ class DriveNodesService extends EntitiesService
                 'folderNodeId' => $driveNodeListQuery->folderNodeId,
                 'recursive' => $driveNodeListQuery->isRecursive ? true : null,
                 'query' => $driveNodeListQuery->nameQuery,
-                'includeSystem' => $driveNodeListQuery->includeSystem ? true : null,
+                'includeSystem' => $driveNodeListQuery->includeSystem,
             ];
         }
         $driveNodeListPage = $this->requestNodeListPage((int)$driveSpace->id, $query, $usesSearchRoute);
@@ -405,7 +405,7 @@ class DriveNodesService extends EntitiesService
         $driveServiceResponse = $this->readFromService('GET', '/spaces/' . $driveSpaceId . '/uploaders', [
             'folderNodeId' => $folderNodeId,
             'recursive' => $isRecursive ? true : null,
-            'includeSystem' => $includeSystem ? true : null,
+            'includeSystem' => $includeSystem,
         ]);
         $driveUploaders = $driveServiceResponse->hydrate('items', DriveUploaders::class) ?? new DriveUploaders();
         $audience = $this->getDriveCallContextsService()->buildCurrentCallContext()->audience;
@@ -567,7 +567,7 @@ class DriveNodesService extends EntitiesService
     /** C2 as list items (names filled); `isTruncated` of the answer is lost here: use {@see self::isFolderTreeTruncated()} */
     public function findFolderItemsOfSpace(DriveSpace $driveSpace, bool $includeSystem = false): DriveNodeListItems
     {
-        $driveServiceResponse = $this->readFromService('GET', '/spaces/' . (int)$driveSpace->id . '/folders', ['includeSystem' => $includeSystem ? true : null]);
+        $driveServiceResponse = $this->readFromService('GET', '/spaces/' . (int)$driveSpace->id . '/folders', ['includeSystem' => $includeSystem]);
         $driveNodeListItems = $driveServiceResponse->hydrate('items', DriveNodeListItems::class) ?? new DriveNodeListItems();
         $this->getDriveActorNamesService()->fillNames([$driveNodeListItems]);
         return $driveNodeListItems;
@@ -576,7 +576,7 @@ class DriveNodesService extends EntitiesService
     /** Whether the space holds more folders than C2 answers (5000) */
     public function isFolderTreeTruncated(DriveSpace $driveSpace, bool $includeSystem = false): bool
     {
-        return (bool)$this->readFromService('GET', '/spaces/' . (int)$driveSpace->id . '/folders', ['includeSystem' => $includeSystem ? true : null])->get('isTruncated');
+        return (bool)$this->readFromService('GET', '/spaces/' . (int)$driveSpace->id . '/folders', ['includeSystem' => $includeSystem])->get('isTruncated');
     }
 
     /**
