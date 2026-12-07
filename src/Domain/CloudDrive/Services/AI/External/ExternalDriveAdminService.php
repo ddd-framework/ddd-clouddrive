@@ -194,8 +194,9 @@ class ExternalDriveAdminService extends Service
 
     /**
      * The external spaces the account reaches, by display name: its own drive connections and the ones released to an
-     * agent space it is a member of, each root the release that holds it allows. A connection that is expired or
-     * paused is listed with its status (nothing of it can be read until it is connected again).
+     * agent space it is a member of, each root the release that holds it allows. A connection that is expired, whose
+     * grant was revoked at the provider (GRANT_REVOKED) or paused is listed with its status (nothing of it can be read
+     * until it is connected again or resumed).
      */
     public function findSpaceListItemsOfAccount(int $accountId, bool $managesSystemConnections = false): DriveExternalSpaceListItems
     {
@@ -403,8 +404,8 @@ class ExternalDriveAdminService extends Service
 
     /**
      * Every drive connection the account reaches as a person ({@see AgentConnectionReach::ofPerson()}: its own, and
-     * the ones released to an agent space it is a member of), also one with no released root and one that is expired
-     * or paused, each with its number of places. A connection is a drive connection when the account's FILES level
+     * the ones released to an agent space it is a member of), also one with no released root and one that is expired,
+     * revoked at the provider (GRANT_REVOKED) or paused, each with its number of places. A connection is a drive connection when the account's FILES level
      * is not OFF. Another account's private connection (no release) is never in it, whatever the account's role.
      * Built from the stored rows only, no provider call. `$driveExternalSpaceListItems` (the account's listed spaces)
      * gives the number of places; without it the reachable spaces are counted.

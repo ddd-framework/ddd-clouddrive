@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.2
 
 - **Fixed: a connection whose grant the provider revoked is locked like an expired one (ddd-agents 0.25).** ddd-agents
   0.25.0 marks a refused refresh `GRANT_REVOKED` instead of `EXPIRED`. `ExternalDriveAdminService::findUnavailableReasonCode()`
@@ -9,8 +9,11 @@
   provider" for `GRANT_REVOKED`; a refusal during the call (`AgentConnectionGrantRevokedException`) answers the same.
   New public static checks `doesConnectionNeedReconnect()` (ddd-agents' `needsReconnect()`, with an older ddd-agents
   `EXPIRED` only) and `isConnectionGrantRevoked()`. The space facts' identity line reads "connection grant revoked".
-  Works beside ddd-agents 0.17 to 0.25 (no new minimum). Nothing to change for a host; a host that compared the
-  connection status with `EXPIRED` itself uses `doesConnectionNeedReconnect()`.
+  Works beside ddd-agents 0.17 to 0.25 (no new minimum; before 0.25 both checks read `EXPIRED` only). The space and
+  connection lists keep such a connection listed through ddd-agents 0.25's listed statuses (no change here). Nothing
+  to change for a host; a host that compared the connection status with `EXPIRED` itself uses
+  `doesConnectionNeedReconnect()`. A web screen before 0.15.2 draws `GRANT_REVOKED` as an error ("Connection failed",
+  "Error") and still locks the place.
 - **Changed (web): `GRANT_REVOKED` is a known connection status** (`DriveExternalConnectionStatus`): chip and
   navigator label "Access revoked", warning tone like an expired connection, the banner notice and the search's
   "not searched" reason name the revoked access; new texts with hints in `i18n/hints.json` and `i18n-keys.json`.

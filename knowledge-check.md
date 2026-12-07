@@ -11,11 +11,13 @@ Since: v0.15.1
   `translateProviderFailure()`) — CHANGELOG.md; README.md (external drives: the unusable place, the table of a
   place's refusals); references/external-drives-and-search.md (connections in the list, the reason table, the status
   checks, the refusal table); the class documentation of `DriveExternalSpaceUnavailableException`,
-  `DriveExternalConnectionListItem::$status`, `DriveExternalSpaceFacts::$status`
+  `DriveExternalConnectionListItem::$status`, `DriveExternalSpaceFacts::$status`,
+  `ExternalDriveAdminService::findSpaceListItemsOfAccount()` and `findConnectionListItemsOfAccount()`
 - **Changed (web): `GRANT_REVOKED` is a known connection status** (`DriveExternalConnectionStatus`,
   `externalDriveConnectionChipLabelOf()`, `externalDriveConnectionStatusOf()`, `externalDriveConnectionStatusLabelOf()`,
   `externalDriveStatusNoticeOf()`, `externalDriveNotSearchedReasonOf()`) — CHANGELOG.md; web/src/types.ts;
-  references/web-screen-and-places.md (navigator states); web/i18n/hints.json, web/i18n-keys.json
+  references/web-screen-and-places.md (navigator states); references/web-exports.md (the status notice, label and
+  chip rows); web/i18n/hints.json, web/i18n-keys.json
 - **Changed (Composer):** require-dev ddd-agents `^0.25.0`, the suggest names 0.25 — CHANGELOG.md; composer.json
 
 ## New symbols
@@ -28,12 +30,36 @@ Since: v0.15.1
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- PENDING: a session that did not build the change reads `git diff v0.15.1..HEAD` and fills this section before the tag.
-- Verified by the building session (not the pass): `vendor/bin/phpunit` (unit suite) against the unreleased ddd-agents
-  0.25.0 in a local vendor copy: 539 tests, 75 skipped (integration, no drive service); `web/`: typecheck, 261 tests,
-  `i18n:check` ok. The suite needs ddd-agents 0.25.0 on Packagist (require-dev `^0.25.0`) to run from a fresh install.
+- Checked by: a session that did not build the change, reading `git diff v0.15.1..HEAD` (CHANGELOG.md, README.md,
+  references external-drives-and-search.md and web-screen-and-places.md, `ExternalDriveAdminService`,
+  `DriveExternalSpaceUnavailableException`, `DriveExternalSpaceFacts`, `DriveExternalConnectionListItem`, the tests and
+  fakes, web/src/types.ts and the four screen helpers), every other site of the connection state in `src/` and
+  `web/src/`, and ddd-agents 0.25.0 (`AgentConnection::needsReconnect()`, `RECONNECT_NEEDED_STATUSES`,
+  `AgentConnectionGrantRevokedException` extends `AgentConnectionExpiredException`,
+  `AgentConnectionsService::USABLE_LIST_STATUSES`).
+- CHANGELOG against the diff: the entries match the code. Sharpened: the fallback wording (before 0.25 both checks
+  read `EXPIRED` only), the lists take `GRANT_REVOKED` from ddd-agents' listed statuses, and what a web screen before
+  0.15.2 shows.
+- Fallback on ddd-agents 0.17–0.24: `needsReconnect()` and `STATUS_GRANT_REVOKED` arrive together in 0.25.0 (absent
+  in v0.17.0 to v0.24.1); `doesConnectionNeedReconnect()` falls back on `STATUS_EXPIRED`, `isConnectionGrantRevoked()`
+  reads the constant only after `method_exists()` (short-circuit), `instanceof AgentConnectionGrantRevokedException`
+  of a missing class is false without autoloading. Run against the v0.24.1 `AgentConnection`: EXPIRED needs the
+  reconnect, every other status (a stored `GRANT_REVOKED` string included) does not, revoked is always false, no error.
+- Every expired site handles revoked: `findUnavailableReasonCode()` (and so `throwIfSpaceUnavailable()`, which
+  `translateProviderFailure()` checks first), the catch of `runPlaceRead()` (the subclass), `statusSince` (every
+  status but CONNECTED); `isUsable()` checks (`ExternalDriveSpacesService`, `DriveSpaceTitlesService`) refuse it
+  already. Web: `externalDriveConnectionStatusOf()`, the status label, the chip, the banner notice, the search's
+  not-searched reason; reconnect links key on `canReconnect` and not CONNECTED, the reason-code paths are unchanged
+  (`CONNECTION_EXPIRED`).
+- Version: a patch is right. No `require` or `conflict` change (ddd-agents `<0.17.0` stays), additive public statics
+  and one more value of an open string union; the sandbox's `^0.15.0` and its conflict `>=0.16.0` admit 0.15.2.
+- Gaps filled: CHANGELOG.md (fallback, lists, older web screens), references/external-drives-and-search.md (override
+  through a subclass, the listed statuses), references/web-exports.md (three status rows), the class documentation of
+  `findSpaceListItemsOfAccount()` and `findConnectionListItemsOfAccount()`.
+- Verified: `vendor/bin/phpunit` with the integration suite against the drive service (port 18189, PostgreSQL 5436)
+  and ddd-agents 0.25.0 from Packagist: 539 tests green, none skipped; `web/`: typecheck, 261 tests, `i18n:check` ok.
 - Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (references
-  external-drives-and-search.md, web-screen-and-places.md); no new trigger needed, "connected drives as places" and
+  external-drives-and-search.md, web-screen-and-places.md, web-exports.md); no new trigger needed, "connected drives as places" and
   "a drive call answers 4xx" already route here.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
   - "A connected Google Drive place shows 'Access revoked' and its files answer CONNECTION_EXPIRED: why?" picks
@@ -41,6 +67,8 @@ Since: v0.15.1
 
 ## Open points
 
+- `ExternalDriveSpacesService` refuses an unusable connection with the sentence "(disconnected, expired or paused)",
+  which does not name a revoked grant (wording only; the 403 is right).
 - `GRANT_REVOKED` shares the reason code `CONNECTION_EXPIRED` (no distinct code, so screens before 0.15.2 keep
   locking the place); a screen that must tell the two apart reads the place's `status`.
 - `includeSystem` true is answered to any reader of a space, not only to a manager; system nodes are hidden, not

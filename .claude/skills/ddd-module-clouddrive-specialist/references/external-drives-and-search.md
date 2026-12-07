@@ -122,9 +122,10 @@ Content and write routes answer 403 `DriveExternalSpaceUnavailableException` (`r
 | `ROOT_GONE` | the root's row is LOST: the provider no longer has it |
 
 `ExternalDriveAdminService::findUnavailableReasonCode()` decides it; `doesConnectionNeedReconnect()` (ddd-agents'
-`needsReconnect()`, before 0.25 `EXPIRED` only) and `isConnectionGrantRevoked()` are the status checks, overridable
-by a host. Only an account that reaches the connection gets
-the reason; anyone else the plain refusal. List and space routes still answer the facts.
+`needsReconnect()`, before 0.25 `EXPIRED` only) and `isConnectionGrantRevoked()` (false before 0.25) are the status
+checks, public static and called through `static::`, so a host's subclass of the service overrides them. The lists
+take `GRANT_REVOKED` from ddd-agents' `AgentConnectionsService::USABLE_LIST_STATUSES` (0.25), no change here. Only an
+account that reaches the connection gets the reason; anyone else the plain refusal. List and space routes still answer the facts.
 
 ## Refusals of a place's reads
 

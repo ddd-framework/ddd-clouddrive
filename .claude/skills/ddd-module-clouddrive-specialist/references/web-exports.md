@@ -54,7 +54,7 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `externalDriveProviderNameOf(provider)`, `ExternalDriveProviderIcon` | the provider's product name (never translated; an unknown code reads as itself) and its icon |
 | `externalDriveNativeTypeNameOf(kind)`, `isNativeExternalDocument(kind)`, `hasExternalDocumentView(kind)` | the provider's name of a native document type; whether an item is a native document (Doc, Sheet, Slides, other: no bytes of its own); whether the server can show and copy it (not `GOOGLE_OTHER`, not a folder) |
 | `ExternalDriveRights`, `externalDriveRightsOf(external)` | `READ`, `WRITE` or `WRITE_AND_TRASH` from the space facts; `EXTERNAL_DRIVE_RIGHTS_LABELS` (translate with the context `external-drive-rights`), `EXTERNAL_DRIVE_RIGHTS_TONES` (neutral, info, warning), `EXTERNAL_DRIVE_ACCESS_NOTES` (the drawer's "Your access") |
-| `externalDriveStatusNoticeOf(status)` | the notice of a connection that cannot be used, `null` while connected |
+| `externalDriveStatusNoticeOf(status)` | the notice of a connection that cannot be used, `null` while connected (`GRANT_REVOKED`: the access was revoked at the provider, reconnect) |
 | `ExternalDriveFileDetailsContext` | the translated texts `externalDriveFileDetailsOf()` needs for the drawer's origin card and access |
 | `safeExternalLinkOf(link)` | the provider link only when it is a plain `https://` address, else `null` |
 | `EXTERNAL_DRIVE_CHILDREN_PAGE_SIZE` (200), `EXTERNAL_DRIVE_SEARCH_PAGE_SIZE` (50) | the page sizes of a folder and of a search in a connected drive (the routes' defaults; the provider answers at most 100 hits) |
@@ -69,7 +69,7 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `CloudDriveNavigatorView` | what `cloudDriveNavigatorOf()` hands the navigator: the areas, the two sections, the groups |
 | `CloudDrivePlacesView`, `CloudDriveOwnGroupView`, `CloudDriveConnectionView` | what `cloudDrivePlacesOf()` hands the overview: our spaces by group, each connection with the places the reader sees (none: nothing released yet) |
 | `CLOUD_DRIVE_OWN_SECTION_KEY`, `CLOUD_DRIVE_CONNECTED_SECTION_KEY`, `cloudDriveConnectionGroupKeyOf(id)` | the navigator keys: `own`, `connected`, `connection-<agentConnectionId>` |
-| `externalDriveConnectionStatusLabelOf(status)`, `externalDriveRootKindLabelOf(rootKind)` | the state label (`null` while connected) and a place's root kind as its second line (translate both) |
+| `externalDriveConnectionStatusLabelOf(status)`, `externalDriveRootKindLabelOf(rootKind)` | the state label (`null` while connected; `GRANT_REVOKED` reads "Access revoked") and a place's root kind as its second line (translate both) |
 
 ## Search over every place
 
@@ -92,7 +92,7 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `useCloudDriveAreaHead(options)`, `UseCloudDriveAreaHeadOptions` | the head of the open place as `FileManager areaHead`: the host's texts per group or role, the file count, the switch between sibling spaces under one parent entry, a connected drive's own name and state |
 | `CloudDriveSpaceHeadOptions`, `CloudDriveSpaceHeadText` | the host's head texts (`CloudDriveScreenProps.spaceHead`) per group and role; English texts the screen translates, `%parent%` / `%name%` placeholders |
 | `cloudDriveHeadTextOf()`, `fillCloudDriveHeadText()`, `cloudDriveHeadTitleOf()`, `cloudDriveSiblingSpacesOf()` | the group's text with the role's fields over it; its placeholders filled; the head's title (`<parent> · <role>` for a space the switch offers); the spaces the switch offers |
-| `externalDriveConnectionChipLabelOf()` | the head's chip of a connection that cannot be used (`null` while connected) |
+| `externalDriveConnectionChipLabelOf()` | the head's chip of a connection that cannot be used (`null` while connected; `GRANT_REVOKED`: "Access revoked") |
 | `CloudDriveSpaceSettingsDialog`, `CloudDriveSpaceSettingsOptions` | a space's settings behind the head's gear (`CloudDriveScreenProps.spaceSettings`): its title (editable only for a space of its own) and what it is |
 | `cloudDriveParentsOf()`, `orderCloudDriveParents()`, `cloudDriveParentSectionKeyOf()`, `CloudDriveParentView` | a group's spaces under their parent entries (`parentGroupKey`), ordered recent first then by name; the navigator section of such a group |
 | `CLOUD_DRIVE_PARENT_VISIBLE_LIMIT`, `CLOUD_DRIVE_MORE_PARENTS_LABEL`, `CLOUD_DRIVE_OWN_AFTER_SECTION_KEY`, `CLOUD_DRIVE_HIDDEN_SPACE_BADGE` | parent entries shown before the "N more" row, that row's text, the section of our groups after a parent group, the badge of a space listed only on request |
