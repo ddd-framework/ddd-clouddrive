@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: the owner's card of `organizeDriveFiles` did not show where a file moves or its new name.** The consent
+  step's consequence line now names the destination folder (`moveTo`, as the folder's workspace path, also when the
+  call names it by `drive/<id>`) and the new name (`rename`), then who sees the change
+  (`CloudDriveManagementMCPPackage::buildOrganizeConsentConsequenceLine()`, text keys of
+  `DriveOrganizeConsentStepTexts`, listed in `i18n/server-messages.json`); a step that only tags or describes keeps the
+  mount's line. The target line names the file's path also when the call names it by reference (organize and trash).
+- **Fixed: one file named two ways was two consent targets.** The target key of `organizeDriveFiles`,
+  `trashDriveFiles` and `restoreDriveFiles` is the resolved node, `<tool>|<space id>:<node id>`
+  (`CloudDriveManagementMCPPackage::buildNodeTargetKey()`), no longer the path argument: a path and a `drive/<id>`
+  reference of the same file are one target, so with ddd-agents 0.28.1 a newer step replaces the open one inside a
+  bundle. A node without ids keeps the old form `<tool>|<argument>`. `createDriveFolder` keeps its key (a new folder
+  has no node yet).
+- **Changed: a rename and a move of one file in two calls are two steps.** The organize key carries the kind of change
+  (`|move`, `|rename`, `|metadata`, joined by `+` for one call that does several;
+  `CloudDriveManagementMCPPackage::findOrganizeChangeKind()`), so both stay on the card with their own lines instead of
+  the newer one dropping the older; a second move of the same file replaces the first. The tool description asks for
+  a rename and a move of one file in ONE call (one step; a second call by the old path would no longer find the file
+  after the first ran).
+- Host step: none for the code. Organize, trash and restore steps stored before the update read differently now (new
+  target key, for organize a new consequence line, for trash a target line by path): a click on such a step fails
+  closed ("step changed") and the owner is asked again. Steps are short-lived, so only cards open during the update
+  are affected. A host that pins its agent surface (`AgentSurfaceSnapshotTestCase`) regenerates it: the description of
+  `organizeDriveFiles` changed (one sentence, one example).
+
 ## 0.15.6
 
 - **Added: the gated drive writes of one turn into one space share one owner card** (ddd-agents 0.28.0 bundles).

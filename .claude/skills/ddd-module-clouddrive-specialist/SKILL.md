@@ -189,6 +189,9 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
   put the mount's `buildWriteBundleKey()` on their consent request (`applyWriteConsentBundleKey()`); each step keeps
   its own lines and runs as stored; `setDriveSpaceSettings` stays a card of its own; older ddd-agents: one card per
   step.
+- An organize step shows the destination and the new name (`buildOrganizeConsentConsequenceLine()`); organize, trash
+  and restore key by the resolved node (`buildNodeTargetKey()`: `<tool>|<space id>:<node id>`, organize plus its kind
+  `|move`, `|rename`, `|metadata`), so a path and `drive/<id>` of one file are one target, a rename and a move two steps.
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).

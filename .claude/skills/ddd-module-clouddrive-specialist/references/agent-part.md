@@ -244,6 +244,25 @@ target names the path or, for a restore, `<name> (drive/<id>)` from
 `CloudDriveManagementMCPPackage::buildRestoreTargetPath()`), READ_WRITE writes.
 `setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
 
+What the owner sees and how a step is keyed (0.15.7):
+
+| | `organizeDriveFiles` | `trashDriveFiles` | `restoreDriveFiles` |
+|---|---|---|---|
+| target line | the node's workspace path (also for a `drive/<id>` argument) + ` in <space>` | same | `<name> (drive/<id>) in <space>` |
+| consequence line | destination and new name, then who sees it (`CloudDriveManagementMCPPackage::buildOrganizeConsentConsequenceLine()`, text keys of `DriveOrganizeConsentStepTexts`); tags or description only: the mount's line | the mount's line | the mount's line |
+| target key | `organizeDriveFiles\|<space id>:<node id>\|<kind>` | `trashDriveFiles\|<space id>:<node id>` | `restoreDriveFiles\|<space id>:<node id>` |
+
+`CloudDriveManagementMCPPackage::buildNodeTargetKey()` builds the key from the resolved node, so a path and a
+`drive/<id>` reference of one file are one target: ddd-agents supersedes an open step of the same tool and key (inside
+a bundle from ddd-agents 0.28.1). A node without ids keeps the old form `<tool>|<argument>`; `createDriveFolder` keys
+by `<parent path>/<name>` (no node yet). The organize kind (`CloudDriveManagementMCPPackage::findOrganizeChangeKind()`:
+`move`, `rename`, `metadata`, joined by `+`; constants `CloudDriveManagementMCPPackage::ORGANIZE_CHANGE_MOVE`,
+`CloudDriveManagementMCPPackage::ORGANIZE_CHANGE_RENAME`, `CloudDriveManagementMCPPackage::ORGANIZE_CHANGE_METADATA`) keeps a rename and a move of one file in two calls apart: two steps, both
+visible, while a second move replaces the first. One call with `rename` and `moveTo` is one step, and the tool
+description asks for that: on the click the steps run in order, and a second call that names the file by its old path
+no longer finds it. The destination is `CloudDriveManagementMCPPackage::buildWorkspacePathOfNode()` of the target folder. Steps stored before 0.15.7
+read differently (key, lines) and fail closed on the click; the owner is asked again.
+
 One card per turn and space (0.15.6, ddd-agents 0.28.0 "Bundles" of the owner-consent reference): `requireWriteAllowed()`
 puts the bundle key of the mount's space on every consent request of these four tools
 (`CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()`, the key from

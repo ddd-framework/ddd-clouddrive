@@ -568,11 +568,59 @@
             ]
         },
         {
+            "key": "it moves into %destination% under the new name %newName%; people of that space (%audience%) see the change",
+            "text": "it moves into %destination% under the new name %newName%; people of that space (%audience%) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %destination% is the target folder's path, %newName% the file's new name, %audience% who sees the space; keep the placeholders unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
+            ]
+        },
+        {
+            "key": "it moves into %destination% under the new name %newName%; people of that space (outside the staff) see the change",
+            "text": "it moves into %destination% under the new name %newName%; people of that space (outside the staff) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %destination% is the target folder's path, %newName% the file's new name; keep the placeholders unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
+            ]
+        },
+        {
+            "key": "it moves into %destination%; people of that space (%audience%) see the change",
+            "text": "it moves into %destination%; people of that space (%audience%) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %destination% is the target folder's path, %audience% who sees the space; keep the placeholders unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
+            ]
+        },
+        {
+            "key": "it moves into %destination%; people of that space (outside the staff) see the change",
+            "text": "it moves into %destination%; people of that space (outside the staff) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %destination% is the target folder's path; keep the placeholder unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
+            ]
+        },
+        {
             "key": "its content is blocked or missing",
             "text": "its content is blocked or missing",
             "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the file's malware check blocked it or its stored content is gone.",
             "origins": [
                 "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+            ]
+        },
+        {
+            "key": "its new name is %newName%; people of that space (%audience%) see the change",
+            "text": "its new name is %newName%; people of that space (%audience%) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %newName% is the file's new name, %audience% who sees the space; keep the placeholders unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
+            ]
+        },
+        {
+            "key": "its new name is %newName%; people of that space (outside the staff) see the change",
+            "text": "its new name is %newName%; people of that space (outside the staff) see the change",
+            "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %newName% is the file's new name; keep the placeholder unchanged.",
+            "origins": [
+                "DriveOrganizeConsentStepTexts"
             ]
         },
         {

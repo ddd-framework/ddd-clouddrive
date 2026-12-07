@@ -1,86 +1,66 @@
-# Knowledge check 0.15.6
+# Knowledge check 0.15.7
 
-Version: 0.15.6
-Since: v0.15.5
+Version: 0.15.7
+Since: v0.15.6
 
 ## Changelog entries
 
-- **Added: the gated drive writes of one turn into one space share one owner card** (`requireWriteAllowed()` puts the
-  mount's bundle key on the consent request of `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles`,
-  `restoreDriveFiles`; `setDriveSpaceSettings` unbundled; older ddd-agents without a key) — CHANGELOG.md; SKILL.md
-  (agent part); references/agent-part.md (the skill `CloudDrive.Management`: "One card per turn and space"); the
-  documentation of `applyWriteConsentBundleKey()` and the comment in `setDriveSpaceSettings`
-- composer.json: `require-dev` ddd-agents ^0.28.0; the `suggest` text of ddd-agents names ^0.28.0
+- **Fixed: the owner's card of `organizeDriveFiles` shows the destination and the new name** (consequence line from
+  `CloudDriveManagementMCPPackage::buildOrganizeConsentConsequenceLine()`, text keys of `DriveOrganizeConsentStepTexts`
+  in `i18n/server-messages.json`; the target line names the node's path also for a `drive/<id>` argument, organize and
+  trash) — CHANGELOG.md; SKILL.md (agent part); references/agent-part.md ("What the owner sees and how a step is
+  keyed"); the class documentation of `DriveOrganizeConsentStepTexts`
+- **Fixed: one file named two ways was two consent targets** (target key `<tool>|<space id>:<node id>` for organize,
+  trash, restore; `CloudDriveManagementMCPPackage::buildNodeTargetKey()`; old form for a node without ids) — CHANGELOG.md;
+  SKILL.md; references/agent-part.md; the method documentation
+- **Changed: a rename and a move of one file in two calls are two steps** (the organize key carries the kind,
+  `CloudDriveManagementMCPPackage::findOrganizeChangeKind()`; the tool description asks for one call) — CHANGELOG.md;
+  references/agent-part.md; the description of `organizeDriveFiles`
+- Host step: stored organize, trash and restore steps fail closed after the update and are asked again; a host that
+  pins its agent surface regenerates it (description of `organizeDriveFiles`) — CHANGELOG.md, references/agent-part.md
 
 ## New symbols
 
-- `CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()` (public static) — references/agent-part.md,
+- `DriveOrganizeConsentStepTexts` (class, six `…_CONSEQUENCE_LINE_MESSAGE` constants) — references/agent-part.md,
+  CHANGELOG.md, i18n/server-messages.json (with hints).
+- `CloudDriveManagementMCPPackage::buildNodeTargetKey()`, `findOrganizeChangeKind()`,
+  `buildOrganizeConsentConsequenceLine()`, `buildWorkspacePathOfNode()` (public static) — references/agent-part.md,
   CHANGELOG.md, SKILL.md.
-- `CloudDriveManagementMCPPackage::buildWriteConsentBundleKey()` (public static) — references/agent-part.md,
-  CHANGELOG.md.
-- `CloudDriveManagementMCPPackage::canMountBuildBundleKey()`, `canRequestCarryBundleKey()` (protected static: the
-  version checks of the installed ddd-agents, an override point of a test or a same-path subclass) — the method
-  documentation. The test classes below `tests/` (`DriveWriteConsentBundleTest`, `StepCardsOwnerConsentsService`,
-  `FolderCreatingManagementMCPPackage`, `OlderAgentsFolderCreatingManagementMCPPackage`,
-  `FolderTargetAgentDriveStoreService`, `FixedSpaceDriveSpacesService`, `RecordingFoldersDriveNodesService`) are no
-  public surface.
+- `CloudDriveManagementMCPPackage::ORGANIZE_CHANGE_MOVE`, `ORGANIZE_CHANGE_RENAME`, `ORGANIZE_CHANGE_METADATA` —
+  references/agent-part.md.
+- `requireWriteAllowed()` (protected) takes two new optional last arguments (`$consequenceLine`, `$targetKey`); callers
+  without them build the request as before — the method documentation.
+- Test classes below `tests/` (`OrganizeDriveFilesConsentTest`, `OrganizingManagementMCPPackage`,
+  `OrganizedNodesDriveNodesService`; `StepCardsOwnerConsentsService` models the 0.28.1 replacement when the installed
+  ddd-agents has `AgentStepConfirmationsService::REPLACED_IN_BUNDLE_TEXT`) are no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Changelog entries against the code: `requireWriteAllowed()` builds the same `OwnerConsentRequest::forAction()` as in
-  0.15.5 and passes it through `applyWriteConsentBundleKey()`; the key is `AgentDriveMount::buildWriteBundleKey()`
-  (`drive-write|clouddrive|<space id>`, the store builds every mount with `spaceKey` = the space's id), set only when
-  the installed ddd-agents has both `buildWriteBundleKey()` and `withBundleKey()`. `organizeDriveFiles`,
-  `createDriveFolder`, `trashDriveFiles` and `restoreDriveFiles` reach it; `setDriveSpaceSettings` builds its request
-  itself and carries no key. `require-dev` and the `suggest` text name ^0.28.0. Matches.
-- Keys per space: two spaces never share a key (the space id is in it); an internal READ_WRITE mount asks no one, so it
-  gets no step. Two mounts of one space (the registry's READ_WRITE outward-visible mount, an explicit
-  WRITE_WITH_CONSENT mount) share the key and so a card; each step keeps its own target and consequence line, and the
-  bundle read (`findStepsOfBundle()`) hands every step with its own lines to the screen. The Agent.Files write tools of
-  ddd-agents put the same key on writes into a drive space of this store, so their steps join the same card.
-- Real join rule: a scratch test (not committed) ran the requests the real `requireWriteAllowed()` builds through the
-  real `AgentStepConfirmationsService::openForStep()` of ddd-agents 0.28.0, with only its four store methods held in
-  memory (`findOpenOfConversation()`, `findOpenStepsOfConversation()`, `supersedeOpenOfTarget()`, `persist()`): writes
-  into spaces 77 and 78 in one turn made two cards, a write of the next turn a third; a trash through a
-  WRITE_WITH_CONSENT mount of space 77 joined the card of the READ_WRITE mount of space 77; the 26th step started a new
-  card; every stored lines hash equals `computeLinesHash()` of its request. The full `OwnerConsentsService` gate
-  (settings, messages, decision model, widget) has no database-free path; its click check is real in the suite
-  (`StepCardsOwnerConsentsService` defers to the parent for a click).
-- Stand-in `StepCardsOwnerConsentsService`: same key, same turn, newest head first, head counted, at most
-  `MAXIMUM_STEPS_PER_BUNDLE`, the "added to step #N" text from ddd-agents' own verdict. It does not model: no bundle
-  without a turn, reuse of an open step with the same content hash, superseding, open or expired state of the head.
-  None of the suite's assertions depends on those.
-- Lines hashes: target key, target line and consequence line are built as in 0.15.5 and the bundle key is not hashed
-  (`computeLinesHash()`), so steps stored before the update still run. Older ddd-agents (0.17.0 to 0.27.x): the request
-  stays without a key, tested through the `canMountBuildBundleKey()` override.
-- Bulk restore: a click on the stored call still covers only the first consent target
-  (`testAClickOnABulkRestoreStillCoversOnlyTheTargetTheOwnerSawWithBundleKeys`); the second target reads differently
-  and fails closed.
-- New symbols: both public statics are named in references/agent-part.md and CHANGELOG.md; the protected version checks
-  are documented on the methods. The agent skill `CloudDrive.Management` needs no change (the "added to step #N" answer
-  comes from ddd-agents).
-- Tests: 573 tests, 2646 assertions, 75 skipped (`php -d apc.enable_cli=0 vendor/bin/phpunit`); `ddd-knowledge-check
-  release --since v0.15.5`: 2 new symbols, 2 named, 706 symbols and 19 links consistent, only the version of
-  composer.json (0.15.5 until the release) open.
-- No gaps that block the release; the points below are recorded.
+Pending.
 
 ## Open points
 
-- `StepCardsOwnerConsentsService` models ddd-agents' bundle join (same key, same turn, at most 25 steps) without its
-  store; the claim of all steps, the bundle hash and the discard are ddd-agents' and tested there
-  (`AgentStepConfirmationBundlesDatabaseTest`). The tests here prove the keys the tools set and that each stored step
-  runs through ddd-agents' own lines-hash check.
-- A bulk `trashDriveFiles` / `restoreDriveFiles` call is one stored step (the whole call); a click on it covers only the
-  consent target the owner saw, further targets of the same call fail closed (unchanged since 0.15.5). Bundling joins
-  separate calls, it does not split one call into steps.
+- `require-dev` stays ddd-agents ^0.28.0 until 0.28.1 is on Packagist (it was not when this was built). The test
+  `testAPathAndAReferenceReplaceEachOtherInABundle` is skipped on 0.28.0; it was run against the 0.28.1 release commit
+  swapped into vendor for the run only (582 tests, 75 skipped; on 0.28.0: 76 skipped). Raise require-dev to ^0.28.1 and
+  name it in `suggest` once it is published.
+- Rename and move of one file in two calls are two steps on one card; the click runs them in order. When the second
+  call named the file by its old path, its step fails on the click (the path no longer exists); with `drive/<id>` both
+  run. The tool description asks for one call with `rename` and `moveTo`.
+- `createDriveFolder` keeps the key `<tool>|<parent path>/<name>`: two spellings of the parent path are two targets
+  (no node exists to key by).
+- The destination is the target folder's workspace path at the time of the held try; the click rebuilds it, so a
+  folder renamed in between fails closed as a changed step.
 
-- Inside a bundle ddd-agents supersedes no older step (`supersedeOpenOfTarget()` skips steps with a bundle key). Two
-  `organizeDriveFiles` calls of one turn for the same file with other arguments (a corrected `moveTo` or `rename`)
-  stay open on one card with identical lines (the target line names only `path`), and the click runs both in order.
-  Before 0.15.6 only the newer one could run. A fix belongs in ddd-agents (supersede within a bundle) or here (the
-  target line names `moveTo` / `rename`).
+Carried over from 0.15.6:
+
+- `StepCardsOwnerConsentsService` models ddd-agents' bundle join (same key, same turn, at most 25 steps) and, with
+  0.28.1, the replacement of the same target, without its store; the claim of all steps, the bundle hash and the
+  discard are ddd-agents' and tested there (`AgentStepConfirmationBundlesDatabaseTest`).
+- A bulk `trashDriveFiles` / `restoreDriveFiles` call is one stored step (the whole call); a click on it covers only the
+  consent target the owner saw, further targets of the same call fail closed. Bundling joins separate calls, it does
+  not split one call into steps.
 - `testADiscardedCardRunsNoStep` asserts only that nothing ran before the click; the discard itself is ddd-agents'.
-  No test in this suite puts two spaces into one turn; the scratch run above covered it.
 
 Carried over from 0.15.5:
 

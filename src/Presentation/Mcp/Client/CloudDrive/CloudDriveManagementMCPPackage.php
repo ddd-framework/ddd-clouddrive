@@ -23,6 +23,7 @@ use DDD\Domain\AI\Entities\MCPPackages\MCPToolSummary;
 use DDD\Domain\AI\Services\Conversations\Agent\OwnerConsentsService;
 use DDD\Domain\AI\Services\Conversations\AIConversationMessagesService;
 use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
+use DDD\Domain\CloudDrive\Entities\AI\ConsentSteps\DriveOrganizeConsentStepTexts;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversationWidget;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveLocationConversationWidget;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
@@ -79,6 +80,11 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     public const string OWN_SPACE_FILTER = 'own';
     public const int DEFAULT_EVENTS_LIMIT = 30;
     public const int MAX_EVENTS_LIMIT = 100;
+
+    /** The kinds of change of an organize step (part of its target key, {@see findOrganizeChangeKind()}) */
+    public const string ORGANIZE_CHANGE_MOVE = 'move';
+    public const string ORGANIZE_CHANGE_RENAME = 'rename';
+    public const string ORGANIZE_CHANGE_METADATA = 'metadata';
 
     /**
      * The state of the own drive and the mounts: uncommitted changes (with conflicts and their reason), every mount
@@ -189,9 +195,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
 
     /**
      * Moves, renames, tags or describes one file or folder of a mounted space. A read-only mount refuses; a space
-     * people outside the staff see asks the owner first. In the own drive use mv in the shell and commit.
+     * people outside the staff see asks the owner first. In the own drive use mv in the shell and commit. To rename
+     * AND move one file, give `rename` and `moveTo` in ONE call (one step); a second call for the same file and the same
+     * kind of change replaces the first while the owner has not answered it.
      *
      * @example {"path": "drivespaces/library/Brand/Logo alt.svg", "moveTo": "drivespaces/library/Brand/Archiv"}
+     * @example {"path": "drive/812", "moveTo": "drivespaces/library/Brand/Archiv", "rename": "Logo 2025.svg"}
      * @example {"path": "drive/812", "tags": ["logo", "2026"], "description": "Logo der Sommeraktion"}
      */
     #[MCPTool]
@@ -218,10 +227,22 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 throw new BadRequestException('`moveTo` must be a folder of the same space; to another space copy with copyFiles.');
             }
         }
-        $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'organizeDriveFiles', 'organize a file in a shared drive space', $requestDto->path);
+        $newName = $requestDto->rename !== null && trim($requestDto->rename) !== '' ? trim($requestDto->rename) : null;
+        $destinationPath = $targetFolderNode !== null ? static::buildWorkspacePathOfNode($agentDriveMount, $driveNodesService->buildPath($targetFolderNode)) : null;
+        $ownerConsentReservation = $this->requireWriteAllowed(
+            $agentDriveMount,
+            $ownerConsentsService,
+            $callProvenance,
+            'organizeDriveFiles',
+            'organize a file in a shared drive space',
+            // the node's path also when the call names it by reference: the owner sees which file
+            static::buildWorkspacePathOfNode($agentDriveMount, $driveNodesService->buildPath($driveNode)),
+            static::buildOrganizeConsentConsequenceLine($agentDriveMount, $destinationPath, $newName),
+            static::buildNodeTargetKey('organizeDriveFiles', $driveNode, $requestDto->path, static::findOrganizeChangeKind($requestDto))
+        );
         $previousPath = $driveNodesService->buildPath($driveNode);
-        if ($targetFolderNode !== null || ($requestDto->rename !== null && trim($requestDto->rename) !== '')) {
-            $driveNode = $driveNodesService->moveNode($driveNode, $targetFolderNode, $requestDto->rename !== null && trim($requestDto->rename) !== '' ? trim($requestDto->rename) : null);
+        if ($targetFolderNode !== null || $newName !== null) {
+            $driveNode = $driveNodesService->moveNode($driveNode, $targetFolderNode, $newName);
         }
         if ($requestDto->tags !== null || $requestDto->description !== null) {
             $driveNode = $driveNodesService->updateMetadata($driveNode, $requestDto->tags !== null ? array_map('strval', $requestDto->tags) : null, $requestDto->description);
@@ -266,7 +287,15 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
-            $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'trashDriveFiles', 'trash a file of a shared drive space', $path);
+            $ownerConsentReservation = $this->requireWriteAllowed(
+                $agentDriveMount,
+                $ownerConsentsService,
+                $callProvenance,
+                'trashDriveFiles',
+                'trash a file of a shared drive space',
+                static::buildWorkspacePathOfNode($agentDriveMount, $driveNodesService->buildPath($driveNode)),
+                targetKey: static::buildNodeTargetKey('trashDriveFiles', $driveNode, $path)
+            );
             $pathBeforeTrash = $driveNodesService->buildPath($driveNode);
             $driveNodesService->trashNode($driveNode);
             if ($ownerConsentReservation !== null) {
@@ -311,7 +340,16 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 throw new NotFoundException(sprintf('%s is not in a mounted drive.', $reference));
             }
             // the same gate as trash, organize and new folders: READ_ONLY refuses, a consent mount asks the owner
-            $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'restoreDriveFiles', 'restore a trashed file of a shared drive space', static::buildRestoreTargetPath($driveNode, $reference));
+            $restoreTargetPath = static::buildRestoreTargetPath($driveNode, $reference);
+            $ownerConsentReservation = $this->requireWriteAllowed(
+                $agentDriveMount,
+                $ownerConsentsService,
+                $callProvenance,
+                'restoreDriveFiles',
+                'restore a trashed file of a shared drive space',
+                $restoreTargetPath,
+                targetKey: static::buildNodeTargetKey('restoreDriveFiles', $driveNode, $restoreTargetPath)
+            );
             $driveNode = $driveNodesService->restoreNode($driveNode);
             if ($ownerConsentReservation !== null) {
                 $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
@@ -761,6 +799,10 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * The mode check of a write tool: READ_ONLY refuses, WRITE_WITH_CONSENT asks the owner (the reservation to mark
      * used), READ_WRITE writes.
      *
+     * @param string|OwnerConsentLine|null $consequenceLine the step's consequence; null = the mount's write line
+     *     ({@see buildWriteConsentConsequenceLine()})
+     * @param string|null $targetKey the step's target key (ddd-agents replaces an open step of the same tool and key);
+     *     null = `<tool>|<target path>`
      * @throws ForbiddenException
      */
     protected function requireWriteAllowed(
@@ -769,7 +811,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         AgentToolCallProvenance $callProvenance,
         string $toolName,
         string $actionKind,
-        string $targetPath
+        string $targetPath,
+        string|OwnerConsentLine|null $consequenceLine = null,
+        ?string $targetKey = null
     ): ?OwnerConsentReservation {
         $writeMode = $agentDriveMount->getEffectiveWriteMode();
         if ($writeMode === AgentDriveMount::MODE_READ_ONLY) {
@@ -782,8 +826,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $toolName,
             $actionKind,
             $targetPath . ' in ' . $agentDriveMount->title,
-            static::buildWriteConsentConsequenceLine($agentDriveMount),
-            $toolName . '|' . $targetPath
+            $consequenceLine ?? static::buildWriteConsentConsequenceLine($agentDriveMount),
+            $targetKey ?? $toolName . '|' . $targetPath
         );
         return $ownerConsentsService->requireOwnerConsentForStep($callProvenance, static::applyWriteConsentBundleKey($ownerConsentRequest, $agentDriveMount));
     }
@@ -836,6 +880,74 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             return $agentDriveMount->buildWriteConsentConsequenceLine();
         }
         return 'people of that space (' . ($agentDriveMount->audienceDescription ?? 'outside the staff') . ') see the change';
+    }
+
+    /**
+     * The target key of a consent step on one file or folder: `<tool>|<space id>:<node id>`, so every spelling of the
+     * same node (a workspace path, `drive/<id>`, another case) is one target and a newer step replaces the open one
+     * (ddd-agents 0.28.1 inside a bundle). `$changeKind` is appended (`|move`, `|rename`, …): steps of other kinds on the
+     * same node stay apart. A node without ids keeps the old form `<tool>|<argument>`.
+     */
+    public static function buildNodeTargetKey(string $toolName, DriveNode $driveNode, string $argument, ?string $changeKind = null): string
+    {
+        $driveNodeId = (int)($driveNode->id ?? 0);
+        $driveSpaceId = (int)($driveNode->driveSpaceId ?? 0);
+        $target = $driveNodeId > 0 && $driveSpaceId > 0 ? $driveSpaceId . ':' . $driveNodeId : $argument;
+        return $toolName . '|' . $target . ($changeKind !== null && $changeKind !== '' ? '|' . $changeKind : '');
+    }
+
+    /**
+     * The kind of change of an organize call: `move`, `rename`, `metadata` (tags or description), joined by `+` when one
+     * call does several (`move+rename` is one step). Part of the step's target key, so a rename and a move of one file
+     * in two calls are two steps the owner sees, while a second move replaces the first.
+     */
+    public static function findOrganizeChangeKind(DriveFilesOrganizeRequestDto $requestDto): string
+    {
+        $changeKinds = [];
+        if ($requestDto->moveTo !== null && trim($requestDto->moveTo) !== '') {
+            $changeKinds[] = self::ORGANIZE_CHANGE_MOVE;
+        }
+        if ($requestDto->rename !== null && trim($requestDto->rename) !== '') {
+            $changeKinds[] = self::ORGANIZE_CHANGE_RENAME;
+        }
+        if ($requestDto->tags !== null || $requestDto->description !== null || $changeKinds === []) {
+            $changeKinds[] = self::ORGANIZE_CHANGE_METADATA;
+        }
+        return implode('+', $changeKinds);
+    }
+
+    /**
+     * The consequence line of an organize step: where the file goes (`$destinationPath`) and its new name (`$newName`),
+     * then who sees the change ({@see DriveOrganizeConsentStepTexts}); without either the mount's write line.
+     */
+    public static function buildOrganizeConsentConsequenceLine(AgentDriveMount $agentDriveMount, ?string $destinationPath, ?string $newName): string|OwnerConsentLine
+    {
+        if ($destinationPath === null && $newName === null) {
+            return static::buildWriteConsentConsequenceLine($agentDriveMount);
+        }
+        $audience = trim((string)($agentDriveMount->audienceDescription ?? ''));
+        $replacements = [];
+        if ($destinationPath !== null && $newName !== null) {
+            $template = $audience !== '' ? DriveOrganizeConsentStepTexts::ORGANIZE_MOVE_AND_RENAME_AUDIENCE_CONSEQUENCE_LINE_MESSAGE : DriveOrganizeConsentStepTexts::ORGANIZE_MOVE_AND_RENAME_CONSEQUENCE_LINE_MESSAGE;
+            $replacements = ['destination' => $destinationPath, 'newName' => $newName];
+        } elseif ($destinationPath !== null) {
+            $template = $audience !== '' ? DriveOrganizeConsentStepTexts::ORGANIZE_MOVE_AUDIENCE_CONSEQUENCE_LINE_MESSAGE : DriveOrganizeConsentStepTexts::ORGANIZE_MOVE_CONSEQUENCE_LINE_MESSAGE;
+            $replacements = ['destination' => $destinationPath];
+        } else {
+            $template = $audience !== '' ? DriveOrganizeConsentStepTexts::ORGANIZE_RENAME_AUDIENCE_CONSEQUENCE_LINE_MESSAGE : DriveOrganizeConsentStepTexts::ORGANIZE_RENAME_CONSEQUENCE_LINE_MESSAGE;
+            $replacements = ['newName' => (string)$newName];
+        }
+        if ($audience !== '') {
+            $replacements['audience'] = $audience;
+        }
+        return OwnerConsentLine::of($template, $replacements);
+    }
+
+    /** The workspace path of a node of a mount (`drivespaces/library/Brand/Archiv`; a space's root without the slash) */
+    public static function buildWorkspacePathOfNode(AgentDriveMount $agentDriveMount, string $nodePath): string
+    {
+        $workspacePath = rtrim($agentDriveMount->getPathPrefix() . $nodePath, '/');
+        return $workspacePath !== '' ? $workspacePath : '/';
     }
 
     /** The refusal of a write into a read-only mount, naming why when the call runs on a scratch drive (an evaluation) */
