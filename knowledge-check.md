@@ -23,21 +23,43 @@ Since: v0.15.9
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Pending. To be done by a session that did not build the change before the tag.
-
-The building session ran: `pnpm typecheck` and `pnpm test` in `web/` (269 tests, 0 failures; new:
-`driveReasonTexts.test.ts`, "names the drive refuses" in `driveFileActions.test.ts`, "names a connected drive
-refuses" in `externalDriveActions.test.ts`), `pnpm i18n:check` (221 keys, 0 without a hint),
+Done by a session that did not build the change: `pnpm typecheck` (clean) and `pnpm test` in `web/` (`node --test`,
+269 tests in 69 suites, 0 failures; the new cases in `driveReasonTexts.test.ts`, `driveFileActions.test.ts` and
+`externalDriveActions.test.ts` run), `pnpm i18n:check` (221 keys, 0 without a hint, 0 hints without a usage),
 `php -d apc.enable_cli=0 vendor/bin/phpunit` (600 tests OK, 75 skipped: the server-backed integration tests; no PHP
-change), `ddd-knowledge-check check --dir .` (coverage 2 of 2 named, consistency 738 symbols and 19 links, 0
-findings).
+change), `ddd-knowledge-check release --since v0.15.9` (coverage 2 of 2 named, consistency 738 symbols and 19 links,
+0 findings; only the version complaint before the bump). No application name and no local path in the diff.
 
-To check in the pass:
-- Every action of both adapters is wrapped: a 400 with `reasonCode` `NAME_UNSAFE_CHARACTERS` reaches the name dialogs
-  (`normalizeDddError()` reads `data.error`), the upload tray (`uploadErrorMessage()`) and the multi-item summary of a
-  connected drive (`failureMessageOf()`) as the translated text; status and `reasonCode` stay on the error.
-- Any other error (another code, no code, a network error, a thrown `Error`) is passed through unchanged.
-- The hint's German default and the manifest entry.
+- Skills and references checked against the code: `references/web-exports.md` (the row of `driveRefusalTextOf()`,
+  `withDriveRefusalText()`), `references/web-screen-and-places.md` ("Refused requests", "Reasons"). The skill
+  description needs no new trigger (a web-only text of a known reason code).
+- Review (adversarial): **not blocking.** Checked:
+  - Only this code: `driveRefusalTextOf()` answers only for `data.reasonCode` in `DRIVE_REFUSAL_REASON_CODES`
+    (`NAME_UNSAFE_CHARACTERS`, the value of `DriveNode::UNSAFE_NAME_CHARACTERS_REASON_CODE` and
+    `DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS`); another code, no code, the code only in the text, a
+    `FETCH_ERROR`, a thrown `Error` and null give null. Status and `reasonCode` stay on the error.
+  - No swallowing, no mutation: `withDriveRefusalTexts()` rethrows a synchronous throw and re-rejects a rejected
+    promise; a non-matching error passes through by identity (same object, same prototype: an `UploadError` or an
+    `AbortError` keeps its type). A matching error is a new object (`{ ...error, data: { ...data, error } }`); the
+    original and its `data` are not mutated. Translating twice gives the same text (the code is kept).
+    `normalizeDddError()` (ddd-web) reads `data.error` before `data.message`, so the name dialogs and the upload tray
+    (`uploadErrorMessage()`) show the text; `failureMessageOf()` (multi-item summary of a connected drive) and
+    `externalDriveRequestMessageOf()` (copy into our drive) read the code first.
+  - Coverage: both adapters return the wrapped object, so every action of `FileManagerActions` (all of them arrow
+    functions, no `this`; memoised in the hooks around the build) is covered: new folder, rename (`patchFile`,
+    `patchFolder`), upload, upload of a version, copy as text, "Copy to" / move (`copyEntries`, `moveEntries`), in
+    our spaces and in connected drives; bulk rows by `driveReasonTextOf()` in `driveEntriesResultOf()` and
+    `externalDriveEntriesResultOf()`; the copy from a connected drive into our drive (`ExternalDriveCopyDialog`) by
+    `externalDriveRequestMessageOf()`. No other screen code calls a name-creating mutation outside these paths.
+  - i18n: key `<text>__drive-reason` like the other reason texts, the hint carries the German default (du form, as
+    the other drive hints), manifest entry with file `screen/driveReasonTexts.ts`.
+- Findings (none blocking):
+  - A matching error that is a class instance (an `Error` with a `data` property) would come back as a plain object
+    (prototype, `message`, stack dropped). No path of the two adapters produces one today (RTK's `unwrap()` rejects
+    with a plain `{ status, data }`); worth keeping in mind if a thrown error class ever carries `data.reasonCode`.
+  - Not covered by a test: the refusal text in `externalDriveRequestMessageOf()` (copy into our drive), the rename and
+    new folder of the connected-drive adapter, and its multi-item summary (`failureMessageOf()`); the code paths are
+    the same helper as the tested ones.
 
 ## Open points
 
