@@ -280,6 +280,20 @@ a text key escapes its values, its template stays). A line without such
 characters is unchanged, and so is its lines hash; a step stored before 0.15.8 on a name that holds one reads
 differently now and fails closed on the click (asked again). The target key is the node and does not change.
 
+Names in connected drives (0.15.9): every name the agent's copy INTO a connected drive would create meets the same rule
+before the card (`ExternalDriveAgentStoreService::transferIntoMount()`, `ExternalDriveAgentStoreService::findUnsafeNewPathReason()`): a missing folder
+of the target path refuses the whole copy (400 `DriveUnsafeNodeNameException`, `reasonCode` `NAME_UNSAFE_CHARACTERS`,
+`DriveNode::UNSAFE_NAME_CHARACTERS_REASON_CODE`); a file whose copy would carry such a name (its stored name, a
+rendition's name, a source folder below the target) and an empty folder of the plan are refused lines ("not copied" /
+"not made"), checked before a snapshot is made or a provider file is read; the source keeps its name. The card's
+summary and content line (`approvalSummary`, `approvalContent`) and every refused line write names as `<U+202E>`; a
+clean line keeps its bytes and its hash. What the model reads of a connected drive shows them visibly too: the mirror's
+filesystem name of a name the rule refuses (`ExternalDriveContentService::buildUniqueFilesystemName()`: the paths of
+`listFiles`, `findFiles`, `readFile` and the names the agent gives back), the mount title, the place line and the
+omission notes. Not covered here: the "Where:" target line and the consent lines ddd-agents adds to a connection step
+(`AgentConnectionOperationsService::buildFileTargetLine()`, `applyFileConsentLines()`), and the names of the
+`Agent.Connections.Files` tools (create, rename) — both are ddd-agents'.
+
 One card per turn and space (0.15.6, ddd-agents 0.28.0 "Bundles" of the owner-consent reference): `requireWriteAllowed()`
 puts the bundle key of the mount's space on every consent request of these four tools
 (`CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()`, the key from

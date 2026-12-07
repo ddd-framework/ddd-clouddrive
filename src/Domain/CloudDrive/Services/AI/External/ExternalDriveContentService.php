@@ -25,6 +25,7 @@ use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpaceFacts;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItems;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRenditions;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
@@ -622,10 +623,17 @@ class ExternalDriveContentService extends Service
         return $modifiedByName !== '' ? mb_substr($modifiedByName, 0, 255) : null;
     }
 
-    /** The name in the filesystem: the provider's name made safe, a native view's suffix, a short id on a clash */
+    /**
+     * The name in the filesystem: the provider's name made safe, a native view's suffix, a short id on a clash. A name
+     * the character rule of new names refuses ({@see DriveNode::findUnsafeNameCharactersReason()}: a text-direction or
+     * invisible character, a name of joiners only) is written with those characters visible as `<U+202E>`
+     * ({@see DriveNode::escapeUnsafeNameCharacters()}): the path the agent lists, reads and names back never renders
+     * reversed or hidden. Other names (joiners inside a name included) stay as the provider has them.
+     */
     protected function buildUniqueFilesystemName(AgentConnectionDriveItem $driveItem, DriveExternalFolderNames $folderNames): string
     {
-        $safeName = trim((string)preg_replace('/[\/\\\\\x00-\x1F]+/', '_', $driveItem->name));
+        $providerName = DriveNode::findUnsafeNameCharactersReason($driveItem->name) !== null ? DriveNode::escapeUnsafeNameCharacters($driveItem->name) : $driveItem->name;
+        $safeName = trim((string)preg_replace('/[\/\\\\\x00-\x1F]+/', '_', $providerName));
         $safeName = $safeName === '' || $safeName === '.' || $safeName === '..' ? 'unnamed' : mb_substr($safeName, 0, 200);
         $suffix = static::VIEW_SUFFIX_BY_KIND[$driveItem->kind] ?? '';
         $candidate = $safeName . $suffix;

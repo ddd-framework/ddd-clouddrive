@@ -71,8 +71,8 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /items/{id}`, `POST /items/{id}/content`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), a content grant, the PDF rendition |
 | `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
-| `POST /spaces/{id}/items/move`, `POST /spaces/{id}/items/trash` | `moveExternalDriveItems`, `trashExternalDriveItems`: up to 200 items, `ExternalDriveAdminService::moveItems()` / `trashItems()`, a `DriveExternalBulkItemResult` per item (`isOk` or `reasonCode` NOT_FOUND, FORBIDDEN, INVALID, PROVIDER_ERROR) |
-| `POST /spaces/{id}/items/copy` | `copyExternalDriveItems`: `ExternalDriveAdminService::copyItems()` at the provider (a folder: STEP_CREATE_FOLDER, then its files as `COPY_BATCH` parts with their folder path, 50 per step, ≤ `MAX_COPY_FILES` 500, ≤ 30 levels; empty folders below a copied folder as folder parts `isFolder` of the same batch), level CREATE, copy name `DriveSpacesService::findFreeCopyName()`; per item `copiedFileCount`, `refusedLines` |
+| `POST /spaces/{id}/items/move`, `POST /spaces/{id}/items/trash` | `moveExternalDriveItems`, `trashExternalDriveItems`: up to 200 items, `ExternalDriveAdminService::moveItems()` / `trashItems()`, a `DriveExternalBulkItemResult` per item (`isOk` or `reasonCode` NOT_FOUND, FORBIDDEN, INVALID, NAME_UNSAFE_CHARACTERS, PROVIDER_ERROR) |
+| `POST /spaces/{id}/items/copy` | `copyExternalDriveItems`: `ExternalDriveAdminService::copyItems()` at the provider (a folder: STEP_CREATE_FOLDER, then its files as `COPY_BATCH` parts with their folder path, 50 per step, ≤ `MAX_COPY_FILES` 500, ≤ 30 levels; empty folders below a copied folder as folder parts `isFolder` of the same batch), level CREATE, copy name `DriveSpacesService::findFreeCopyName()`; per item `copiedFileCount`, `refusedLines`; a copy whose name would hold a control, text-direction or invisible character is skipped (`DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS`), such a file or folder below a copied folder is a refused line `<path with <U+202E>>: not copied, …` |
 | `POST /spaces/{id}/archives` | `createExternalDriveArchive`: a ZIP (`prepareArchive()`: folders walked, each file `materializeAs()` as for a download, Google Docs as PDF, then the service's K18; `DriveArchive` with the host's `downloadUrl`; limits `CloudDrive.settings.archives.externalMaxFiles` / `externalMaxBytes`) |
 | `POST /items/{id}/copyToDrive` | `copyExternalDriveItemToDrive`: into one of our spaces (see below) |
 
@@ -143,6 +143,18 @@ refusal answers the one shape of `DriveExternalRefusalTrait` (`error`, `reasonCo
 The status is the typed one of ddd-agents (`AgentConnectionRefusedException::findProviderStatusOf()`, through the
 gate's wrapping), never the sentence (`translateProviderFailure()`, `findProviderStatus()`). A guard's refusal (level,
 limits) passes unchanged. A screen decides by `reasonCode` only.
+
+## Names created in a connected drive
+
+New folder, rename, upload and copy check the name by the drive service's rule of new names before any provider call
+(`ExternalDriveAdminService::requireValidName($name, $storedName)`: empty, `.`, `..`, a slash, more than 255
+characters; then `ExternalDriveAdminService::requireNameWithoutUnsafeCharacters()`: a control, text-direction or invisible character of
+`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN` answers 400 `DriveUnsafeNodeNameException` with `reasonCode`
+`NAME_UNSAFE_CHARACTERS`, the characters written as `<U+202E>`). A name equal to the stored one is no new name: a move
+that keeps it and the replace of a file's content under it (an upload onto the existing name) work. The mirror's
+filesystem name, and so `agentPath`, writes a name the rule refuses visibly as `<U+202E>`; `name` of a list item stays
+the provider's. Refusal sentences naming a stored item (`… does not let this connection change "…"`, `"…" is no
+folder`, the size and missing-content refusals of a copy into our spaces) write it the same way.
 
 ## Copy into our spaces
 

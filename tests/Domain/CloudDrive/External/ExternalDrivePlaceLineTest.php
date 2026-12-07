@@ -40,5 +40,9 @@ class ExternalDrivePlaceLineTest extends TestCase
 
         self::assertSame('drivespaces/Vertrieb · Google Drive "Test-Postfach · Vertrieb" · connection Test-Postfach · account owner@fake.invalid · read-only for the shell; create, rename, move, trash: Agent.Connections.Files', $placeLine);
         self::assertStringNotContainsString('read-only here', $placeLine);
+
+        // a released folder named with a text-direction character: the model reads it visibly
+        $spoofedPlaceLine = $externalDriveAgentStoreService->buildPlaceLine($agentDriveMount, $driveReach, "Test-Postfach · Rech\u{202E}nungen");
+        self::assertStringContainsString('Google Drive "Test-Postfach · Rech<U+202E>nungen"', $spoofedPlaceLine);
     }
 }

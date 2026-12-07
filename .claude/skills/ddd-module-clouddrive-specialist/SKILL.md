@@ -197,7 +197,12 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
   invisible characters of `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, a name of joiners only, then
   `findInvalidNameReason()`; the joiners U+200C / U+200D inside a name are allowed), so a refused name never reaches a
   card; stored names that hold such characters, and the joiners, are written as `<U+202E>` in every card line
-  (`buildDisplaySafeConsentLine()`, `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`).
+  (`buildDisplaySafeConsentLine()`, `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`). Connected drives (0.15.9): the
+  agent's copy into one refuses new names by the same rule before its card (a missing target folder: the whole call,
+  400 `DriveUnsafeNodeNameException`, `NAME_UNSAFE_CHARACTERS`; a file or empty folder: a refused line) and writes the
+  card's names as `<U+202E>`; the person's new folder, rename, upload and copy refuse them too
+  (`ExternalDriveAdminService::requireValidName()`, `requireNameWithoutUnsafeCharacters()`); the agent's paths of a
+  connected drive show such names visibly (the mirror's filesystem name).
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).
@@ -248,6 +253,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | browser downloads land flat in `.agent/web/<domain>` | a client before 0.15.0 refused the dot segment of `AI.Browser.downloads.rootFolder`: [browser-file-sink.md](references/browser-file-sink.md) |
 | a text of the drive screen stays untranslated, its key is missing from the export | a `t()` nested in another call's `replacements` was not in `i18n-keys.json` before 0.15.0; update and re-run the host's text export; `pnpm i18n:check` in `web/` names calls it cannot read: [web-screen-and-places.md](references/web-screen-and-places.md) |
 | the agent's rename or new folder answers "`rename` refused, nothing was changed" naming `<U+202E>` (or another code point) | the name holds a control, text-direction or invisible character (it would show reversed or hidden, `Invoice<U+202E>fdp.exe` as `Invoiceexe.pdf`): refused before the consent card from 0.15.8, by the drive service from clouddrive-server 0.5.3 (400 `NAME_UNSAFE_CHARACTERS`); stored names keep working and show as `<U+…>` on cards: [agent-part.md](references/agent-part.md) |
+| a copy into a connected drive answers "not copied, \"…<U+202E>…\": a name cannot contain …" or 400 `NAME_UNSAFE_CHARACTERS`, a bulk copy skips an item with that code | the copy would create a name with a control, text-direction or invisible character at the provider (refused from 0.15.9, as the drive service refuses it for our spaces); rename the source first. A stored name keeps working for moves and content replaces: [external-drives-and-search.md](references/external-drives-and-search.md) |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 
 ## Cross-reference

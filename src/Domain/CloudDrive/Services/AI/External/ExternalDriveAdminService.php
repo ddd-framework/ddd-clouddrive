@@ -74,6 +74,7 @@ use DDD\Domain\CloudDrive\Exceptions\DriveExternalNotFoundAtProviderException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalProviderUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveUnsafeNodeNameException;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
@@ -1553,7 +1554,7 @@ class ExternalDriveAdminService extends Service
             }
         }
         if ($name !== null) {
-            $name = static::requireValidName($name);
+            $name = static::requireValidName($name, (string)$driveExternalItem->displayName);
             if ($name !== (string)$driveExternalItem->displayName) {
                 $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_RENAME);
                 $stepArguments->itemId = $providerItemId;
@@ -1590,7 +1591,7 @@ class ExternalDriveAdminService extends Service
             throw new BadRequestException('The root of an external drive is never trashed.');
         }
         if (!($driveExternalItem->canTrash ?? false)) {
-            throw new ForbiddenException(sprintf('The drive does not let this connection trash "%s".', $driveExternalItem->displayName));
+            throw new ForbiddenException(sprintf('The drive does not let this connection trash "%s".', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName)));
         }
         $contentService = $this->getContentService();
         $parentItem = $contentService->findItemByProviderId($driveSpace, (string)$driveExternalItem->parentProviderItemId);
@@ -1733,6 +1734,8 @@ class ExternalDriveAdminService extends Service
             $driveExternalCopyRun->copyNameTemplate,
             $driveExternalCopyRun->copyNameTemplateNumbered
         );
+        // the copy is a new name: a stored name with such characters is not copied (the source keeps its name)
+        static::requireNameWithoutUnsafeCharacters($copyName);
         if ($driveExternalItem->isFolder()) {
             $driveExternalCopyPlan = $this->buildCopyPlan($driveSpace, $driveReach, $accountId, $driveExternalItem, $copyName, static::MAX_COPY_FILES - $driveExternalCopyRun->copiedFileTotal);
         } else {
@@ -1788,13 +1791,13 @@ class ExternalDriveAdminService extends Service
     protected function addFolderToCopyPlan(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, int $accountId, DriveExternalItem $folderItem, string $folderPath, int $depth, DriveExternalCopyPlan $driveExternalCopyPlan, int $maxFiles): void
     {
         if ($depth >= static::MAX_ARCHIVE_DEPTH) {
-            $driveExternalCopyPlan->addRefusedLine($folderPath . ': ' . sprintf('folders deeper than %d levels are not copied', static::MAX_ARCHIVE_DEPTH));
+            $driveExternalCopyPlan->addRefusedLine(DriveNode::escapeUnsafeNameCharacters($folderPath) . ': ' . sprintf('folders deeper than %d levels are not copied', static::MAX_ARCHIVE_DEPTH));
             return;
         }
         try {
             $children = array_values($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements());
         } catch (NotFoundException|ForbiddenException|BadRequestException|AgentConnectionProviderException $refusal) {
-            $driveExternalCopyPlan->addRefusedLine($folderPath . ': ' . $refusal->getMessage());
+            $driveExternalCopyPlan->addRefusedLine(DriveNode::escapeUnsafeNameCharacters($folderPath) . ': ' . $refusal->getMessage());
             return;
         }
         if ($children === [] && $depth > 0) {
@@ -1805,12 +1808,19 @@ class ExternalDriveAdminService extends Service
         }
         usort($children, [static::class, 'compareChildItems']);
         foreach ($children as $childItem) {
+            // a stored name with a control, text-direction or invisible character is not copied: its copy would be a new
+            // name the character rule refuses (a folder with everything below it)
+            $unsafeNameCharactersReason = DriveNode::findUnsafeNameCharactersReason((string)$childItem->displayName);
+            if ($unsafeNameCharactersReason !== null) {
+                $driveExternalCopyPlan->addRefusedLine(DriveNode::escapeUnsafeNameCharacters($folderPath . '/' . (string)$childItem->displayName) . ': not copied, ' . $unsafeNameCharactersReason);
+                continue;
+            }
             if ($childItem->isFolder()) {
                 $this->addFolderToCopyPlan($driveSpace, $driveReach, $accountId, $childItem, $folderPath . '/' . (string)$childItem->displayName, $depth + 1, $driveExternalCopyPlan, $maxFiles);
                 continue;
             }
             if ($driveExternalCopyPlan->countCopyParts() >= $maxFiles) {
-                $driveExternalCopyPlan->addRefusedLine($folderPath . '/' . (string)$childItem->displayName . ': ' . sprintf('beyond the %d files of one copy', static::MAX_COPY_FILES));
+                $driveExternalCopyPlan->addRefusedLine(DriveNode::escapeUnsafeNameCharacters($folderPath . '/' . (string)$childItem->displayName) . ': ' . sprintf('beyond the %d files of one copy', static::MAX_COPY_FILES));
                 continue;
             }
             $driveExternalCopyPart = DriveExternalCopyPart::ofSourceItemInFolder((string)$childItem->displayName, $folderPath, (string)$childItem->providerItemId);
@@ -1873,6 +1883,8 @@ class ExternalDriveAdminService extends Service
             return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_NOT_FOUND, $notFoundException->getMessage());
         } catch (ForbiddenException $forbiddenException) {
             return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_FORBIDDEN, $forbiddenException->getMessage());
+        } catch (DriveUnsafeNodeNameException $unsafeNodeNameException) {
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS, $unsafeNodeNameException->getMessage());
         } catch (BadRequestException $badRequestException) {
             return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_INVALID, $badRequestException->getMessage());
         } catch (AgentConnectionProviderException $providerException) {
@@ -2170,7 +2182,7 @@ class ExternalDriveAdminService extends Service
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
-        $name = static::requireValidName($name);
+        $name = trim($name);
         $existingItem = null;
         foreach ($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements() as $childItem) {
             if ((string)$childItem->displayName === $name) {
@@ -2178,6 +2190,8 @@ class ExternalDriveAdminService extends Service
                 break;
             }
         }
+        // a new file meets the character rule of new names; the content of a file stored under such a name is replaced
+        $name = static::requireValidName($name, $existingItem !== null ? (string)$existingItem->displayName : null);
         if ($existingItem !== null && $this->isUploadContentOfItem($existingItem, $driveBlob)) {
             // this upload arrived already (a completion whose answer the client never saw): the file as it is
             return $this->buildItemDetails($driveSpace, $existingItem, $level, $this->findAgentMountName($driveSpace, $accountId));
@@ -2187,7 +2201,7 @@ class ExternalDriveAdminService extends Service
             throw new BadRequestException(static::CLOSED_UPLOAD_MESSAGE);
         }
         if ($existingItem !== null && (string)$existingItem->kind !== AgentConnectionDriveItem::KIND_FILE) {
-            throw new BadRequestException(sprintf('"%s" is a %s in this folder: only the content of a file is replaced. Choose another name.', $name, $existingItem->isFolder() ? 'folder' : 'native document'));
+            throw new BadRequestException(sprintf('"%s" is a %s in this folder: only the content of a file is replaced. Choose another name.', DriveNode::escapeUnsafeNameCharacters($name), $existingItem->isFolder() ? 'folder' : 'native document'));
         }
         $conflictReason = match (true) {
             $existingItem === null && $expectedRevision !== null => 'the file to replace is no longer in this folder',
@@ -2396,13 +2410,13 @@ class ExternalDriveAdminService extends Service
         $driveImportsService = $this->getDriveImportsService();
         $maxBytes = min($driveImportsService->getMaxImportBytes(), $targetDriveSpace->getEffectiveMaxFileSizeBytes());
         if ((int)$driveBlob->sizeBytes > $maxBytes) {
-            throw new BadRequestException(sprintf('"%s" has %d MB; a copy into the drive takes files up to %d MB.', $driveExternalItem->displayName, (int)ceil((int)$driveBlob->sizeBytes / 1048576), intdiv($maxBytes, 1048576)));
+            throw new BadRequestException(sprintf('"%s" has %d MB; a copy into the drive takes files up to %d MB.', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName), (int)ceil((int)$driveBlob->sizeBytes / 1048576), intdiv($maxBytes, 1048576)));
         }
         try {
             // K12: the released bytes, at most what the import takes; the drive's import writes them (F1, F3, F5)
             $content = $this->getExternalDriveBlobsService()->readBlobContent((int)$driveBlob->id, $maxBytes);
         } catch (DriveServiceNotFoundException) {
-            throw new NotFoundException(sprintf('The stored content of "%s" is missing.', $driveExternalItem->displayName));
+            throw new NotFoundException(sprintf('The stored content of "%s" is missing.', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName)));
         }
         $fileFacts = new FileFacts();
         $fileFacts->fileReference = new FileReference(static::ORIGIN_SOURCE_NAME, (string)(int)$driveExternalItem->id);
@@ -2617,7 +2631,7 @@ class ExternalDriveAdminService extends Service
         }
         $refusal = DriveExternalAccessDeniedAtProviderException::forReason(
             DriveExternalAccessDeniedAtProviderException::REASON_ACCESS_DENIED_AT_PROVIDER,
-            sprintf('The drive does not let this connection change "%s".', $driveExternalItem->displayName),
+            sprintf('The drive does not let this connection change "%s".', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName)),
             null,
             isset($driveExternalItem->driveSpaceId) ? (int)$driveExternalItem->driveSpaceId : null,
             isset($driveExternalItem->id) ? (int)$driveExternalItem->id : null
@@ -2712,7 +2726,7 @@ class ExternalDriveAdminService extends Service
             throw DriveExternalNotFoundAtProviderException::forReason(DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER, 'Folder not found in this drive.', null, (int)$driveSpace->id, $folderItemId);
         }
         if (!$folderItem->isFolder()) {
-            throw new BadRequestException(sprintf('"%s" is no folder.', $folderItem->displayName));
+            throw new BadRequestException(sprintf('"%s" is no folder.', DriveNode::escapeUnsafeNameCharacters((string)$folderItem->displayName)));
         }
         return $folderItem;
     }
@@ -2750,16 +2764,41 @@ class ExternalDriveAdminService extends Service
     }
 
     /**
+     * The trimmed name for a write into a connected drive: refused when empty, `.`, `..`, with a slash or longer than
+     * 255 characters ({@see DriveNode::findInvalidNameReason()}), and, as a NEW name, by the drive service's character
+     * rule ({@see requireNameWithoutUnsafeCharacters()}): a control, text-direction or invisible character never
+     * reaches the provider. `$storedName`: the name the item or file holds now; a name equal to it is no new name
+     * (a stored name keeps working, as in the drive service).
+     *
      * @throws BadRequestException
+     * @throws DriveUnsafeNodeNameException
      */
-    public static function requireValidName(string $name): string
+    public static function requireValidName(string $name, ?string $storedName = null): string
     {
         $name = trim($name);
         $invalidNameReason = DriveNode::findInvalidNameReason($name);
         if ($invalidNameReason !== null) {
             throw new BadRequestException($invalidNameReason);
         }
+        if ($storedName === null || $name !== $storedName) {
+            static::requireNameWithoutUnsafeCharacters($name);
+        }
         return $name;
+    }
+
+    /**
+     * The character rule of every name created in a connected drive (a new folder, a rename, an upload, a copy's
+     * name, the agent's copies): 400 `NAME_UNSAFE_CHARACTERS` ({@see DriveUnsafeNodeNameException}) for a control,
+     * text-direction or invisible character, the same rule and code as the drive service's for our own spaces.
+     *
+     * @throws DriveUnsafeNodeNameException
+     */
+    public static function requireNameWithoutUnsafeCharacters(string $name): void
+    {
+        $unsafeNodeNameException = DriveUnsafeNodeNameException::findForNewName($name);
+        if ($unsafeNodeNameException !== null) {
+            throw $unsafeNodeNameException;
+        }
     }
 
     protected static function parseOffsetCursor(?string $cursor): int

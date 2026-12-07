@@ -29,6 +29,8 @@ use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Exceptions\DriveUnsafeNodeNameException;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Infrastructure\Services\AuthService;
@@ -123,7 +125,9 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $agentDriveMount->storeName = CloudDriveAgentDriveStoreService::STORE_NAME;
             $agentDriveMount->mountName = $mountNamesBySpaceId[(int)$driveSpace->id];
             $agentDriveMount->spaceKey = static::SPACE_KEY_PREFIX . $driveSpace->id;
-            $agentDriveMount->title = (string)$driveSpace->title;
+            // the title is the provider's folder name: a control, text-direction or invisible character in it is written
+            // as `<U+202E>` wherever the model or a card shows it
+            $agentDriveMount->title = DriveNode::escapeUnsafeNameCharacters((string)$driveSpace->title);
             $agentDriveMount->mode = AgentDriveMount::MODE_READ_ONLY;
             $agentDriveMount->isOutwardVisible = true;
             $agentDriveMount->audienceDescription = 'a connected external drive: read here; edit native documents with the document tools of the connection';
@@ -152,13 +156,13 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
                 ? 'a chat thread others read'
                 : $agentConnectionsService->describeConversationAudience($agentConnectionReach->aIConversationId);
             foreach ($leftOutConnections->getElements() as $agentConnection) {
-                $agentDriveMounts->addOmissionNote(sprintf(
+                $agentDriveMounts->addOmissionNote(DriveNode::escapeUnsafeNameCharacters(sprintf(
                     'the connected drive "%s" — its connection is "%s" and this conversation is in %s. If the owner asks for its files, tell them exactly this and what helps: continue in their personal space, or set the connection to "%s" in the connection settings.',
                     (string)($agentConnection->displayName ?? $agentConnection->provider),
                     $agentConnectionsService->getOwnerFacingText('visibility.ownerOnly', 'Only for me'),
                     $audienceDescription,
                     $agentConnectionsService->getOwnerFacingText('visibility.agentSpace', 'For the space')
-                ));
+                )));
             }
         } catch (Throwable $throwable) {
             DDDService::instance()->getLogger()->warning('[CloudDrive] omission notes of own connections failed', ['reason' => $throwable->getMessage()]);
@@ -474,13 +478,13 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     public function buildPlaceLine(AgentDriveMount $agentDriveMount, AgentConnectionDriveReach $driveReach, string $rootTitle): string
     {
         $agentConnection = $driveReach->agentConnection;
-        return sprintf(
+        return DriveNode::escapeUnsafeNameCharacters(sprintf(
             '%s · Google Drive "%s" · connection %s · account %s · read-only for the shell; create, rename, move, trash: Agent.Connections.Files',
             rtrim($agentDriveMount->getPathPrefix(), '/'),
             $rootTitle,
             $agentConnection->getLabel(),
             (string)($agentConnection->externalAddress ?? '?')
-        );
+        ));
     }
 
     /**
@@ -522,6 +526,12 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $driveExternalTargetFolder = $this->findDeepestExistingFolder($targetSpace, $targetReach, $targetPath, $accountId);
         $targetFolderItem = $driveExternalTargetFolder->folderItem;
         $missingFolderPath = $driveExternalTargetFolder->missingFolderPath;
+        // the folders of the target path the step would create are new names: a refused one stops the whole copy
+        // before any card or provider call
+        $unsafeTargetFolderReason = static::findUnsafeNewPathReason($missingFolderPath);
+        if ($unsafeTargetFolderReason !== null) {
+            throw new DriveUnsafeNodeNameException(sprintf('%s refused, nothing was copied: %s.', DriveNode::escapeUnsafeNameCharacters($targetPath->getWorkspacePath()), $unsafeTargetFolderReason));
+        }
         $agentDriveSaveResult = new AgentDriveSaveResult();
         $agentDriveSaveResult->savedFiles = new AgentDriveFiles();
         $driveExternalCopyParts = new DriveExternalCopyParts();
@@ -530,10 +540,14 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $sourcePath = $agentFileTransferPart->sourcePath;
             $folderPath = static::joinPath($missingFolderPath, substr($agentFileTransferPart->targetFolderPath, strlen(trim((string)$targetPath->pathInMount, '/'))));
             try {
+                // the folders below the target come from the source's folder names: new names in the connected drive
+                static::requireSafeNewPath($folderPath);
                 if (static::isExternalMount($sourcePath->agentDriveMount)) {
                     $copyPart = $this->buildExternalCopyPart($callProvenance, $sourcePath, $targetSpace, $targetConnectionId, $accountId);
                 } else {
                     $driveTransferSource = $cloudDriveAgentDriveStoreService->requireSourceBlobForTransfer($callProvenance, $sourcePath);
+                    // the copy takes the source's name: a stored name with such characters is not copied (no snapshot made)
+                    static::requireSafeNewPath((string)$driveTransferSource->name);
                     $copyPart = $this->buildOwnCopyPart(
                         $driveTransferSource->name,
                         $driveTransferSource->driveBlob,
@@ -542,8 +556,10 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
                         $driveTransferSource->driveFileVersionId ?? null
                     );
                 }
+                // the name the provider creates (a rendition's name included)
+                static::requireSafeNewPath($copyPart->name);
             } catch (NotFoundException|BadRequestException|ForbiddenException|AgentConnectionRefusedException $partRefusal) {
-                $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $partRefusal->getMessage();
+                $agentDriveSaveResult->refusedLines[] = DriveNode::escapeUnsafeNameCharacters($sourcePath->argument . ': ' . ($partRefusal instanceof DriveUnsafeNodeNameException ? 'not copied, ' : '') . $partRefusal->getMessage());
                 continue;
             }
             $copyPart->folderPath = $folderPath;
@@ -554,6 +570,11 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         foreach ($agentFileTransferPlan->emptyFolderPaths as $emptyFolderPath) {
             // an empty folder of the source: made by the same step (no file part would make it)
             $emptyFolderPathBelowTarget = static::joinPath($missingFolderPath, substr($emptyFolderPath, strlen(trim((string)$targetPath->pathInMount, '/'))));
+            $unsafeFolderReason = static::findUnsafeNewPathReason($emptyFolderPathBelowTarget);
+            if ($unsafeFolderReason !== null) {
+                $agentDriveSaveResult->refusedLines[] = DriveNode::escapeUnsafeNameCharacters($emptyFolderPath . '/') . ': not made, ' . $unsafeFolderReason . '.';
+                continue;
+            }
             $folderPart = DriveExternalCopyPart::ofFolder(basename($emptyFolderPathBelowTarget), str_contains($emptyFolderPathBelowTarget, '/') ? dirname($emptyFolderPathBelowTarget) : '');
             $driveExternalCopyParts->add($folderPart);
             $partLabels[] = $emptyFolderPathBelowTarget . '/';
@@ -567,8 +588,10 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $stepArguments->copyPartsJson = $driveExternalCopyParts->buildStepPartsJson();
         $agentConnectionOperation->stepArguments = $stepArguments;
         $folderCount = $driveExternalCopyParts->count() - $fileCount;
-        $agentConnectionOperation->approvalSummary = sprintf('Copy %d file(s)%s into %s (%s)', $fileCount, $folderCount > 0 ? sprintf(' and %d empty folder(s)', $folderCount) : '', $targetPath->getWorkspacePath(), $targetReach->agentConnection->getLabel());
-        $agentConnectionOperation->approvalContent = 'Copies: ' . implode(', ', array_slice($partLabels, 0, 20)) . (count($partLabels) > 20 ? sprintf(' and %d more', count($partLabels) - 20) : '') . '. Names that exist there already are not overwritten.';
+        // the owner's card: every name and path written visibly (`<U+202E>`); a line without such characters is unchanged,
+        // so its hash is too
+        $agentConnectionOperation->approvalSummary = DriveNode::escapeUnsafeNameCharacters(sprintf('Copy %d file(s)%s into %s (%s)', $fileCount, $folderCount > 0 ? sprintf(' and %d empty folder(s)', $folderCount) : '', $targetPath->getWorkspacePath(), $targetReach->agentConnection->getLabel()));
+        $agentConnectionOperation->approvalContent = DriveNode::escapeUnsafeNameCharacters('Copies: ' . implode(', ', array_slice($partLabels, 0, 20)) . (count($partLabels) > 20 ? sprintf(' and %d more', count($partLabels) - 20) : '') . '. Names that exist there already are not overwritten.');
         $sendResult = $this->getAgentConnectionOperationsService()->runOutwardStep($agentConnectionOperation);
         foreach ($sendResult->writtenLines as $writtenLine) {
             $agentDriveFile = new AgentDriveFile();
@@ -582,8 +605,40 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $madePath = trim(explode(' → ', $folderLine)[0], '/ ');
             $agentDriveSaveResult->createdFolderPaths[] = $targetMount->getPathPrefix() . static::joinPath((string)$targetFolderItem->path, $madePath);
         }
-        $agentDriveSaveResult->refusedLines = [...$agentDriveSaveResult->refusedLines, ...$sendResult->refusedLines];
+        $agentDriveSaveResult->refusedLines = [
+            ...$agentDriveSaveResult->refusedLines,
+            ...array_map(static fn (string $refusedLine): string => DriveNode::escapeUnsafeNameCharacters($refusedLine), array_values($sendResult->refusedLines)),
+        ];
         return $agentDriveSaveResult;
+    }
+
+    /**
+     * Why a relative path of names a transfer creates in a connected drive (folders, a file's name) is refused by the
+     * character rule of new names ({@see DriveNode::findUnsafeNameCharactersReason()}): the reason of its first such
+     * segment, the characters written as `<U+202E>`; null when every segment passes
+     */
+    public static function findUnsafeNewPathReason(string $relativePath): ?string
+    {
+        foreach (preg_split('#/+#', trim($relativePath, '/'), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $pathSegment) {
+            $unsafeNameCharactersReason = DriveNode::findUnsafeNameCharactersReason($pathSegment);
+            if ($unsafeNameCharactersReason !== null) {
+                return $unsafeNameCharactersReason;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * {@see findUnsafeNewPathReason()} as a refusal: 400 `NAME_UNSAFE_CHARACTERS`
+     *
+     * @throws DriveUnsafeNodeNameException
+     */
+    protected static function requireSafeNewPath(string $relativePath): void
+    {
+        $unsafeNameCharactersReason = static::findUnsafeNewPathReason($relativePath);
+        if ($unsafeNameCharactersReason !== null) {
+            throw new DriveUnsafeNodeNameException($unsafeNameCharactersReason);
+        }
     }
 
     /**
@@ -623,6 +678,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         if ($sourceItem->isFolder()) {
             throw new BadRequestException('a folder is copied by its files');
         }
+        // the copy takes the provider's name: a stored name with such characters is not copied (nothing materialised)
+        static::requireSafeNewPath((string)$sourceItem->displayName);
         if ((int)$sourceReach->agentConnection->id === $targetConnectionId) {
             // the same connection: the provider copies, checked against this revision when the step runs
             return DriveExternalCopyPart::ofProviderItem((string)$sourceItem->displayName, (string)$sourceItem->providerItemId, (string)$sourceItem->providerRevision);

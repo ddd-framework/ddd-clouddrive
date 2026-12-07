@@ -136,6 +136,40 @@ class ExternalDriveCopyUnitTest extends TestCase
         $this->assertSame('Leer', $service->sentSteps[2]->fileName);
     }
 
+    public function testAStoredNameWithATextDirectionCharacterIsNotCopiedAsItsCopyWouldBeANewName(): void
+    {
+        $service = static::buildRecordingService();
+        $service->items[1] = static::buildItem(1, 'target', 'Ziel', true, 'root');
+        $service->items[2] = static::buildItem(2, 'file-s', "Invoice\u{202E}fdp.exe", false, 'root');
+        $service->items[3] = static::buildItem(3, 'folder-a', 'Projekt', true, 'root');
+        $service->children['target'] = [];
+        $service->children['folder-a'] = [
+            static::buildItem(20, 'file-1', 'plan.txt', false, 'folder-a'),
+            static::buildItem(21, 'file-2', "Bild\u{2067}gpj.svg", false, 'folder-a'),
+            static::buildItem(22, 'folder-x', "Alt\u{200B}", true, 'folder-a'),
+        ];
+        $service->children['folder-x'] = [static::buildItem(23, 'file-3', 'inner.txt', false, 'folder-x')];
+
+        $results = $service->copyItems(7, [2, 3], 42, 1, '%name% (Kopie)', '%name% (Kopie %number%)');
+        $byId = [];
+        foreach ($results->getElements() as $result) {
+            $byId[$result->driveExternalItemId] = $result;
+        }
+        $this->assertFalse($byId[2]->isOk);
+        $this->assertSame(DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS, $byId[2]->reasonCode);
+        $this->assertStringContainsString('Invoice<U+202E>fdp.exe', (string)$byId[2]->reason);
+        $this->assertTrue($byId[3]->isOk);
+        $this->assertSame(1, $byId[3]->copiedFileCount, 'only the clean file of the folder');
+        $this->assertCount(2, $byId[3]->refusedLines);
+        $this->assertStringStartsWith('Projekt/Alt<U+200B>: not copied, ', $byId[3]->refusedLines[0], 'a folder with such a name is left out with everything below it');
+        $this->assertStringStartsWith('Projekt/Bild<U+2067>gpj.svg: not copied, ', $byId[3]->refusedLines[1]);
+        $batch = json_decode((string)$service->sentSteps[1]->copyPartsJson, true);
+        $this->assertSame([['name' => 'plan.txt', 'folderPath' => 'Projekt', 'sourceItemId' => 'file-1']], $batch);
+        foreach ($service->sentSteps as $stepArguments) {
+            $this->assertSame(0, preg_match(\DDD\Domain\CloudDrive\Entities\Nodes\DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN, (string)$stepArguments->fileName . (string)$stepArguments->copyPartsJson), 'no step carries such a name');
+        }
+    }
+
     public function testATargetTheProviderDoesNotLetChangeIsTheDs22Refusal(): void
     {
         $service = new class extends ExternalDriveAdminService {

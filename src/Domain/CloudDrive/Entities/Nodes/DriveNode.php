@@ -66,6 +66,9 @@ class DriveNode extends Entity
      */
     public const string UNSAFE_NAME_CHARACTERS_PATTERN = '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{180E}\x{200B}\x{200E}\x{200F}\x{2028}-\x{202E}\x{2060}\x{2066}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u';
 
+    /** @var string The reason code of a new name refused by {@see UNSAFE_NAME_CHARACTERS_PATTERN} (the drive service's, and this client's for connected drives) */
+    public const string UNSAFE_NAME_CHARACTERS_REASON_CODE = 'NAME_UNSAFE_CHARACTERS';
+
     /** @var string A name of nothing but the joiners U+200C / U+200D and whitespace (one joiner at least): it shows blank */
     public const string JOINERS_ONLY_NAME_PATTERN = '/^[\x{200C}\x{200D}\s\p{Z}]*[\x{200C}\x{200D}][\x{200C}\x{200D}\s\p{Z}]*$/u';
 

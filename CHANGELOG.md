@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+No host step: no schema, configuration or API change of the host. A screen that decides bulk results by `reasonCode`
+meets one more code, `NAME_UNSAFE_CHARACTERS` (the web screen shows the server's sentence for it).
+
+- **Fixed: the agent's copy into a connected drive showed and created spoofed names.** `copyFiles` into an external
+  mount (`ExternalDriveAgentStoreService::transferIntoMount()`) put the target path and the source names on the
+  owner's card unescaped, and the provider created them: `Invoice<U+202E>fdp.exe` could read as `Invoiceexe.pdf` on
+  the card and be created so. Every name the step would create now meets the drive service's rule of new names before
+  the card (`ExternalDriveAgentStoreService::findUnsafeNewPathReason()`, `DriveNode::findUnsafeNameCharactersReason()`):
+  a missing folder of the target path refuses the whole copy (400 `DriveUnsafeNodeNameException`, `reasonCode`
+  `NAME_UNSAFE_CHARACTERS`, `DriveNode::UNSAFE_NAME_CHARACTERS_REASON_CODE`); a file whose copy would carry such a name
+  (its stored name, a rendition's name, a source folder below the target) and an empty folder of the plan are refused
+  lines, checked before a snapshot is made or a provider file is read. A file stored under such a name is not refused
+  as a source, only its copy (as the drive service does for copies in our spaces). The card's summary and content
+  line and every refused line write names as `<U+202E>` (`DriveNode::escapeUnsafeNameCharacters()`); a line without
+  such characters keeps its bytes, so its hash does not change.
+- **Fixed: new names in a connected drive were checked only for emptiness, slashes and length.** New folder, rename,
+  upload and "Copy to" of the file manager refuse a control, text-direction or invisible character before any provider
+  call (`ExternalDriveAdminService::requireValidName()` with the stored name, `ExternalDriveAdminService::requireNameWithoutUnsafeCharacters()`;
+  400 `DriveUnsafeNodeNameException`, `reasonCode` `NAME_UNSAFE_CHARACTERS`). A name equal to the stored one is no new
+  name: a move that keeps it and an upload that replaces the content of a file stored under it work. "Copy to" skips
+  such an item with `DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS` and lists such a file or folder below
+  a copied folder as a refused line `<path>: not copied, …`.
+- **Fixed: names of a connected drive reached the model and refusals unescaped.** The mirror's filesystem name of a
+  name the rule refuses writes those characters as `<U+202E>` (`ExternalDriveContentService`; the paths the agent
+  lists, reads and names back, `agentPath` of the screen's items; the provider's `name` stays as it is), as do the
+  mount title, the place line, the omission notes and the refusal sentences that name a stored item. A mirror row
+  takes the new filesystem name on its next refresh.
+
 ## 0.15.8
 
 No host step: no schema, configuration or API change of the host.
