@@ -1,45 +1,45 @@
-# Knowledge check 0.15.4
+# Knowledge check 0.15.5
 
-Version: 0.15.4
-Since: v0.15.3
+Version: 0.15.5
+Since: v0.15.4
 
 ## Changelog entries
 
-- **Fixed: SIGQUIT hands the lock over too** (`StopsOnShutdownSignalTrait::getSubscribedSignals()` adds SIGQUIT, the
-  stop signal of the official PHP images; `DriveFeedConsume`, `DriveOutboxSend` treat it like SIGTERM: finish the
-  current page / entry, release the lock, exit `128 + 3`) — CHANGELOG.md; README.md (Install step 5, Change feed and
-  outbox: feed and outbox); SKILL.md (host duties step 4, troubleshooting row); the class documentation of both
-  commands and of the trait
+- **Fixed: ddd-agents' setting `AI.drives.outwardWritesNeedConsent` takes effect for shared spaces**
+  (`CloudDriveAgentDriveStoreService::buildMount()` keeps the granted mode with `isOutwardVisible`; ddd-agents decides
+  through `AgentDriveMount::getEffectiveWriteMode()`; reference mounts of `findMountsOfReference()` stay undecided =
+  consent) — CHANGELOG.md; SKILL.md (agent part, troubleshooting row); references/agent-part.md (drive store and mounts:
+  "Writes into a shared space (0.15.5)", imports for the agent); the class documentation of `buildMount()`,
+  `buildSpaceMountOfCall()`, `findMountsOfReference()` and `DriveSpaceMount`
+- **Changed: the consequence line of a drive write step is a text key**
+  (`CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()`) — CHANGELOG.md; SKILL.md (agent part);
+  references/agent-part.md; the method's documentation
+- composer.json: the `suggest` text of ddd-agents names ^0.27.2; `require-dev` stays ^0.25.0 (0.27.2 not yet on
+  Packagist when built; the suite was run against ddd-agents 0.27.2 as well)
 
 ## New symbols
 
-- None. The change adds a signal to `StopsOnShutdownSignalTrait::getSubscribedSignals()`; no class, method, constant
-  or property is new. `DriveFeedConsumeShutdownTest` (below `tests/`) is no public surface.
+- `CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()` (public static) — references/agent-part.md,
+  SKILL.md. `SharedSpaceOutwardWriteConsentTest` and `RecordingOwnerConsentsService` (below `tests/`) are no public
+  surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Read the net diff v0.15.3..HEAD (the trait, both commands' class documentation, the test, CHANGELOG, README, SKILL)
-  against Symfony Console 7.4's signal path (`Application::doRunCommand()`, `SignalRegistry`).
-- First SIGQUIT checked: SIGQUIT is one of the console's application signals (`SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`,
-  `SIGUSR2`, `SIGALRM`). With a dispatcher the application's handler dispatches the signal event, then calls
-  `handleSignal()` for a subscribed signal and exits only when the result is not false; without a dispatcher only the
-  command's handler runs, with the same rule. The trait answers false to the first signal, so the process goes on,
-  exactly as for SIGTERM. Before this change SIGQUIT was handled by the application alone and ended the process with
-  exit code 0 without running `finally`. Verified live against the installed console (with and without a dispatcher):
-  the loop survives the first SIGQUIT, `finally` runs, the exit code is 131.
-- Exit code checked: `getShutdownExitCode()` and the second-signal path both answer `128 + signal`, 131 for SIGQUIT.
-- Checked: Core's `WorkerMonitoringSubscriber` listens to the console signal event only to report the stop (3 is
-  among its `STOP_SIGNALS`); it does not change the exit code.
-- Checked: no doc, skill or class documentation of the package lists only SIGTERM, SIGINT and SIGHUP outside the
-  0.15.3 changelog entry and the 0.15.3 knowledge record (history, kept as written).
+- Pending.
 
 ## Open points
 
+- With the setting false, a copy whose flow rule asks for consent is refused (`needsOwnerConsent`) and no card asks
+  for it; a host that wants the card for those files keeps the setting true or decides per space in the hook.
+- A shared space reached only through `findMountsOfReference()` still asks for consent with the setting false (the
+  store builds those mounts without the registry); the write tools take their target mount from the registry, so no
+  write runs through such a mount today.
+- `restoreDriveFiles` refuses a read-only mount but never asks for consent on a consent mount (unchanged behaviour,
+  noted here).
 - The trait's class documentation says "the console application exits on SIGTERM / SIGINT right away"; it does so on
-  SIGQUIT too (wording only).
+  SIGQUIT too (wording only; carried over from 0.15.4).
 - README Install step 5 says a supervisor must forward SIGTERM; a supervisor that forwards SIGQUIT works as well
-  (wording only).
-
+  (wording only; carried over from 0.15.4).
 - A host whose CLI has APCu on and no `redis` cache group passes `canHoldLocks()` with a per-host lock: two pods can
   each run a consumer or sender (the troubleshooting row names `apc.enable_cli=1` for a single host only).
 - A signal that arrives before the lock is taken still lets the run handle one page or entry before it stops.

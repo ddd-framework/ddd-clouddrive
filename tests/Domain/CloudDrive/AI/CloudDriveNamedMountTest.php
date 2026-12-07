@@ -62,7 +62,8 @@ class CloudDriveNamedMountTest extends TestCase
 
         $agentDriveMount = $agentDriveStoreService->findNamedMountOfCall($this->buildProvenance(), 'record-77');
 
-        self::assertSame(AgentDriveMount::MODE_WRITE_WITH_CONSENT, $agentDriveMount->mode);
+        self::assertSame(AgentDriveMount::MODE_READ_WRITE, $agentDriveMount->mode, 'ddd-agents decides the consent of an outward-visible mount');
+        self::assertSame(AgentDriveMount::MODE_WRITE_WITH_CONSENT, $agentDriveMount->getEffectiveWriteMode());
         self::assertTrue($agentDriveMount->isOutwardVisible);
         self::assertSame('partner users of the record', $agentDriveMount->audienceDescription);
     }

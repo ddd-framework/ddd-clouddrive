@@ -6,6 +6,7 @@ namespace DDD\Presentation\Mcp\Client\CloudDrive;
 
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
+use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentLine;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentRequest;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentReservation;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
@@ -757,9 +758,22 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $toolName,
             $actionKind,
             $targetPath . ' in ' . $agentDriveMount->title,
-            'people of that space (' . ($agentDriveMount->audienceDescription ?? 'outside the staff') . ') see the change',
+            static::buildWriteConsentConsequenceLine($agentDriveMount),
             $toolName . '|' . $targetPath
         ));
+    }
+
+    /**
+     * The consequence line of a write's consent step: the text key of ddd-agents 0.27.2
+     * (`AgentDriveMount::buildWriteConsentConsequenceLine()`, translated on the owner's screen), else the same English
+     * line as a fixed text. The rendered English is equal for a described audience, so steps stored before still run.
+     */
+    public static function buildWriteConsentConsequenceLine(AgentDriveMount $agentDriveMount): string|OwnerConsentLine
+    {
+        if (method_exists($agentDriveMount, 'buildWriteConsentConsequenceLine')) {
+            return $agentDriveMount->buildWriteConsentConsequenceLine();
+        }
+        return 'people of that space (' . ($agentDriveMount->audienceDescription ?? 'outside the staff') . ') see the change';
     }
 
     /** The refusal of a write into a read-only mount, naming why when the call runs on a scratch drive (an evaluation) */

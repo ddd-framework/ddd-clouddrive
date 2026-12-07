@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: ddd-agents' setting `AI.drives.outwardWritesNeedConsent` takes effect for shared spaces.** The agent store
+  handed a writable shared space out as an explicit `WRITE_WITH_CONSENT` mount, which ddd-agents' setting leaves as it
+  is. `CloudDriveAgentDriveStoreService::buildMount()` now keeps the granted mode (`READ_WRITE`) with
+  `isOutwardVisible`, so ddd-agents decides through `AgentDriveMount::getEffectiveWriteMode()`: consent by default and
+  with every ddd-agents before 0.27.2 (they always ask for a `READ_WRITE` outward-visible mount), none with the setting
+  false or the hook `isOutwardWriteConsentRequired()` saying no. An explicit `WRITE_WITH_CONSENT` a host grants stays;
+  mounts the store builds for a reference (`findMountsOfReference()`) are not decided by the registry and keep asking.
+  With the setting false the import's `hasOwnerConsent` is false as well: a file the application's flow rule lets
+  through only with consent is refused instead of being covered by the card.
+- **Changed: the consequence line of a drive write step is a text key** with ddd-agents 0.27.2
+  (`CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()` passes
+  `AgentDriveMount::buildWriteConsentConsequenceLine()`, translated on the owner's screen; older ddd-agents: the fixed
+  English line). The English line is unchanged for a described audience, so stored steps still run; an empty audience
+  description now reads "(outside the staff)" instead of "()".
+- Host step: none. A host that set `outwardWritesNeedConsent` to false gets writes into shared spaces without a card.
+
 ## 0.15.4
 
 - **Fixed: SIGQUIT hands the lock over too.** The official PHP images set `STOPSIGNAL SIGQUIT`, so a container runtime stops `app:clouddrive:feed:consume` / `app:clouddrive:outbox:send` started as the container command (no shell in front) with SIGQUIT, not SIGTERM. Both now treat SIGQUIT like SIGTERM: finish the current page / entry, release the lock, exit `128 + 3`. Host step: none; a grace period (`terminationGracePeriodSeconds`) at least as long as one page / entry still applies.

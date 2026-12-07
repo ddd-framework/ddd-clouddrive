@@ -10,7 +10,8 @@ use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 
 /**
  * One further space an agent space's sandbox mounts below `drivespaces/<mountName>/`, and how its tools may write
- * there. A SHARED space is never mounted READ_WRITE: every write asks the owner first.
+ * there. A SHARED space is mounted outward-visible: a READ_WRITE write asks the owner first unless ddd-agents' setting
+ * `AI.drives.outwardWritesNeedConsent` (0.27.2) says otherwise.
  */
 class DriveSpaceMount extends ValueObject
 {

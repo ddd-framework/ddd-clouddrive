@@ -16,7 +16,8 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
 - `CloudDriveAgentDriveStoreService` is the drive store behind the base skill `Agent.Files` of ddd-agents (`listFiles`,
   `readDocument`, `readDocuments`, `viewDocumentPages`, `showFiles`, `copyFiles`) and the content reader of the
   document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
-  `DriveImportsService`; the owner's consent of a `WRITE_WITH_CONSENT` mount counts as the flow rule's consent.
+  `DriveImportsService`; the owner's consent of a mount whose effective write mode is `WRITE_WITH_CONSENT` counts as
+  the flow rule's consent.
 - Mounts: `DriveSpaceMountResolverService` (a host overrides it at the same path); by default one own drive per agent
   space at `spaceKey` `agentSpace:<agentSpaceId>` (`buildOwnDriveSpaceKey()`, kind `agentSpace`, owner `account:<id>`
   of the agent space), created on first use (`findOrCreateOwnDriveSpace()`, the service's unique key decides between
@@ -49,13 +50,26 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   - Rights stay the same in both: the node of a reference is read under the call's audience
     (`findNodeOfReference()`, any space that audience may read), the hook only decides which of those spaces count as
     mounted, and `buildSpaceMountOfCall()` applies the mode rules (read-only in an eval case, the audience write lock,
-    consent for a shared space). Calling the parent first sets the call's audience. Covered by
+    a shared space outward-visible). Calling the parent first sets the call's audience. Covered by
     `CloudDriveFurtherMountsOfCallTest`.
 - An unbounded set of spaces (a record's space opened on demand) is a named mount instead (below).
 - A further space mount runs through `buildSpaceMountOfCall()` (protected): in an eval case with a scratch drive
   read-only unless `writableMounts` name it, read-only for an audience the space is write-locked for, a shared space
-  with consent (`buildMount()`). `addSpaceMountsOfCall()` and the named mounts below use it; a host override of
+  outward-visible (`buildMount()`). `addSpaceMountsOfCall()` and the named mounts below use it; a host override of
   `addSpaceMountsOfCall()` calls it for its own mounts.
+- **Writes into a shared space (0.15.5):** `buildMount()` keeps the mode granted (a writable shared space stays
+  `READ_WRITE`) and sets `isOutwardVisible`; ddd-agents decides whether such a write asks the owner first
+  (`AgentDriveMount::getEffectiveWriteMode()`, the setting `AI.drives.outwardWritesNeedConsent` and the hook
+  `AgentDriveStoresService::isOutwardWriteConsentRequired()` of ddd-agents 0.27.2; skill
+  `ddd-module-agents-tools-specialist`). Default: consent, as before. Not decided (null, every ddd-agents before
+  0.27.2, and the mounts of `findMountsOfReference()`, which the store builds without the registry): consent. An
+  explicit `WRITE_WITH_CONSENT` a host grants stays as it is. The drive code reads only `getEffectiveWriteMode()`, never
+  `mode`. With the setting false the import's `hasOwnerConsent` is false too: a file the application's flow rule
+  lets through only with consent is refused (`needsOwnerConsent`) instead of being covered by a card. The write tools
+  of `CloudDrive.Management` pass `CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()` as the step's
+  consequence: the text key of `AgentDriveMount::buildWriteConsentConsequenceLine()` (translated on the owner's screen),
+  else the fixed English line; the English is the same for a described audience (an empty description now reads
+  "outside the staff").
 - **Named mounts:** a call that names `drivespaces/<name>/…` the agent space does not mount (a record's space never
   opened, one beyond what the host mounts wholesale) reaches `findNamedMountOfCall()` (ddd-agents'
   `AgentDriveNamedMountFinder`, asked by `AgentDriveStoresService::resolveDrivePath()` before it refuses the name; a
@@ -153,7 +167,7 @@ never content.
 ## Imports for the agent
 
 `importFilesOfOtherSources()` (protected, override point of `CloudDriveAgentDriveStoreService`) builds the import:
-`hasOwnerConsent` = the mount's mode is `WRITE_WITH_CONSENT` (the tool already asked), `isOwnDrive` = the mount is the
+`hasOwnerConsent` = the mount's effective write mode is `WRITE_WITH_CONSENT` (the tool already asked), `isOwnDrive` = the mount is the
 agent space's own drive, `workingCopyKey` = the sandbox's own working copy of the call (marked for a pull, so the
 script sees the files at its next call). A refused import becomes refused lines of the tool's answer.
 

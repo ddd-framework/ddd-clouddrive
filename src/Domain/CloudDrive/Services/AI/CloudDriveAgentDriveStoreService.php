@@ -123,7 +123,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     /**
      * The agent's mount of a further drive space, with the mode rules of the call: in an eval case with a scratch drive
      * read-only unless the case's `writableMounts` name it, read-only where the agent's audience may not write (the
-     * audience write lock), and a shared space only with consent ({@see buildMount()}). Every further space mount runs
+     * audience write lock), and a shared space outward-visible, written with consent unless ddd-agents' setting says
+     * otherwise ({@see buildMount()}). Every further space mount runs
      * through here: the spaces of {@see addSpaceMountsOfCall()} and the space a call names ({@see findNamedMountOfCall()}).
      */
     protected function buildSpaceMountOfCall(AgentToolCallProvenance $callProvenance, DriveSpaceMount $driveSpaceMount, ?DriveSpace $scratchDriveSpace): AgentDriveMount
@@ -925,7 +926,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /**
-     * The mounts of the call, read only for a reference (a path carries its mount). One of two seams for a further drive
+     * The mounts of the call, read only for a reference (a path carries its mount). These mounts are built here, not by
+     * ddd-agents' registry, so no outward-write decision is stored on them (`isOutwardWriteConsentRequired` null): a
+     * write mode read from one asks for consent in a shared space. The store reads through them only; the write tools
+     * take their target mount from the registry. One of two seams for a further drive
      * of the call: an override calls the parent and adds a mount built with {@see buildSpaceMountOfCall()}; the drive is
      * then read only when someone names a node of it by reference (`drive/<id>`), and unscoped searches (ddd-agents'
      * `findFiles` without `in`, `listFiles` at `drivespaces`, the mount list) never reach it. The right choice for a
@@ -937,6 +941,13 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         return $agentDrivePath->reference !== null ? $this->findMountsOfCall($callProvenance) : new AgentDriveMounts();
     }
 
+    /**
+     * A mount of a drive space. A shared space is outward-visible (`isOutwardVisible`) and keeps the mode it was granted:
+     * ddd-agents decides through {@see AgentDriveMount::getEffectiveWriteMode()} whether a READ_WRITE write into it asks
+     * the owner first (the setting `AI.drives.outwardWritesNeedConsent` and its hook, ddd-agents 0.27.2; not decided =
+     * consent, and every older ddd-agents asks for consent there unconditionally). An explicit WRITE_WITH_CONSENT or
+     * READ_ONLY stays as given.
+     */
     protected function buildMount(DriveSpace $driveSpace, string $mountName, string $mode, ?string $audienceDescription): AgentDriveMount
     {
         $agentDriveMount = new AgentDriveMount();
@@ -944,7 +955,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveMount->mountName = $mountName;
         $agentDriveMount->spaceKey = (string)$driveSpace->id;
         $agentDriveMount->title = $driveSpace->buildDisplayTitle();
-        $agentDriveMount->mode = $driveSpace->isShared() && $mode === AgentDriveMount::MODE_READ_WRITE ? AgentDriveMount::MODE_WRITE_WITH_CONSENT : $mode;
+        $agentDriveMount->mode = $mode;
         $agentDriveMount->isOutwardVisible = $driveSpace->isShared();
         $agentDriveMount->audienceDescription = $audienceDescription;
         $agentDriveMount->fileCount = (int)$driveSpace->fileCount;

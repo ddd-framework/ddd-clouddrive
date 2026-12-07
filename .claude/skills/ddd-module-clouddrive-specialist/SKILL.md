@@ -3,7 +3,7 @@ name: ddd-module-clouddrive-specialist
 description: "Installs and extends mgamadeus/ddd-clouddrive, host client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes via the host (stream, x-accel), imports, picture facts, personalFolders, copy origin, anchored and offered spaces, list sort and filters (origin), ZIP, copy to, connected drives as places, search and trash over every space, version trash, change feed, outbox, npm screen (prefix per scope), agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, delete an old version, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a space should show before it holds a file, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
-  version: 0.15.4
+  version: 0.15.5
   framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
@@ -182,6 +182,9 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
   records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
 - External spaces are read-only mounts `external/<space id>`, also for a call without an agent space (the space part
   is the seam `addSpaceMountsOfCall()`); writes go through `Agent.Connections.Files`.
+- A writable shared space is mounted `READ_WRITE` and outward-visible: ddd-agents decides the consent of its writes
+  (`getEffectiveWriteMode()`, setting `AI.drives.outwardWritesNeedConsent`, ddd-agents 0.27.2; default and older
+  ddd-agents: consent), the step's consequence line is its text key (`buildWriteConsentConsequenceLine()`).
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).
@@ -197,6 +200,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | `findFiles` with `in` = an attached folder (`drive/<id>`) answers "no folder of this drive" or finds nothing, while `listFiles` lists it | before 0.14.2 the reference was searched in the own drive; from 0.14.2 it is searched in the mount of the folder's space (`findNodeOfReference()`, `requireMountOfNodeOfCall()`); "not in a mounted drive" = the folder's space is no mount of the call: [agent-part.md](references/agent-part.md) |
 | an eval case's copy or save into a host space fails as read-only | further mounts are read-only during a case; name them in the case's `writableMounts` (mount name or space key, `*`; ddd-agents ≥ 0.21.2); a library mount or a write-locked space stays read-only: [agent-part.md](references/agent-part.md) |
 | 403 on a write | the right is missing (WRITE / MANAGE) or the space is write-locked for SHARED |
+| a write into a shared space still asks the owner although `AI.drives.outwardWritesNeedConsent` is false | clouddrive before 0.15.5 mounted shared spaces as explicit `WRITE_WITH_CONSENT`; ddd-agents before 0.27.2 has no setting; a host that grants `WRITE_WITH_CONSENT` itself keeps it; a reference mount of `findMountsOfReference()` is not decided by the registry (consent) |
 | a writer may not empty the trash or purge (403, no "Empty") | emptying needs MANAGE, or WRITE with the grant `canEmptyTrash` from the host's provider (and clouddrive-server 0.4.0) |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
 | content URLs fail with an error naming `JWT_HASH_KEY` | Core's JWT base key is missing, shorter than 16 characters or a public key / certificate (a host that only verifies RS256 logins); set a secret (no `APP_SECRET` fallback) |
