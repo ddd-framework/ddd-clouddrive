@@ -243,6 +243,19 @@ READ_ONLY refuses, an effective `WRITE_WITH_CONSENT` asks the owner (marked `MCP
 target names the path or, for a restore, `<name> (drive/<id>)` from
 `CloudDriveManagementMCPPackage::buildRestoreTargetPath()`), READ_WRITE writes.
 `setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
+
+One card per turn and space (0.15.6, ddd-agents 0.28.0 "Bundles" of the owner-consent reference): `requireWriteAllowed()`
+puts the bundle key of the mount's space on every consent request of these four tools
+(`CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()`, the key from
+`CloudDriveManagementMCPPackage::buildWriteConsentBundleKey()` = `AgentDriveMount::buildWriteBundleKey()`,
+`drive-write|clouddrive|<space id>`). With the click to confirm, ten `createDriveFolder` calls of one turn into one
+consent space are one card with ten steps; the owner's click runs every step, a discard runs none. The key is not part
+of a step's lines hash: each step keeps its own target and consequence line, and the click runs each stored step only
+as it was shown (another target fails closed, as a bulk restore's further targets do since 0.15.5). Writes into
+another space, or in a new turn, start another card. `setDriveSpaceSettings` carries no key on purpose: a change of who
+may write or of the quota is its own card, never one line among file writes. With a ddd-agents before 0.28.0 (no
+`buildWriteBundleKey()` / `withBundleKey()`) the request carries no key: one card per step, as before. A same-path
+subclass decides per mount by overriding the public static `buildWriteConsentBundleKey()` (null = no bundle).
 `commitDriveChanges` writes only the own drive. `rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
 no content, place or audience; the service checks the write right.
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Added: the gated drive writes of one turn into one space share one owner card** (ddd-agents 0.28.0 bundles).
+  Ten `createDriveFolder` calls into a consent space were ten cards. `organizeDriveFiles`, `createDriveFolder`,
+  `trashDriveFiles` and `restoreDriveFiles` now put the bundle key of the mount's space on their consent request
+  (`CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()`, key from
+  `CloudDriveManagementMCPPackage::buildWriteConsentBundleKey()` = `AgentDriveMount::buildWriteBundleKey()`): with the
+  click to confirm they join one card (at most 25 steps, one turn), the owner's click runs every step, a discard runs
+  none. Each step keeps its own lines hash and runs only as stored; a bulk restore's further targets still fail closed
+  per target. `setDriveSpaceSettings` stays unbundled (a settings change is a card of its own). With a ddd-agents before
+  0.28.0 the request carries no key: one card per step, as before. `require-dev` ddd-agents ^0.28.0; the `suggest`
+  text names ^0.28.0. Host step: none (the tools' descriptions and schemas are unchanged; the "added to step #N"
+  answer comes from ddd-agents 0.28.0, whose own host step regenerates the surface snapshot).
+
 ## 0.15.5
 
 - **Security: restore asked no consent on a WRITE_WITH_CONSENT mount (since 0.1.0).** `restoreDriveFiles` refused

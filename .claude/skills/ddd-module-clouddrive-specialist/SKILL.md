@@ -185,6 +185,10 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
 - A writable shared space is mounted `READ_WRITE` and outward-visible: ddd-agents decides the consent of its writes
   (`getEffectiveWriteMode()`, setting `AI.drives.outwardWritesNeedConsent`, ddd-agents 0.27.2; default and older
   ddd-agents: consent), the step's consequence line is its text key (`buildWriteConsentConsequenceLine()`).
+- The gated file writes of one turn into one space share one owner card (ddd-agents 0.28.0 bundles): the write tools
+  put the mount's `buildWriteBundleKey()` on their consent request (`applyWriteConsentBundleKey()`); each step keeps
+  its own lines and runs as stored; `setDriveSpaceSettings` stays a card of its own; older ddd-agents: one card per
+  step.
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).

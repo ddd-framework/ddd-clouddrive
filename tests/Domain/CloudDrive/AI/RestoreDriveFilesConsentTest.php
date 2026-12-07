@@ -6,6 +6,7 @@ namespace DDD\Tests\CloudDrive\Domain\CloudDrive\AI;
 
 use DDD\Domain\AI\Entities\AgentSpaces\AgentSpace;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
+use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentRequest;
 use DDD\Domain\AI\Entities\Conversations\StepConfirmations\AgentStepConfirmation;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\MCPPackages\MCPToolRequiresOwnerConfirmation;
@@ -14,6 +15,7 @@ use DDD\Domain\AI\Services\Conversations\Agent\OwnerConsentsService;
 use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage;
@@ -166,10 +168,47 @@ class RestoreDriveFilesConsentTest extends TestCase
         self::assertSame([], $this->trashedNodesDriveNodesService->restoredNodeIds);
     }
 
-    protected function restore(AgentDriveStoresService $agentDriveStoresService, OwnerConsentsService $ownerConsentsService, AgentToolCallProvenance $callProvenance): string
+    public function testAClickOnABulkRestoreStillCoversOnlyTheTargetTheOwnerSawWithBundleKeys(): void
+    {
+        $furtherTrashedDriveNode = new DriveNode();
+        $furtherTrashedDriveNode->id = 813;
+        $furtherTrashedDriveNode->driveSpaceId = self::SHARED_SPACE_ID;
+        $furtherTrashedDriveNode->name = 'Invoice.pdf';
+        $this->trashedNodesDriveNodesService->furtherTrashedDriveNodes = [$furtherTrashedDriveNode];
+        $references = ['drive/' . self::TRASHED_NODE_ID, 'drive/813'];
+
+        // the held try stops at the first target: its step carries the space's bundle key
+        $recordingOwnerConsentsService = new RecordingOwnerConsentsService();
+        $recordingOwnerConsentsService->isOwnerConsentGiven = false;
+        try {
+            $this->restore($this->buildAgentDriveStoresService(AgentDriveMount::MODE_READ_WRITE), $recordingOwnerConsentsService, $this->buildProvenance(), $references);
+            self::fail('the restore ran without the owner');
+        } catch (OwnerConsentMissingException) {
+        }
+        self::assertCount(1, $recordingOwnerConsentsService->ownerConsentRequests);
+        self::assertSame(OwnerConsentRequest::buildDriveWriteBundleKey(CloudDriveAgentDriveStoreService::STORE_NAME, (string)self::SHARED_SPACE_ID), $recordingOwnerConsentsService->ownerConsentRequests[0]->bundleKey);
+        $shownStep = AgentStepConfirmation::newInstance();
+        $shownStep->id = 53;
+        $shownStep->linesHash = AgentStepConfirmation::computeLinesHash($recordingOwnerConsentsService->ownerConsentRequests[0]);
+
+        // the click runs the stored call: the first target as shown, the second reads differently and fails closed
+        $clickProvenance = AgentToolCallProvenance::forDirectCallWithoutAgent(AgentSpace::newInstance());
+        $clickProvenance->stepConfirmationId = 53;
+        try {
+            $this->restore($this->buildAgentDriveStoresService(AgentDriveMount::MODE_READ_WRITE), new ClickedStepOwnerConsentsService($shownStep), $clickProvenance, $references);
+            self::fail('the click covered a target the owner did not see');
+        } catch (OwnerConsentMissingException) {
+        }
+
+        self::assertSame('Invoice.pdf (drive/813) in Record 77', $clickProvenance->changedStepConsentRequest?->targetLine);
+        self::assertSame([self::TRASHED_NODE_ID], $this->trashedNodesDriveNodesService->restoredNodeIds, 'only the target the owner saw');
+    }
+
+    /** @param string[]|null $references */
+    protected function restore(AgentDriveStoresService $agentDriveStoresService, OwnerConsentsService $ownerConsentsService, AgentToolCallProvenance $callProvenance, ?array $references = null): string
     {
         $restoreRequestDto = new DriveFilesRestoreRequestDto();
-        $restoreRequestDto->references = ['drive/' . self::TRASHED_NODE_ID];
+        $restoreRequestDto->references = $references ?? ['drive/' . self::TRASHED_NODE_ID];
         /** @var NodeChangesRecordingManagementMCPPackage $managementPackage */
         $managementPackage = (new ReflectionClass(NodeChangesRecordingManagementMCPPackage::class))->newInstanceWithoutConstructor();
         return $managementPackage->restoreDriveFiles(

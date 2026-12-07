@@ -608,6 +608,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         $agentDriveMount = $this->requireMountOfSpaceArgument($agentDriveStoresService, $callProvenance, $requestDto->space);
         $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_MANAGE);
+        // no bundle key on purpose: a settings change of the space (who may write, quota) is its own card, never one
+        // step among the file writes of a turn (applyWriteConsentBundleKey())
         $ownerConsentReservation = $ownerConsentsService->requireOwnerConsentForStep($callProvenance, OwnerConsentRequest::forAction(
             'setDriveSpaceSettings',
             'change the settings of a drive space',
@@ -776,13 +778,51 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($writeMode !== AgentDriveMount::MODE_WRITE_WITH_CONSENT) {
             return null;
         }
-        return $ownerConsentsService->requireOwnerConsentForStep($callProvenance, OwnerConsentRequest::forAction(
+        $ownerConsentRequest = OwnerConsentRequest::forAction(
             $toolName,
             $actionKind,
             $targetPath . ' in ' . $agentDriveMount->title,
             static::buildWriteConsentConsequenceLine($agentDriveMount),
             $toolName . '|' . $targetPath
-        ));
+        );
+        return $ownerConsentsService->requireOwnerConsentForStep($callProvenance, static::applyWriteConsentBundleKey($ownerConsentRequest, $agentDriveMount));
+    }
+
+    /**
+     * Puts the bundle key of the mount's space on a drive write's consent request (ddd-agents 0.28.0:
+     * `AgentDriveMount::buildWriteBundleKey()`, `drive-write|<store>|<space key>`), so the gated writes of one turn into
+     * one space share one owner card. The key is not part of a step's lines hash: every step keeps its own target and
+     * consequence line, and the owner's click runs each stored step as it was shown. With an older ddd-agents the
+     * request stays without a key (one card per step, as before).
+     *
+     * Only the file writes `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles` and `restoreDriveFiles` take
+     * the key; `setDriveSpaceSettings` changes the space's settings and stays a card of its own.
+     */
+    public static function applyWriteConsentBundleKey(OwnerConsentRequest $ownerConsentRequest, AgentDriveMount $agentDriveMount): OwnerConsentRequest
+    {
+        $bundleKey = static::buildWriteConsentBundleKey($agentDriveMount);
+        if ($bundleKey === null || !static::canRequestCarryBundleKey($ownerConsentRequest)) {
+            return $ownerConsentRequest;
+        }
+        return $ownerConsentRequest->withBundleKey($bundleKey);
+    }
+
+    /** The bundle key of the writes into the mount's space, null when the installed ddd-agents bundles no steps */
+    public static function buildWriteConsentBundleKey(AgentDriveMount $agentDriveMount): ?string
+    {
+        return static::canMountBuildBundleKey($agentDriveMount) ? $agentDriveMount->buildWriteBundleKey() : null;
+    }
+
+    /** Whether the installed ddd-agents builds a mount's bundle key (0.28.0) */
+    protected static function canMountBuildBundleKey(AgentDriveMount $agentDriveMount): bool
+    {
+        return method_exists($agentDriveMount, 'buildWriteBundleKey');
+    }
+
+    /** Whether the installed ddd-agents takes a bundle key on a consent request (0.28.0) */
+    protected static function canRequestCarryBundleKey(OwnerConsentRequest $ownerConsentRequest): bool
+    {
+        return method_exists($ownerConsentRequest, 'withBundleKey');
     }
 
     /**

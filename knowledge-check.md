@@ -1,53 +1,45 @@
-# Knowledge check 0.15.5
+# Knowledge check 0.15.6
 
-Version: 0.15.5
-Since: v0.15.4
+Version: 0.15.6
+Since: v0.15.5
 
 ## Changelog entries
 
-- **Fixed: ddd-agents' setting `AI.drives.outwardWritesNeedConsent` takes effect for shared spaces**
-  (`CloudDriveAgentDriveStoreService::buildMount()` keeps the granted mode with `isOutwardVisible`; ddd-agents decides
-  through `AgentDriveMount::getEffectiveWriteMode()`; reference mounts of `findMountsOfReference()` stay undecided =
-  consent) — CHANGELOG.md; SKILL.md (agent part, troubleshooting row); references/agent-part.md (drive store and mounts:
-  "Writes into a shared space (0.15.5)", imports for the agent); the class documentation of `buildMount()`,
-  `buildSpaceMountOfCall()`, `findMountsOfReference()` and `DriveSpaceMount`
-- **Changed: the consequence line of a drive write step is a text key**
-  (`CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()`) — CHANGELOG.md; SKILL.md (agent part);
-  references/agent-part.md; the method's documentation
-- **Security: restore asked no consent on a WRITE_WITH_CONSENT mount (since 0.1.0)** (`restoreDriveFiles` through
-  `requireWriteAllowed()`, `#[MCPToolRequiresOwnerConfirmation]`, new last optional argument `OwnerConsentsService`; the decision on
-  `rescanDriveFileVersion`, `setDriveSpaceSettings`, `commitDriveChanges`) — CHANGELOG.md; references/agent-part.md
-  (the skill `CloudDrive.Management`: owner consent of the write tools); the documentation of both tools
-- composer.json: the `suggest` text of ddd-agents names ^0.27.2; `require-dev` ddd-agents ^0.27.2
+- **Added: the gated drive writes of one turn into one space share one owner card** (`requireWriteAllowed()` puts the
+  mount's bundle key on the consent request of `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles`,
+  `restoreDriveFiles`; `setDriveSpaceSettings` unbundled; older ddd-agents without a key) — CHANGELOG.md; SKILL.md
+  (agent part); references/agent-part.md (the skill `CloudDrive.Management`: "One card per turn and space"); the
+  documentation of `applyWriteConsentBundleKey()` and the comment in `setDriveSpaceSettings`
+- composer.json: `require-dev` ddd-agents ^0.28.0; the `suggest` text of ddd-agents names ^0.28.0
 
 ## New symbols
 
-- `CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()` (public static) — references/agent-part.md,
-  SKILL.md.
-- `CloudDriveManagementMCPPackage::buildRestoreTargetPath()` (public static) — references/agent-part.md, CHANGELOG.md. The test classes below `tests/` (`SharedSpaceOutwardWriteConsentTest`, `RestoreDriveFilesConsentTest`, their
-  support classes) are no public surface.
+- `CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()` (public static) — references/agent-part.md,
+  CHANGELOG.md, SKILL.md.
+- `CloudDriveManagementMCPPackage::buildWriteConsentBundleKey()` (public static) — references/agent-part.md,
+  CHANGELOG.md.
+- `CloudDriveManagementMCPPackage::canMountBuildBundleKey()`, `canRequestCarryBundleKey()` (protected static: the
+  version checks of the installed ddd-agents, an override point of a test or a same-path subclass) — the method
+  documentation. The test classes below `tests/` (`DriveWriteConsentBundleTest`, `StepCardsOwnerConsentsService`,
+  `FolderCreatingManagementMCPPackage`, `OlderAgentsFolderCreatingManagementMCPPackage`,
+  `FolderTargetAgentDriveStoreService`, `FixedSpaceDriveSpacesService`, `RecordingFoldersDriveNodesService`) are no
+  public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Changelog entries against the code: `buildMount()` keeps the granted mode with `isOutwardVisible`; ddd-agents
-  0.17.0 to 0.27.1 turn a READ_WRITE outward-visible mount into WRITE_WITH_CONSENT unconditionally, 0.27.2 only when
-  the registry did not decide `false`; every write tool and the imports read `getEffectiveWriteMode()` of a mount from
-  the registry; `restoreDriveFiles` runs through `requireWriteAllowed()` and carries
-  `#[MCPToolRequiresOwnerConfirmation]`; the import refuses (fails closed) a file whose flow rule asks for consent when
-  the setting is false. Matches.
-- Consent lines: the lines hash of a stored step (target key, target line, rendered consequence line) is unchanged for a
-  described audience and for none; the restore's target line (`<name> (drive/<id>) in <space>`) is built the same way
-  for the held try and the click. A click on a bulk restore covers only the consent target the owner saw: another
-  consent target of the same call reads differently, so the step counts as changed and does not run for it.
-- New symbols: both public statics are named in references/agent-part.md; the agent skill `CloudDrive.Management`
-  (config/app/AI/Skills/CloudDrive/Management.md) says a shared space asks the owner first for organize, folders,
-  trash and restore. README lists the tools unchanged.
-- Tests: `SharedSpaceOutwardWriteConsentTest` and `RestoreDriveFilesConsentTest` against ddd-agents 0.27.2 and Core
-  3.62.1; `TemporaryApplicationConfigDirectory` puts Config's state back and deletes its folder in `tearDown()` (also
-  after a failed test); the suite passes in default, reverse and random order with no folder left behind.
-- No gaps that block the release; the points below are recorded.
+Pending.
 
 ## Open points
+
+- `StepCardsOwnerConsentsService` models ddd-agents' bundle join (same key, same turn, at most 25 steps) without its
+  store; the claim of all steps, the bundle hash and the discard are ddd-agents' and tested there
+  (`AgentStepConfirmationBundlesDatabaseTest`). The tests here prove the keys the tools set and that each stored step
+  runs through ddd-agents' own lines-hash check.
+- A bulk `trashDriveFiles` / `restoreDriveFiles` call is one stored step (the whole call); a click on it covers only the
+  consent target the owner saw, further targets of the same call fail closed (unchanged since 0.15.5). Bundling joins
+  separate calls, it does not split one call into steps.
+
+Carried over from 0.15.5:
 
 - A bulk `restoreDriveFiles` that names references in several mounts restores those before the first consent target
   in the held try; the owner's click runs the stored call again, so these are restored once more (the service's
