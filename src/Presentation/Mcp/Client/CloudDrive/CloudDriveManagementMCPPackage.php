@@ -215,6 +215,11 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
+        $newName = $requestDto->rename !== null && trim($requestDto->rename) !== '' ? trim($requestDto->rename) : null;
+        // before the write gate: a spoofed name never reaches the owner's consent card
+        if ($newName !== null) {
+            static::requireValidNewNodeName('rename', $newName);
+        }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
@@ -227,7 +232,6 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 throw new BadRequestException('`moveTo` must be a folder of the same space; to another space copy with copyFiles.');
             }
         }
-        $newName = $requestDto->rename !== null && trim($requestDto->rename) !== '' ? trim($requestDto->rename) : null;
         $destinationPath = $targetFolderNode !== null ? static::buildWorkspacePathOfNode($agentDriveMount, $driveNodesService->buildPath($targetFolderNode)) : null;
         $ownerConsentReservation = $this->requireWriteAllowed(
             $agentDriveMount,
@@ -567,6 +571,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($folderName === '' || str_contains($folderName, '/')) {
             throw new BadRequestException('`name` is one folder name without a slash.');
         }
+        // before the write gate: a spoofed name never reaches the owner's consent card
+        static::requireValidNewNodeName('name', $folderName);
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->parentPath);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $parentNode = $driveMountedNode->driveNode;
@@ -651,7 +657,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $ownerConsentReservation = $ownerConsentsService->requireOwnerConsentForStep($callProvenance, OwnerConsentRequest::forAction(
             'setDriveSpaceSettings',
             'change the settings of a drive space',
-            $agentDriveMount->title,
+            DriveNode::escapeUnsafeNameCharacters((string)$agentDriveMount->title),
             $driveSpace->isShared() ? 'people of that space (' . ($agentDriveMount->audienceDescription ?? 'outside the staff') . ') are affected' : 'the staff of that space are affected',
             'setDriveSpaceSettings|' . $agentDriveMount->spaceKey
         ));
@@ -825,11 +831,43 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $ownerConsentRequest = OwnerConsentRequest::forAction(
             $toolName,
             $actionKind,
-            $targetPath . ' in ' . $agentDriveMount->title,
-            $consequenceLine ?? static::buildWriteConsentConsequenceLine($agentDriveMount),
+            DriveNode::escapeUnsafeNameCharacters($targetPath . ' in ' . $agentDriveMount->title),
+            static::buildDisplaySafeConsentLine($consequenceLine ?? static::buildWriteConsentConsequenceLine($agentDriveMount)),
             $targetKey ?? $toolName . '|' . $targetPath
         );
         return $ownerConsentsService->requireOwnerConsentForStep($callProvenance, static::applyWriteConsentBundleKey($ownerConsentRequest, $agentDriveMount));
+    }
+
+    /**
+     * Refuses a name the agent gives (`rename`, a new folder's `name`) by the drive service's name rule: a control,
+     * text-direction or invisible character ({@see DriveNode::findUnsafeNameCharactersReason()}, the service's
+     * `NAME_UNSAFE_CHARACTERS`), then empty, `.`, `..`, a slash or more than 255 characters
+     * ({@see DriveNode::findInvalidNameReason()}). Runs before the write gate, so the tool answers with the refusal and
+     * the owner never sees a spoofed or invalid name on a card.
+     *
+     * @throws BadRequestException
+     */
+    public static function requireValidNewNodeName(string $argumentName, string $name): void
+    {
+        $nameRefusalReason = DriveNode::findUnsafeNameCharactersReason($name) ?? DriveNode::findInvalidNameReason($name);
+        if ($nameRefusalReason !== null) {
+            throw new BadRequestException(sprintf('`%s` refused, nothing was changed: %s.', $argumentName, $nameRefusalReason));
+        }
+    }
+
+    /**
+     * A consent line safe to show: control, text-direction and invisible characters of names in it (stored names that
+     * hold them) written visibly as `<U+202E>` ({@see DriveNode::escapeUnsafeNameCharacters()}); a text key keeps its
+     * template and escapes its values. A line without such characters stays exactly as it was, so its lines hash does
+     * not change; a step stored before 0.15.8 on a name that holds one no longer matches and is asked again.
+     */
+    public static function buildDisplaySafeConsentLine(string|OwnerConsentLine $consentLine): string|OwnerConsentLine
+    {
+        if (is_string($consentLine)) {
+            return DriveNode::escapeUnsafeNameCharacters($consentLine);
+        }
+        $escapedReplacements = array_map(static fn (string $value): string => DriveNode::escapeUnsafeNameCharacters($value), $consentLine->replacements);
+        return $escapedReplacements === $consentLine->replacements ? $consentLine : OwnerConsentLine::of($consentLine->template, $escapedReplacements);
     }
 
     /**

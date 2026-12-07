@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs and extends mgamadeus/ddd-clouddrive, host client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes via the host (stream, x-accel), imports, picture facts, personalFolders, copy origin, anchored and offered spaces, list sort and filters (origin), ZIP, copy to, connected drives as places, search and trash over every space, version trash, change feed, outbox, npm screen (prefix per scope), agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, delete an old version, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a space should show before it holds a file, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted, or wiring the drive for the agent, browser or evals."
+description: "Installs and extends mgamadeus/ddd-clouddrive, host client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, REMOTE repositories, bytes via the host (stream, x-accel), imports, picture facts, personalFolders, copy origin, anchored and offered spaces, list sort and filters (origin), ZIP, copy to, connected drives as places, search and trash over every space, version trash, change feed, outbox, npm screen (prefix per scope), agent part. Use when adding the drive to a host, granting a team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, delete an old version, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a space should show before it holds a file, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted, a spoofed name, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
   version: 0.15.7
@@ -192,6 +192,10 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
 - An organize step shows the destination and the new name (`buildOrganizeConsentConsequenceLine()`); organize, trash
   and restore key by the resolved node (`buildNodeTargetKey()`: `<tool>|<space id>:<node id>`, organize plus its kind
   `|move`, `|rename`, `|metadata`), so a path and `drive/<id>` of one file are one target, a rename and a move two steps.
+- Names: `rename` and a new folder's `name` meet the drive service's name rule before the write gate
+  (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`: control, text-direction and invisible characters of
+  `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, then `findInvalidNameReason()`), so a refused name never reaches a card;
+  stored names that hold such characters are written as `<U+202E>` in every card line (`buildDisplaySafeConsentLine()`).
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).
@@ -241,6 +245,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a browser download into `work/…` is refused ("released without a malware scan") | intended since 0.15.0: the sink never writes foreign web files into a system folder whose `scan` is off (`work`, a service setting); name a folder outside it, move a downloads root out of `work/`: [browser-file-sink.md](references/browser-file-sink.md) |
 | browser downloads land flat in `.agent/web/<domain>` | a client before 0.15.0 refused the dot segment of `AI.Browser.downloads.rootFolder`: [browser-file-sink.md](references/browser-file-sink.md) |
 | a text of the drive screen stays untranslated, its key is missing from the export | a `t()` nested in another call's `replacements` was not in `i18n-keys.json` before 0.15.0; update and re-run the host's text export; `pnpm i18n:check` in `web/` names calls it cannot read: [web-screen-and-places.md](references/web-screen-and-places.md) |
+| the agent's rename or new folder answers "`rename` refused, nothing was changed" naming `<U+202E>` (or another code point) | the name holds a control, text-direction or invisible character (it would show reversed or hidden, `Invoice<U+202E>fdp.exe` as `Invoiceexe.pdf`): refused before the consent card from 0.15.8, by the drive service from clouddrive-server 0.5.3 (400 `NAME_UNSAFE_CHARACTERS`); stored names keep working and show as `<U+…>` on cards: [agent-part.md](references/agent-part.md) |
 | integration tests are skipped | `DDD_CLOUDDRIVE_SERVER_TEST_DB=1` not set, or the server path / its PostgreSQL (5436) missing |
 
 ## Cross-reference

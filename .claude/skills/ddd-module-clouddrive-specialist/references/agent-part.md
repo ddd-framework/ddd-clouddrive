@@ -263,6 +263,18 @@ description asks for that: on the click the steps run in order, and a second cal
 no longer finds it. The destination is `CloudDriveManagementMCPPackage::buildWorkspacePathOfNode()` of the target folder. Steps stored before 0.15.7
 read differently (key, lines) and fail closed on the click; the owner is asked again.
 
+Names on the card (0.15.8): a `rename` of `organizeDriveFiles` and the `name` of `createDriveFolder` meet the drive
+service's name rule before `requireWriteAllowed()` (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`): a
+control, text-direction or invisible character (`DriveNode::findUnsafeNameCharactersReason()`, the list
+`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN` of the service's `NAME_UNSAFE_CHARACTERS`, clouddrive-server 0.5.3), then
+empty, `.`, `..`, a slash or more than 255 characters (`DriveNode::findInvalidNameReason()`). The tool answers with the
+refusal and asks no consent: the owner never sees `Invoice<U+202E>fdp.exe` rendered as `Invoiceexe.pdf`. Names stored
+before (paths in the target line, a destination folder, a restore's `<name> (drive/<id>)`, a space title) are written
+visibly as `<U+202E>` in the target and consequence lines (`CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`,
+`DriveNode::escapeUnsafeNameCharacters()`; a text key escapes its values, its template stays). A line without such
+characters is unchanged, and so is its lines hash; a step stored before 0.15.8 on a name that holds one reads
+differently now and fails closed on the click (asked again). The target key is the node and does not change.
+
 One card per turn and space (0.15.6, ddd-agents 0.28.0 "Bundles" of the owner-consent reference): `requireWriteAllowed()`
 puts the bundle key of the mount's space on every consent request of these four tools
 (`CloudDriveManagementMCPPackage::applyWriteConsentBundleKey()`, the key from

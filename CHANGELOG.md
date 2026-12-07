@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+No host step: no schema, configuration or API change of the host.
+
+- **Fixed: a name with text-direction or invisible characters reached the owner's consent card.** `organizeDriveFiles`
+  (`rename`) and `createDriveFolder` (`name`) now check the name by the drive service's rule before the write gate
+  (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`): a control, text-direction or invisible character
+  (`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, `DriveNode::findUnsafeNameCharactersReason()`: C0/C1 controls,
+  U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069, U+200B–U+200D, U+2060, U+FEFF, U+180E; the list of the drive
+  service's `NAME_UNSAFE_CHARACTERS` from clouddrive-server 0.5.3), and also empty, `.`, `..`, a slash or more than 255
+  characters (`DriveNode::findInvalidNameReason()`, before only checked by the move after the card). The tool answers
+  "`rename` refused, nothing was changed: …" with the characters written as `<U+202E>`; no consent is asked, so the
+  owner never sees `Invoice<U+202E>fdp.exe` rendered as `Invoiceexe.pdf`.
+- **Fixed: stored names with such characters rendered invisibly on the card.** The target and consequence lines of
+  every drive write's consent step (organize, create folder, trash, restore, and the space title of
+  `setDriveSpaceSettings`) write those characters visibly as `<U+202E>`
+  (`CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`, `DriveNode::escapeUnsafeNameCharacters()`; a text
+  key keeps its template and escapes its values). A line without them is unchanged, so its lines hash is too. Only a
+  step on a stored name or path that holds such a character reads differently: one stored before 0.15.8 fails closed on
+  the click and is asked again. `DriveNode::findInvalidNameReason()` is unchanged: stored names stay usable.
+
 ## 0.15.7
 
 - **Changed (Composer):** require-dev ddd-agents `^0.28.1`; the bundle replacement of the organize steps needs ddd-agents 0.28.1 or later.
