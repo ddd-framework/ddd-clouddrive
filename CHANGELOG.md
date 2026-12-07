@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.9
 
 No host step: no schema, configuration or API change of the host. A screen that decides bulk results by `reasonCode`
 meets one more code, `NAME_UNSAFE_CHARACTERS` (the web screen shows the server's sentence for it).
