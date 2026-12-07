@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.6
 
 - **Added: the gated drive writes of one turn into one space share one owner card** (ddd-agents 0.28.0 bundles).
   Ten `createDriveFolder` calls into a consent space were ten cards. `organizeDriveFiles`, `createDriveFolder`,
