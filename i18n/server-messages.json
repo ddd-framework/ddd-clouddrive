@@ -552,6 +552,14 @@
             ]
         },
         {
+            "key": "a name must be valid UTF-8",
+            "text": "a name must be valid UTF-8",
+            "hint": "Refusal of a drive file or folder name whose bytes are not valid UTF-8; shown in the agent tool answer and the drive screen when a rename or new folder is refused.",
+            "origins": [
+                "DriveNode::findUnsafeNameCharactersReason"
+            ]
+        },
+        {
             "key": "a system file is not changed by an upload",
             "text": "a system file is not changed by an upload",
             "hint": "Upload dialog of the drive screen, the question when a file name is already taken: reason shown beside the choice \"New version\" when it is not offered, because the existing file is a system file that an upload never changes.",
