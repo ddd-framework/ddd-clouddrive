@@ -33,6 +33,13 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   agent's audience, the own drive or the eval case's scratch drive, the agent space's further mounts) runs only with
   an agent space; the external drives of the acting account mount with or without one (a call without an agent space
   has no own drive).
+- **A further drive for the call** (e.g. the acting person's own drive, read-only beside the agent's): override
+  `addSpaceMountsOfCall()`, call the parent and add the mount built with `buildSpaceMountOfCall()` (or override
+  `findMountsOfCall()`). The mounts of the call are the places of every drive tool: ddd-agents' `findFiles` without
+  `in` searches each of them (`AgentDriveFindService::findSearchedMounts()`), `listFiles drivespaces` lists them, and a
+  reference into the drive resolves to its mount. Not `findMountsOfReference()`: a mount added only there (where
+  references are resolved) is reached by a reference and by a search that names it, but the unscoped search never
+  covers it. An unbounded set of spaces (a record's space opened on demand) is a named mount instead (below).
 - A further space mount runs through `buildSpaceMountOfCall()` (protected): in an eval case with a scratch drive
   read-only unless `writableMounts` name it, read-only for an audience the space is write-locked for, a shared space
   with consent (`buildMount()`). `addSpaceMountsOfCall()` and the named mounts below use it; a host override of

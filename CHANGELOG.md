@@ -10,6 +10,13 @@
   the default, the route did not use it). The web request builders `search` and `crossSpaceSearch` send
   `includeSystem=false` when the caller gives none (before: only when given; the screen's search over every place
   already sent false). Nothing to change for a host; a caller of the route that wants system nodes sends `true`.
+- **Docs: a further drive a host mounts for the call belongs in the mounts of the call.** ddd-agents' `findFiles`
+  without `in` searches every mount of `findMountsOfCall()` (the store's mounts, extra mounts included, under the
+  rights of each). A mount a host store adds only in `findMountsOfReference()` (where references are resolved) is
+  reached by a reference but is no place of the unscoped search, of `listFiles drivespaces` or of the mount list. A
+  host that mounts a further drive for a caller (e.g. the person's own drive, read-only) adds it in an override of
+  `addSpaceMountsOfCall()` with `buildSpaceMountOfCall()` (or of `findMountsOfCall()`); references resolve into it
+  then without a `findMountsOfReference()` override. Covered by `CloudDriveFurtherMountsOfCallTest`.
 
 ## 0.15.0
 

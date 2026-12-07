@@ -88,7 +88,12 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         return $agentDriveMounts;
     }
 
-    /** The own drive (or an eval case's scratch drive) and the drive spaces the agent space mounts */
+    /**
+     * The own drive (or an eval case's scratch drive) and the drive spaces the agent space mounts. The seam for a
+     * further drive a host mounts for the call (e.g. the acting person's own drive, read-only): an override calls the
+     * parent and adds each further mount built with {@see buildSpaceMountOfCall()}; it is then a place of every drive
+     * tool, the unscoped `findFiles` included, and references resolve into it.
+     */
     protected function addSpaceMountsOfCall(AgentToolCallProvenance $callProvenance, AgentSpace $agentSpace, AgentDriveMounts $agentDriveMounts): void
     {
         $driveSpaceMountResolverService = $this->getDriveSpaceMountResolverService();
@@ -918,7 +923,12 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         ]);
     }
 
-    /** The mounts of the call, read only for a reference (a path carries its mount) */
+    /**
+     * The mounts of the call, read only for a reference (a path carries its mount). Not the place to add a mount: one
+     * added only here is reached by a reference but is no place of ddd-agents' `findFiles` without `in`, of `listFiles`
+     * at `drivespaces` or of the mount list. A further drive of the call (e.g. a person's own drive) goes in an override
+     * of {@see addSpaceMountsOfCall()} built with {@see buildSpaceMountOfCall()}; references resolve into it from here.
+     */
     protected function findMountsOfReference(AgentToolCallProvenance $callProvenance, AgentDrivePath $agentDrivePath): AgentDriveMounts
     {
         return $agentDrivePath->reference !== null ? $this->findMountsOfCall($callProvenance) : new AgentDriveMounts();
