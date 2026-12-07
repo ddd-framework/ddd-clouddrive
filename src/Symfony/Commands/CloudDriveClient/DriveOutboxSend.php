@@ -9,6 +9,7 @@ use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Services\DDDService;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -18,16 +19,25 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * Sends the due calls of the host outbox to the drive service ({@see DriveOutboxService}), each with the operation
  * key fixed at enqueue; failures wait with a backoff and are given up (and reported to the issue log) after 24 h.
  * A cron every minute, or `--loopSeconds` for a worker. One sender at a time (a cache lock, refreshed after every entry; a run whose lock is lost stops).
+ *
+ * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGINT or SIGHUP the run finishes the current entry, sends
+ * no further one and releases its lock with its own token, so the next pod's sender takes over at once. The lock lives
+ * {@see self::LOCK_SECONDS} (120 s): one entry takes at most `maxAttempts` calls of `timeoutSeconds` each plus the
+ * backoff (about 91 s with the defaults), and a sender killed without a signal blocks the next one for at most that
+ * long. A cache that cannot hold locks in this process (Core 3.61+ `canHoldLocks()`) ends the run with failure.
  */
 #[AsCommand(
     name: 'app:clouddrive:outbox:send',
     description: 'Sends the due calls of the drive outbox (retries with the same operation key, gives up after 24 h with an issue report)'
 )]
-class DriveOutboxSend extends Command
+class DriveOutboxSend extends Command implements SignalableCommandInterface
 {
+    use StopsOnShutdownSignalTrait;
+
     public const string LOCK_KEY = 'clouddrive_outbox_send';
 
-    public const int LOCK_SECONDS = 300;
+    /** The lock's lifetime, re-armed after every entry: longer than one entry's attempts (3 × 30 s plus backoff) */
+    public const int LOCK_SECONDS = 120;
 
     protected ?string $lockToken = null;
 
@@ -41,19 +51,21 @@ class DriveOutboxSend extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $symfonyStyle = new SymfonyStyle($input, $output);
-        $cache = Cache::instance(Cache::CACHE_GROUP_REDIS);
-        $lockToken = $cache->acquireLock(static::LOCK_KEY, static::LOCK_SECONDS);
+        if (!$this->canHoldSenderLock()) {
+            $symfonyStyle->error(DriveFeedConsume::buildLockUnavailableMessage());
+            return Command::FAILURE;
+        }
+        $lockToken = $this->acquireSenderLock();
         $this->lockToken = $lockToken;
         if ($lockToken === null) {
             $symfonyStyle->note('Another sender runs; nothing done.');
             return Command::SUCCESS;
         }
         try {
-            /** @var DriveOutboxService $driveOutboxService */
-            $driveOutboxService = DDDService::instance()->getService(DriveOutboxService::class);
+            $driveOutboxService = $this->getDriveOutboxService();
             $loopEndsAt = time() + max(0, (int)$input->getOption('loopSeconds'));
             do {
-                $driveOutboxSendResult = $driveOutboxService->sendDueEntries((int)$input->getOption('limit'), $this->refreshLock(...));
+                $driveOutboxSendResult = $driveOutboxService->sendDueEntries((int)$input->getOption('limit'), $this->continueAfterEntry(...));
                 $symfonyStyle->text(sprintf(
                     'sent %d (replayed %d), retry later %d, given up %d, held back behind an older call %d',
                     $driveOutboxSendResult->sentCount,
@@ -62,23 +74,87 @@ class DriveOutboxSend extends Command
                     $driveOutboxSendResult->gaveUpCount,
                     $driveOutboxSendResult->heldBackCount
                 ));
+                if ($this->isShutdownRequested()) {
+                    break;
+                }
                 if ($driveOutboxSendResult->isLockLost || !$this->refreshLock()) {
                     $symfonyStyle->warning('The outbox lock was lost; this run stops.');
                     return Command::SUCCESS;
                 }
                 if (time() < $loopEndsAt) {
-                    sleep(max(1, (int)$input->getOption('sleepSeconds')));
+                    sleep(min(max(1, (int)$input->getOption('sleepSeconds')), static::getMaxPauseSeconds()));
                 }
-            } while (time() < $loopEndsAt);
+            } while (time() < $loopEndsAt && !$this->isShutdownRequested());
+            if ($this->isShutdownRequested()) {
+                $symfonyStyle->warning(sprintf('The sender stops on signal %d after the current entry; its lock is released.', (int)$this->receivedShutdownSignal));
+                return $this->getShutdownExitCode();
+            }
         } finally {
-            $cache->releaseLock(static::LOCK_KEY, $lockToken);
+            $this->releaseSenderLock();
         }
         return Command::SUCCESS;
+    }
+
+    /** The outbox service (a test hands in its own) */
+    protected function getDriveOutboxService(): DriveOutboxService
+    {
+        /** @var DriveOutboxService $driveOutboxService */
+        $driveOutboxService = DDDService::instance()->getService(DriveOutboxService::class);
+        return $driveOutboxService;
+    }
+
+    /** The cache that holds the sender's lock (a test hands in its own) */
+    protected function getLockCache(): Cache
+    {
+        return Cache::instance(Cache::CACHE_GROUP_REDIS);
+    }
+
+    /**
+     * Whether the lock cache serves locks in this process: Core 3.61+ `canHoldLocks()`; an older Core cannot tell and
+     * answers true
+     */
+    protected function canHoldSenderLock(): bool
+    {
+        $lockCache = $this->getLockCache();
+        return !method_exists($lockCache, 'canHoldLocks') || $lockCache->canHoldLocks();
+    }
+
+    /** One sender at a time: the cache lock {@see self::LOCK_KEY}; null = another sender holds it */
+    protected function acquireSenderLock(): ?string
+    {
+        return $this->getLockCache()->acquireLock(static::LOCK_KEY, static::LOCK_SECONDS);
+    }
+
+    /** Releases the sender's lock with its own token (a lock another sender took meanwhile stays), once */
+    protected function releaseSenderLock(): void
+    {
+        if ($this->lockToken !== null) {
+            $lockToken = $this->lockToken;
+            $this->lockToken = null;
+            $this->getLockCache()->releaseLock(static::LOCK_KEY, $lockToken);
+        }
+    }
+
+    protected function releaseHeldLock(): void
+    {
+        $this->releaseSenderLock();
+    }
+
+    /** The heartbeat after every entry: false after a shutdown signal (no further entry) or when the lock is lost */
+    protected function continueAfterEntry(): bool
+    {
+        return !$this->isShutdownRequested() && $this->refreshLock();
+    }
+
+    /** The longest pause of a worker: half the lock's lifetime, so the lock never expires while it waits */
+    public static function getMaxPauseSeconds(): int
+    {
+        return max(1, intdiv(static::LOCK_SECONDS, 2));
     }
 
     /** Refreshes the sender's lock (after every entry): false = the lock is lost, the run stops */
     protected function refreshLock(): bool
     {
-        return $this->lockToken !== null && Cache::instance(Cache::CACHE_GROUP_REDIS)->refreshLock(static::LOCK_KEY, $this->lockToken, static::LOCK_SECONDS);
+        return $this->lockToken !== null && $this->getLockCache()->refreshLock(static::LOCK_KEY, $this->lockToken, static::LOCK_SECONDS);
     }
 }

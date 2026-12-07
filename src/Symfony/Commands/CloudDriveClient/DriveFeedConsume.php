@@ -9,6 +9,7 @@ use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Services\DDDService;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -22,13 +23,20 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * nothing until `app:clouddrive:feed:reset-cursor`: a single run ends with failure; a worker (`--loopSeconds`) stays up,
  * says so once and looks again every `--haltedSleepSeconds` — a reset lets it go on without a restart, and a process
  * manager never sees a crash loop.
+ *
+ * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGINT or SIGHUP the run finishes the current page, reads
+ * no further page and releases its lock with its own token, so the next pod's run takes over at once. A cache that
+ * cannot hold locks in this process (Core 3.61+ `canHoldLocks()`: no Redis group and APCu off on the CLI) ends the
+ * run with failure and says why, instead of reporting another run forever.
  */
 #[AsCommand(
     name: 'app:clouddrive:feed:consume',
     description: 'Consumes the drive change feed (PURGED, SPACE_ERASED, TRANSFER_PREPARED) from the stored cursor'
 )]
-class DriveFeedConsume extends Command
+class DriveFeedConsume extends Command implements SignalableCommandInterface
 {
+    use StopsOnShutdownSignalTrait;
+
     public const string LOCK_KEY_PREFIX = 'clouddrive_feed_consume_';
 
     public const int LOCK_SECONDS = 300;
@@ -55,6 +63,10 @@ class DriveFeedConsume extends Command
         $symfonyStyle = new SymfonyStyle($input, $output);
         $consumerName = (string)$input->getOption('consumer');
         $this->lockKey = static::LOCK_KEY_PREFIX . $consumerName;
+        if (!$this->canHoldConsumerLock()) {
+            $symfonyStyle->error(static::buildLockUnavailableMessage());
+            return Command::FAILURE;
+        }
         $lockToken = $this->acquireConsumerLock();
         $this->lockToken = $lockToken;
         if ($lockToken === null) {
@@ -67,7 +79,11 @@ class DriveFeedConsume extends Command
             $loopEndsAt = time() + max(0, (int)$input->getOption('loopSeconds'));
             $isHaltReported = false;
             do {
-                $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->refreshLock(...));
+                $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->continueAfterPage(...));
+                if ($this->isShutdownRequested()) {
+                    $symfonyStyle->warning(sprintf('Consumer "%s" stops on signal %d after the current page; its lock is released.', $consumerName, (int)$this->receivedShutdownSignal));
+                    return $this->getShutdownExitCode();
+                }
                 if ($driveFeedConsumeResult->isHalted) {
                     if (!$isHaltReported) {
                         $symfonyStyle->error(sprintf(
@@ -87,7 +103,7 @@ class DriveFeedConsume extends Command
                         $symfonyStyle->warning(sprintf('The lock of consumer "%s" was lost; this run stops.', $consumerName));
                         return Command::SUCCESS;
                     }
-                    $this->sleepWhileHalted(min(max(1, (int)$input->getOption('haltedSleepSeconds')), max(1, $loopEndsAt - time())));
+                    $this->sleepWhileHalted(min(max(1, (int)$input->getOption('haltedSleepSeconds')), max(1, $loopEndsAt - time()), static::getMaxPauseSeconds()));
                     continue;
                 }
                 if ($isHaltReported) {
@@ -109,9 +125,13 @@ class DriveFeedConsume extends Command
                     return Command::SUCCESS;
                 }
                 if (time() < $loopEndsAt && $driveFeedConsumeResult->isCaughtUp) {
-                    sleep(max(1, (int)$input->getOption('sleepSeconds')));
+                    sleep(min(max(1, (int)$input->getOption('sleepSeconds')), static::getMaxPauseSeconds()));
                 }
-            } while (time() < $loopEndsAt);
+            } while (time() < $loopEndsAt && !$this->isShutdownRequested());
+            if ($this->isShutdownRequested()) {
+                $symfonyStyle->warning(sprintf('Consumer "%s" stops on signal %d; its lock is released.', $consumerName, (int)$this->receivedShutdownSignal));
+                return $this->getShutdownExitCode();
+            }
         } finally {
             $this->releaseConsumerLock();
         }
@@ -126,17 +146,61 @@ class DriveFeedConsume extends Command
         return $driveFeedConsumerService;
     }
 
+    /** The cache that holds the consumer's lock (a test hands in its own) */
+    protected function getLockCache(): Cache
+    {
+        return Cache::instance(Cache::CACHE_GROUP_REDIS);
+    }
+
+    /**
+     * Whether the lock cache serves locks in this process: Core 3.61+ `canHoldLocks()`; an older Core cannot tell and
+     * answers true
+     */
+    protected function canHoldConsumerLock(): bool
+    {
+        $lockCache = $this->getLockCache();
+        return !method_exists($lockCache, 'canHoldLocks') || $lockCache->canHoldLocks();
+    }
+
+    /** The refusal of a run whose cache cannot hold locks */
+    public static function buildLockUnavailableMessage(): string
+    {
+        return 'The cache cannot hold locks in this process (no cache group "' . Cache::CACHE_GROUP_REDIS . '" configured, and APCu is off on the CLI: apc.enable_cli=0); configure the Redis group so that one run at a time is guaranteed.';
+    }
+
     /** One run per consumer: the cache lock of {@see $lockKey}; null = another run holds it */
     protected function acquireConsumerLock(): ?string
     {
-        return Cache::instance(Cache::CACHE_GROUP_REDIS)->acquireLock($this->lockKey, static::LOCK_SECONDS);
+        return $this->getLockCache()->acquireLock($this->lockKey, static::LOCK_SECONDS);
     }
 
+    /** Releases the run's lock with its own token (a lock another run took meanwhile stays), once */
     protected function releaseConsumerLock(): void
     {
         if ($this->lockToken !== null) {
-            Cache::instance(Cache::CACHE_GROUP_REDIS)->releaseLock($this->lockKey, $this->lockToken);
+            $lockToken = $this->lockToken;
+            $this->lockToken = null;
+            $this->getLockCache()->releaseLock($this->lockKey, $lockToken);
         }
+    }
+
+    protected function releaseHeldLock(): void
+    {
+        $this->releaseConsumerLock();
+    }
+
+    /**
+     * The heartbeat after every page: false after a shutdown signal (no further page) or when the lock is lost
+     */
+    protected function continueAfterPage(): bool
+    {
+        return !$this->isShutdownRequested() && $this->refreshLock();
+    }
+
+    /** The longest pause of a worker: half the lock's lifetime, so the lock never expires while it waits */
+    public static function getMaxPauseSeconds(): int
+    {
+        return max(1, intdiv(static::LOCK_SECONDS, 2));
     }
 
     /** The pause of a worker before it looks again at a halted consumer (a test shortens it) */
@@ -151,6 +215,6 @@ class DriveFeedConsume extends Command
      */
     protected function refreshLock(): bool
     {
-        return $this->lockToken !== null && Cache::instance(Cache::CACHE_GROUP_REDIS)->refreshLock($this->lockKey, $this->lockToken, static::LOCK_SECONDS);
+        return $this->lockToken !== null && $this->getLockCache()->refreshLock($this->lockKey, $this->lockToken, static::LOCK_SECONDS);
     }
 }

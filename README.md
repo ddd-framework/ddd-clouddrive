@@ -170,7 +170,9 @@ collation.
    schema diff.
 5. **Two crons**, every minute (or each as a worker with `--loopSeconds`): `app:clouddrive:outbox:send` and
    `app:clouddrive:feed:consume` ([Feed and outbox](#change-feed-and-outbox)). No worker, transport or cron of the
-   drive itself runs in the host.
+   drive itself runs in the host. Both hand their lock over on SIGTERM / SIGINT / SIGHUP (a rollout), so the next
+   pod's run starts at once. A cache that cannot hold locks in the process (Core 3.61+ `canHoldLocks()` false: no
+   `redis` cache group and APCu off on the CLI) ends either run with failure.
 6. **Rights:** the default provider, or the host's same-path override of `DriveCallContextProviderService` with its
    contract test. The host's link from a space to its records stays a table of the host holding `driveSpaceId`, or the
    space's `spaceKey` and scope keys.
@@ -468,8 +470,10 @@ the two apart with rights off). An unknown agent space key answers `unreadable()
 ## Change feed and outbox
 
 **Feed** (`DriveFeedConsumerService`, command `app:clouddrive:feed:consume`, options `--consumer`, `--pageSize` (at most
-5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer, a cache lock refreshed after every page,
-a lost lock stops the run): reads the service's change
+5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer, a cache lock (`LOCK_SECONDS`, 300 s) refreshed after every page,
+a lost lock stops the run; on SIGTERM, SIGINT or SIGHUP the run finishes its page, reads no further one, releases its
+lock with its own token and exits with `128 + signal`, so the next pod's run takes over at once instead of after the
+TTL; pauses of a worker are capped at half the TTL): reads the service's change
 feed as SYSTEM from its cursor row (`DriveFeedConsumerCursor`, table `DriveFeedConsumerCursors`, one row per consumer
 name) and acts on `PURGED` (the `DriveNodeLifecycleListener` port), `SPACE_ERASED` (the same port for every node of
 the space, and a connected drive's mirror rows of that space) and `TRANSFER_PREPARED` (`DriveSpaceTransferListener`
@@ -516,7 +520,9 @@ validator's sentences in the message (`DriveServiceClient::summarizeValidationEr
 `MAX_VALIDATION_ERRORS_IN_MESSAGE` fields, never the received values).
 
 **Outbox** (`DriveOutboxService`, command `app:clouddrive:outbox:send`, options `--limit`, `--loopSeconds`,
-`--sleepSeconds`; one sender at a time, its lock refreshed after every entry): what the host must tell the service after a change of its own is written as a
+`--sleepSeconds`; one sender at a time, its lock (`LOCK_SECONDS`, 120 s: longer than one entry's attempts) refreshed
+after every entry; on SIGTERM, SIGINT or SIGHUP it finishes its entry, sends no further one and releases its lock with
+its own token; a sender killed without a signal blocks the next one for at most 120 s): what the host must tell the service after a change of its own is written as a
 `DriveOutboxEntry` (table `DriveOutboxEntries`) in the host's transaction, with its operation key fixed at enqueue,
 and sent with that same key until the service took it (a repeated call is replayed by the service, never done twice).
 Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS`; a 4xx that a retry cannot change, or 24 hours

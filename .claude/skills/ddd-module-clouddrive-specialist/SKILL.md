@@ -68,7 +68,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    "Call contexts").
 4. **Host tables** `DriveOutboxEntries`, `DriveFeedConsumerCursors` (+ the three `DriveExternal*` mirror tables with
    AgentConnections), schema diff; **two crons** every minute: `app:clouddrive:outbox:send`,
-   `app:clouddrive:feed:consume` (or `--loopSeconds` workers; both refresh their lock per page / entry). No drive
+   `app:clouddrive:feed:consume` (or `--loopSeconds` workers; both refresh their lock per page / entry and release it on SIGTERM / SIGINT / SIGHUP
+   after the current page / entry, `StopsOnShutdownSignalTrait`: a rollout hands over at once). No drive
    worker, transport or cron in the host. `app:clouddrive:feed:reset-cursor` is the operator's way out of a halt.
 5. **Routes:** admin controller with `CloudDriveControllerTrait` (`#[Route('/common/cloudDrive')]`, access hook
    `throwForbiddenUnlessCloudDriveAccessAllowed()`, `getDriveAudience()` INTERNAL; a partner controller with SHARED);
@@ -206,6 +207,8 @@ Details: [references/agent-part.md](references/agent-part.md).
 | two `Cache-Control` lines in the browser | the host's `X-Accel-Redirect` answer carries its own header |
 | a file has no content / stays in its scan / is BLOCKED | the service's scan: server skill, [scan pointer](references/scan-and-malware-scanners.md) |
 | renditions answer FAILED | the service's rendition worker; `driveRenditions` of `app:agent:check-installation` |
+| after a rollout the feed or outbox says "runs elsewhere; nothing done" for minutes | the old pod was killed without SIGTERM (SIGKILL, OOM): its lock expires after `LOCK_SECONDS` (feed 300 s, outbox 120 s). Since 0.15.3 a SIGTERM / SIGINT / SIGHUP releases it at once; without pcntl in the image no signal is handled |
+| the feed or outbox ends with failure "cannot hold locks" | Core 3.61+ `canHoldLocks()` is false in the CLI: configure the `redis` cache group (or `apc.enable_cli=1` on a single host) |
 | purged files stay linked in the host | `app:clouddrive:feed:consume` not running; `DriveNodeLifecycleListener` registered? A listener failing 5 times: issue log ("passed over") |
 | the feed consumer ends with failure (a cron) or its worker waits, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service's epoch `<system identifier>.<timeline>.<restore generation>` changed (a restore in place with its command app:drive:feed:new-epoch, a failover, a point-in-time recovery, another cluster, an import): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start`; a worker reads on within `--haltedSleepSeconds` (`DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS`, 60), no restart |
 | an import or copy into a drive ends with 400 "Request contains invalid data: importSourceName: The value you selected is not a valid choice." (or `importProvider`) | the drive service runs a client older than 0.10.1, which checked the import origin against its own file sources; update the service. Since 0.10.1 the origin is checked by its form (`DriveFileVersion::IMPORT_NAME_PATTERN`) and every 400 names its refused fields (`DriveServiceClient::summarizeValidationErrors()`, at most `MAX_VALIDATION_ERRORS_IN_MESSAGE`): [copy-origin.md](references/copy-origin.md) |

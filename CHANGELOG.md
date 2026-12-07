@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: the feed consumer and the outbox sender hand their lock over on shutdown.** After a rollout,
+  `app:clouddrive:feed:consume` (and `app:clouddrive:outbox:send`) of the new pod answered "runs elsewhere; nothing
+  done" until the old pod's cache lock expired (300 s): the console exited on SIGTERM without running the command's
+  `finally`. Both commands now implement `SignalableCommandInterface` (`StopsOnShutdownSignalTrait`): on SIGTERM,
+  SIGINT or SIGHUP the run finishes the current page / entry, takes no new work, releases its lock with its own token
+  (compare-and-delete: a lock another run holds is never released) and exits with `128 + signal`; a second signal
+  releases the lock and exits at once. Normal exit and exceptions release it in `finally` as before. Without pcntl
+  nothing is subscribed and the lock expires by its TTL as before.
+- **Changed: the outbox sender's lock lives 120 s** (`DriveOutboxSend::LOCK_SECONDS`, was 300 s), re-armed after
+  every entry; one entry takes at most about 91 s with the default `maxAttempts` × `timeoutSeconds`. A sender killed
+  without a signal (SIGKILL) blocks the next one for at most 120 s. The feed keeps 300 s: its heartbeat runs per page
+  (up to `--pageSize` events through the host's listeners), and a shorter lock could let two consumers read one page.
+  A worker's pauses (`--sleepSeconds`, `--haltedSleepSeconds`) are capped at half the lock's lifetime
+  (`getMaxPauseSeconds()`), so the lock never expires while it waits.
+- **Changed: a cache that cannot hold locks ends either run with failure** and names the setting (no `redis` cache
+  group and APCu off on the CLI), with Core 3.61+ (`canHoldLocks()`, asked through a `method_exists()` guard; Core
+  3.59 and 3.60 cannot tell). Before, Core 3.61's `CacheCapabilityUnavailableException` ended the run with a trace.
+- New protected hooks of both commands: `getLockCache()`, `releaseHeldLock()`; the outbox command also
+  `getDriveOutboxService()`, `canHoldSenderLock()`, `acquireSenderLock()`, `releaseSenderLock()`, `continueAfterEntry()`; the feed command
+  `canHoldConsumerLock()`, `continueAfterPage()`, the public static `buildLockUnavailableMessage()`.
+- Host step: none; the next rollout hands over at once.
+
 ## 0.15.2
 
 - **Fixed: a connection whose grant the provider revoked is locked like an expired one (ddd-agents 0.25).** ddd-agents
