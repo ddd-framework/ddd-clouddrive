@@ -29,10 +29,32 @@ Since: v0.15.4
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Pending.
+- Changelog entries against the code: `buildMount()` keeps the granted mode with `isOutwardVisible`; ddd-agents
+  0.17.0 to 0.27.1 turn a READ_WRITE outward-visible mount into WRITE_WITH_CONSENT unconditionally, 0.27.2 only when
+  the registry did not decide `false`; every write tool and the imports read `getEffectiveWriteMode()` of a mount from
+  the registry; `restoreDriveFiles` runs through `requireWriteAllowed()` and carries
+  `#[MCPToolRequiresOwnerConfirmation]`; the import refuses (fails closed) a file whose flow rule asks for consent when
+  the setting is false. Matches.
+- Consent lines: the lines hash of a stored step (target key, target line, rendered consequence line) is unchanged for a
+  described audience and for none; the restore's target line (`<name> (drive/<id>) in <space>`) is built the same way
+  for the held try and the click. A click on a bulk restore covers only the consent target the owner saw: another
+  consent target of the same call reads differently, so the step counts as changed and does not run for it.
+- New symbols: both public statics are named in references/agent-part.md; the agent skill `CloudDrive.Management`
+  (config/app/AI/Skills/CloudDrive/Management.md) says a shared space asks the owner first for organize, folders,
+  trash and restore. README lists the tools unchanged.
+- Tests: `SharedSpaceOutwardWriteConsentTest` and `RestoreDriveFilesConsentTest` against ddd-agents 0.27.2 and Core
+  3.62.1; `TemporaryApplicationConfigDirectory` puts Config's state back and deletes its folder in `tearDown()` (also
+  after a failed test); the suite passes in default, reverse and random order with no folder left behind.
+- No gaps that block the release; the points below are recorded.
 
 ## Open points
 
+- A bulk `restoreDriveFiles` that names references in several mounts restores those before the first consent target
+  in the held try; the owner's click runs the stored call again, so these are restored once more (the service's
+  restore of a live node) before the consent target.
+- `rescanDriveFileVersion` asks no consent and checks no mount mode (a version id under the call's read right, the
+  write right checked by the service): it changes no content, name, place or audience; a clean result releases bytes
+  that were written through a gated write.
 - With the setting false, a copy whose flow rule asks for consent is refused (`needsOwnerConsent`) and no card asks
   for it; a host that wants the card for those files keeps the setting true or decides per space in the hook.
 - A shared space reached only through `findMountsOfReference()` still asks for consent with the setting false (the
