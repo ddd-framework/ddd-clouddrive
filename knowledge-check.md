@@ -1,57 +1,44 @@
-# Knowledge check 0.15.3
+# Knowledge check 0.15.4
 
-Version: 0.15.3
-Since: v0.15.2
+Version: 0.15.4
+Since: v0.15.3
 
 ## Changelog entries
 
-- **Fixed: the feed consumer and the outbox sender hand their lock over on shutdown** (`DriveFeedConsume`,
-  `DriveOutboxSend` implement `SignalableCommandInterface` through `StopsOnShutdownSignalTrait`: SIGTERM, SIGINT,
-  SIGHUP; first signal finishes the current page / entry, second releases at once) — CHANGELOG.md; README.md (Install
-  step 5, Change feed and outbox: feed and outbox); SKILL.md (host duties step 4, two troubleshooting rows); the class
-  documentation of both commands and of the trait
-- **Changed: the outbox sender's lock lives 120 s** (`DriveOutboxSend::LOCK_SECONDS`), pauses capped at half the
-  lock (`getMaxPauseSeconds()`), the feed keeps 300 s — CHANGELOG.md; README.md (Change feed and outbox); SKILL.md
-  (troubleshooting row)
-- **Changed: a cache that cannot hold locks ends either run with failure** (`canHoldLocks()` behind `method_exists()`,
-  `DriveFeedConsume::buildLockUnavailableMessage()`) — CHANGELOG.md; README.md (Install step 5); SKILL.md
-  (troubleshooting row)
+- **Fixed: SIGQUIT hands the lock over too** (`StopsOnShutdownSignalTrait::getSubscribedSignals()` adds SIGQUIT, the
+  stop signal of the official PHP images; `DriveFeedConsume`, `DriveOutboxSend` treat it like SIGTERM: finish the
+  current page / entry, release the lock, exit `128 + 3`) — CHANGELOG.md; README.md (Install step 5, Change feed and
+  outbox: feed and outbox); SKILL.md (host duties step 4, troubleshooting row); the class documentation of both
+  commands and of the trait
 
 ## New symbols
 
-- `StopsOnShutdownSignalTrait` (`getSubscribedSignals()`, `handleSignal()`, `isShutdownRequested()`,
-  `getShutdownExitCode()`, `releaseHeldLock()`, `$receivedShutdownSignal`) — CHANGELOG.md; SKILL.md; README.md
-- `DriveFeedConsume::getLockCache()`, `canHoldConsumerLock()`, `buildLockUnavailableMessage()`, `releaseHeldLock()`,
-  `continueAfterPage()`, `getMaxPauseSeconds()` — CHANGELOG.md; the class documentation
-- `DriveOutboxSend::getDriveOutboxService()`, `getLockCache()`, `canHoldSenderLock()`, `acquireSenderLock()`,
-  `releaseSenderLock()`, `releaseHeldLock()`, `continueAfterEntry()`, `getMaxPauseSeconds()` — CHANGELOG.md; the class
-  documentation
-- Test fakes below `tests/` (`InMemoryLockCache`, `PagedDriveFeedConsumerService`, `LockedDriveFeedConsumeCommand`,
-  `EntryByEntryDriveOutboxService`, `LockedDriveOutboxSendCommand`) and the tests `DriveFeedConsumeShutdownTest`,
-  `DriveOutboxSendShutdownTest` are no public surface.
+- None. The change adds a signal to `StopsOnShutdownSignalTrait::getSubscribedSignals()`; no class, method, constant
+  or property is new. `DriveFeedConsumeShutdownTest` (below `tests/`) is no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Read the net diff v0.15.2..HEAD (both commands, the trait, the tests and fakes, CHANGELOG, README, SKILL) against
-  Symfony Console 7.4's signal path (`Application::doRunCommand()`: a command signal that is also an application signal
-  is handled once, through the dispatcher's handler; `handleSignal()` returning false keeps the process running) and
-  Core 3.61 / 3.62 `canHoldLocks()` (Redis and Redis Sentinel true, APCu by `apcu_enabled()`, Chain by any tier,
-  PhpFiles false; no change between 3.61.0 and 3.62.0).
-- Signal path checked: release only with the run's own token, token cleared before the call (no double release);
-  first signal, second signal, exception, normal end, lost lock and a signal during a pause (`sleep()` returns early)
-  all release. Exit `128 + signal` (143 on SIGTERM) suits a terminating pod.
-- Corrected: "one entry takes at most about 91 s" (CHANGELOG, class documentation of `DriveOutboxSend`). The client's
-  `timeoutSeconds` is an idle and connect timeout, a `Retry-After` waits up to 10 s, and `maxDurationSeconds` (default
-  0, unlimited) was not documented; README settings now name it. An entry that outlives the 120 s lock may be sent once
-  more by the next sender with the same operation key (replayed by the service) — written into CHANGELOG, README and
-  the class documentation.
-- Added: the hand-over needs the signal to reach the PHP process and a grace period longer than one page / entry;
-  under Core's cron tick a stopped tick gives the command only a few seconds (CHANGELOG host step, README install step
-  5, SKILL troubleshooting row).
-- Checked: the feed keeps `LOCK_SECONDS` 300; an overlapping page is safe because every handler is idempotent and a
-  page commits with its cursor in one transaction (README › Change feed and outbox).
+- Read the net diff v0.15.3..HEAD (the trait, both commands' class documentation, the test, CHANGELOG, README, SKILL)
+  against Symfony Console 7.4's signal path (`Application::doRunCommand()`, `SignalRegistry`).
+- First SIGQUIT checked: SIGQUIT is one of the console's application signals (`SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`,
+  `SIGUSR2`, `SIGALRM`). With a dispatcher the application's handler dispatches the signal event, then calls
+  `handleSignal()` for a subscribed signal and exits only when the result is not false; without a dispatcher only the
+  command's handler runs, with the same rule. The trait answers false to the first signal, so the process goes on,
+  exactly as for SIGTERM. Before this change SIGQUIT was handled by the application alone and ended the process with
+  exit code 0 without running `finally`. Verified live against the installed console (with and without a dispatcher):
+  the loop survives the first SIGQUIT, `finally` runs, the exit code is 131.
+- Exit code checked: `getShutdownExitCode()` and the second-signal path both answer `128 + signal`, 131 for SIGQUIT.
+- Checked: Core's `WorkerMonitoringSubscriber` listens to the console signal event only to report the stop (3 is
+  among its `STOP_SIGNALS`); it does not change the exit code.
+- Checked: no doc, skill or class documentation of the package lists only SIGTERM, SIGINT and SIGHUP outside the
+  0.15.3 changelog entry and the 0.15.3 knowledge record (history, kept as written).
 
 ## Open points
+
+- The trait's class documentation says "the console application exits on SIGTERM / SIGINT right away"; it does so on
+  SIGQUIT too (wording only).
+- README Install step 5 says a supervisor must forward SIGTERM; a supervisor that forwards SIGQUIT works as well
+  (wording only).
 
 - A host whose CLI has APCu on and no `redis` cache group passes `canHoldLocks()` with a per-host lock: two pods can
   each run a consumer or sender (the troubleshooting row names `apc.enable_cli=1` for a single host only).
