@@ -8,7 +8,7 @@ use DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService;
 use DDD\Symfony\Commands\CloudDriveClient\DriveFeedConsume;
 
 /**
- * The feed command without cache and container: a lock that always holds, the scripted consumer; a halted pause
+ * The feed command without cache and container: a cache that can hold locks (whatever APCu does in this PHP), a lock that always holds, the scripted consumer; a halted pause
  * records its length and, after {@see $resetAfterHaltedSleeps} pauses, resets the halt (an operator's reset-cursor).
  */
 class StagedDriveFeedConsumeCommand extends DriveFeedConsume
@@ -26,6 +26,11 @@ class StagedDriveFeedConsumeCommand extends DriveFeedConsume
     protected function getDriveFeedConsumerService(): DriveFeedConsumerService
     {
         return $this->scriptedDriveFeedConsumerService;
+    }
+
+    protected function canHoldConsumerLock(): bool
+    {
+        return true;
     }
 
     protected function acquireConsumerLock(): ?string
