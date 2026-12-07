@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: SIGQUIT hands the lock over too.** The official PHP images set `STOPSIGNAL SIGQUIT`, so a container runtime stops `app:clouddrive:feed:consume` / `app:clouddrive:outbox:send` started as the container command (no shell in front) with SIGQUIT, not SIGTERM. Both now treat SIGQUIT like SIGTERM: finish the current page / entry, release the lock, exit `128 + 3`. Host step: none; a grace period (`terminationGracePeriodSeconds`) at least as long as one page / entry still applies.
+
 ## 0.15.3
 
 - **Fixed: the feed consumer and the outbox sender hand their lock over on shutdown.** After a rollout,

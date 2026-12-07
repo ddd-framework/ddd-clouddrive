@@ -20,7 +20,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * key fixed at enqueue; failures wait with a backoff and are given up (and reported to the issue log) after 24 h.
  * A cron every minute, or `--loopSeconds` for a worker. One sender at a time (a cache lock, refreshed after every entry; a run whose lock is lost stops).
  *
- * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGINT or SIGHUP the run finishes the current entry, sends
+ * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes the current entry, sends
  * no further one and releases its lock with its own token, so the next pod's sender takes over at once. The lock lives
  * {@see self::LOCK_SECONDS} (120 s): one entry usually ends within `maxAttempts` calls of `timeoutSeconds` each plus the
  * waits between them (up to about 110 s with the defaults and a `Retry-After` of 10 s); `timeoutSeconds` is an idle

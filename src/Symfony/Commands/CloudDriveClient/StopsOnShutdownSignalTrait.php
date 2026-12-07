@@ -8,7 +8,8 @@ use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 
 /**
  * A lock-holding loop command ({@see DriveFeedConsume}, {@see DriveOutboxSend}) that stops cleanly on SIGTERM (a
- * rollout), SIGINT and SIGHUP: the first signal lets the current page or entry finish, the loop takes no new work and
+ * rollout), SIGQUIT (the stop signal the official PHP images set, `STOPSIGNAL SIGQUIT`, sent by a container runtime to a
+ * command started without a shell in front), SIGINT and SIGHUP: the first signal lets the current page or entry finish, the loop takes no new work and
  * the command's `finally` releases its lock with its own token, so the next run takes the lock at once instead of
  * waiting for its TTL. Without this, the console application exits on SIGTERM / SIGINT right away and `finally` never
  * runs. A second signal stops at once: the lock is released here (an exit skips `finally`) and the process ends with
@@ -16,11 +17,11 @@ use Symfony\Component\Console\SignalRegistry\SignalRegistry;
  */
 trait StopsOnShutdownSignalTrait
 {
-    /** The shutdown signal this process received (SIGTERM, SIGINT, SIGHUP); null = none */
+    /** The shutdown signal this process received (SIGTERM, SIGINT, SIGHUP, SIGQUIT); null = none */
     protected ?int $receivedShutdownSignal = null;
 
     /**
-     * @return int[] SIGTERM, SIGINT and SIGHUP where the console can handle signals, else none
+     * @return int[] SIGTERM, SIGINT, SIGHUP and SIGQUIT where the console can handle signals, else none
      */
     public function getSubscribedSignals(): array
     {
@@ -28,7 +29,12 @@ trait StopsOnShutdownSignalTrait
             return [];
         }
         return array_values(array_filter(
-            [defined('SIGTERM') ? SIGTERM : null, defined('SIGINT') ? SIGINT : null, defined('SIGHUP') ? SIGHUP : null]
+            [
+                defined('SIGTERM') ? SIGTERM : null,
+                defined('SIGINT') ? SIGINT : null,
+                defined('SIGHUP') ? SIGHUP : null,
+                defined('SIGQUIT') ? SIGQUIT : null,
+            ]
         ));
     }
 

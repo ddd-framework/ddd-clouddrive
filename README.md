@@ -171,7 +171,7 @@ collation.
    schema diff.
 5. **Two crons**, every minute (or each as a worker with `--loopSeconds`): `app:clouddrive:outbox:send` and
    `app:clouddrive:feed:consume` ([Feed and outbox](#change-feed-and-outbox)). No worker, transport or cron of the
-   drive itself runs in the host. Both hand their lock over on SIGTERM / SIGINT / SIGHUP (a rollout), so the next
+   drive itself runs in the host. Both hand their lock over on SIGTERM / SIGQUIT / SIGINT / SIGHUP (a rollout), so the next
    pod's run starts at once. A cache that cannot hold locks in the process (Core 3.61+ `canHoldLocks()` false: no
    `redis` cache group and APCu off on the CLI) ends either run with failure. The hand-over needs the signal to reach
    the PHP process (the command is the container's process, or its supervisor forwards SIGTERM) and a grace period
@@ -475,7 +475,7 @@ the two apart with rights off). An unknown agent space key answers `unreadable()
 
 **Feed** (`DriveFeedConsumerService`, command `app:clouddrive:feed:consume`, options `--consumer`, `--pageSize` (at most
 5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer, a cache lock (`LOCK_SECONDS`, 300 s) refreshed after every page,
-a lost lock stops the run; on SIGTERM, SIGINT or SIGHUP the run finishes its page, reads no further one, releases its
+a lost lock stops the run; on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes its page, reads no further one, releases its
 lock with its own token and exits with `128 + signal`, so the next pod's run takes over at once instead of after the
 TTL; pauses of a worker are capped at half the TTL): reads the service's change
 feed as SYSTEM from its cursor row (`DriveFeedConsumerCursor`, table `DriveFeedConsumerCursors`, one row per consumer
@@ -525,7 +525,7 @@ validator's sentences in the message (`DriveServiceClient::summarizeValidationEr
 
 **Outbox** (`DriveOutboxService`, command `app:clouddrive:outbox:send`, options `--limit`, `--loopSeconds`,
 `--sleepSeconds`; one sender at a time, its lock (`LOCK_SECONDS`, 120 s: longer than one entry's attempts) refreshed
-after every entry; on SIGTERM, SIGINT or SIGHUP it finishes its entry, sends no further one and releases its lock with
+after every entry; on SIGTERM, SIGQUIT, SIGINT or SIGHUP it finishes its entry, sends no further one and releases its lock with
 its own token; a sender killed without a signal blocks the next one for at most 120 s; `timeoutSeconds` is an idle
 timeout, so an entry answered slowly can outlive the lock unless `maxDurationSeconds` bounds it, and the next sender
 then sends it once more with the same operation key, which the service replays): what the host must tell the service after a change of its own is written as a

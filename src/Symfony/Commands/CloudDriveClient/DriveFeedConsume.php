@@ -24,7 +24,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * says so once and looks again every `--haltedSleepSeconds` — a reset lets it go on without a restart, and a process
  * manager never sees a crash loop.
  *
- * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGINT or SIGHUP the run finishes the current page, reads
+ * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes the current page, reads
  * no further page and releases its lock with its own token, so the next pod's run takes over at once. A cache that
  * cannot hold locks in this process (Core 3.61+ `canHoldLocks()`: no Redis group and APCu off on the CLI) ends the
  * run with failure and says why, instead of reporting another run forever.

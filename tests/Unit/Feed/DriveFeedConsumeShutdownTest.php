@@ -168,7 +168,7 @@ class DriveFeedConsumeShutdownTest extends TestCase
             $this->assertSame([], $lockedDriveFeedConsumeCommand->getSubscribedSignals());
             return;
         }
-        $this->assertSame([SIGTERM, SIGINT, SIGHUP], $lockedDriveFeedConsumeCommand->getSubscribedSignals());
+        $this->assertSame([SIGTERM, SIGINT, SIGHUP, SIGQUIT], $lockedDriveFeedConsumeCommand->getSubscribedSignals());
         $this->assertSame(150, DriveFeedConsume::getMaxPauseSeconds(), 'a pause never outlives half the lock');
     }
 }
