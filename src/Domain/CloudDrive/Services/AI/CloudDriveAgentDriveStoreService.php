@@ -89,10 +89,11 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /**
-     * The own drive (or an eval case's scratch drive) and the drive spaces the agent space mounts. The seam for a
-     * further drive a host mounts for the call (e.g. the acting person's own drive, read-only): an override calls the
-     * parent and adds each further mount built with {@see buildSpaceMountOfCall()}; it is then a place of every drive
-     * tool, the unscoped `findFiles` included, and references resolve into it.
+     * The own drive (or an eval case's scratch drive) and the drive spaces the agent space mounts. One of two seams for
+     * a further drive a host mounts for the call (e.g. the acting person's own drive, read-only): an override calls the
+     * parent and adds each further mount built with {@see buildSpaceMountOfCall()}; the mount is then listed and
+     * searched without `in` (ddd-agents' `findFiles`, `listFiles` at `drivespaces`), and references resolve into it.
+     * The other seam, {@see findMountsOfReference()}, keeps a drive readable only when it is named.
      */
     protected function addSpaceMountsOfCall(AgentToolCallProvenance $callProvenance, AgentSpace $agentSpace, AgentDriveMounts $agentDriveMounts): void
     {
@@ -924,10 +925,12 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /**
-     * The mounts of the call, read only for a reference (a path carries its mount). Not the place to add a mount: one
-     * added only here is reached by a reference but is no place of ddd-agents' `findFiles` without `in`, of `listFiles`
-     * at `drivespaces` or of the mount list. A further drive of the call (e.g. a person's own drive) goes in an override
-     * of {@see addSpaceMountsOfCall()} built with {@see buildSpaceMountOfCall()}; references resolve into it from here.
+     * The mounts of the call, read only for a reference (a path carries its mount). One of two seams for a further drive
+     * of the call: an override calls the parent and adds a mount built with {@see buildSpaceMountOfCall()}; the drive is
+     * then read only when someone names a node of it by reference (`drive/<id>`), and unscoped searches (ddd-agents'
+     * `findFiles` without `in`, `listFiles` at `drivespaces`, the mount list) never reach it. The right choice for a
+     * person's own drive in a shared agent space, whose answers all members see. A drive that is listed and searched
+     * goes in {@see addSpaceMountsOfCall()} instead; references resolve into those mounts from here as well.
      */
     protected function findMountsOfReference(AgentToolCallProvenance $callProvenance, AgentDrivePath $agentDrivePath): AgentDriveMounts
     {

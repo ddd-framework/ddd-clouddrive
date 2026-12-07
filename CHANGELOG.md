@@ -4,21 +4,26 @@
 
 - **Changed (Composer):** require-dev ddd-agents moves to `^0.24.0`; the client runs unchanged beside ddd-agents 0.24 (a `MY_DRIVE` rule root fans out into one space for My Drive through the existing rule-root path).
 
-- **Fixed: the admin search over every space hid no system nodes when `includeSystem` was not given.**
-  `GET /search` (`CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()`) forwarded the request's parameters and
-  left `includeSystem` out when it was null, so drive service 0.5.0 applied its own rule and showed `work/` /
-  `.agent/` and the files inside them to a caller with MANAGE. The route now always sends it, false when not given,
-  like `…/spaces/{id}/search` (0.15.0 promised this; `DriveCrossSpaceSearchGetRequestDto::buildSearchRequest()` had
-  the default, the route did not use it). The web request builders `search` and `crossSpaceSearch` send
-  `includeSystem=false` when the caller gives none (before: only when given; the screen's search over every place
-  already sent false). Nothing to change for a host; a caller of the route that wants system nodes sends `true`.
-- **Docs: a further drive a host mounts for the call belongs in the mounts of the call.** ddd-agents' `findFiles`
-  without `in` searches every mount of `findMountsOfCall()` (the store's mounts, extra mounts included, under the
-  rights of each). A mount a host store adds only in `findMountsOfReference()` (where references are resolved) is
-  reached by a reference but is no place of the unscoped search, of `listFiles drivespaces` or of the mount list. A
-  host that mounts a further drive for a caller (e.g. the person's own drive, read-only) adds it in an override of
-  `addSpaceMountsOfCall()` with `buildSpaceMountOfCall()` (or of `findMountsOfCall()`); references resolve into it
-  then without a `findMountsOfReference()` override. Covered by `CloudDriveFurtherMountsOfCallTest`.
+- **Fixed: the admin search over every space and the admin lists hid no system nodes when `includeSystem` was not
+  given.** `GET /search` (`CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()`) and the lists `…/children`
+  (`listDriveChildren()`), `…/familyCounts` (`getDriveFamilyCounts()`) and `…/folders` (`listDriveFolders()`)
+  forwarded the request's parameters and left `includeSystem` out when it was null, so drive service 0.5.0 applied its
+  own rule and showed `work/` / `.agent/` and the files inside them to a caller with MANAGE. These routes now always
+  send it, false when not given, like `…/spaces/{id}/search`, `…/uploaders` and `…/archives` (0.15.0 promised hidden
+  by default; `DriveCrossSpaceSearchGetRequestDto::buildSearchRequest()` had the default, the route did not use it).
+  The web request builders `search`, `crossSpaceSearch`, `children`, `familyCounts`, `folders` and `uploaders` send
+  `includeSystem=false` when the caller gives none (before: only when given; the drive screen already sent false
+  everywhere, so it shows nothing new). The parameter descriptions of the request DTOs say so. What changes for a
+  caller: a manager's own call of these routes (a host client, the generated SDK) that left the flag out and relied
+  on seeing `work/` / `.agent/` now sends `includeSystem=true`.
+- **Docs: two seams for a further drive a host mounts for the call** (e.g. the person's own drive, read-only), by who
+  may see what the agent finds there. `addSpaceMountsOfCall()` (or `findMountsOfCall()`): the mount is listed and
+  searched without `in` (ddd-agents' `findFiles`, `listFiles drivespaces`, the mount list) and references resolve into
+  it. `findMountsOfReference()`: the mount is read only when someone names a node of it (`drive/<id>`); unscoped
+  searches never reach it, the right choice for personal drives in a shared space, whose answers all members see. Both
+  build the mount with `buildSpaceMountOfCall()` after calling the parent; the rights are the same (the node of a
+  reference is read under the call's audience, the mode rules apply). Nothing to change for a host. Covered by
+  `CloudDriveFurtherMountsOfCallTest`; references/agent-part.md and the seams' class documentation.
 
 ## 0.15.0
 
