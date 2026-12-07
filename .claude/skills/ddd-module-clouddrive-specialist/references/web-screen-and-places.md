@@ -125,6 +125,11 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   inside the same drive, `externalDriveCopyResultOf()`.
 - **Reasons:** a skipped entry is said by `driveReasonTextOf(reasonCode, reason)` (`screen/driveReasonTexts.ts`) by
   its code only; the server's English sentence is the fallback for an unknown code.
+- **Refused requests:** a rename, new folder, upload or "Copy to" refused with 400 and a known `reasonCode`
+  (`NAME_UNSAFE_CHARACTERS`: a control, text-direction or invisible character in a new name) shows the code's text,
+  in our spaces and in connected drives: both adapters wrap their actions in `withDriveRefusalTexts()`, which puts
+  `driveRefusalTextOf()` into the error's `data.error`; a refused row of a bulk copy says the same text by
+  `driveReasonTextOf()`. Any other error keeps the server's sentence.
 - **A connected drive's failed reads:** decided by `reasonCode` (`externalDriveReasonCodeOf()`,
   `externalDriveListFailureOf()` as admin-ui's `FileListFailure`): `PROVIDER_UNAVAILABLE` (try again),
   `FOLDER_NOT_FOUND_AT_PROVIDER` (back to the root), `ACCESS_DENIED_AT_PROVIDER`; `ITEM_NOT_FOUND_AT_PROVIDER` drops

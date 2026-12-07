@@ -2,6 +2,7 @@
 // files the file flow rule wants the owner's yes for. `ExternalDriveCopyDialog` binds the mutation and the
 // confirmation, the tests pass fakes.
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
+import { driveRefusalTextOf } from './driveReasonTexts.ts';
 import type { DriveExternalCopyToDriveArg, DriveExternalCopyToDriveResponse } from '../types.ts';
 
 /** A file of the connected drive to copy. */
@@ -42,8 +43,10 @@ export interface ExternalDriveCopyOutcome {
   failures: ExternalDriveCopyFailure[];
 }
 
-/** The message of a failed request, when it carries one. */
+/** The message of a failed request, when it carries one: a known refusal by its `reasonCode`, else the server's sentence. */
 export const externalDriveRequestMessageOf = (error: unknown): string | null => {
+  const refusal = driveRefusalTextOf(error);
+  if (refusal !== null) return refusal;
   const failure = error as { data?: { error?: unknown; message?: unknown } | null; message?: unknown } | null;
   for (const candidate of [failure?.data?.error, failure?.data?.message, failure?.message]) {
     if (typeof candidate === 'string' && candidate.trim() !== '') return candidate.trim();

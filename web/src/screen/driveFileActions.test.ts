@@ -359,3 +359,33 @@ describe('purge and empty trash without the manage right', () => {
     assert.equal(typeof withGrant.emptyTrash, 'function');
   });
 });
+
+describe('names the drive refuses', () => {
+  const unsafeNameRefusal = { status: 400, data: { error: 'a name cannot contain <U+202E>.', reasonCode: 'NAME_UNSAFE_CHARACTERS' } };
+  const refusing = () => ({ unwrap: async () => Promise.reject(unsafeNameRefusal) });
+  const UNSAFE_NAME_TEXT = 'The name contains invisible or control characters. Please choose another name.';
+
+  it('says a refused new folder, rename and upload in the person\'s language', async () => {
+    const { triggers } = fakeTriggers(() => response());
+    const actions = buildCloudDriveFileActions(
+      { ...triggers, createFolder: refusing, moveNode: refusing, completeUpload: refusing } as unknown as CloudDriveFileActionTriggers,
+      { spaceId: 3, rootNodeId: 1, canManage: false, nodeFacts: nodeFacts() }
+    );
+    const isTranslated = (error: { status: number; data: { error: string; reasonCode: string } }) =>
+      error.status === 400 && error.data.error === UNSAFE_NAME_TEXT && error.data.reasonCode === 'NAME_UNSAFE_CHARACTERS';
+    await assert.rejects(actions.createFolder!({ areaKey: 3, parentFolderId: null, name: 'Invoice‮fdp.exe' }), isTranslated);
+    await assert.rejects(actions.patchFile!('812', { name: 'Invoice‮fdp.exe' }), isTranslated);
+    await assert.rejects(
+      actions.upload!({ areaKey: 3, folderId: 40, file: new File(['x'], 'Invoice‮fdp.exe'), links: [] } as never, { onProgress: () => undefined }),
+      isTranslated
+    );
+  });
+
+  it('says a refused row of a copy by the same text', () => {
+    const result = driveEntriesResultOf({
+      processedCount: 0, fileCount: 0, folderCount: 0, hasMore: false,
+      skipped: { elements: [{ driveNodeId: 9, reasonCode: 'NAME_UNSAFE_CHARACTERS', reason: 'a name cannot contain <U+202E>' }] },
+    });
+    assert.deepEqual(result.skipped, [{ id: '9', reason: UNSAFE_NAME_TEXT }]);
+  });
+});

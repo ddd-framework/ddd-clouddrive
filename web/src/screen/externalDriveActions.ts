@@ -8,7 +8,7 @@ import type { ConfirmOptions } from '@mgamadeus/ddd-admin-ui/logic';
 import type { CloudDriveApi } from '../api.ts';
 import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
-import { driveReasonTextOf } from './driveReasonTexts.ts';
+import { driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
 import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
@@ -102,6 +102,8 @@ const toItemIds = (ids: readonly FileItemId[]): number[] => ids.map(id => Number
 
 /** The message of a failed request or a thrown error, when it carries one. */
 const failureMessageOf = (error: unknown): string | null => {
+  const refusal = driveRefusalTextOf(error);
+  if (refusal !== null) return refusal;
   const failure = error as { data?: { error?: unknown; message?: unknown } | null; message?: unknown } | null;
   for (const candidate of [failure?.data?.error, failure?.data?.message, failure?.message]) {
     if (typeof candidate === 'string' && candidate.trim() !== '') return candidate.trim();
@@ -303,7 +305,8 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
     putPart: (driveBlobId, partNumber, body, signal) => unwrapAbortable(putUploadPart({ driveBlobId, partNumber, body }), signal),
   };
 
-  return {
+  // a refused name (400 `NAME_UNSAFE_CHARACTERS`) reads in the person's language, not as the server's sentence
+  return withDriveRefusalTexts<FileManagerActions>({
     upload: async (input, callbacks: UploadProgressCallbacks) => {
       const parentItemId = parentItemIdOf(input.folderId);
       refuse('addInside', parentItemId);
@@ -441,5 +444,5 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
       await trashItems(toItemIds([folderId]));
       return { trashedFiles: 0, deletedFolders: 1 };
     },
-  };
+  });
 };

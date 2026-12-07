@@ -25,7 +25,7 @@ import type {
   DriveNodeResponse,
   DriveUploadNameCheck,
 } from '../types.ts';
-import { driveReasonTextOf } from './driveReasonTexts.ts';
+import { driveReasonTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
 import { type DriveTrashEntryTriggers, purgeDriveTrashEntries, restoreDriveTrashEntries } from './driveTrash.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
@@ -495,5 +495,6 @@ export const buildCloudDriveFileActions = (triggers: CloudDriveFileActionTrigger
   if (canPurgeAndEmptyTrash) {
     actions.purgeFiles = async fileIds => driveEntriesResultOf((await purgeNodes({ driveSpaceId: spaceId, driveNodeIds: toNodeIds(fileIds) }).unwrap()).result);
   }
-  return actions;
+  // a refused name (400 `NAME_UNSAFE_CHARACTERS`) reads in the person's language, not as the server's sentence
+  return withDriveRefusalTexts(actions);
 };

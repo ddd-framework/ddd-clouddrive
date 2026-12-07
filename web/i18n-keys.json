@@ -1428,6 +1428,15 @@
       "hint": "Drive screen, settings dialog of a space whose name belongs to something else: hint under the locked title field; %name% is the World or campaign. German: „Der Name kommt aus „%name%“ und ändert sich mit ihm.“"
     },
     {
+      "key": "The name contains invisible or control characters. Please choose another name.__drive-reason",
+      "text": "The name contains invisible or control characters. Please choose another name.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen: why a new name was refused (rename, new folder, upload, \"Copy to\"), shown in the name dialog or the upload error, or after the name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the name holds characters that are invisible or reorder the text (they could disguise a file type). German: „Der Name enthält unsichtbare Zeichen oder Steuerzeichen. Bitte wähle einen anderen Namen.“"
+    },
+    {
       "key": "The name is already taken there.__drive-reason",
       "text": "The name is already taken there.",
       "context": "drive-reason",

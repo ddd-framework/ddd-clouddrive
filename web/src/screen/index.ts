@@ -131,7 +131,7 @@ export type { ExternalDriveCopyDialogProps, ExternalDriveOpenDialogProps } from 
 export { copyExternalDriveItems } from './externalDriveCopy.ts';
 export { externalDriveListFailureOf, externalDriveReasonCodeOf, isExternalDriveItemGone, isExternalDrivePlaceReason } from './externalDriveFailures.ts';
 export type { ExternalDriveReadReasonCode } from './externalDriveFailures.ts';
-export { driveReasonTextOf } from './driveReasonTexts.ts';
+export { driveReasonTextOf, driveRefusalTextOf, withDriveRefusalText } from './driveReasonTexts.ts';
 export type {
   ExternalDriveCopy,
   ExternalDriveCopyConsentRequest,

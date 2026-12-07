@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+No host step: no schema, configuration or PHP change. A host's text export picks up one new key of the drive screen
+(`i18n-keys.json`, context `drive-reason`).
+
+- **Fixed: a refused name read as the server's English sentence on the drive screen.** A rename, new folder, upload or
+  "Copy to" refused with 400 `NAME_UNSAFE_CHARACTERS` (a control, text-direction or invisible character in a new name,
+  since 0.15.8 / 0.15.9) and a skipped row of a bulk copy with that code now show "The name contains invisible or
+  control characters. Please choose another name." in the person's language, in our spaces and in connected drives.
+  The text is the reason code's entry in `screen/driveReasonTexts.ts` (`driveReasonTextOf()`); both file manager
+  adapters (`buildCloudDriveFileActions()`, `buildExternalDriveFileActions()`) put it into the error of a refused
+  request as `data.error`, status and `reasonCode` kept, and the copy into our drive of a connected drive says it too.
+  New exports of `./screen`: `driveRefusalTextOf()`, `withDriveRefusalText()`. Any other error keeps the server's
+  sentence.
+
 ## 0.15.9
 
 No host step: no schema, configuration or API change of the host. A screen that decides bulk results by `reasonCode`

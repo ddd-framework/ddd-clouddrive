@@ -8,6 +8,7 @@ import {
   type ExternalDriveFileActionTriggers,
   type ExternalDriveSpaceRights,
   externalDriveDeleteConfirmOf,
+  externalDriveEntriesResultOf,
   externalDrivePurposeOf,
   externalDriveRefusalOf,
 } from './externalDriveActions.ts';
@@ -481,5 +482,26 @@ describe('selections of a connected drive', () => {
     const archive = await actions.downloadEntries?.({ fileIds: [812], folderIds: [640] });
     assert.deepEqual(recorded.bulk, [{ kind: 'archive', arg: { driveSpaceId: SPACE_ID, driveExternalItemIds: [812, 640] } }]);
     assert.deepEqual(archive, { fileName: 'Reports.zip', downloadUrl: '/drive/content/zip', fileCount: 3, folderCount: 1, skipped: [{ name: 'Reports/Sheet', reason: 'The provider could not export it.' }] });
+  });
+});
+
+describe('names a connected drive refuses', () => {
+  const UNSAFE_NAME_TEXT = 'The name contains invisible or control characters. Please choose another name.';
+  const unsafeNameRefusal = { status: 400, data: { error: '"upload" refused: a name cannot contain <U+202E>.', reasonCode: 'NAME_UNSAFE_CHARACTERS' } };
+
+  it('says a refused upload in the person\'s language, status and code kept', async () => {
+    const { actions } = setup({ completionRefusal: { atCall: 1, error: unsafeNameRefusal } });
+    await assert.rejects(
+      actions.upload!({ areaKey: SPACE_ID, folderId: 640, file: upload('Invoice‮fdp.exe'), links: [] } as never, { onProgress: () => undefined }),
+      (error: { status: number; data: { error: string; reasonCode: string } }) =>
+        error.status === 400 && error.data.error === UNSAFE_NAME_TEXT && error.data.reasonCode === 'NAME_UNSAFE_CHARACTERS'
+    );
+  });
+
+  it('says a skipped item of a bulk copy by the same text', () => {
+    const result = externalDriveEntriesResultOf([
+      { results: { elements: [{ driveExternalItemId: 812, isOk: false, reasonCode: 'NAME_UNSAFE_CHARACTERS', reason: 'a name cannot contain <U+202E>' }] }, okCount: 0 } as never,
+    ]);
+    assert.deepEqual(result.skipped, [{ id: '812', reason: UNSAFE_NAME_TEXT }]);
   });
 });

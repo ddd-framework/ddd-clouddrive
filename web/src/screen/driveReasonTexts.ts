@@ -35,11 +35,59 @@ const DRIVE_REASON_TEXTS: Readonly<Record<string, string>> = {
   LOCKED: m('A transfer is running on it right now.', { context: 'drive-reason' }),
   HOLDS_LIVE_NODE: m('Something in this folder is still in use.', { context: 'drive-reason' }),
   TOO_MANY: m('Too many files for one transfer.', { context: 'drive-reason' }),
+  // a new name with a control, text-direction or invisible character: a refused row, or the 400 of a whole request
+  NAME_UNSAFE_CHARACTERS: m('The name contains invisible or control characters. Please choose another name.', { context: 'drive-reason' }),
 };
+
+/**
+ * The codes of a refused request (400 with `reasonCode`) whose text the screen shows instead of the server's sentence:
+ * rename, new folder, upload and "Copy to" in our spaces and in connected drives.
+ */
+const DRIVE_REFUSAL_REASON_CODES: ReadonlySet<string> = new Set(['NAME_UNSAFE_CHARACTERS']);
 
 /** The reason of a left-out entry: the text of its code, else the server's sentence, else the code itself. */
 export const driveReasonTextOf = (reasonCode: string | null | undefined, fallback: string | null | undefined): string => {
   const known = reasonCode ? DRIVE_REASON_TEXTS[reasonCode] : undefined;
   if (known) return translateText(known, { context: REASON_CONTEXT });
   return (fallback ?? '').trim() || reasonCode || '';
+};
+
+/** The text of a refused request by its `reasonCode` (RTK Query's `{ status, data: { reasonCode } }`); null for any other error. */
+export const driveRefusalTextOf = (error: unknown): string | null => {
+  const data = (error as { data?: unknown } | null)?.data;
+  if (!data || typeof data !== 'object') return null;
+  const reasonCode = (data as { reasonCode?: unknown }).reasonCode;
+  if (typeof reasonCode !== 'string' || !DRIVE_REFUSAL_REASON_CODES.has(reasonCode)) return null;
+  return driveReasonTextOf(reasonCode, null);
+};
+
+/**
+ * A refused request with its text in the person's language as `data.error` (status and `reasonCode` kept), so every
+ * reader of the error (the name dialogs, the upload tray, the notices) shows it; any other error as it is.
+ */
+export const withDriveRefusalText = (error: unknown): unknown => {
+  const text = driveRefusalTextOf(error);
+  if (text === null) return error;
+  const failure = error as { data: Record<string, unknown> };
+  return { ...failure, data: { ...failure.data, error: text } };
+};
+
+/** The actions of a file manager adapter whose refused requests carry the text of their `reasonCode` ({@link withDriveRefusalText}). */
+export const withDriveRefusalTexts = <TActions extends object>(actions: TActions): TActions => {
+  const wrapped: Record<string, unknown> = {};
+  for (const [name, action] of Object.entries(actions)) {
+    wrapped[name] =
+      typeof action === 'function'
+        ? (...args: unknown[]) => {
+            let result: unknown;
+            try {
+              result = action(...args);
+            } catch (error) {
+              throw withDriveRefusalText(error);
+            }
+            return result instanceof Promise ? result.catch(error => Promise.reject(withDriveRefusalText(error))) : result;
+          }
+        : action;
+  }
+  return wrapped as TActions;
 };
