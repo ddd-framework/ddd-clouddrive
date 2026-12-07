@@ -27,7 +27,42 @@ Since: v0.15.5
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Pending.
+- Changelog entries against the code: `requireWriteAllowed()` builds the same `OwnerConsentRequest::forAction()` as in
+  0.15.5 and passes it through `applyWriteConsentBundleKey()`; the key is `AgentDriveMount::buildWriteBundleKey()`
+  (`drive-write|clouddrive|<space id>`, the store builds every mount with `spaceKey` = the space's id), set only when
+  the installed ddd-agents has both `buildWriteBundleKey()` and `withBundleKey()`. `organizeDriveFiles`,
+  `createDriveFolder`, `trashDriveFiles` and `restoreDriveFiles` reach it; `setDriveSpaceSettings` builds its request
+  itself and carries no key. `require-dev` and the `suggest` text name ^0.28.0. Matches.
+- Keys per space: two spaces never share a key (the space id is in it); an internal READ_WRITE mount asks no one, so it
+  gets no step. Two mounts of one space (the registry's READ_WRITE outward-visible mount, an explicit
+  WRITE_WITH_CONSENT mount) share the key and so a card; each step keeps its own target and consequence line, and the
+  bundle read (`findStepsOfBundle()`) hands every step with its own lines to the screen. The Agent.Files write tools of
+  ddd-agents put the same key on writes into a drive space of this store, so their steps join the same card.
+- Real join rule: a scratch test (not committed) ran the requests the real `requireWriteAllowed()` builds through the
+  real `AgentStepConfirmationsService::openForStep()` of ddd-agents 0.28.0, with only its four store methods held in
+  memory (`findOpenOfConversation()`, `findOpenStepsOfConversation()`, `supersedeOpenOfTarget()`, `persist()`): writes
+  into spaces 77 and 78 in one turn made two cards, a write of the next turn a third; a trash through a
+  WRITE_WITH_CONSENT mount of space 77 joined the card of the READ_WRITE mount of space 77; the 26th step started a new
+  card; every stored lines hash equals `computeLinesHash()` of its request. The full `OwnerConsentsService` gate
+  (settings, messages, decision model, widget) has no database-free path; its click check is real in the suite
+  (`StepCardsOwnerConsentsService` defers to the parent for a click).
+- Stand-in `StepCardsOwnerConsentsService`: same key, same turn, newest head first, head counted, at most
+  `MAXIMUM_STEPS_PER_BUNDLE`, the "added to step #N" text from ddd-agents' own verdict. It does not model: no bundle
+  without a turn, reuse of an open step with the same content hash, superseding, open or expired state of the head.
+  None of the suite's assertions depends on those.
+- Lines hashes: target key, target line and consequence line are built as in 0.15.5 and the bundle key is not hashed
+  (`computeLinesHash()`), so steps stored before the update still run. Older ddd-agents (0.17.0 to 0.27.x): the request
+  stays without a key, tested through the `canMountBuildBundleKey()` override.
+- Bulk restore: a click on the stored call still covers only the first consent target
+  (`testAClickOnABulkRestoreStillCoversOnlyTheTargetTheOwnerSawWithBundleKeys`); the second target reads differently
+  and fails closed.
+- New symbols: both public statics are named in references/agent-part.md and CHANGELOG.md; the protected version checks
+  are documented on the methods. The agent skill `CloudDrive.Management` needs no change (the "added to step #N" answer
+  comes from ddd-agents).
+- Tests: 573 tests, 2646 assertions, 75 skipped (`php -d apc.enable_cli=0 vendor/bin/phpunit`); `ddd-knowledge-check
+  release --since v0.15.5`: 2 new symbols, 2 named, 706 symbols and 19 links consistent, only the version of
+  composer.json (0.15.5 until the release) open.
+- No gaps that block the release; the points below are recorded.
 
 ## Open points
 
@@ -38,6 +73,14 @@ Pending.
 - A bulk `trashDriveFiles` / `restoreDriveFiles` call is one stored step (the whole call); a click on it covers only the
   consent target the owner saw, further targets of the same call fail closed (unchanged since 0.15.5). Bundling joins
   separate calls, it does not split one call into steps.
+
+- Inside a bundle ddd-agents supersedes no older step (`supersedeOpenOfTarget()` skips steps with a bundle key). Two
+  `organizeDriveFiles` calls of one turn for the same file with other arguments (a corrected `moveTo` or `rename`)
+  stay open on one card with identical lines (the target line names only `path`), and the click runs both in order.
+  Before 0.15.6 only the newer one could run. A fix belongs in ddd-agents (supersede within a bundle) or here (the
+  target line names `moveTo` / `rename`).
+- `testADiscardedCardRunsNoStep` asserts only that nothing ran before the click; the discard itself is ddd-agents'.
+  No test in this suite puts two spaces into one turn; the scratch run above covered it.
 
 Carried over from 0.15.5:
 
