@@ -11,8 +11,12 @@
   releases the lock and exits at once. Normal exit and exceptions release it in `finally` as before. Without pcntl
   nothing is subscribed and the lock expires by its TTL as before.
 - **Changed: the outbox sender's lock lives 120 s** (`DriveOutboxSend::LOCK_SECONDS`, was 300 s), re-armed after
-  every entry; one entry takes at most about 91 s with the default `maxAttempts` × `timeoutSeconds`. A sender killed
-  without a signal (SIGKILL) blocks the next one for at most 120 s. The feed keeps 300 s: its heartbeat runs per page
+  every entry; one entry usually ends within the default `maxAttempts` × `timeoutSeconds` plus the waits between
+  attempts (up to about 110 s with a `Retry-After` of 10 s). `timeoutSeconds` is an idle timeout: only the service
+  setting `maxDurationSeconds` (default 0, unlimited) bounds a slowly answered call. An entry that outlives the lock
+  can be sent once more by the next sender with the same operation key, which the service replays (or answers 409
+  `OPERATION_IN_PROGRESS`, retried); nothing is done twice. A sender killed without a signal (SIGKILL) blocks the next
+  one for at most 120 s. The feed keeps 300 s: its heartbeat runs per page
   (up to `--pageSize` events through the host's listeners), and a shorter lock could let two consumers read one page.
   A worker's pauses (`--sleepSeconds`, `--haltedSleepSeconds`) are capped at half the lock's lifetime
   (`getMaxPauseSeconds()`), so the lock never expires while it waits.
@@ -22,7 +26,10 @@
 - New protected hooks of both commands: `getLockCache()`, `releaseHeldLock()`; the outbox command also
   `getDriveOutboxService()`, `canHoldSenderLock()`, `acquireSenderLock()`, `releaseSenderLock()`, `continueAfterEntry()`; the feed command
   `canHoldConsumerLock()`, `continueAfterPage()`, the public static `buildLockUnavailableMessage()`.
-- Host step: none; the next rollout hands over at once.
+- Host step: none; the next rollout hands over at once when the signal reaches the PHP process (the command is the
+  container's process, or its supervisor forwards SIGTERM) and the grace period before SIGKILL
+  (`terminationGracePeriodSeconds`, 30 s by default) outlasts one page or entry; else the lock expires by its TTL as
+  before. Run by Core's cron tick, a stopped tick gives the command only a few seconds.
 
 ## 0.15.2
 

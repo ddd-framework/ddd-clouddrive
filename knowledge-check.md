@@ -32,10 +32,32 @@ Since: v0.15.2
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Pending.
+- Read the net diff v0.15.2..HEAD (both commands, the trait, the tests and fakes, CHANGELOG, README, SKILL) against
+  Symfony Console 7.4's signal path (`Application::doRunCommand()`: a command signal that is also an application signal
+  is handled once, through the dispatcher's handler; `handleSignal()` returning false keeps the process running) and
+  Core 3.61 / 3.62 `canHoldLocks()` (Redis and Redis Sentinel true, APCu by `apcu_enabled()`, Chain by any tier,
+  PhpFiles false; no change between 3.61.0 and 3.62.0).
+- Signal path checked: release only with the run's own token, token cleared before the call (no double release);
+  first signal, second signal, exception, normal end, lost lock and a signal during a pause (`sleep()` returns early)
+  all release. Exit `128 + signal` (143 on SIGTERM) suits a terminating pod.
+- Corrected: "one entry takes at most about 91 s" (CHANGELOG, class documentation of `DriveOutboxSend`). The client's
+  `timeoutSeconds` is an idle and connect timeout, a `Retry-After` waits up to 10 s, and `maxDurationSeconds` (default
+  0, unlimited) was not documented; README settings now name it. An entry that outlives the 120 s lock may be sent once
+  more by the next sender with the same operation key (replayed by the service) — written into CHANGELOG, README and
+  the class documentation.
+- Added: the hand-over needs the signal to reach the PHP process and a grace period longer than one page / entry;
+  under Core's cron tick a stopped tick gives the command only a few seconds (CHANGELOG host step, README install step
+  5, SKILL troubleshooting row).
+- Checked: the feed keeps `LOCK_SECONDS` 300; an overlapping page is safe because every handler is idempotent and a
+  page commits with its cursor in one transaction (README › Change feed and outbox).
 
 ## Open points
 
+- A host whose CLI has APCu on and no `redis` cache group passes `canHoldLocks()` with a per-host lock: two pods can
+  each run a consumer or sender (the troubleshooting row names `apc.enable_cli=1` for a single host only).
+- A signal that arrives before the lock is taken still lets the run handle one page or entry before it stops.
+- The 120 s outbox lock is not a hard bound on one entry while `maxDurationSeconds` is 0; the overlap is made safe by
+  the operation key, not by the lock.
 - `ExternalDriveSpacesService` refuses an unusable connection with the sentence "(disconnected, expired or paused)",
   which does not name a revoked grant (wording only; the 403 is right).
 - `GRANT_REVOKED` shares the reason code `CONNECTION_EXPIRED` (no distinct code, so screens before 0.15.2 keep

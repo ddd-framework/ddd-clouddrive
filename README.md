@@ -158,7 +158,8 @@ collation.
    `DriveServiceClient::ENVIRONMENT_VARIABLES` maps the `service` keys. The service API names the `content` block
    `CloudDrive.content`; in this package it lives in `CloudDrive.settings.content`.
 3. **Settings** (`config/app/CloudDrive/settings.php`; the host's file replaces the module's, copy the keys you keep):
-   `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30, `maxAttempts`
+   `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30 (idle and
+   connect timeout of one call), `maxDurationSeconds` 0 (total time of one call, 0 = unlimited), `maxAttempts`
    3, `retryBaseDelayMilliseconds` 200, `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
    `clientCertificatePath`, `clientKeyPath`), `content` (`deliveryMode`,
    `accelInternalPrefix`), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
@@ -172,7 +173,10 @@ collation.
    `app:clouddrive:feed:consume` ([Feed and outbox](#change-feed-and-outbox)). No worker, transport or cron of the
    drive itself runs in the host. Both hand their lock over on SIGTERM / SIGINT / SIGHUP (a rollout), so the next
    pod's run starts at once. A cache that cannot hold locks in the process (Core 3.61+ `canHoldLocks()` false: no
-   `redis` cache group and APCu off on the CLI) ends either run with failure.
+   `redis` cache group and APCu off on the CLI) ends either run with failure. The hand-over needs the signal to reach
+   the PHP process (the command is the container's process, or its supervisor forwards SIGTERM) and a grace period
+   before SIGKILL (`terminationGracePeriodSeconds`) longer than one page or entry; otherwise the lock expires by its
+   TTL. Run by Core's cron tick, a stopped tick gives the command only a few seconds.
 6. **Rights:** the default provider, or the host's same-path override of `DriveCallContextProviderService` with its
    contract test. The host's link from a space to its records stays a table of the host holding `driveSpaceId`, or the
    space's `spaceKey` and scope keys.
@@ -522,7 +526,9 @@ validator's sentences in the message (`DriveServiceClient::summarizeValidationEr
 **Outbox** (`DriveOutboxService`, command `app:clouddrive:outbox:send`, options `--limit`, `--loopSeconds`,
 `--sleepSeconds`; one sender at a time, its lock (`LOCK_SECONDS`, 120 s: longer than one entry's attempts) refreshed
 after every entry; on SIGTERM, SIGINT or SIGHUP it finishes its entry, sends no further one and releases its lock with
-its own token; a sender killed without a signal blocks the next one for at most 120 s): what the host must tell the service after a change of its own is written as a
+its own token; a sender killed without a signal blocks the next one for at most 120 s; `timeoutSeconds` is an idle
+timeout, so an entry answered slowly can outlive the lock unless `maxDurationSeconds` bounds it, and the next sender
+then sends it once more with the same operation key, which the service replays): what the host must tell the service after a change of its own is written as a
 `DriveOutboxEntry` (table `DriveOutboxEntries`) in the host's transaction, with its operation key fixed at enqueue,
 and sent with that same key until the service took it (a repeated call is replayed by the service, never done twice).
 Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS`; a 4xx that a retry cannot change, or 24 hours

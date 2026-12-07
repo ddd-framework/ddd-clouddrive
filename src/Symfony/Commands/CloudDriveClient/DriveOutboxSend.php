@@ -22,9 +22,11 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  *
  * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGINT or SIGHUP the run finishes the current entry, sends
  * no further one and releases its lock with its own token, so the next pod's sender takes over at once. The lock lives
- * {@see self::LOCK_SECONDS} (120 s): one entry takes at most `maxAttempts` calls of `timeoutSeconds` each plus the
- * backoff (about 91 s with the defaults), and a sender killed without a signal blocks the next one for at most that
- * long. A cache that cannot hold locks in this process (Core 3.61+ `canHoldLocks()`) ends the run with failure.
+ * {@see self::LOCK_SECONDS} (120 s): one entry usually ends within `maxAttempts` calls of `timeoutSeconds` each plus the
+ * waits between them (up to about 110 s with the defaults and a `Retry-After` of 10 s); `timeoutSeconds` is an idle
+ * timeout, so only `maxDurationSeconds` bounds a slow answer. An entry that outlives the lock may be sent once more by
+ * the next sender with the same operation key, which the service replays. A sender killed without a signal blocks the
+ * next one for at most 120 s. A cache that cannot hold locks in this process (Core 3.61+ `canHoldLocks()`) ends the run with failure.
  */
 #[AsCommand(
     name: 'app:clouddrive:outbox:send',
