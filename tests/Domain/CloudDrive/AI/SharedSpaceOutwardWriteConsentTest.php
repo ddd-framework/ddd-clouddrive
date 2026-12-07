@@ -21,10 +21,10 @@ use DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\AI\Support\NamedSpaceOpeningAgentDriveStoreService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\AI\Support\RecordingOwnerConsentsService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\AI\Support\ReferenceOnlyMountingAgentDriveStoreService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\AI\Support\TemporaryApplicationConfigDirectory;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionMethod;
-use ReflectionProperty;
 
 /**
  * A shared space is mounted READ_WRITE and outward-visible, so ddd-agents decides whether its writes ask the owner
@@ -33,19 +33,13 @@ use ReflectionProperty;
  */
 class SharedSpaceOutwardWriteConsentTest extends TestCase
 {
-    /** @var array<string, mixed> The config values before the test */
-    protected array $configTreeBefore = [];
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $configTree = new ReflectionProperty(Config::class, 'configTree');
-        $this->configTreeBefore = $configTree->isInitialized() ? $configTree->getValue() : [];
-    }
+    /** The application config of a test that sets `AI.drives.outwardWritesNeedConsent`; removed after it */
+    protected ?TemporaryApplicationConfigDirectory $temporaryApplicationConfigDirectory = null;
 
     protected function tearDown(): void
     {
-        (new ReflectionProperty(Config::class, 'configTree'))->setValue(null, $this->configTreeBefore);
+        $this->temporaryApplicationConfigDirectory?->remove();
+        $this->temporaryApplicationConfigDirectory = null;
         parent::tearDown();
     }
 
@@ -98,9 +92,6 @@ class SharedSpaceOutwardWriteConsentTest extends TestCase
 
     public function testTheConsequenceLineComesFromTheMountsTextKey(): void
     {
-        if (!method_exists(AgentDriveMount::class, 'buildWriteConsentConsequenceLine')) {
-            self::markTestSkipped('ddd-agents before 0.27.2: the fixed English line');
-        }
         $agentDriveMount = $this->findDecidedSharedMount();
         $recordingOwnerConsentsService = new RecordingOwnerConsentsService();
 
@@ -139,15 +130,12 @@ class SharedSpaceOutwardWriteConsentTest extends TestCase
 
         self::assertSame('12', $referenceMount->spaceKey);
         self::assertTrue($referenceMount->isOutwardVisible);
-        self::assertNull($referenceMount->isOutwardWriteConsentRequired ?? null, 'built by the store, not decided by the registry');
+        self::assertNull($referenceMount->isOutwardWriteConsentRequired, 'built by the store, not decided by the registry');
         self::assertSame(AgentDriveMount::MODE_WRITE_WITH_CONSENT, $referenceMount->getEffectiveWriteMode(), 'not decided = consent, whatever the setting');
     }
 
     protected function findDecidedSharedMount(): AgentDriveMount
     {
-        if (!property_exists(AgentDriveMount::class, 'isOutwardWriteConsentRequired')) {
-            self::markTestSkipped('ddd-agents before 0.27.2: no outward-write decision');
-        }
         $agentDriveStoresService = new AgentDriveStoresService();
         $agentDriveStoresService->setAgentDriveStores([$this->buildSharedSpaceStore()]);
         $agentDriveMount = $agentDriveStoresService->findNamedMountOfCall(new AgentDriveMounts(), $this->buildProvenance(), 'record-77');
@@ -191,12 +179,20 @@ class SharedSpaceOutwardWriteConsentTest extends TestCase
         return AgentToolCallProvenance::forEvalHarness(AgentSpace::newInstance());
     }
 
-    /** The application's own value of the setting, where the config reads it first */
+    /**
+     * The application's own value of the setting, as an application sets it: `config/app/AI/drives.php` in an
+     * application config root (read by `Config::getSetting()` from the application tier)
+     */
     protected function setOutwardWritesNeedConsent(bool $outwardWritesNeedConsent): void
     {
-        $configTree = new ReflectionProperty(Config::class, 'configTree');
-        $configValues = $configTree->isInitialized() ? $configTree->getValue() : [];
-        $configValues['AI']['drives']['outwardWritesNeedConsent'] = $outwardWritesNeedConsent;
-        $configTree->setValue(null, $configValues);
+        $this->temporaryApplicationConfigDirectory?->remove();
+        $this->temporaryApplicationConfigDirectory = TemporaryApplicationConfigDirectory::create([
+            'AI/drives' => ['outwardWritesNeedConsent' => $outwardWritesNeedConsent],
+        ]);
+        // Config::getSetting() exists from Core 3.60.0; before, ddd-agents reads Config::get()
+        $settingValue = method_exists(Config::class, 'getSetting')
+            ? Config::getSetting(AgentDriveStoresService::OUTWARD_WRITES_NEED_CONSENT_SETTING)
+            : Config::get(AgentDriveStoresService::OUTWARD_WRITES_NEED_CONSENT_SETTING);
+        self::assertSame($outwardWritesNeedConsent, $settingValue, 'the application config is read');
     }
 }
