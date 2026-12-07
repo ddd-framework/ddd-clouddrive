@@ -78,7 +78,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             }
             $rootNamesById[(string)$agentConnectionDriveRoot->itemId] = (string)$agentConnectionDriveRoot->itemName;
         }
-        // a rule root fans out: one space per item it stands for now (each shared drive; My Drive for WHOLE_ACCOUNT);
+        // a rule root fans out: one space per item it stands for now (each shared drive; My Drive for WHOLE_ACCOUNT and MY_DRIVE);
         // an item no longer listed leaves its space dormant like a removed root
         if ($ruleValues !== [] && $agentConnection->status !== AgentConnection::STATUS_REVOKED) {
             foreach ($this->getRootRulesService()->resolveRuleItems($agentConnection, $ruleValues)->getElements() as $ruleItem) {
