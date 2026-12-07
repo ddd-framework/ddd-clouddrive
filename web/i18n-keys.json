@@ -168,6 +168,32 @@
       "hint": "Drive screen, head of a connected drive whose connection expired: facts line saying when the provider ended the access; %date% is date and time. German: „Zugang am %date% beendet“."
     },
     {
+      "key": "Access revoked__external-drive-status",
+      "text": "Access revoked",
+      "context": "external-drive-status",
+      "files": [
+        "screen/cloudDriveHeadTexts.ts",
+        "screen/cloudDriveNavigator.ts"
+      ],
+      "hint": "Drive screen of the admin (places navigator, overview, badge after the title of a connected drive such as Google Drive): state of a connection whose access was revoked at the provider (password changed, consent removed); its owner connects it again. German: „Zugriff widerrufen“."
+    },
+    {
+      "key": "Access to the connection was revoked at the provider. Reconnect it in the connection settings.",
+      "text": "Access to the connection was revoked at the provider. Reconnect it in the connection settings.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Drive screen, banner above a connected drive: warning when the provider revoked the connection's access (password changed, consent removed). German: \"Zugriff beim Anbieter widerrufen – in den Verbindungseinstellungen neu verbinden.\""
+    },
+    {
+      "key": "Access to the connection was revoked at the provider: this place was not searched.",
+      "text": "Access to the connection was revoked at the provider: this place was not searched.",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search over all places, a place that was not searched because the provider revoked its connection's access. German: „Der Zugriff wurde beim Anbieter widerrufen: dieser Ort wurde nicht durchsucht.“"
+    },
+    {
       "key": "Account__file-origin",
       "text": "Account",
       "context": "file-origin",

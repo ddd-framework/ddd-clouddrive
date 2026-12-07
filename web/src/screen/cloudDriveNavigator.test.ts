@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cloudDriveNavigatorOf, cloudDrivePlacesOf, externalDriveConnectionStatusOf, orderCloudDriveParents } from './cloudDriveNavigator.ts';
+import { cloudDriveNavigatorOf, cloudDrivePlacesOf, externalDriveConnectionStatusLabelOf, externalDriveConnectionStatusOf, orderCloudDriveParents } from './cloudDriveNavigator.ts';
 import type { DriveExternalConnectionListItem, DriveExternalSpaceListItem, DriveSpaceListItem } from '../types.ts';
 
 const QUOTA = { usedBytes: 0, quotaBytes: 0, maxFileSizeBytes: 0, fileCount: 0, folderCount: 0, trashRetentionDays: 30, keptVersionCount: 0, versionRetentionDays: 0 };
@@ -101,7 +101,8 @@ describe('drive navigator', () => {
   });
 
   it('names the state of a connection', () => {
-    assert.deepEqual(['CONNECTED', 'EXPIRED', 'PAUSED', 'ERROR', 'SOMETHING'].map(externalDriveConnectionStatusOf), ['ok', 'warning', 'warning', 'error', 'error']);
+    assert.deepEqual(['CONNECTED', 'EXPIRED', 'GRANT_REVOKED', 'PAUSED', 'ERROR', 'SOMETHING'].map(externalDriveConnectionStatusOf), ['ok', 'warning', 'warning', 'warning', 'error', 'error']);
+    assert.equal(externalDriveConnectionStatusLabelOf('GRANT_REVOKED'), 'Access revoked');
   });
 });
 

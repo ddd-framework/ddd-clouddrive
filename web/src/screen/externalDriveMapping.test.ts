@@ -339,6 +339,7 @@ describe('the rights chip of the banner', () => {
   it('has a notice only for a connection that cannot be used', () => {
     assert.equal(externalDriveStatusNoticeOf('CONNECTED'), null);
     assert.match(externalDriveStatusNoticeOf('EXPIRED') ?? '', /expired/);
+    assert.match(externalDriveStatusNoticeOf('GRANT_REVOKED') ?? '', /revoked at the provider. Reconnect/);
     assert.match(externalDriveStatusNoticeOf('PAUSED') ?? '', /paused/);
     assert.notEqual(externalDriveStatusNoticeOf('REVOKED'), null);
   });

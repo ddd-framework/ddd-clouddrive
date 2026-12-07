@@ -8,6 +8,7 @@ import {
   cloudDriveSearchPlanOf,
   driveSearchFiltersOf,
   externalDriveHitFolderOf,
+  externalDriveNotSearchedReasonOf,
   searchFailureTextOf,
 } from './cloudDriveAreaSearch.ts';
 import type { DriveExternalItem, DriveExternalSpaceListItem, DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
@@ -108,6 +109,8 @@ describe('search over every place', () => {
     assert.equal(externalDriveHitFolderOf('/workspace/drivespaces/offers/A/B/Plan.pdf'), 'A / B');
     assert.equal(externalDriveHitFolderOf(null), '');
     assert.match(searchFailureTextOf({ status: 403, data: { reasonCode: 'CONNECTION_EXPIRED', error: 'x' } }), /expired/);
+    assert.match(externalDriveNotSearchedReasonOf('GRANT_REVOKED'), /revoked at the provider/);
+    assert.match(externalDriveNotSearchedReasonOf('EXPIRED'), /expired/);
     assert.equal(searchFailureTextOf({ data: { error: 'Provider down' } }), 'Provider down');
   });
 });

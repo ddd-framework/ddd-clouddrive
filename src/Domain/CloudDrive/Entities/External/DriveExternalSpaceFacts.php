@@ -59,7 +59,7 @@ class DriveExternalSpaceFacts extends ValueObject
 
     public bool $canTrash = false;
 
-    /** @var string The connection's status: only CONNECTED is usable (EXPIRED and PAUSED are shown, every read is refused) */
+    /** @var string The connection's status: only CONNECTED is usable (EXPIRED, GRANT_REVOKED and PAUSED are shown, every read is refused) */
     public string $status = '';
 
     /** @var string|null The root at the provider; null until the root was read once */
@@ -128,7 +128,7 @@ class DriveExternalSpaceFacts extends ValueObject
         $parts[] = $this->visibility === AgentConnectionsService::VISIBILITY_AGENT_SPACE ? 'seen by everyone working in the space' : 'seen only by its owner';
         $parts[] = 'write: ' . $writeLabel;
         if ($this->status !== '' && $this->status !== AgentConnection::STATUS_CONNECTED) {
-            $parts[] = 'connection ' . strtolower($this->status);
+            $parts[] = 'connection ' . strtolower(str_replace('_', ' ', $this->status));
         }
         return implode(' · ', $parts);
     }

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: a connection whose grant the provider revoked is locked like an expired one (ddd-agents 0.25).** ddd-agents
+  0.25.0 marks a refused refresh `GRANT_REVOKED` instead of `EXPIRED`. `ExternalDriveAdminService::findUnavailableReasonCode()`
+  mapped only `EXPIRED`, so such a place got no reason before the provider call. Both states now answer 403
+  `CONNECTION_EXPIRED` before any provider call (the reconnect reason; no new reason code), the sentence says "was revoked at the
+  provider" for `GRANT_REVOKED`; a refusal during the call (`AgentConnectionGrantRevokedException`) answers the same.
+  New public static checks `doesConnectionNeedReconnect()` (ddd-agents' `needsReconnect()`, with an older ddd-agents
+  `EXPIRED` only) and `isConnectionGrantRevoked()`. The space facts' identity line reads "connection grant revoked".
+  Works beside ddd-agents 0.17 to 0.25 (no new minimum). Nothing to change for a host; a host that compared the
+  connection status with `EXPIRED` itself uses `doesConnectionNeedReconnect()`.
+- **Changed (web): `GRANT_REVOKED` is a known connection status** (`DriveExternalConnectionStatus`): chip and
+  navigator label "Access revoked", warning tone like an expired connection, the banner notice and the search's
+  "not searched" reason name the revoked access; new texts with hints in `i18n/hints.json` and `i18n-keys.json`.
+- **Changed (Composer):** require-dev ddd-agents `^0.25.0`; the suggest names what 0.25 adds.
+
 ## 0.15.1
 
 - **Changed (Composer):** require-dev ddd-agents moves to `^0.24.0`; the client runs unchanged beside ddd-agents 0.24 (a `MY_DRIVE` rule root fans out into one space for My Drive through the existing rule-root path).

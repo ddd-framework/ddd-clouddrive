@@ -82,6 +82,7 @@ export const cloudDriveSiblingSpacesOf = <T extends Pick<DriveSpaceListItem, 'id
 export const externalDriveConnectionChipLabelOf = (status: DriveExternalConnectionStatus | null | undefined): string | null => {
   if (status === 'CONNECTED') return null;
   if (status === 'EXPIRED') return m('Connection expired', { context: 'external-drive-status' });
+  if (status === 'GRANT_REVOKED') return m('Access revoked', { context: 'external-drive-status' });
   if (status === 'PAUSED') return m('Connection paused', { context: 'external-drive-status' });
   return m('Connection failed', { context: 'external-drive-status' });
 };

@@ -104,7 +104,8 @@ its view name (`Plan.gdoc.md`, `.gsheet.csv`, `.gslides.md`). `modifiedByName` (
 
 `GET /spaces/list` › `connections` lists every drive connection the account reaches
 (`ExternalDriveAdminService::findConnectionListItemsOfAccount()`, built on ddd-agents'
-`AgentConnectionsService::findListedConnectionsOfAccount()`): also one without a released root, expired or in ERROR,
+`AgentConnectionsService::findListedConnectionsOfAccount()`): also one without a released root, expired, with a grant
+revoked at the provider (`GRANT_REVOKED`, ddd-agents 0.25) or in ERROR,
 with `status`, `statusSince`, `visibility`, `ownerLabel`, `isOwn`, `canReconnect`, `canManage`, `placeCount`. No
 provider call; another account's private connection never appears, whatever the caller's role.
 
@@ -115,12 +116,14 @@ Content and write routes answer 403 `DriveExternalSpaceUnavailableException` (`r
 
 | `reasonCode` | Cause |
 |---|---|
-| `CONNECTION_EXPIRED` | the connection's grant expired (reconnect) |
+| `CONNECTION_EXPIRED` | the owner must connect again: the grant expired (`EXPIRED`) or the provider refused its refresh (`GRANT_REVOKED`, ddd-agents 0.25; the sentence says revoked) |
 | `CONNECTION_PAUSED` | paused by its owner |
 | `CONNECTION_ERROR` | the connection is in ERROR |
 | `ROOT_GONE` | the root's row is LOST: the provider no longer has it |
 
-`ExternalDriveAdminService::findUnavailableReasonCode()` decides it. Only an account that reaches the connection gets
+`ExternalDriveAdminService::findUnavailableReasonCode()` decides it; `doesConnectionNeedReconnect()` (ddd-agents'
+`needsReconnect()`, before 0.25 `EXPIRED` only) and `isConnectionGrantRevoked()` are the status checks, overridable
+by a host. Only an account that reaches the connection gets
 the reason; anyone else the plain refusal. List and space routes still answer the facts.
 
 ## Refusals of a place's reads
@@ -133,7 +136,7 @@ refusal answers the one shape of `DriveExternalRefusalTrait` (`error`, `reasonCo
 |---|---|---|---|
 | 404 | `FOLDER_NOT_FOUND_AT_PROVIDER`, `ITEM_NOT_FOUND_AT_PROVIDER` | `DriveExternalNotFoundAtProviderException` | provider 404 / 410, or the id is unknown to the mirror |
 | 403 | `ACCESS_DENIED_AT_PROVIDER` | `DriveExternalAccessDeniedAtProviderException` | provider 401 / 403 |
-| 403 | `CONNECTION_EXPIRED` … `ROOT_GONE` | `DriveExternalSpaceUnavailableException` | before the call, or the gate expired the connection during it (checked first) |
+| 403 | `CONNECTION_EXPIRED` … `ROOT_GONE` | `DriveExternalSpaceUnavailableException` | before the call, or the gate expired or revoked the connection during it (checked first; `AgentConnectionGrantRevokedException` answers `CONNECTION_EXPIRED`) |
 | 502 | `PROVIDER_UNAVAILABLE` | `DriveExternalProviderUnavailableException` | any other provider failure, no answer |
 
 The status is the typed one of ddd-agents (`AgentConnectionRefusedException::findProviderStatusOf()`, through the

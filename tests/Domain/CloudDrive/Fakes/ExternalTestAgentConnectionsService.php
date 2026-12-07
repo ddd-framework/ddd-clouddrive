@@ -39,12 +39,12 @@ class ExternalTestAgentConnectionsService extends AgentConnectionsService
 
     public function findUsableConnectionsOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach): AgentConnections
     {
-        return $this->findConnectionsInStatuses([AgentConnection::STATUS_CONNECTED, AgentConnection::STATUS_EXPIRED, AgentConnection::STATUS_PAUSED]);
+        return $this->findConnectionsInStatuses(static::USABLE_LIST_STATUSES);
     }
 
     public function findListedConnectionsOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach): AgentConnections
     {
-        return $this->findConnectionsInStatuses([AgentConnection::STATUS_CONNECTED, AgentConnection::STATUS_EXPIRED, AgentConnection::STATUS_PAUSED, AgentConnection::STATUS_ERROR]);
+        return $this->findConnectionsInStatuses([...static::USABLE_LIST_STATUSES, AgentConnection::STATUS_ERROR]);
     }
 
     /** The in-memory connections in `$statuses`, as the real finders select them (the access is checked afterwards) */

@@ -855,8 +855,12 @@ export type DriveExternalRootKind = 'MY_DRIVE' | 'SHARED_DRIVE' | 'SHARED_FOLDER
 /** The FILES level of the signed-in account for a root (never `OFF`: such a space is not listed). */
 export type DriveExternalFilesLevel = 'READ' | 'DRAFT' | 'WRITE_WITH_APPROVAL' | 'DELETE_WITH_APPROVAL' | 'SEND_WITH_APPROVAL' | 'SEND_BY_RULE';
 
-/** The state of the connection behind an external space; not `CONNECTED`: listed, every other route answers 403. */
-export type DriveExternalConnectionStatus = 'CONNECTED' | 'EXPIRED' | 'PAUSED' | 'ERROR' | (string & {});
+/**
+ * The state of the connection behind an external space; not `CONNECTED`: listed, every other route answers 403.
+ * `EXPIRED` (the grant ran out) and `GRANT_REVOKED` (the provider refused its refresh; ddd-agents 0.25) both ask the
+ * owner to connect again; their reads answer `CONNECTION_EXPIRED`.
+ */
+export type DriveExternalConnectionStatus = 'CONNECTED' | 'EXPIRED' | 'GRANT_REVOKED' | 'PAUSED' | 'ERROR' | (string & {});
 
 /** Who sees the connection: its owner alone, or everyone in the agent space it is released to. */
 export type DriveExternalVisibility = 'OWNER_ONLY' | 'AGENT_SPACE';

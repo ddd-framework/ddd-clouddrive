@@ -58,7 +58,8 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   with state, visibility, the reader's rights per place, "Reconnect", the empty and error states.
 - **Navigator** (`cloudDriveNavigatorOf()`, pure; `cloudDrivePlacesOf()`): our spaces pinned, flat or in collapsed
   groups; each connection a node with its places and state (also without places;
-  `externalDriveConnectionStatusOf()`: CONNECTED ok, EXPIRED / PAUSED warning, else error); "Connect a drive".
+  `externalDriveConnectionStatusOf()`: CONNECTED ok, EXPIRED / GRANT_REVOKED / PAUSED warning, else error; GRANT_REVOKED
+  reads "Access revoked" and offers the reconnect like EXPIRED); "Connect a drive".
 - **Banner** of the open place (`ExternalDriveSpaceBanner`): state with `statusSince`, "Reconnect"; "Manage connection"
   only with the prop `buildConnectionHref` and, in the overview, `canManage`.
 - **Lock** (`ExternalDrivePlaceLock`): a place that cannot be read (`isExternalDrivePlaceUsable()` false) is not asked

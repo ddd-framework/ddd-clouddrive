@@ -26,7 +26,7 @@ class DriveExternalConnectionListItem extends ValueObject
     /** @var string|null The connected address */
     public ?string $accountLabel = null;
 
-    /** @var string CONNECTED, EXPIRED, PAUSED or ERROR: only CONNECTED is readable */
+    /** @var string CONNECTED, EXPIRED, GRANT_REVOKED (ddd-agents 0.25: the provider refused the refresh), PAUSED or ERROR: only CONNECTED is readable */
     public string $status = '';
 
     /** @var DateTime|null Since when the connection is not usable (its last error); null while CONNECTED or unknown */

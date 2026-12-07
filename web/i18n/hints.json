@@ -215,5 +215,8 @@
   "The trash could not be loaded.": "Drive file manager: the trash over every area (all spaces) could not be loaded.",
   "Open__drive-location": "Agent chat, row of a drive place the agent links to (a folder or a search in the drive, the file storage): button that opens that place in the drive screen. German: \"Öffnen\".",
   "Open “%name%” in the drive": "Agent chat, row of a drive place the agent links to: screen-reader label of the open button; %name% is the place's title or folder name (e.g. \"Reports\").",
-  "Search: “%query%”": "Agent chat, row of a drive place the agent links to: second line when the link opens a search in the drive; %query% is the searched text (e.g. \"Logo\"). German: \"Suche: „%query%“\"."
+  "Search: “%query%”": "Agent chat, row of a drive place the agent links to: second line when the link opens a search in the drive; %query% is the searched text (e.g. \"Logo\"). German: \"Suche: „%query%“\".",
+  "Access revoked__external-drive-status": "Drive screen of the admin (places navigator, overview, badge after the title of a connected drive such as Google Drive): state of a connection whose access was revoked at the provider (password changed, consent removed); its owner connects it again. German: „Zugriff widerrufen“.",
+  "Access to the connection was revoked at the provider. Reconnect it in the connection settings.": "Drive screen, banner above a connected drive: warning when the provider revoked the connection's access (password changed, consent removed). German: \"Zugriff beim Anbieter widerrufen – in den Verbindungseinstellungen neu verbinden.\"",
+  "Access to the connection was revoked at the provider: this place was not searched.": "Search over all places, a place that was not searched because the provider revoked its connection's access. German: „Der Zugriff wurde beim Anbieter widerrufen: dieser Ort wurde nicht durchsucht.“"
 }

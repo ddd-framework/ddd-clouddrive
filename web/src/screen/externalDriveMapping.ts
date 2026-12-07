@@ -285,6 +285,7 @@ export const EXTERNAL_DRIVE_RIGHTS_TONES = { READ: 'neutral', WRITE: 'info', WRI
 export const externalDriveStatusNoticeOf = (status: string | null | undefined): string | null => {
   if (status === 'CONNECTED') return null;
   if (status === 'EXPIRED') return m('The connection has expired. Reconnect it in the connection settings.');
+  if (status === 'GRANT_REVOKED') return m('Access to the connection was revoked at the provider. Reconnect it in the connection settings.');
   if (status === 'PAUSED') return m('The connection is paused. Reconnect it in the connection settings.');
   return m('The connection cannot be used right now. Check it in the connection settings.');
 };

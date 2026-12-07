@@ -1,92 +1,53 @@
-# Knowledge check 0.15.1
+# Knowledge check 0.15.2
 
-Version: 0.15.1
-Since: v0.15.0
+Version: 0.15.2
+Since: v0.15.1
 
 ## Changelog entries
 
-- **Fixed: the admin search over every space and the admin lists always send `includeSystem`** (`GET /search`,
-  `…/children`, `…/familyCounts`, `…/folders` of `CloudDriveControllerTrait`, false when not given, like
-  `…/spaces/{id}/search`; the web request builders `search`, `crossSpaceSearch`, `children`, `familyCounts`, `folders`
-  and `uploaders` send `includeSystem=false` when the caller gives none); what a caller must change is named (a
-  manager who wants system nodes passes true) — CHANGELOG.md; README.md (admin routes, the search paragraph and the
-  lists); SKILL.md Troubleshooting (row "`work/` scratch or `.agent/` files turn up in a search or `findFiles`"); the
-  parameter descriptions of `DriveChildrenGetRequestDto`, `DriveFoldersGetRequestDto`, `DriveUploadersGetRequestDto`,
-  `DriveArchiveCreateRequestDto`; the doc comments of the `includeSystem` fields in web/src/types.ts
-- **Docs: two seams for a further drive a host mounts for the call** (`addSpaceMountsOfCall()`: listed and searched
-  without `in`; `findMountsOfReference()`: read only when a reference names it, the choice for personal drives in a
-  shared space; both build the mount with `buildSpaceMountOfCall()`, rights unchanged) — CHANGELOG.md;
-  references/agent-part.md (the agent space part, "A further drive for the call"); the class documentation of both
-  seams in `CloudDriveAgentDriveStoreService`
-- **Changed (Composer):** require-dev ddd-agents `^0.24.0` (a `MY_DRIVE` rule root fans out through the existing
-  rule-root path; comment in `ExternalDriveSpacesService`) — CHANGELOG.md
+- **Fixed: a connection whose grant the provider revoked is locked like an expired one** (`GRANT_REVOKED` of
+  ddd-agents 0.25 answers 403 `CONNECTION_EXPIRED` before any provider call and during it, with a "revoked" sentence;
+  `ExternalDriveAdminService::findUnavailableReasonCode()`, `doesConnectionNeedReconnect()`, `isConnectionGrantRevoked()`,
+  `translateProviderFailure()`) — CHANGELOG.md; README.md (external drives: the unusable place, the table of a
+  place's refusals); references/external-drives-and-search.md (connections in the list, the reason table, the status
+  checks, the refusal table); the class documentation of `DriveExternalSpaceUnavailableException`,
+  `DriveExternalConnectionListItem::$status`, `DriveExternalSpaceFacts::$status`
+- **Changed (web): `GRANT_REVOKED` is a known connection status** (`DriveExternalConnectionStatus`,
+  `externalDriveConnectionChipLabelOf()`, `externalDriveConnectionStatusOf()`, `externalDriveConnectionStatusLabelOf()`,
+  `externalDriveStatusNoticeOf()`, `externalDriveNotSearchedReasonOf()`) — CHANGELOG.md; web/src/types.ts;
+  references/web-screen-and-places.md (navigator states); web/i18n/hints.json, web/i18n-keys.json
+- **Changed (Composer):** require-dev ddd-agents `^0.25.0`, the suggest names 0.25 — CHANGELOG.md; composer.json
 
 ## New symbols
 
-- None. The changed symbols are existing ones: `CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()`,
-  `listDriveChildren()`, `getDriveFamilyCounts()`, `listDriveFolders()` (now send `includeSystem`), the web request
-  builders `search`, `crossSpaceSearch`, `children`, `familyCounts`, `folders` and `uploaders` of
-  `buildCloudDriveRequests()` (always send it), the doc comments of `addSpaceMountsOfCall()` and `findMountsOfReference()` (protected seams, unchanged
-  signatures) — CHANGELOG.md; README.md; references/agent-part.md
-- The test classes below `tests/` (`DriveSearchRoutesIncludeSystemUnitTest`, `CloudDriveFurtherMountsOfCallTest`, the
-  support stores `FurtherSpaceMountingAgentDriveStoreService` and `ReferenceOnlyMountingAgentDriveStoreService`) are no
-  public surface.
+- `ExternalDriveAdminService::doesConnectionNeedReconnect()`, `ExternalDriveAdminService::isConnectionGrantRevoked()`
+  (public static) — README.md; references/external-drives-and-search.md
+- The web adds no export; `DriveExternalConnectionStatus` gains the value `GRANT_REVOKED`.
+- Test changes below `tests/` (`ExternalDriveUnavailableTest`, `DriveErrorAnswersUnitTest`, both
+  `ExternalTestAgentConnectionsService` fakes now take ddd-agents' `USABLE_LIST_STATUSES`) are no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a session that did not build the change, reading `git diff v0.15.0..HEAD` (CHANGELOG.md, README.md,
-  SKILL.md, references/agent-part.md, `CloudDriveControllerTrait`, `CloudDriveAgentDriveStoreService`,
-  `ExternalDriveSpacesService`, web/src/requests.ts and types.ts, the new unit tests), every forward to the drive
-  service that takes `includeSystem` (admin routes, `DriveNodesService`, `DriveSearchService`, `DriveArchivesService`,
-  `AgentDriveServiceCallsService`, the finder and the agent store's `listFiles`, the management tools), the web
-  request builders and the screen's calls, and ddd-agents' `AgentDriveStoresService::resolveDrivePath()`,
-  `AgentDriveFindService::findSearchedMounts()` and `AgentDriveMount::getPathPrefix()`.
-- CHANGELOG against the diff: the entries match the code. Sharpened: the docs entry presents `addSpaceMountsOfCall()` and
-  `findMountsOfReference()` as two valid choices (listed and searched vs read only when named) instead of one right and
-  one wrong hook.
-- Forwards checked: every internal call sends a bool (`findChildren()`, `searchNodesByName()`, `findNodeListPage()` /
-  `findNodesByListQuery()`, `findFoldersOfSpace()`, `isFolderTreeTruncated()`, `findUploaderPage()`,
-  `findUploaderOrder()` true on purpose for the name order, `prepareNodeArchive()`, `DriveSearchService`, the
-  transfer's node lookup true on purpose); the agent's `findFiles` and `listFiles` send
-  `includesSystemNodesBelow()`; the management tool lists the root with false. The admin routes `…/search`,
-  `GET /search`, `…/uploaders` and `…/archives` sent false when not given; `…/children`, `…/familyCounts` and
-  `…/folders` forwarded it only when given, and the web builders `children`, `familyCounts`, `folders` and
-  `uploaders` sent it only when given (the screen sent false everywhere). Fixed in this release after the pass (see
-  below); the trash overview's folder read (fallback path, only to
-  name the folders of trashed items) sends none, which is harmless there.
-- The seams: a mount added in `findMountsOfReference()` is used only by `requireMountOfNodeOfCall()` for a path that
-  is a reference; the node is read before under the call's audience (`findNodeOfReference()`, any space the audience
-  may read), so the hook narrows which readable spaces count as mounted and adds no right; `buildSpaceMountOfCall()`
-  keeps the mode rules; calling the parent first sets the call's audience. A path below such a mount
-  (`drivespaces/<name>/…`, the prefix of every answer from it) resolves in a later call only when
-  `findNamedDriveSpaceMountOfCall()` answers the name; the references always do — documented in agent-part.md.
-- Gaps filled: references/agent-part.md (two seams, rights, the path caveat), the class documentation of both seams,
-  CHANGELOG.md (docs entry reworded), README.md and SKILL.md Troubleshooting (the lists and builders). Added a unit test of the
-  reference-only seam (`CloudDriveFurtherMountsOfCallTest::testAReferenceOnlyDriveIsReadByReferenceAndNeverSearchedUnscoped`).
-- Fix after the pass (same release): the admin lists `…/children`, `…/familyCounts`, `…/folders` send
-  `includeSystem` false when not given, the web builders `children`, `familyCounts`, `folders` and `uploaders` always
-  send it; the stale parameter descriptions ("not given, a manager of the space sees them") of the children, folders,
-  uploaders and archive DTOs now say hidden (`…/uploaders` and `…/archives` already sent false). Unit test
-  `DriveSearchRoutesIncludeSystemUnitTest` covers the three routes (not given: false, given: forwarded); web tests
-  cover the four builders (not given: false, true forwarded) and the changed URLs of the existing tests.
-- Verified: `vendor/bin/phpunit` with the integration suite against the drive service (port 18189, PostgreSQL 5436):
-  537 tests green, none skipped; `web/`: typecheck and 261 tests green.
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (agent-part.md, one
-  Troubleshooting row); no new trigger needed, "agent part", the drive mounts and the drive search already route here.
+- PENDING: a session that did not build the change reads `git diff v0.15.1..HEAD` and fills this section before the tag.
+- Verified by the building session (not the pass): `vendor/bin/phpunit` (unit suite) against the unreleased ddd-agents
+  0.25.0 in a local vendor copy: 539 tests, 75 skipped (integration, no drive service); `web/`: typecheck, 261 tests,
+  `i18n:check` ok. The suite needs ddd-agents 0.25.0 on Packagist (require-dev `^0.25.0`) to run from a fresh install.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (references
+  external-drives-and-search.md, web-screen-and-places.md); no new trigger needed, "connected drives as places" and
+  "a drive call answers 4xx" already route here.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "A manager's search over every drive space or a children call through the API lists work/ folders" picks
-    `ddd-module-clouddrive-specialist` (Troubleshooting: `GET /search` and the lists before 0.15.1 forwarded no
-    `includeSystem`)
-  - "How do I mount the person's own drive for the agent so that the team space's searches don't reach it?" picks
-    `ddd-module-clouddrive-specialist` (agent-part.md: `findMountsOfReference()`, read only when named)
+  - "A connected Google Drive place shows 'Access revoked' and its files answer CONNECTION_EXPIRED: why?" picks
+    `ddd-module-clouddrive-specialist` (external-drives-and-search.md: the reason table)
 
 ## Open points
 
+- `GRANT_REVOKED` shares the reason code `CONNECTION_EXPIRED` (no distinct code, so screens before 0.15.2 keep
+  locking the place); a screen that must tell the two apart reads the place's `status`.
 - `includeSystem` true is answered to any reader of a space, not only to a manager; system nodes are hidden, not
   protected; a host that treats them as private restricts the parameter itself (carried over from 0.15.0).
 - A drive kept readable by reference only (`findMountsOfReference()`) answers paths `drivespaces/<name>/…` that do not
   resolve in a later call unless `findNamedDriveSpaceMountOfCall()` answers the name; the agent keeps working with the
-  references.
+  references (carried over from 0.15.1).
 - With this client on a drive service before 0.5.0, `findFiles` with `in` = a system folder answers no hits and no
   note (carried over from 0.15.0).
 - The text manifest script has no automated test in this package (carried over from 0.15.0).

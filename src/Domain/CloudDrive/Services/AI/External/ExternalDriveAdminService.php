@@ -30,6 +30,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnectionStepArguments;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionsConfiguration;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionExpiredException;
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionGrantRevokedException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionProviderException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
@@ -604,7 +605,7 @@ class ExternalDriveAdminService extends Service
      *
      * | case | exception | status | reasonCode |
      * |---|---|---|---|
-     * | connection expired, paused, in error, root gone (before the call, or the call expired it) | {@see DriveExternalSpaceUnavailableException} | 403 | CONNECTION_EXPIRED, CONNECTION_PAUSED, CONNECTION_ERROR, ROOT_GONE |
+     * | connection expired or its grant revoked (both CONNECTION_EXPIRED: connect again), paused, in error, root gone (before the call, or the call expired or revoked it) | {@see DriveExternalSpaceUnavailableException} | 403 | CONNECTION_EXPIRED, CONNECTION_PAUSED, CONNECTION_ERROR, ROOT_GONE |
      * | the folder / file is gone at the provider (status 404 / 410) or unknown to the mirror | {@see DriveExternalNotFoundAtProviderException} | 404 | FOLDER_NOT_FOUND_AT_PROVIDER, ITEM_NOT_FOUND_AT_PROVIDER |
      * | the provider refuses the connected account (status 401 / 403) | {@see DriveExternalAccessDeniedAtProviderException} | 403 | ACCESS_DENIED_AT_PROVIDER |
      * | the provider failed or did not answer (any other status, none) | {@see DriveExternalProviderUnavailableException} | 502 | PROVIDER_UNAVAILABLE |
@@ -641,8 +642,16 @@ class ExternalDriveAdminService extends Service
         }
         $message = static::removeProviderDetails($providerFailure->getMessage());
         if ($providerFailure instanceof AgentConnectionExpiredException) {
+            // a refused refresh (ddd-agents 0.25: AgentConnectionGrantRevokedException, a subclass) asks for the same step
             return $this->completeRefusal(
-                DriveExternalSpaceUnavailableException::forReason(DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED, 'The connection has expired: it must be connected again before its files can be read.', null, null),
+                DriveExternalSpaceUnavailableException::forReason(
+                    DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED,
+                    $providerFailure instanceof AgentConnectionGrantRevokedException
+                        ? 'The access of the connection was revoked at the provider: it must be connected again before its files can be read.'
+                        : 'The connection has expired: it must be connected again before its files can be read.',
+                    null,
+                    null
+                ),
                 $driveSpace,
                 $driveExternalItemId
             );
@@ -714,13 +723,13 @@ class ExternalDriveAdminService extends Service
     // ── unusable connections ────────────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Why the content of a space cannot be read without asking the provider: the connection is EXPIRED, PAUSED or in
-     * ERROR, or its root was found gone at the provider (root row LOST); null when nothing stored says so.
+     * Why the content of a space cannot be read without asking the provider: the connection must be connected again
+     * (EXPIRED, or GRANT_REVOKED of ddd-agents 0.25: both `CONNECTION_EXPIRED`, {@see doesConnectionNeedReconnect()}),
+     * is PAUSED or in ERROR, or its root was found gone at the provider (root row LOST); null when nothing stored says so.
      */
     public function findUnavailableReasonCode(AgentConnection $agentConnection, string $rootItemId): ?string
     {
-        $reasonCode = match ((string)$agentConnection->status) {
-            AgentConnection::STATUS_EXPIRED => DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED,
+        $reasonCode = static::doesConnectionNeedReconnect($agentConnection) ? DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED : match ((string)$agentConnection->status) {
             AgentConnection::STATUS_PAUSED => DriveExternalSpaceUnavailableException::REASON_CONNECTION_PAUSED,
             AgentConnection::STATUS_ERROR => DriveExternalSpaceUnavailableException::REASON_CONNECTION_ERROR,
             default => null,
@@ -734,6 +743,27 @@ class ExternalDriveAdminService extends Service
         return $agentConnectionDriveRoot !== null && $agentConnectionDriveRoot->status === AgentConnectionDriveRoot::STATUS_LOST
             ? DriveExternalSpaceUnavailableException::REASON_ROOT_GONE
             : null;
+    }
+
+    /**
+     * Whether the connection's account must connect again before anything of it is read: ddd-agents' `needsReconnect()`
+     * (EXPIRED or GRANT_REVOKED, since 0.25.0), else EXPIRED (an older ddd-agents has no other such status)
+     */
+    public static function doesConnectionNeedReconnect(AgentConnection $agentConnection): bool
+    {
+        return method_exists($agentConnection, 'needsReconnect')
+            ? $agentConnection->needsReconnect()
+            : $agentConnection->status === AgentConnection::STATUS_EXPIRED;
+    }
+
+    /**
+     * Whether the provider refused the refresh of the connection's grant (GRANT_REVOKED of ddd-agents 0.25), as opposed
+     * to a grant that ran out without a refresh token (EXPIRED); false with an older ddd-agents
+     */
+    public static function isConnectionGrantRevoked(AgentConnection $agentConnection): bool
+    {
+        // needsReconnect() and STATUS_GRANT_REVOKED arrive together (0.25.0): the constant is read only when it exists
+        return method_exists($agentConnection, 'needsReconnect') && $agentConnection->status === AgentConnection::STATUS_GRANT_REVOKED;
     }
 
     /**
@@ -758,7 +788,9 @@ class ExternalDriveAdminService extends Service
             return;
         }
         $message = match ($reasonCode) {
-            DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED => sprintf('The connection "%s" has expired: it must be connected again before its files can be read.', $agentConnection->getLabel()),
+            DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED => static::isConnectionGrantRevoked($agentConnection)
+                ? sprintf('The access of the connection "%s" was revoked at the provider: it must be connected again before its files can be read.', $agentConnection->getLabel())
+                : sprintf('The connection "%s" has expired: it must be connected again before its files can be read.', $agentConnection->getLabel()),
             DriveExternalSpaceUnavailableException::REASON_CONNECTION_PAUSED => sprintf('The connection "%s" is paused: nothing of it is read until it is resumed.', $agentConnection->getLabel()),
             DriveExternalSpaceUnavailableException::REASON_ROOT_GONE => sprintf('The released folder of the connection "%s" no longer exists at the provider.', $agentConnection->getLabel()),
             default => sprintf('The connection "%s" is in error: it must be connected again before its files can be read.', $agentConnection->getLabel()),

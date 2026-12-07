@@ -15,14 +15,15 @@ export const CLOUD_DRIVE_CONNECTED_SECTION_KEY = 'connected';
 /** The key of a connection's node (`connection-<agentConnectionId>`). */
 export const cloudDriveConnectionGroupKeyOf = (agentConnectionId: number): string => `connection-${agentConnectionId}`;
 
-/** The state of a connection as the navigator draws it: connected is no dot, expired and paused warn, anything else is an error. */
+/** The state of a connection as the navigator draws it: connected is no dot, expired, revoked grant and paused warn, anything else is an error. */
 export const externalDriveConnectionStatusOf = (status: DriveExternalConnectionStatus | null | undefined): FileAreaStatus =>
-  status === 'CONNECTED' ? 'ok' : status === 'EXPIRED' || status === 'PAUSED' ? 'warning' : 'error';
+  status === 'CONNECTED' ? 'ok' : status === 'EXPIRED' || status === 'GRANT_REVOKED' || status === 'PAUSED' ? 'warning' : 'error';
 
 /** The state's label (translate it; `null` while connected). */
 export const externalDriveConnectionStatusLabelOf = (status: DriveExternalConnectionStatus | null | undefined): string | null => {
   if (status === 'CONNECTED') return null;
   if (status === 'EXPIRED') return m('Expired', { context: 'external-drive-status' });
+  if (status === 'GRANT_REVOKED') return m('Access revoked', { context: 'external-drive-status' });
   if (status === 'PAUSED') return m('Paused', { context: 'external-drive-status' });
   return m('Error', { context: 'external-drive-status' });
 };

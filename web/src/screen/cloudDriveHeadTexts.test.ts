@@ -60,5 +60,6 @@ describe('connection chip', () => {
   it('names an unusable connection', () => {
     assert.equal(externalDriveConnectionChipLabelOf('CONNECTED'), null);
     assert.equal(externalDriveConnectionChipLabelOf('EXPIRED'), 'Connection expired');
+    assert.equal(externalDriveConnectionChipLabelOf('GRANT_REVOKED'), 'Access revoked');
   });
 });

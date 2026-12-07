@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\CloudDrive\Unit\Presentation;
 
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionExpiredException;
+use DDD\Domain\AI\Exceptions\Connections\AgentConnectionGrantRevokedException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionProviderException;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
@@ -154,6 +155,14 @@ class DriveErrorAnswersUnitTest extends TestCase
         $this->assertInstanceOf(DriveExternalSpaceUnavailableException::class, $expired);
         $this->assertSame('CONNECTION_EXPIRED', $expired->reasonCode);
         $this->assertSame(403, $expired->getCode());
+        $this->assertStringContainsString('has expired', $expired->getMessage());
+
+        // a refused refresh (GRANT_REVOKED) asks for the same step, with its own sentence
+        $revoked = $externalDriveAdminService->translateProviderFailure(new AgentConnectionGrantRevokedException('Google refused the refresh (invalid_grant): connect again.'), $driveSpace, 7, 413, $folderReason);
+        $this->assertInstanceOf(DriveExternalSpaceUnavailableException::class, $revoked);
+        $this->assertSame('CONNECTION_EXPIRED', $revoked->reasonCode);
+        $this->assertSame(403, $revoked->getCode());
+        $this->assertStringContainsString('revoked at the provider', $revoked->getMessage());
 
         // the gate marked the connection expired during the call: its state wins over the provider's sentence
         $externalDriveAdminService->unavailable = DriveExternalSpaceUnavailableException::forReason(DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED, 'The connection "Drive" has expired.', 41, 101);

@@ -601,7 +601,10 @@ Google Doc, Sheet or Slides as its PDF export) and scanned, then the service's K
 (`ExternalDriveAdminService::prepareArchive()`, limits `CloudDrive.settings.archives.externalMaxFiles` 500 /
 `externalMaxBytes` 2 GiB; what cannot be fetched is listed with `EXPORT_FAILED` or `LIMIT`). An unusable place answers 403
 `DriveExternalSpaceUnavailableException` with `reasonCode` `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`,
-`CONNECTION_ERROR` or `ROOT_GONE` before any provider call.
+`CONNECTION_ERROR` or `ROOT_GONE` before any provider call. `CONNECTION_EXPIRED` stands for every state in which the
+owner must connect again: the grant expired (`EXPIRED`) or, with ddd-agents 0.25, the provider refused its refresh
+(`GRANT_REVOKED`; the sentence says the access was revoked, the place's `status` names the state;
+`ExternalDriveAdminService::doesConnectionNeedReconnect()`).
 
 **Refusals of a place's reads** (`…/children`, `…/folders`, `…/search`, `…/items/{id}`;
 `ExternalDriveAdminService::runPlaceRead()`): one shape `{"error", "reasonCode", "agentConnectionId", "driveSpaceId",
@@ -612,7 +615,7 @@ Google Doc, Sheet or Slides as its PDF export) and scanned, then the service's K
 |---|---|---|
 | 404 | `FOLDER_NOT_FOUND_AT_PROVIDER`, `ITEM_NOT_FOUND_AT_PROVIDER` | gone at the provider (404 / 410) or unknown to the mirror (`DriveExternalNotFoundAtProviderException`) |
 | 403 | `ACCESS_DENIED_AT_PROVIDER` | the provider refuses the connected account (401 / 403; `DriveExternalAccessDeniedAtProviderException`) |
-| 403 | `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE` | before the call, or the call expired the connection (`DriveExternalSpaceUnavailableException`) |
+| 403 | `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE` | before the call, or the call expired or revoked the connection (`DriveExternalSpaceUnavailableException`; a revoked grant answers `CONNECTION_EXPIRED`) |
 | 502 | `PROVIDER_UNAVAILABLE` | the provider failed or did not answer (`DriveExternalProviderUnavailableException`) |
 
 A guard's refusal (level, limits) keeps its own answer.

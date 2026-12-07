@@ -11,6 +11,7 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Services\DDDService;
@@ -91,6 +92,49 @@ class ExternalDriveUnavailableTest extends ExternalDriveAdminTestCase
         self::assertTrue($spaceListItem->external->canReconnect);
         self::assertFalse($spaceListItem->external->canWrite);
         self::assertSame(3, $spaceListItems->count(), 'the places of an expired connection stay listed');
+        self::assertSame(0, CountingFakeAgentConnectionAdapter::$providerCalls);
+    }
+
+    public function testAConnectionWhoseGrantWasRevokedAsksForTheReconnectBeforeAnyProviderCall(): void
+    {
+        $this->setConnectionStatus(AgentConnection::STATUS_GRANT_REVOKED);
+
+        $refusal = $this->catchRefusal(fn () => $this->externalDriveAdminService->listChildren($this->space(self::SPACE_REPORTS), self::OWNER_ACCOUNT_ID));
+        $itemRefusal = $this->catchRefusal(fn () => $this->externalDriveAdminService->createContentGrant($this->notesItemId, self::OWNER_ACCOUNT_ID, DriveContentGrant::PURPOSE_INLINE));
+
+        self::assertInstanceOf(DriveExternalSpaceUnavailableException::class, $refusal);
+        self::assertSame(DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED, $refusal->reasonCode, 'the same step as an expired grant: connect again');
+        self::assertStringContainsString('revoked at the provider', $refusal->getMessage());
+        self::assertSame(41, $refusal->agentConnectionId);
+        self::assertInstanceOf(DriveExternalSpaceUnavailableException::class, $itemRefusal);
+        self::assertSame(DriveExternalSpaceUnavailableException::REASON_CONNECTION_EXPIRED, $itemRefusal->reasonCode);
+        self::assertSame(0, CountingFakeAgentConnectionAdapter::$providerCalls, 'no route asked the provider');
+
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+        self::assertTrue(ExternalDriveAdminService::doesConnectionNeedReconnect($agentConnection));
+        self::assertTrue(ExternalDriveAdminService::isConnectionGrantRevoked($agentConnection));
+        $this->setConnectionStatus(AgentConnection::STATUS_EXPIRED);
+        self::assertTrue(ExternalDriveAdminService::doesConnectionNeedReconnect($agentConnection));
+        self::assertFalse(ExternalDriveAdminService::isConnectionGrantRevoked($agentConnection));
+        self::assertStringContainsString('has expired', (string)$this->catchRefusal(fn () => $this->externalDriveAdminService->listChildren($this->space(self::SPACE_REPORTS), self::OWNER_ACCOUNT_ID))?->getMessage());
+        $this->setConnectionStatus(AgentConnection::STATUS_PAUSED);
+        self::assertFalse(ExternalDriveAdminService::doesConnectionNeedReconnect($agentConnection));
+    }
+
+    public function testThePlacesOfAConnectionWhoseGrantWasRevokedStayListedWithItsStatus(): void
+    {
+        $this->setConnectionStatus(AgentConnection::STATUS_GRANT_REVOKED);
+        $this->agentConnectionsService->connectionsById[41]->lastErrorAt = DateTime::fromString('2026-12-06 09:00:00');
+
+        $spaceListItem = $this->externalDriveAdminService->requireSpaceListItem(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
+        $spaceListItems = $this->externalDriveAdminService->findSpaceListItemsOfAccount(self::OWNER_ACCOUNT_ID);
+
+        self::assertSame(AgentConnection::STATUS_GRANT_REVOKED, $spaceListItem->external->status);
+        self::assertSame('2026-12-06', $spaceListItem->external->statusSince?->format('Y-m-d'));
+        self::assertTrue($spaceListItem->external->canReconnect);
+        self::assertFalse($spaceListItem->external->canWrite);
+        self::assertStringContainsString('connection grant revoked', $spaceListItem->external->buildIdentityLine());
+        self::assertSame(3, $spaceListItems->count(), 'the places of a revoked grant stay listed (locked, "Reconnect")');
         self::assertSame(0, CountingFakeAgentConnectionAdapter::$providerCalls);
     }
 

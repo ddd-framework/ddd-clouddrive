@@ -80,6 +80,7 @@ export const cloudDriveSearchPlanOf = (spaces: readonly DriveSpaceListItem[], sc
 /** Why a place was not searched (translate it). */
 export const externalDriveNotSearchedReasonOf = (status: string | null | undefined): string => {
   if (status === 'EXPIRED') return m('The connection has expired: this place was not searched.');
+  if (status === 'GRANT_REVOKED') return m('Access to the connection was revoked at the provider: this place was not searched.');
   if (status === 'PAUSED') return m('The connection is paused: this place was not searched.');
   return m('The connection cannot be used right now: this place was not searched.');
 };
