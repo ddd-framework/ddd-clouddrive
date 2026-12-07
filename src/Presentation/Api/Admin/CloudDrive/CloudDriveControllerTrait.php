@@ -656,7 +656,10 @@ trait CloudDriveControllerTrait
     {
         $this->prepareCloudDriveAction();
         /** @var DriveCrossSpaceSearchGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class);
+        // system nodes only when asked for (not given: hidden); always sent, so the service's own rule (shown to a
+        // manager when the parameter is absent) never applies
+        $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
+        $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }

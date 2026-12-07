@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: the admin search over every space hid no system nodes when `includeSystem` was not given.**
+  `GET /search` (`CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()`) forwarded the request's parameters and
+  left `includeSystem` out when it was null, so drive service 0.5.0 applied its own rule and showed `work/` /
+  `.agent/` and the files inside them to a caller with MANAGE. The route now always sends it, false when not given,
+  like `…/spaces/{id}/search` (0.15.0 promised this; `DriveCrossSpaceSearchGetRequestDto::buildSearchRequest()` had
+  the default, the route did not use it). The web request builders `search` and `crossSpaceSearch` send
+  `includeSystem=false` when the caller gives none (before: only when given; the screen's search over every place
+  already sent false). Nothing to change for a host; a caller of the route that wants system nodes sends `true`.
+
 ## 0.15.0
 
 - **Changed (breaking for a host that relies on it): `DriveNodesService::findChildren()` hides system nodes by

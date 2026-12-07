@@ -277,7 +277,7 @@ export interface DriveSearchArg extends Omit<DriveListFilters, 'query' | 'recurs
   query: string;
   cursor?: string | null;
   limit?: number;
-  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the host route sends false). */
+  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
 
@@ -1009,7 +1009,7 @@ export interface DriveSearchFilters {
 export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
   /** Comma list of space ids; absent = every readable space. */
   spaceIds?: string;
-  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the host route sends false). */
+  /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
 

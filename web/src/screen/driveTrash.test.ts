@@ -87,18 +87,21 @@ describe('the origin filter of the lists', () => {
   it('sends the origins as one comma list `origin` on children and search, nothing without them', () => {
     const requests = buildCloudDriveRequests('/api/drive');
     assert.equal(requests.children({ driveSpaceId: 3, recursive: true, origins: ['AGENT', 'UPLOAD'] }).url, '/api/drive/spaces/3/children?recursive=true&origin=AGENT%2CUPLOAD');
-    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', origins: ['COPY'] }).url, '/api/drive/spaces/3/search?query=plan&origin=COPY');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', origins: ['COPY'] }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=false&origin=COPY');
     assert.equal(requests.children({ driveSpaceId: 3, origins: [] }).url, '/api/drive/spaces/3/children');
   });
 });
 
 describe('system folders in the searches', () => {
-  it('sends includeSystem on search and the search over every space only when it is given', () => {
+  // the service shows system nodes to a manager when includeSystem is absent: both searches always send it
+  it('sends includeSystem on search and the search over every space always, false when it is not given', () => {
     const requests = buildCloudDriveRequests('/api/drive');
     assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', includeSystem: false }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=false');
-    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan' }).url, '/api/drive/spaces/3/search?query=plan');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan' }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=false');
+    assert.equal(requests.search({ driveSpaceId: 3, query: 'plan', includeSystem: true }).url, '/api/drive/spaces/3/search?query=plan&includeSystem=true');
     assert.equal(requests.crossSpaceSearch({ query: 'plan', spaceIds: '3', includeSystem: false }).url, '/api/drive/search?query=plan&spaceIds=3&includeSystem=false');
-    assert.equal(requests.crossSpaceSearch({ query: 'plan' }).url, '/api/drive/search?query=plan');
+    assert.equal(requests.crossSpaceSearch({ query: 'work' }).url, '/api/drive/search?query=work&includeSystem=false');
+    assert.equal(requests.crossSpaceSearch({ query: 'work', includeSystem: true }).url, '/api/drive/search?query=work&includeSystem=true');
   });
 
   it('sends includeSystem=false on the uploaders and folders lists the screen asks for', () => {

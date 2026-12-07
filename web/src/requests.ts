@@ -132,7 +132,8 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     }),
     search: ({ driveSpaceId, query, cursor, limit, includeSystem, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection }: DriveSearchArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({
-        query, cursor, limit, includeSystem, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
+        // always sent: the service shows system nodes to a manager when it is absent
+        query, cursor, limit, includeSystem: includeSystem ?? false, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
       })}`,
     }),
     uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): CloudDriveRequest => ({
@@ -220,8 +221,9 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
       url: `${external}/spaces/${idOf(driveSpaceId)}/children${driveQueryStringOf({ parentItemId, cursor, limit })}`,
     }),
     externalFolders: ({ driveSpaceId }: DriveSpaceIdArg): CloudDriveRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}/folders` }),
-    crossSpaceSearch: ({ query, continuation, limit, ...filters }: DriveCrossSpaceSearchArg): CloudDriveRequest => ({
-      url: `${prefix}/search${driveQueryStringOf({ query, continuation, limit, ...filters })}`,
+    // includeSystem always sent (absent = false): the service shows system nodes to a manager when it is absent
+    crossSpaceSearch: ({ query, continuation, limit, includeSystem, ...filters }: DriveCrossSpaceSearchArg): CloudDriveRequest => ({
+      url: `${prefix}/search${driveQueryStringOf({ query, continuation, limit, ...filters, includeSystem: includeSystem ?? false })}`,
     }),
     externalSearch: ({ driveSpaceId, query, continuation, limit, ...filters }: DriveExternalSearchArg): CloudDriveRequest => ({
       url: `${external}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({ query, continuation, limit, ...filters })}`,
