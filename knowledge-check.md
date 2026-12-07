@@ -36,14 +36,40 @@ Since: v0.15.6
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Pending.
+Done by a session that did not build the change, against ddd-agents 0.28.1 from Packagist (`require-dev` raised to
+^0.28.1, `suggest` names ^0.28.1): full suite 582 tests, 75 skipped (the bundle-replacement test
+`testAPathAndAReferenceReplaceEachOtherInABundle` runs and passes); `ddd-knowledge-check release --since v0.15.6`.
+
+- Card = execution: the destination line is `buildWorkspacePathOfNode()` of the same resolved `$targetFolderNode`
+  that `moveNode()` receives, the new name is the same trimmed `$newName`; the target line is the resolved node's
+  path. The drive service stores the name as sent (no suffix, no normalisation; a taken name is refused, not renamed).
+- Lines hash: ddd-agents hashes the target key and the two English lines (`AgentStepConfirmation::computeLinesHash()`,
+  `OwnerConsentLine::render()` with `strtr`, one pass); the click rebuilds the request from the stored arguments
+  through the same resolution, so a changed folder, name or key fails closed. Organize, trash and restore steps stored
+  by 0.15.6 carry another key, so their hash differs and they fail closed (`testAStepStoredWithTheOldLinesFailsClosed`).
+- Keys: `<space id>:<node id>` is unique per node; the kind order is fixed (move, rename, metadata), independent of the
+  argument order; a second move replaces the first, a move and a rename stay two steps.
+- Rights and existence: the key and the lines use only the nodes `requireNodeOfArgument()` already resolved (an
+  unresolvable reference answers NotFound before any consent request, as in 0.15.6); `buildPath()` is a read of a
+  node the call already reads; no write, no rights bypass.
+- Card text: every line goes through `ModelText` (escaped, not translated as markup); the package's default
+  placeholder fill is one regex pass, so a name holding `%audience%` is not filled twice.
+- Server messages: the six constants of `DriveOrganizeConsentStepTexts` each have one entry with a hint in
+  `i18n/server-messages.json`.
 
 ## Open points
 
-- `require-dev` stays ddd-agents ^0.28.0 until 0.28.1 is on Packagist (it was not when this was built). The test
-  `testAPathAndAReferenceReplaceEachOtherInABundle` is skipped on 0.28.0; it was run against the 0.28.1 release commit
-  swapped into vendor for the run only (582 tests, 75 skipped; on 0.28.0: 76 skipped). Raise require-dev to ^0.28.1 and
-  name it in `suggest` once it is published.
+- `require-dev` is ddd-agents ^0.28.1 and `suggest` names it (raised in the knowledge pass); the changelog entry does
+  not name the raise yet (to add at the release).
+- A `rename` is checked (`DriveNode::findInvalidNameReason()`: `/`, control characters, more than 255 characters) only
+  in `moveNode()`, after the consent request: an invalid name reaches the card and fails on the click (nothing runs).
+- Unicode format characters (bidi overrides U+202A–U+202E, U+2066–U+2069, zero-width characters) are valid in a name
+  and shown as they are: `Invoice<U+202E>fdp.exe` reads `Invoiceexe.pdf` on the card while the file is named as stored.
+  The card matches what runs; the rendering can mislead. The same holds for paths in target lines since earlier
+  versions. Candidate follow-up: refuse format characters in names (client and service) and check the name before
+  the consent request.
+- A destination folder whose name contains ` under the new name ` renders like another destination and name; the
+  lines hash still differs by the key or the arguments, only the owner's reading is ambiguous (contrived).
 - Rename and move of one file in two calls are two steps on one card; the click runs them in order. When the second
   call named the file by its old path, its step fails on the click (the path no longer exists); with `drive/<id>` both
   run. The tool description asks for one call with `rename` and `moveTo`.
