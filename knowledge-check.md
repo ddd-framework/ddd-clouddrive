@@ -9,18 +9,26 @@ Since: v0.14.2
   default** (`$includeSystem` false, was true); what a host must change is named (an own whole-drive walk passes
   `true`) — CHANGELOG.md; SKILL.md Troubleshooting (row "`work/` scratch or `.agent/` files turn up in a search or
   `findFiles`")
-- **Added: `includeSystem` on the searches** (`DriveSearchRequest::$includeSystem`, `DriveSearchGetRequestDto`,
-  `DriveCrossSpaceSearchGetRequestDto`, forwarded by `GET /search` and `…/spaces/{id}/search`; `searchNodesByName()`
-  and `findNodeListPage()` always send their choice) — CHANGELOG.md; README.md (admin routes, the search paragraph);
-  SKILL.md Troubleshooting; references/agent-part.md ("System folders")
+- **Changed (breaking for a host that relies on it): the searches hide system nodes unless asked**
+  (`DriveSearchRequest::$includeSystem` a `bool`, default false, always sent by `searchReadableSpaces()`; the routes
+  `GET /search` and `…/spaces/{id}/search` send false when not given; `searchNodesByName()` and `findNodeListPage()`
+  always send their choice); what a host must change is named (set true, `null` becomes `false`) — CHANGELOG.md;
+  README.md (admin routes, the search paragraph); SKILL.md Troubleshooting; references/agent-part.md ("System folders")
 - **Changed: the agent never finds system folders unless it names one** (`findFiles` sends `includeSystem` from
-  `CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`; `listFiles` lists the inside of a named system
-  folder of the own drive) — CHANGELOG.md; references/agent-part.md ("System folders", with the visibility rule and
-  the agent paths); SKILL.md (agent part list)
+  `CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`; `listFiles` follows the same rule in every
+  mount: a mounted space's root hides them too, a named system folder is listed) — CHANGELOG.md;
+  references/agent-part.md ("System folders", with the visibility rule and the agent paths); SKILL.md (agent part list)
+- **Security: the browser sink refuses unscanned system folders** (`findUnscannedSystemFolderReason()` in
+  `storeFileInSpace()`, before any reservation; `DriveServiceSettingsService::getUnscannedSystemFolderNames()` from the
+  settings' `systemFolders[].scan`, fallbacks for a service without `scan` and for unreadable settings) —
+  CHANGELOG.md; references/browser-file-sink.md ("Unscanned system folders are refused");
+  references/scan-and-malware-scanners.md (system folders); SKILL.md Troubleshooting (row "a browser download into
+  `work/…` is refused")
 - **Changed: the drive screen's search over our spaces sends `includeSystem: false`** (web `DriveSearchArg`,
   `DriveCrossSpaceSearchArg`) — CHANGELOG.md; README.md (the screen sends false)
-- **Fixed: the browser sink keeps folders below a dot folder** (`FOLDER_SEGMENT_PATTERN` takes a leading dot,
-  `isSafeFolder()` still refuses `.`, `..` and empty segments, `buildTargetFolder()` ignores a trailing slash) —
+- **Fixed: the browser sink keeps folders below a dot folder** (`FOLDER_SEGMENT_PATTERN` takes one leading dot, never
+  a trailing dot or space, at most 120 characters, the rule of ddd-agent-browser's web root; `isSafeFolder()` still
+  refuses `.`, `..` and empty segments, `buildTargetFolder()` ignores a trailing slash) —
   CHANGELOG.md; references/browser-file-sink.md (dot segments, the scan rule, what the sink does not refuse); SKILL.md
   Troubleshooting (row "browser downloads land flat in `.agent/web/<domain>`")
 - **Fixed: the text manifest reads a `t()` nested in another call's options** (`web/scripts/build-i18n-manifest.mjs`,
@@ -28,22 +36,30 @@ Since: v0.14.2
   export) — CHANGELOG.md; web/README.md (Texts); references/web-screen-and-places.md (Host wiring checklist, item 3);
   SKILL.md Troubleshooting (row "a text of the drive screen stays untranslated")
 - **Upgrade order:** this client on every host before drive service 0.5.0; with this client on an older service
-  `findFiles` with `in` = a system folder finds nothing — CHANGELOG.md; references/agent-part.md;
+  `findFiles` with `in` = a system folder finds nothing; the browser sink refuses `work/` on both — CHANGELOG.md;
+  references/agent-part.md; references/browser-file-sink.md;
   references/scan-and-malware-scanners.md (system folders: `scan` and `expiryDays` per folder, a move out of one)
 
 ## New symbols
 
 - `CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()` (public static; whether a search below a folder
   takes system nodes in) — CHANGELOG.md; references/agent-part.md ("System folders"); the finder's class documentation
-- `DriveSearchRequest::$includeSystem`, `DriveSearchGetRequestDto::$includeSystem`,
+- `DriveSearchRequest::$includeSystem` (`bool`, default false), `DriveSearchGetRequestDto::$includeSystem`,
   `DriveCrossSpaceSearchGetRequestDto::$includeSystem` (public properties of existing classes) — CHANGELOG.md;
   README.md (admin routes); SKILL.md Troubleshooting
+- `CloudDriveBrowserFileSinkService::findUnscannedSystemFolderReason()` (public; why the sink does not write to a path)
+  — CHANGELOG.md; references/browser-file-sink.md; the sink's class documentation
+- `DriveServiceSettingsService::getUnscannedSystemFolderNames()` and its constants `KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES`,
+  `SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING`, `UNAVAILABLE_RETRY_SECONDS`; `DriveSystemFolderSettings::$scan`
+  (`?bool`, null from a service before 0.5.0) — CHANGELOG.md; references/browser-file-sink.md;
+  references/scan-and-malware-scanners.md
 - web: `includeSystem` on `DriveSearchArg` and `DriveCrossSpaceSearchArg` (optional fields of existing types) —
   CHANGELOG.md
-- Changed, not new: `CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN` (a leading dot allowed) and the default
-  of `DriveNodesService::findChildren()` — CHANGELOG.md; references/browser-file-sink.md
-- No new class (the knowledge check counts 0 new symbols; the method and properties above belong to existing
-  classes). The test classes below `tests/` and the build script below `web/scripts/` are no public surface.
+- Changed, not new: `CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN` (one leading dot, no trailing dot or
+  space) and the defaults of `DriveNodesService::findChildren()` and `DriveSearchRequest::$includeSystem` —
+  CHANGELOG.md; references/browser-file-sink.md
+- No new class (the methods, constants and properties above belong to existing classes). The test classes below
+  `tests/` and the build script below `web/scripts/` are no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
@@ -70,6 +86,15 @@ Since: v0.14.2
   call and a commented call gives the nested key and drops the comment, `--check` fails on a template literal with a
   placeholder. `vendor/bin/phpunit` with the integration suite against the drive service (PostgreSQL 5436): 520 tests
   green, none skipped; `web/`: typecheck, 259 tests, build and `i18n:check` green.
+- Review fixes after the pass (built by another session, the same release): the browser sink refuses unscanned system
+  folders, `FOLDER_SEGMENT_PATTERN` refuses a trailing dot or space, `listFiles` hides system folders at every mount's
+  root, `DriveSearchRequest::$includeSystem` defaults to false and is always sent (also by `…/spaces/{id}/search`).
+  Verified: the integration suite against the drive service stores nothing for `work/conversation-1/downloads` (no
+  reservation, no node) and keeps `.agent/web/…`; a library mount lists `Docs` at its root and the inside of
+  `work/conversation-1` and `.agent/pages` by path; `findFiles` over it hides the scratch unless `in` names it; the
+  cross-space search sends `includeSystem=false` when not set. Unit tests cover the settings rules (`scan` false,
+  missing, unreadable with one ask per 30 s, `work` scanned by the service) and the segment pattern. `vendor/bin/phpunit`
+  with the integration suite (PostgreSQL 5436): 525 tests green, none skipped; `web/`: typecheck and 259 tests green.
 - Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (agent-part.md,
   browser-file-sink.md, scan-and-malware-scanners.md, web-screen-and-places.md, two Troubleshooting rows from the
   change and one from the pass); no new trigger needed, "agent part", the drive search, the browser sink and the
@@ -79,6 +104,8 @@ Since: v0.14.2
     (Troubleshooting: a client before 0.15.0 or a host call without `includeSystem`; agent-part.md › System folders)
   - "findChildren() no longer lists the work folder after the update" picks `ddd-module-clouddrive-specialist`
     (CHANGELOG and Troubleshooting: the default is false since 0.15.0, pass `true`)
+  - "A browser download into work/ is refused: released without a malware scan" picks
+    `ddd-module-clouddrive-specialist` (Troubleshooting; browser-file-sink.md: unscanned system folders are refused)
   - "Browser downloads land flat in .agent/web/example.com instead of the pages folder" picks
     `ddd-module-clouddrive-specialist` (Troubleshooting; browser-file-sink.md: the dot segment, since 0.15.0)
   - "A drive screen text nested in a plural sentence is never translated" picks `ddd-module-clouddrive-specialist`
@@ -86,26 +113,12 @@ Since: v0.14.2
 
 ## Open points
 
-- The browser sink does not refuse a target below a system folder whose `scan` is off: `isSafeFolder()` checks the
-  shape only (`CloudDriveBrowserFileSinkService.php:420`), and the agent's `folder` argument of ddd-agent-browser's
-  download tools takes `work/<x>` (its `readFolder()` refuses only empty, `.` and `..` segments). Web bytes there are
-  released unscanned (drive service 0.5.0: `work` `scan` false). Pre-existing for `work/`; the docs now name it. A
-  fix would refuse (or fall back from) a target whose first segment is a system folder name with `scan` off
-  (`DriveNodesService::isSystemFolderName()` plus the service's settings).
 - `includeSystem` true is answered to any reader of a space, not only to a manager: the admin routes forward the
-  caller's value (`DriveSearchGetRequestDto.php:125`, `DriveCrossSpaceSearchGetRequestDto.php:57`), as the lists
-  (`children`, `folders`, `uploaders`) already did. System nodes are hidden, not protected; a host that treats them as
-  private restricts the parameter itself.
-- `DriveSearchService::searchReadableSpaces()` sends `includeSystem` only when the request sets it
-  (`DriveSearchService.php:58`): a host's own `DriveSearchRequest` left at null shows system nodes to a manager on
-  service 0.5.0 (documented in the Troubleshooting row).
-- The agent's two tools differ in a mounted space: `listFiles` shows its system folders
-  (`CloudDriveAgentDriveStoreService.php:230`), `findFiles` over the same mount hides them unless `in` names one
-  (`CloudDriveAgentDriveFileFinderService.php:133`); documented as the rule.
+  caller's value (`DriveSearchGetRequestDto::$includeSystem`, `DriveCrossSpaceSearchGetRequestDto::$includeSystem`;
+  not given: false), as the lists (`children`, `folders`, `uploaders`) already did. System nodes are hidden, not
+  protected; a host that treats them as private restricts the parameter itself.
 - With this client on a drive service before 0.5.0, `findFiles` with `in` = a system folder answers no hits and no
   note (`CloudDriveAgentDriveFileFinderService.php:133`); the upgrade order makes the window short.
-- `FOLDER_SEGMENT_PATTERN` accepts a trailing dot or space in a segment (`CloudDriveBrowserFileSinkService.php:81`),
-  ddd-agent-browser's root-folder pattern does not; pre-existing for segments after the first character.
 - The text manifest script has no automated test in this package (the `web/` tests cover `src/` only); the fix was
   verified on a scratch fixture, admin-ui's suite covers the same reader.
 - `DriveContentStreamsService::createContentStreamResponse()` turns a missing, short or public `JWT_HASH_KEY` into an
@@ -115,3 +128,8 @@ Since: v0.14.2
   format (carried over from 0.14.0).
 - The origin filter is not offered by the npm screen's filter bar yet; `DriveListFilters.origins` is sent by
   `children` and `search` only (carried over from 0.13.0).
+- The browser sink's refusal of an unscanned system folder is per file: ddd-agent-browser's `folder` argument still
+  takes `work/<x>` (its `readFolder()` checks the shape only), so a download job there ends with every file refused
+  and the reason on each line instead of an early answer of the tool.
+- A host whose drive service is unreachable when the sink asks for the settings refuses only `work` for 30 s (a
+  further unscanned system folder of its own configuration is not known then); the write itself fails in that case.

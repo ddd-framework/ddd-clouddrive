@@ -177,9 +177,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     }
 
     /**
-     * Whether a search below this folder takes system nodes in: only below a system folder (`in` = `work/<key>`,
-     * `.agent/pages`), never for a whole mount or an ordinary folder. A search of the whole own drive would otherwise
-     * answer the scratch of every conversation; the agent reaches its own scratch by naming its folder.
+     * Whether a search below this folder (and `listFiles` of it) takes system nodes in: only below a system folder
+     * (`in` = `work/<key>`, `.agent/pages`), never for a whole mount or an ordinary folder, in the own drive and in
+     * every mounted space alike. A search of the whole own drive would otherwise answer the scratch of every
+     * conversation; the agent reaches its own scratch by naming its folder.
      */
     public static function includesSystemNodesBelow(?DriveNode $inFolderNode): bool
     {

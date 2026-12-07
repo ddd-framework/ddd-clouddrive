@@ -24,6 +24,7 @@ use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
@@ -49,14 +50,16 @@ use Throwable;
  * files only through the backend as a download (attachment, nosniff), never inline, and nothing parses them with a
  * script engine. What stays:
  * 1. a safe path in the own drive (plain segments, a leading dot allowed as in `.agent/web/<domain>`, never `.` or
- *    `..`); a folder that is not one falls back to `web/<domain>`;
+ *    `..`, no trailing dot or space); a folder that is not one falls back to `web/<domain>`; a path inside a system
+ *    folder the drive releases unscanned (`work/`, {@see findUnscannedSystemFolderReason()}) is refused, the fallback
+ *    included: foreign web files never skip the malware scan;
  * 2. the bytes go to the drive service as an upload does (F1 reserve, F3/F4 bytes, F5 complete with origin AGENT, as
  *    an agent run saved it, `isContentUntrusted`, `isBulk`); a file on the disk is sent from the disk, in parts when
  *    the reservation asks for parts, never whole into memory; a failed send gives the upload up at once (F8); content the space holds
  *    released already is not fetched again (F6);
  * 3. the drive's ingest runs: hash, the space's type policy and quota, the malware scan (also below `.agent/`: a
- *    system folder whose `scan` is on in the service's `systemFolders`; drive service 0.5.0; only `work/`, the
- *    sandbox's scratch, is released unscanned, and a downloads root there would skip the scan); a file whose scan has not
+ *    system folder whose `scan` is on in the service's `systemFolders`; drive service 0.5.0; `work/`, the sandbox's
+ *    scratch, is released unscanned, so the sink never writes there, see 1.); a file whose scan has not
  *    decided is `scanPending` (locked until released; {@see findFileStates()} answers the later state), a virus find
  *    is a quarantined file nobody can read (`quarantined` with the reason), a refusal of the drive is the reason;
  * 4. the file is marked as written by a third party (`DriveNode::$isContentUntrusted`), its source is in the version
@@ -75,10 +78,11 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
 {
     /**
      * @var string One folder segment of a target folder: letters, digits, space, dot, dash, underscore; it may start
-     *     with a dot (`.agent`, a name the drive allows), never with a space; a segment of dots only (`.`, `..`) is
-     *     refused by {@see isSafeFolder()}
+     *     with one dot (`.agent`, a name the drive allows), never with a space; it ends with a letter, digit, dash or
+     *     underscore, never with a dot or a space (the rule of ddd-agent-browser's web root folder); a segment of dots
+     *     only (`.`, `..`) is refused; at most 120 characters
      */
-    public const string FOLDER_SEGMENT_PATTERN = '/^[\p{L}\p{N}._-][\p{L}\p{N} ._-]{0,119}$/u';
+    public const string FOLDER_SEGMENT_PATTERN = '/^(?=.{1,120}$)\.?[\p{L}\p{N}_-](?:[\p{L}\p{N} ._-]*[\p{L}\p{N}_-])?$/u';
 
     /** @var int Characters of a target folder */
     public const int MAX_FOLDER_CHARACTERS = 1024;
@@ -234,6 +238,12 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
      */
     protected function storeFileInSpace(DriveSpace $driveSpace, string $drivePath, string $contentType, BrowserFileToStore $browserFileToStore, BrowserFileSinkContext $browserFileSinkContext): BrowserStoredFile
     {
+        $unscannedFolderReason = $this->findUnscannedSystemFolderReason($drivePath);
+        if ($unscannedFolderReason !== null) {
+            $refusedFile = BrowserStoredFile::refused($unscannedFolderReason);
+            $refusedFile->path = $drivePath;
+            return $refusedFile;
+        }
         try {
             $sinkWriteResult = $this->writeUntrustedFile($driveSpace, $drivePath, $browserFileToStore, $contentType, $this->buildVersionComment($browserFileToStore));
         } catch (BadRequestException|ForbiddenException $driveRefusal) {
@@ -414,6 +424,24 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         /** @var BrowserFileSinksService $browserFileSinksService */
         $browserFileSinksService = DDDService::instance()->getService(BrowserFileSinksService::class);
         return $browserFileSinksService->buildWebFolder($browserFileToStore->pageUrl ?? $browserFileToStore->sourceUrl);
+    }
+
+    /**
+     * Why the sink does not write to the path, or null: its first segment is a system folder whose files the drive
+     * releases without a malware scan ({@see DriveServiceSettingsService::getUnscannedSystemFolderNames()}: `scan`
+     * false in the service's `systemFolders`; settings without `scan` or not readable: every system folder except
+     * `.agent`, always `work`). Web files are foreign bytes: a folder that skips the scan is refused, never used.
+     */
+    public function findUnscannedSystemFolderReason(string $drivePath): ?string
+    {
+        $firstSegment = explode('/', ltrim($drivePath, '/'), 2)[0];
+        if ($firstSegment === '' || !in_array($firstSegment, $this->getDriveServiceSettingsService()->getUnscannedSystemFolderNames(), true)) {
+            return null;
+        }
+        return sprintf(
+            'the folder %s/ is a system folder whose files the drive releases without a malware scan, so web files are never stored there; name a folder outside it (e.g. web/<domain>)',
+            $firstSegment
+        );
     }
 
     /** Whether the folder is plain segments (a leading dot allowed) without `.`, `..` or empty ones, no leading slash */
@@ -830,5 +858,12 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         /** @var DriveNodesService $driveNodesService */
         $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
         return $driveNodesService;
+    }
+
+    protected function getDriveServiceSettingsService(): DriveServiceSettingsService
+    {
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        return $driveServiceSettingsService;
     }
 }

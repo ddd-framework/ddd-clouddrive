@@ -263,9 +263,9 @@ forwards to the service route of the same shape under the caller's context and a
   anchored kind, see [Anchored spaces](#anchored-spaces-labels-stored-titles-clean-up)),
   `…/children`, `…/folders` (tree), `…/search`, `…/trash`, `…/resolve?path=` (a path, `drive/<id>`,
   `drivespaces/<mount>/…`, `/workspace/drive/…`; 404 with `missingSegment`, `path`, `deepestFolder`), `GET /search`
-  over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`; both searches take `includeSystem`
-  like the lists: true, false, not given = system folders `work/`, `.agent/` only where the caller has MANAGE, service
-  0.5.0; `DriveSearchRequest::$includeSystem`; the screen sends false), `…/uploaders` (who created the
+  over every space of ours (`searchDriveNodesAcrossSpaces`, `DriveSearchService`; both searches take `includeSystem`:
+  true shows the system folders `work/`, `.agent/` (service 0.5.0), false or not given hides them, and the route always
+  sends its choice to the service; `DriveSearchRequest::$includeSystem`, default false; the screen sends false), `…/uploaders` (who created the
   files, by name: the choice list of `uploadedBy`; SHARED gets names only; an account whose name no longer resolves
   is `isDeletedAccount`, named by `DriveNodesService::buildDeletedUploaderLabel()` ("Deleted account") and listed after
   the named creators, never by its `account:<id>`). `GET /spaces/list` also answers `offeredSpaces` (`DriveSpaceOfferListItems` of `DriveSpaceOfferListItem`: spaces offered

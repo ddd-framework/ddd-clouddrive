@@ -9,18 +9,26 @@
   list system folders (a maintenance or export walk over a whole drive) passes `$includeSystem: true`; a call that
   lists for a person changes nothing. `searchNodesByName()` and `DriveNodeListQuery::$includeSystem` already defaulted
   to false.
-- **Added: `includeSystem` on the searches.** `DriveSearchRequest::$includeSystem` (null = the service's rule),
-  `DriveCrossSpaceSearchGetRequestDto` and `DriveSearchGetRequestDto` (forwarded by the admin routes `GET /search` and
-  `…/spaces/{id}/search`); `DriveSearchService::searchReadableSpaces()` sends it when set. `searchNodesByName()` and the
-  search route of `findNodeListPage()` always send their choice (`includeSystem` / `DriveNodeListQuery::$includeSystem`,
-  default false). Drive service 0.5.0 shows system nodes to a caller with MANAGE when the parameter is missing (the
-  rule of the lists); an older service never answers them and ignores the parameter.
+- **Changed (breaking for a host that relies on it): the searches hide system nodes unless asked.**
+  `DriveSearchRequest::$includeSystem` is a `bool`, default `false`, and `DriveSearchService::searchReadableSpaces()`
+  always sends it; the admin routes `GET /search` and `…/spaces/{id}/search` take `includeSystem`
+  (`DriveCrossSpaceSearchGetRequestDto`, `DriveSearchGetRequestDto`) and send false when it is not given.
+  `searchNodesByName()` and the search route of `findNodeListPage()` always send their choice (`includeSystem` /
+  `DriveNodeListQuery::$includeSystem`, default false). Drive service 0.5.0 shows system nodes to a caller with MANAGE
+  when the parameter is missing (the rule of the lists); no search of this client leaves it to that rule any more, so a
+  host's own `DriveSearchRequest` hides them like `findChildren()`. An older service never answers them and ignores
+  the parameter. What a host must change: a search that should find `work/` / `.agent/` sets
+  `$driveSearchRequest->includeSystem = true` (or sends `includeSystem=true` to the routes); a host that assigned
+  `null` assigns `false`; a caller of the routes that relied on a manager seeing system nodes without the parameter
+  sends `true`.
 - **Changed: the agent never finds system folders unless it names one.** `findFiles` sends `includeSystem` false for
   a whole mount or an ordinary folder and true when `in` is a folder inside `work/` or `.agent/`
   (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`); `listFiles` lists the inside of a system
   folder it names in the own drive (the root still hides them). Choice: the agent's own scratch in `work/` is not
   found by a plain search (it would list the scratch of every conversation; the shell sees its own folder); naming
-  `work/<conversation>` finds it.
+  `work/<conversation>` finds it. `listFiles` follows the same rule in every mount: the root of a mounted space hides
+  its system folders too (before, it showed them while `findFiles` over the same mount hid them), and a system folder
+  named by path or reference is listed.
 - **Changed: the drive screen's search over our spaces sends `includeSystem: false`** (web `DriveCrossSpaceSearchArg`
   and `DriveSearchArg` take `includeSystem`), as its lists do.
 - **Fixed: the browser sink keeps folders below a dot folder.** `CloudDriveBrowserFileSinkService::isSafeFolder()`
@@ -30,6 +38,19 @@
   falling back flat into the domain folder. Files there are system files of the service: hidden, and malware-scanned
   (drive service 0.5.0 scans each system folder by its own `scan` option, `.agent` on, `work` off); the sink's class
   documentation and `references/browser-file-sink.md` state the rule.
+- **Security: the browser sink never writes web files into an unscanned system folder.** A target folder whose first
+  segment is a system folder the drive releases without a malware scan is refused with a reason
+  (`CloudDriveBrowserFileSinkService::findUnscannedSystemFolderReason()`, state `refused`, nothing reserved or
+  written), the browser's `folder` argument (`work/<x>`) and the `web/<domain>` fallback alike; the browser reports the
+  refusal on the file. Before, `work/<x>` put foreign web files into `work/`, which drive service 0.5.0 releases
+  unscanned. The folders come from the service's settings (`DriveServiceSettingsService::getUnscannedSystemFolderNames()`,
+  new `DriveSystemFolderSettings::$scan`): `scan` false; without `scan` (a service before 0.5.0) every system folder
+  except `.agent`; `work` always unless the service names it scanned; settings that cannot be read: `work`, asked again
+  after 30 s. No host change; a downloads root (`AI.Browser.downloads.rootFolder`) below `work/` now refuses every
+  file: move it (default `web`, or `.agent/web`).
+- **Fixed: a folder segment of the browser sink never ends with a dot or a space.** `FOLDER_SEGMENT_PATTERN` follows
+  ddd-agent-browser's web root rule (one leading dot, last character a letter, digit, dash or underscore, at most 120
+  characters); `example.com.` or a segment ending in a space falls back to `web/<domain>` like any unsafe folder.
 - **Fixed: the text manifest (`web/i18n-keys.json`) reads a `t()` nested in another call's options.** The generator
   `web/scripts/build-i18n-manifest.mjs` read a call's options object only up to the first `}`, so a text call inside
   another call's `replacements` was missed and a later `context:` was lost. It now reads the options with balanced
@@ -42,7 +63,8 @@
   scratch on 0.5.0. With service 0.5.0 a file the agent moves out of `work/` or `.agent/` becomes an ordinary file
   again (shown, not expired); what was never scanned is scanned first and is `scanPending` until then. With this
   client on a service before 0.5.0, `findFiles` with `in` = a system folder finds nothing (the old service never
-  searches system nodes); `listFiles` of the folder works on both. `includeSystem` true is answered to any reader of
+  searches system nodes); `listFiles` of the folder works on both. The browser sink refuses `work/` on both (on an
+  older service from its settings without `scan`). `includeSystem` true is answered to any reader of
   the space (visibility, not a right), as on the lists.
 
 ## 0.14.2

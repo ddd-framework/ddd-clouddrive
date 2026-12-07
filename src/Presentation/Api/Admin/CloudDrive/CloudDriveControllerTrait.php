@@ -634,7 +634,10 @@ trait CloudDriveControllerTrait
     {
         $this->prepareCloudDriveAction();
         /** @var DriveNodesGetResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy));
+        // system nodes only when asked for (not given: hidden, as the client's searches); always sent, so the service's
+        // own rule (shown to a manager) never applies
+        $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }

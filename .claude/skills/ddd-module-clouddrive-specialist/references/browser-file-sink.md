@@ -13,17 +13,27 @@ e.g. the own-drive grant `agentDrive:account:<id>`); only an eval case's scratch
 `system:browser-sink`. An operator that does not resolve to an account is refused (`ForbiddenException`,
 `CloudDriveBrowserFileSinkService::buildOperatorContext()`): the sink never writes as nobody. The own drive is found or created by the mount resolver. Folders: `web/<domain>` with `assets/`, `files/` and `pages/<slug>/`, or a folder of the own drive the operator
 named. A folder that is not safe (`isSafeFolder()`: plain segments, no `.`, `..` or empty segment, `FOLDER_SEGMENT_PATTERN`, at most
-`MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`. A segment may start with a dot
+`MAX_FOLDER_CHARACTERS`) falls back to `web/<domain>`; names follow `FILE_NAME_PATTERN`. A segment may start with one dot
 (since 0.15.0), so the browser's downloads root `AI.Browser.downloads.rootFolder` = `.agent/web` keeps its
 `.agent/web/<domain>/pages/<page>/` folders (a trailing slash is ignored); before, the dot segment was refused and every
-file fell back flat into the domain folder. `.agent` is a system folder of the service: hidden from the owner's lists,
-and its files ARE malware-scanned on ingest like any download: the service scans a system folder by its own `scan`
-option (`systemFolders.<name>.scan`, drive service 0.5.0: `.agent` true, `work` false). Never point the downloads root
-into `work/`: files there are released unscanned. A service before 0.5.0 scans no system folder, `.agent` included. The
-sink checks the shape of a folder, not its place: it does not refuse a target below `work/` (nor below any other
-system folder whose `scan` is off), and a folder the agent names (ddd-agent-browser's `folder` argument) reaches it as
-named. Keeping web files out of unscanned folders is the configuration's job (`AI.Browser.downloads.rootFolder`, the
-service's `systemFolders`).
+file fell back flat into the domain folder. A segment never ends with a dot or a space and has at most 120 characters
+(since 0.15.0, the rule of ddd-agent-browser's web root folder: `example.com.` falls back like any unsafe folder).
+
+**Unscanned system folders are refused** (since 0.15.0): a path whose first segment is a system folder the drive
+releases without a malware scan is refused with a reason (`findUnscannedSystemFolderReason()`, state `refused`, the
+path in the answer, nothing reserved or written), whether the browser named it (ddd-agent-browser's `folder` argument
+takes `work/<x>`) or the fallback `web/<domain>` lands there (a downloads root below `work/`). The browser turns the
+refusal into the file's failure line with the reason; no other folder is tried. Which folders:
+`DriveServiceSettingsService::getUnscannedSystemFolderNames()` from the service's settings (`GET /settings`, cached
+`CACHE_SECONDS` = 600 s): every system folder with `scan` false; one without `scan` (a service before 0.5.0) unless it is
+`.agent` (`SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING`; `.agent` is no system folder there, its files are scanned
+like any other); always `work` (`KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES`) unless the service names `scan` true for it.
+Settings that cannot be read: `work` only, asked again after `UNAVAILABLE_RETRY_SECONDS` (30 s). Names compare exactly,
+as the drive compares a root folder's name (`Work/`, `research/work/` are ordinary folders).
+
+`.agent` is a system folder of the service from 0.5.0: hidden from the owner's lists, and its files ARE
+malware-scanned on ingest like any download: the service scans a system folder by its own `scan` option
+(`systemFolders.<name>.scan`: `.agent` true, `work` false).
 
 ## Store everything, run nothing
 

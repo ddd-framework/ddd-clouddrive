@@ -9,12 +9,16 @@ use DDD\Domain\AI\Entities\Browser\Files\BrowserFilesToStore;
 use DDD\Domain\AI\Entities\Browser\Files\BrowserFileToStore;
 use DDD\Domain\AI\Entities\Browser\Files\BrowserStoredFile;
 use DDD\Domain\AI\Entities\Browser\Files\BrowserStoredFiles;
+use DDD\Domain\CloudDrive\Entities\AI\Browser\DriveSinkWriteResult;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
+use DDD\Domain\CloudDrive\Entities\Settings\DriveSystemFolderSettings;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
 use DDD\Domain\CloudDrive\Services\AI\Browser\CloudDriveBrowserFileSinkService;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
@@ -23,6 +27,7 @@ use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\FixedNodesCloudDriveBrowserFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\NoWaitCloudDriveBrowserFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\RecordingDriveService;
+use LogicException;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use stdClass;
@@ -100,17 +105,87 @@ class CloudDriveBrowserFileSinkTest extends TestCase
     public function testTheBrowsersFoldersAreKeptWhenTheyAreSafePaths(): void
     {
         $browserFileSinkService = new CloudDriveBrowserFileSinkService();
-        foreach (['web/example.com', 'web/example.com/pages/about-us', 'web/example.com/files', 'research/Förderung 2027', 'web/.hidden', '.agent/web/example.com/pages/about-us'] as $safeFolder) {
+        foreach (['web/example.com', 'web/example.com/pages/about-us', 'web/example.com/files', 'research/Förderung 2027', 'web/.hidden', '.agent/web/example.com/pages/about-us', 'a/b', 'web/v1.2_final-'] as $safeFolder) {
             $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
             $browserFileToStore->targetFolder = $safeFolder;
             self::assertSame($safeFolder, $browserFileSinkService->buildTargetFolder($browserFileToStore));
         }
-        foreach (['../etc', 'web/../../etc', '/etc', 'web//x', 'web/..', 'web/.', '.', '...', '.agent/../etc', 'web/ x', "web/a\nb", ''] as $unsafeFolder) {
+        foreach (['../etc', 'web/../../etc', '/etc', 'web//x', 'web/..', 'web/.', '.', '...', '.agent/../etc', 'web/ x', "web/a\nb", '', 'web/example.com.', 'web/example.com /x', 'research/Förderung 2027 /x', 'web/..hidden', 'web/. x'] as $unsafeFolder) {
             $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
             $browserFileToStore->targetFolder = $unsafeFolder;
             $browserFileToStore->pageUrl = 'https://www.Shop.example.org/about';
             self::assertSame('web/shop.example.org', $browserFileSinkService->buildTargetFolder($browserFileToStore), 'unsafe: ' . $unsafeFolder);
         }
+    }
+
+    public function testAFolderSegmentNeverEndsWithADotOrASpace(): void
+    {
+        foreach (['example.com.', 'example.com ', 'a.', 'a ', '.agent.', 'Förderung 2027 '] as $segment) {
+            self::assertSame(0, preg_match(CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN, $segment), 'refused: "' . $segment . '"');
+        }
+        foreach (['example.com', 'a', '.agent', 'Förderung 2027', '_', str_repeat('a', 120), '.' . str_repeat('a', 119), str_repeat('ä', 120)] as $segment) {
+            self::assertSame(1, preg_match(CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN, $segment), 'kept: "' . $segment . '"');
+        }
+        self::assertSame(0, preg_match(CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN, str_repeat('a', 121)), 'at most 120 characters');
+        self::assertSame(0, preg_match(CloudDriveBrowserFileSinkService::FOLDER_SEGMENT_PATTERN, '.' . str_repeat('a', 120)), 'the leading dot counts');
+    }
+
+    public function testATargetInAnUnscannedSystemFolderIsRefusedBeforeAnyWrite(): void
+    {
+        $driveServiceSettings = new DriveServiceSettings();
+        foreach ([['work', false], ['.agent', true], ['tmp', false]] as [$folderName, $isScanned]) {
+            $driveSystemFolderSettings = new DriveSystemFolderSettings();
+            $driveSystemFolderSettings->name = $folderName;
+            $driveSystemFolderSettings->scan = $isScanned;
+            $driveServiceSettings->systemFolders->add($driveSystemFolderSettings);
+        }
+        $browserFileSinkService = $this->buildSinkWithSettings(static fn(): DriveServiceSettings => $driveServiceSettings);
+
+        foreach (['work/conversation-1/downloads', 'work', 'tmp/x'] as $unscannedFolder) {
+            $browserFileToStore = $this->createFile('download', 'a.pdf', '%PDF-1.7');
+            $browserFileToStore->targetFolder = $unscannedFolder;
+            $browserStoredFile = $this->storeInSpace($browserFileSinkService, $browserFileToStore);
+            self::assertSame(BrowserStoredFile::STATE_REFUSED, $browserStoredFile->getState(), $unscannedFolder);
+            self::assertStringContainsString('without a malware scan', (string)$browserStoredFile->refusalReason);
+            self::assertSame($unscannedFolder . '/a.pdf', $browserStoredFile->path);
+        }
+        foreach (['.agent/web/example.com', 'web/example.com', 'Work/x', 'research/work', 'workshop'] as $scannedFolder) {
+            self::assertNull($browserFileSinkService->findUnscannedSystemFolderReason($scannedFolder . '/a.pdf'), $scannedFolder . ': scanned (names are exact, only the first segment counts)');
+        }
+    }
+
+    public function testWithoutScanSettingsOnlyDotAgentCountsAsScanned(): void
+    {
+        $olderServiceSettings = new DriveServiceSettings();
+        foreach (['work', '.agent', 'tmp'] as $folderName) {
+            $driveSystemFolderSettings = new DriveSystemFolderSettings();
+            $driveSystemFolderSettings->name = $folderName;
+            $olderServiceSettings->systemFolders->add($driveSystemFolderSettings);
+        }
+        $olderServiceSink = $this->buildSinkWithSettings(static fn(): DriveServiceSettings => $olderServiceSettings);
+        self::assertNotNull($olderServiceSink->findUnscannedSystemFolderReason('work/x/a.pdf'));
+        self::assertNotNull($olderServiceSink->findUnscannedSystemFolderReason('tmp/a.pdf'), 'a configured folder without scan: not scanned');
+        self::assertNull($olderServiceSink->findUnscannedSystemFolderReason('.agent/web/example.com/a.pdf'));
+
+        $noSystemFoldersSink = $this->buildSinkWithSettings(static fn(): DriveServiceSettings => new DriveServiceSettings());
+        self::assertNotNull($noSystemFoldersSink->findUnscannedSystemFolderReason('work/x/a.pdf'), 'work is refused unless the service names it scanned');
+
+        $askedCount = 0;
+        $unavailableSink = $this->buildSinkWithSettings(static function () use (&$askedCount): DriveServiceSettings {
+            $askedCount++;
+            throw new DriveServiceUnavailableException('the drive service does not answer');
+        });
+        self::assertNotNull($unavailableSink->findUnscannedSystemFolderReason('work/x/a.pdf'), 'settings unavailable: work is refused');
+        self::assertNull($unavailableSink->findUnscannedSystemFolderReason('.agent/web/example.com/a.pdf'));
+        self::assertNull($unavailableSink->findUnscannedSystemFolderReason('web/example.com/a.pdf'));
+        self::assertSame(1, $askedCount, 'a failed read is not repeated at once');
+
+        $workScannedSettings = new DriveServiceSettings();
+        $scannedWorkSettings = new DriveSystemFolderSettings();
+        $scannedWorkSettings->name = 'work';
+        $scannedWorkSettings->scan = true;
+        $workScannedSettings->systemFolders->add($scannedWorkSettings);
+        self::assertNull($this->buildSinkWithSettings(static fn(): DriveServiceSettings => $workScannedSettings)->findUnscannedSystemFolderReason('work/x/a.pdf'), 'a service that scans work/ takes it');
     }
 
     public function testAFolderBelowADotFolderKeepsItsPageSubfolders(): void
@@ -427,6 +502,51 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         }
         fclose($fileHandle);
         return $temporaryFilePath;
+    }
+
+    /** A sink whose drive service settings come from `$settingsReader` (a throwing reader: the service is unavailable) */
+    protected function buildSinkWithSettings(callable $settingsReader): CloudDriveBrowserFileSinkService
+    {
+        $driveServiceSettingsService = new class ($settingsReader) extends DriveServiceSettingsService {
+            /** @var callable */
+            public $settingsReader;
+
+            public function __construct(callable $settingsReader)
+            {
+                $this->settingsReader = $settingsReader;
+            }
+
+            public function getSettings(): DriveServiceSettings
+            {
+                return ($this->settingsReader)();
+            }
+        };
+        return new class ($driveServiceSettingsService) extends CloudDriveBrowserFileSinkService {
+            public function __construct(public DriveServiceSettingsService $fixedSettingsService)
+            {
+            }
+
+            public function writeUntrustedFile(DriveSpace $driveSpace, string $drivePath, BrowserFileToStore $browserFileToStore, string $contentType, string $comment): DriveSinkWriteResult
+            {
+                throw new LogicException('a refused target is never written: ' . $drivePath);
+            }
+
+            protected function getDriveServiceSettingsService(): DriveServiceSettingsService
+            {
+                return $this->fixedSettingsService;
+            }
+        };
+    }
+
+    /** The sink's store step in the space (the context and the drive space are the caller's), for the folder rules */
+    protected function storeInSpace(CloudDriveBrowserFileSinkService $browserFileSinkService, BrowserFileToStore $browserFileToStore): BrowserStoredFile
+    {
+        $contentType = $browserFileSinkService->detectContentType($browserFileToStore);
+        $drivePath = $browserFileSinkService->buildDrivePath($browserFileToStore, $contentType);
+        $storeFileInSpace = (new ReflectionClass(CloudDriveBrowserFileSinkService::class))->getMethod('storeFileInSpace');
+        $driveSpace = new DriveSpace();
+        $driveSpace->id = 7;
+        return $storeFileInSpace->invoke($browserFileSinkService, $driveSpace, $drivePath, $contentType, $browserFileToStore, new BrowserFileSinkContext());
     }
 
     protected function createFile(string $kind, string $fileName, string $bytes): BrowserFileToStore

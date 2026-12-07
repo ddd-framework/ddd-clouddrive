@@ -107,10 +107,11 @@ class DriveSearchRequest extends ValueObject
     public ?int $limit = null;
 
     /**
-     * @var bool|null System nodes (`work/`, `.agent/`) of our spaces: true shows them, false hides them, null = the
-     *     service's rule (shown only in the spaces the caller manages; a service before 0.5.0 never shows them)
+     * @var bool System nodes (`work/`, `.agent/`) of our spaces: true shows them, false (default) hides them; always
+     *     sent, so a service from 0.5.0 never applies its own rule (shown where the caller manages); a service before
+     *     0.5.0 never shows them
      */
-    public ?bool $includeSystem = null;
+    public bool $includeSystem = false;
 
     /** @return string[] The filters that carry a value, by their names in FILTERS */
     public function getGivenFilterNames(): array

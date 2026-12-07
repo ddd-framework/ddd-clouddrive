@@ -70,6 +70,20 @@ class AgentBrowserFileSinkIntegrationTest extends AgentDriveServerTestCase
         self::assertTrue((bool)$storedNode->isSystem, '.agent is a system folder of the service: hidden from the owner\'s lists');
     }
 
+    public function testATargetInTheUnscannedWorkFolderIsRefusedAndNothingIsWritten(): void
+    {
+        $browserFileToStore = $this->createFile('payload.pdf', '%PDF payload ' . bin2hex(random_bytes(4)));
+        $browserFileToStore->targetFolder = 'work/conversation-1/downloads';
+        $storedFile = $this->sinkService->storeFile($browserFileToStore, $this->createContext());
+
+        self::assertSame(BrowserStoredFile::STATE_REFUSED, $storedFile->getState(), 'the service names work/ with scan false');
+        self::assertStringContainsString('without a malware scan', (string)$storedFile->refusalReason);
+        self::assertSame('work/conversation-1/downloads/payload.pdf', $storedFile->path);
+        self::assertNull($this->sinkService->lastReservation, 'no upload was reserved');
+        $ownDriveSpace = $this->findOwnDriveSpace();
+        self::assertNull($this->asAgent(fn() => $this->sinkService->findNodeOfPath($ownDriveSpace, 'work/conversation-1/downloads/payload.pdf')), 'nothing was written');
+    }
+
     public function testAFailedSendGivesTheUploadUpAndNothingIsStored(): void
     {
         $this->sinkService->reservationChanger = static function ($reservation): void {

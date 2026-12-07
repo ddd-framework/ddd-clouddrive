@@ -10,6 +10,7 @@ use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use Throwable;
 
 /**
  * The drive service's settings a client needs (L2 `GET /settings`), read once per process and kept for
@@ -19,9 +20,24 @@ class DriveServiceSettingsService extends Service
 {
     public const int CACHE_SECONDS = 600;
 
+    /** @var string[] System folders whose files are released unscanned unless the service names `scan` true for them */
+    public const array KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES = ['work'];
+
+    /**
+     * @var string[] System folders that count as scanned when the service names no `scan` (a service before 0.5.0, where
+     *     `.agent` is no system folder and its files are scanned like any other)
+     */
+    public const array SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING = ['.agent'];
+
+    /** @var int Seconds the settings are not asked again after the service failed to answer them */
+    public const int UNAVAILABLE_RETRY_SECONDS = 30;
+
     protected ?DriveServiceSettings $driveServiceSettings = null;
 
     protected int $loadedAt = 0;
+
+    /** @var int Until when (unix time) {@see getUnscannedSystemFolderNames()} answers without asking, after a failure */
+    protected int $unavailableUntil = 0;
 
     /**
      * @throws Exception when the service cannot be asked
@@ -41,6 +57,7 @@ class DriveServiceSettingsService extends Service
     {
         $this->driveServiceSettings = $driveServiceSettings;
         $this->loadedAt = $driveServiceSettings !== null ? time() : 0;
+        $this->unavailableUntil = 0;
     }
 
     public function reset(): void
@@ -77,6 +94,45 @@ class DriveServiceSettingsService extends Service
     public function getSystemFolderNames(): array
     {
         return $this->getSettings()->systemFolders->getNames();
+    }
+
+    /**
+     * The system folders whose files the service releases without a malware scan: each folder whose `scan` is false;
+     * a folder without `scan` (a service before 0.5.0) except {@see SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING};
+     * always {@see KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES} unless the service names `scan` true for it. When the settings
+     * cannot be read, the known ones (`work`), and the service is not asked again for
+     * {@see UNAVAILABLE_RETRY_SECONDS}. Never throws: a writer of foreign files refuses these folders.
+     *
+     * @return string[] folder names, exact (the drive compares a root folder's name exactly)
+     */
+    public function getUnscannedSystemFolderNames(): array
+    {
+        if ($this->unavailableUntil > time()) {
+            return static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
+        }
+        try {
+            $driveSystemFolderSettingsList = $this->getSettings()->systemFolders;
+        } catch (Throwable) {
+            $this->unavailableUntil = time() + static::UNAVAILABLE_RETRY_SECONDS;
+            return static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES;
+        }
+        $unscannedFolderNames = [];
+        $scannedFolderNames = [];
+        foreach ($driveSystemFolderSettingsList->getElements() as $driveSystemFolderSettings) {
+            $isScanned = $driveSystemFolderSettings->scan
+                ?? in_array($driveSystemFolderSettings->name, static::SCANNED_SYSTEM_FOLDER_NAMES_WITHOUT_SCAN_SETTING, true);
+            if ($isScanned) {
+                $scannedFolderNames[] = $driveSystemFolderSettings->name;
+            } else {
+                $unscannedFolderNames[] = $driveSystemFolderSettings->name;
+            }
+        }
+        foreach (static::KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES as $knownFolderName) {
+            if (!in_array($knownFolderName, $scannedFolderNames, true)) {
+                $unscannedFolderNames[] = $knownFolderName;
+            }
+        }
+        return array_values(array_unique($unscannedFolderNames));
     }
 
     public function getDriveServiceClient(): DriveServiceClient

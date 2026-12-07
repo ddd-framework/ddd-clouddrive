@@ -18,8 +18,8 @@ use DDD\Tests\CloudDrive\Integration\Agents\Support\AgentDriveServerTestCase;
 /**
  * System folders of the own drive (`work/` scratch of the sandbox, `.agent/` material) against the real server, with
  * MANAGE on the own drive (the service would show system nodes to a manager by default): findFiles and listFiles
- * leave them out unless the agent names a folder inside one; the client's `findChildren()` and searches hide them
- * unless asked.
+ * leave them out unless the agent names a folder inside one, in the own drive and in a mounted space alike; the
+ * client's `findChildren()` and searches hide them unless asked.
  */
 class AgentDriveSystemFoldersIntegrationTest extends AgentDriveServerTestCase
 {
@@ -55,6 +55,35 @@ class AgentDriveSystemFoldersIntegrationTest extends AgentDriveServerTestCase
         self::assertSame(['report-draft.txt'], $listNames('work/conversation-1'), 'inside a system folder its files are listed');
     }
 
+    public function testAMountedSpaceHidesItsSystemFoldersAsTheOwnDriveDoes(): void
+    {
+        $librarySpace = $this->createLibrary([
+            'Docs/draft-plan.txt' => 'plain',
+            'work/conversation-1/draft-scratch.txt' => 'scratch',
+            '.agent/pages/draft-page.html' => '<p>saved</p>',
+        ]);
+        $libraryMount = $this->findMountOfSpace($this->findMounts(), $librarySpace);
+        $finder = new CloudDriveAgentDriveFileFinderService();
+        $findNames = fn(string $pathInMount): array => $this->asAgent(function () use ($finder, $libraryMount, $pathInMount): array {
+            $agentDriveFindRequest = new AgentDriveFindRequest();
+            $agentDriveFindRequest->query = 'draft';
+            $agentDriveFindRequest->pathInMount = $pathInMount;
+            $names = array_map(static fn(AgentDriveFile $agentDriveFile): string => $agentDriveFile->name, $finder->findFiles($this->buildProvenance(), $libraryMount, $agentDriveFindRequest)->agentDriveFiles->getElements());
+            sort($names);
+            return $names;
+        });
+        $listNames = fn(string $pathInMount): array => $this->asAgent(fn(): array => array_map(
+            static fn(AgentDriveFile $agentDriveFile): string => $agentDriveFile->name,
+            static::getStore()->listDriveFiles($this->buildProvenance(), static::buildPath($libraryMount, $pathInMount), null, 50)->agentDriveFiles->getElements()
+        ));
+
+        self::assertSame(['Docs'], $listNames(''), 'the root of a mounted space hides work/ and .agent/, as findFiles does');
+        self::assertSame(['draft-scratch.txt'], $listNames('work/conversation-1'), 'a system folder named by path is listed');
+        self::assertSame(['draft-page.html'], $listNames('.agent/pages'));
+        self::assertSame(['draft-plan.txt'], $findNames(''), 'the whole mounted space: no system nodes');
+        self::assertSame(['draft-scratch.txt'], $findNames('work/conversation-1'), 'inside a named system folder: found');
+    }
+
     public function testClientCallsHideSystemNodesUnlessAsked(): void
     {
         $this->extraGrants[$this->getOwnDriveScopeKey()] = [DriveScopeGrant::RIGHT_MANAGE];
@@ -77,11 +106,11 @@ class AgentDriveSystemFoldersIntegrationTest extends AgentDriveServerTestCase
             $driveSearchRequest->query = 'notes';
             $driveSearchRequest->kinds = [DriveSearchRequest::KIND_FILE];
             $crossSpaceNames = static fn(): array => array_map(static fn($item): string => (string)$item->name, $driveSearchService->searchReadableSpaces($driveSearchRequest, [(int)$ownDriveSpace->id])->items->getElements());
-            $defaultNames = $crossSpaceNames();
-            sort($defaultNames);
-            self::assertSame(['notes-draft.txt', 'notes.txt'], $defaultNames, 'not given: a manager sees system nodes, as in the lists');
-            $driveSearchRequest->includeSystem = false;
-            self::assertSame(['notes.txt'], $crossSpaceNames());
+            self::assertSame(['notes.txt'], $crossSpaceNames(), 'not set: hidden also from a manager (the client always sends false)');
+            $driveSearchRequest->includeSystem = true;
+            $includedNames = $crossSpaceNames();
+            sort($includedNames);
+            self::assertSame(['notes-draft.txt', 'notes.txt'], $includedNames);
         });
     }
 }

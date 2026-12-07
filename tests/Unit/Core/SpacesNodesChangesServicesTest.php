@@ -258,20 +258,20 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
         ], $sentIncludeSystem, 'findChildren() hides system nodes unless asked; every search names its choice (a service from 0.5.0 shows them to a manager when not given)');
     }
 
-    public function testCrossSpaceSearchSendsIncludeSystemOnlyWhenSet(): void
+    public function testCrossSpaceSearchAlwaysSendsIncludeSystem(): void
     {
         $emptyAnswer = '{"items":{"elements":[]}}';
         $this->queueJson($emptyAnswer, $emptyAnswer);
         $driveSearchRequest = new DriveSearchRequest();
         $driveSearchRequest->query = 'plan';
         static::getDriveSearchService()->searchReadableSpaces($driveSearchRequest);
-        $driveSearchRequest->includeSystem = false;
+        $driveSearchRequest->includeSystem = true;
         static::getDriveSearchService()->searchReadableSpaces($driveSearchRequest);
 
         parse_str((string)parse_url($this->requests[0]['url'], PHP_URL_QUERY), $firstQuery);
         parse_str((string)parse_url($this->requests[1]['url'], PHP_URL_QUERY), $secondQuery);
-        $this->assertArrayNotHasKey('includeSystem', $firstQuery, 'not set: the service\'s rule');
-        $this->assertSame('false', $secondQuery['includeSystem']);
+        $this->assertSame('false', $firstQuery['includeSystem'] ?? null, 'not set: hidden, sent explicitly (the service would show them to a manager)');
+        $this->assertSame('true', $secondQuery['includeSystem']);
     }
 
     public function testNodeWritesCallTheirRoutes(): void

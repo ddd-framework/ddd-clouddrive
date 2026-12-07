@@ -120,7 +120,7 @@ class DriveSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $inContent = null;
 
-    /** @var bool|null System nodes (`work/`, `.agent/`): true shows them, false hides them; not given, only where the caller has MANAGE (the rule of the lists; a service before 0.5.0 never shows them) */
+    /** @var bool|null System nodes (`work/`, `.agent/`): true shows them (a service before 0.5.0 never does), false or not given hides them */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $includeSystem = null;
 
@@ -146,7 +146,7 @@ class DriveSearchGetRequestDto extends RequestDto
         $driveSearchRequest->inContent = $this->inContent;
         $driveSearchRequest->continuation = $this->continuation ?? $this->cursor;
         $driveSearchRequest->limit = $this->limit;
-        $driveSearchRequest->includeSystem = $this->includeSystem;
+        $driveSearchRequest->includeSystem = $this->includeSystem ?? false;
         return $driveSearchRequest;
     }
 }

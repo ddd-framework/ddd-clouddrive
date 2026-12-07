@@ -90,13 +90,14 @@ searches there (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow
 `includeSystem` (a service from 0.5.0 would otherwise show them to a caller with MANAGE). Choice: the agent does not
 find its own scratch by a plain search, because a whole-drive search would list the scratch of every conversation and
 the shell already sees its own folder (cwd `work/<conversation>/`); it finds it by naming that folder. `listFiles`
-hides them at the own drive's root and lists the inside of a system folder it names; in a mounted space it shows them
-(unchanged). A service before 0.5.0 never searches system nodes, `in` = a system folder then finds nothing.
-System nodes are a matter of visibility, not a right: the service answers them to any reader that asks with
-`includeSystem` true (not given: only to a caller with MANAGE); the agent asks only below a system folder it names,
-and `readDocument` / `listFiles` reach a system file by its path or reference as before. Other agent paths
-(`listFiles` at the own drive's root, the cross-mount search of ddd-agents, which calls `findFiles` per mount without
-`in`) never show them.
+follows the same rule (`includesSystemNodesBelow()` of the listed folder): the root of every mount, the own drive and a
+mounted space alike, hides them (since 0.15.0; before, a mounted space showed them), and the inside of a system folder
+named by path or reference is listed. A service before 0.5.0 never searches system nodes, `in` = a system folder then
+finds nothing. System nodes are a matter of visibility, not a right: the service answers them to any reader that asks
+with `includeSystem` true (not given: only to a caller with MANAGE); the agent asks only below a system folder it
+names, and `readDocument` / `listFiles` reach a system file by its path or reference as before. Other agent paths
+(`listFiles` at a mount's root, the cross-mount search of ddd-agents, which calls `findFiles` per mount without `in`)
+never show them.
 
 **`in`:** a path (`drivespaces/sales/Offers`, a folder of the own drive) is searched below that folder of the mount it
 names; a folder of another space is "no folder of this drive". A reference (`drive/<id>`, e.g. a folder the owner
