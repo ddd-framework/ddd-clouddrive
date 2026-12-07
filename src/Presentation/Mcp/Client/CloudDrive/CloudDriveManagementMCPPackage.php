@@ -279,20 +279,26 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * Restores trashed files or folders by reference to their folder (under a new name when the old one is taken).
+     * Restores trashed files or folders by reference to their folder (under a new name when the old one is taken). A
+     * read-only mount refuses; a space people outside the staff see asks the owner first (the restored file is visible
+     * to them again).
      *
      * @example {"references": ["drive/812"]}
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::WRITE)]
+    #[MCPToolRequiresOwnerConfirmation]
     #[MCPToolSummary('Restores trashed drive files or folders by reference.')]
     public function restoreDriveFiles(
         DriveFilesRestoreRequestDto $requestDto,
         AgentDriveStoresService $agentDriveStoresService,
         DriveNodesService $driveNodesService,
         DriveSpacesService $driveSpacesService,
-        AgentToolCallProvenance $callProvenance
+        AgentToolCallProvenance $callProvenance,
+        ?OwnerConsentsService $ownerConsentsService = null
     ): DriveMcpResponseDto {
+        // last and optional, so a caller of the method before 0.15.5 keeps working; never left without a consent check
+        $ownerConsentsService ??= DDDService::instance()->getService(OwnerConsentsService::class);
         $agentDriveMounts = $agentDriveStoresService->findMountsOfCall($callProvenance);
         $resultLines = [];
         foreach ($requestDto->references as $reference) {
@@ -304,15 +310,27 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             if (!$driveNode instanceof DriveNode || $agentDriveMount === null) {
                 throw new NotFoundException(sprintf('%s is not in a mounted drive.', $reference));
             }
-            if ($agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
-                throw new ForbiddenException($this->buildReadOnlyRefusal($agentDriveMount, $callProvenance));
-            }
+            // the same gate as trash, organize and new folders: READ_ONLY refuses, a consent mount asks the owner
+            $ownerConsentReservation = $this->requireWriteAllowed($agentDriveMount, $ownerConsentsService, $callProvenance, 'restoreDriveFiles', 'restore a trashed file of a shared drive space', static::buildRestoreTargetPath($driveNode, $reference));
             $driveNode = $driveNodesService->restoreNode($driveNode);
+            if ($ownerConsentReservation !== null) {
+                $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
+            }
             $restoredPath = $driveNodesService->buildPath($driveNode);
             $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_ADDED, $restoredPath);
             $resultLines[] = '- restored ' . $agentDriveMount->getPathPrefix() . $restoredPath;
         }
         return DriveMcpResponseDto::withLines($resultLines);
+    }
+
+    /**
+     * The target of a restore's consent step: the trashed node's name with its reference (`Plan.md (drive/812)`); the
+     * same for the held try and the owner's click, so the stored step's lines match.
+     */
+    public static function buildRestoreTargetPath(DriveNode $driveNode, string $reference): string
+    {
+        $nodeName = trim((string)($driveNode->name ?? ''));
+        return $nodeName !== '' ? $nodeName . ' (' . trim($reference) . ')' : trim($reference);
     }
 
     /**
@@ -539,6 +557,10 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     /**
      * Runs the malware scan of one version again whose scan failed (SCAN_FAILED in getDriveFile): a clean result
      * releases it, a finding blocks it. Use the version id as named, no read first.
+     *
+     * Asks no owner consent on purpose: it changes neither content, name, place nor audience. The version was written
+     * by someone with the write right (through a write tool's own gate where the agent wrote it); a clean result only
+     * ends the wait for its scan, a finding blocks it. The service checks the write right of the call.
      *
      * @example {"versionId": 4711}
      */

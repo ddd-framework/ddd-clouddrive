@@ -131,7 +131,7 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
             self::assertSame(1, preg_match('#restore with (drive/\d+)#', $trashDto->toLlmMarkdown(), $referenceMatch));
             $restoreRequestDto = new DriveFilesRestoreRequestDto();
             $restoreRequestDto->references = [$referenceMatch[1]];
-            $restoreDto = $this->package->restoreDriveFiles($restoreRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->getService(DriveSpacesService::class), $this->buildProvenance());
+            $restoreDto = $this->package->restoreDriveFiles($restoreRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->getService(DriveSpacesService::class), $this->buildProvenance(), $this->ownerConsentsService);
             self::assertStringContainsString('restored drivespaces/team/Reports/old.txt', $restoreDto->toLlmMarkdown());
 
             $settingsRequestDto = new DriveSpaceSettingsSetRequestDto();

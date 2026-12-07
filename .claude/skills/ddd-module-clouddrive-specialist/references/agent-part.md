@@ -237,6 +237,15 @@ and `Agent.Connections.Files` (`CloudDriveManagementMCPPackage::buildExternalIte
 connection's write tools its FILES level allows for the call (`ExternalDriveAgentStoreService::findFilesLevelOfMount()`,
 `ExternalDriveSpacesService::findFilesLevelOfSpace()`); below the write level it says the drive is read-only here.
 
+Owner consent of the write tools: `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles` and `restoreDriveFiles`
+(from 0.15.5; before, a restore refused only a read-only mount and asked nobody) run through `requireWriteAllowed()`:
+READ_ONLY refuses, an effective `WRITE_WITH_CONSENT` asks the owner (marked `MCPToolRequiresOwnerConfirmation`; the
+target names the path or, for a restore, `<name> (drive/<id>)` from
+`CloudDriveManagementMCPPackage::buildRestoreTargetPath()`), READ_WRITE writes.
+`setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
+`commitDriveChanges` writes only the own drive. `rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
+no content, place or audience; the service checks the write right.
+
 The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
 skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.
 

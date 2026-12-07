@@ -14,14 +14,18 @@ Since: v0.15.4
 - **Changed: the consequence line of a drive write step is a text key**
   (`CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()`) — CHANGELOG.md; SKILL.md (agent part);
   references/agent-part.md; the method's documentation
-- composer.json: the `suggest` text of ddd-agents names ^0.27.2; `require-dev` stays ^0.25.0 (0.27.2 not yet on
-  Packagist when built; the suite was run against ddd-agents 0.27.2 as well)
+- **Security: restore asked no consent on a WRITE_WITH_CONSENT mount (since 0.1.0)** (`restoreDriveFiles` through
+  `requireWriteAllowed()`, `#[MCPToolRequiresOwnerConfirmation]`, new last optional argument `OwnerConsentsService`; the decision on
+  `rescanDriveFileVersion`, `setDriveSpaceSettings`, `commitDriveChanges`) — CHANGELOG.md; references/agent-part.md
+  (the skill `CloudDrive.Management`: owner consent of the write tools); the documentation of both tools
+- composer.json: the `suggest` text of ddd-agents names ^0.27.2; `require-dev` ddd-agents ^0.27.2
 
 ## New symbols
 
 - `CloudDriveManagementMCPPackage::buildWriteConsentConsequenceLine()` (public static) — references/agent-part.md,
-  SKILL.md. `SharedSpaceOutwardWriteConsentTest` and `RecordingOwnerConsentsService` (below `tests/`) are no public
-  surface.
+  SKILL.md.
+- `CloudDriveManagementMCPPackage::buildRestoreTargetPath()` (public static) — references/agent-part.md, CHANGELOG.md. The test classes below `tests/` (`SharedSpaceOutwardWriteConsentTest`, `RestoreDriveFilesConsentTest`, their
+  support classes) are no public surface.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
@@ -34,8 +38,6 @@ Since: v0.15.4
 - A shared space reached only through `findMountsOfReference()` still asks for consent with the setting false (the
   store builds those mounts without the registry); the write tools take their target mount from the registry, so no
   write runs through such a mount today.
-- `restoreDriveFiles` refuses a read-only mount but never asks for consent on a consent mount (unchanged behaviour,
-  noted here).
 - The trait's class documentation says "the console application exits on SIGTERM / SIGINT right away"; it does so on
   SIGQUIT too (wording only; carried over from 0.15.4).
 - README Install step 5 says a supervisor must forward SIGTERM; a supervisor that forwards SIGQUIT works as well

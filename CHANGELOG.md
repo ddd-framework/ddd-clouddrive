@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security: restore asked no consent on a WRITE_WITH_CONSENT mount (since 0.1.0).** `restoreDriveFiles` refused
+  only a read-only mount: a trashed file of a shared space came back, visible to the space's audience again, without
+  the owner's yes. It is now gated like `trashDriveFiles`, `organizeDriveFiles` and `createDriveFolder`
+  (`requireWriteAllowed()` on the effective write mode, `#[MCPToolRequiresOwnerConfirmation]`): a consent mount asks
+  the owner (target `<name> (drive/<id>)` in the space, `CloudDriveManagementMCPPackage::buildRestoreTargetPath()`;
+  the consequence line of the mount), the owner's click on the stored step runs it, and ddd-agents' setting
+  `AI.drives.outwardWritesNeedConsent` and its hook apply as for the other write tools. The tool takes
+  `OwnerConsentsService` as a new last, optional argument (fetched from the container when not given), so a direct
+  caller keeps working. Checked the other write tools:
+  `setDriveSpaceSettings` always asks; `commitDriveChanges` writes only the own drive; `rescanDriveFileVersion` asks
+  none on purpose (it re-runs a failed scan and changes no content, place or audience). Host step: none; a host test
+  that freezes the set of tools marked `MCPToolRequiresOwnerConfirmation` adds `restoreDriveFiles`.
 - **Fixed: ddd-agents' setting `AI.drives.outwardWritesNeedConsent` takes effect for shared spaces.** The agent store
   handed a writable shared space out as an explicit `WRITE_WITH_CONSENT` mount, which ddd-agents' setting leaves as it
   is. `CloudDriveAgentDriveStoreService::buildMount()` now keeps the granted mode (`READ_WRITE`) with
