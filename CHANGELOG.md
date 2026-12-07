@@ -8,16 +8,20 @@ No host step: no schema, configuration or API change of the host.
   (`rename`) and `createDriveFolder` (`name`) now check the name by the drive service's rule before the write gate
   (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`): a control, text-direction or invisible character
   (`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, `DriveNode::findUnsafeNameCharactersReason()`: C0/C1 controls,
-  U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069, U+200B–U+200D, U+2060, U+FEFF, U+180E; the list of the drive
-  service's `NAME_UNSAFE_CHARACTERS` from clouddrive-server 0.5.3), and also empty, `.`, `..`, a slash or more than 255
+  U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069, U+2028, U+2029, U+200B, U+2060, U+FEFF, U+180E, the tag
+  characters U+E0000–U+E007F, and a name of only the joiners U+200C / U+200D and blanks
+  (`DriveNode::JOINERS_ONLY_NAME_PATTERN`); the joiners inside a name (Persian and Indic names, emoji sequences) and
+  the emoji variation selectors U+FE0E / U+FE0F are allowed; the list of the drive service's `NAME_UNSAFE_CHARACTERS`
+  from clouddrive-server 0.5.3), and also empty, `.`, `..`, a slash or more than 255
   characters (`DriveNode::findInvalidNameReason()`, before only checked by the move after the card). The tool answers
   "`rename` refused, nothing was changed: …" with the characters written as `<U+202E>`; no consent is asked, so the
   owner never sees `Invoice<U+202E>fdp.exe` rendered as `Invoiceexe.pdf`.
 - **Fixed: stored names with such characters rendered invisibly on the card.** The target and consequence lines of
   every drive write's consent step (organize, create folder, trash, restore, and the space title of
   `setDriveSpaceSettings`) write those characters visibly as `<U+202E>`
-  (`CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`, `DriveNode::escapeUnsafeNameCharacters()`; a text
-  key keeps its template and escapes its values). A line without them is unchanged, so its lines hash is too. Only a
+  (`CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`, `DriveNode::escapeUnsafeNameCharacters()` over
+  `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`: the refused characters and the joiners U+200C / U+200D, which are
+  allowed in a name but still written as `<U+200D>` on a card; a text key keeps its template and escapes its values). A line without them is unchanged, so its lines hash is too. Only a
   step on a stored name or path that holds such a character reads differently: one stored before 0.15.8 fails closed on
   the click and is asked again. `DriveNode::findInvalidNameReason()` is unchanged: stored names stay usable.
 

@@ -18,7 +18,8 @@ Since: v0.15.7
 
 ## New symbols
 
-- `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, `DriveNode::findUnsafeNameCharactersReason()`,
+- `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, `DriveNode::JOINERS_ONLY_NAME_PATTERN`,
+  `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`, `DriveNode::findUnsafeNameCharactersReason()`,
   `DriveNode::escapeUnsafeNameCharacters()` — references/agent-part.md, SKILL.md, CHANGELOG.md; the list mirrors the
   drive service's (clouddrive-server 0.5.3, its docs/api.md 4.14).
 - `CloudDriveManagementMCPPackage::requireValidNewNodeName()`, `CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`
@@ -76,6 +77,10 @@ findings).
      U+200C and U+200D are refused although Persian, Indic scripts and emoji sequences need them in ordinary names.
      Both copies change together.
 - Tests: `php -d apc.enable_cli=0 vendor/bin/phpunit` 589 tests OK, 75 skipped.
+- Adjusted after the pass: ZWJ/ZWNJ allowed, tag characters and U+2028/2029 refused (review finding 3: U+200C / U+200D
+  allowed inside a name, a name of joiners and blanks only refused; the escape set `ESCAPED_NAME_CHARACTERS_PATTERN`
+  keeps the joiners, so card lines of names stored with one read and hash as before; U+FE0E / U+FE0F and the advisable
+  code points stay allowed; same change in the drive service's copy). Tests after the adjustment: 591 OK, 75 skipped.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
   1. "The agent's rename answers '`rename` refused, nothing was changed … <U+202E>'" → `ddd-module-clouddrive-specialist`
      (troubleshooting row; references/agent-part.md "Names on the card").

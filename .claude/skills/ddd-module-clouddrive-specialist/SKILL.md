@@ -193,9 +193,11 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
   and restore key by the resolved node (`buildNodeTargetKey()`: `<tool>|<space id>:<node id>`, organize plus its kind
   `|move`, `|rename`, `|metadata`), so a path and `drive/<id>` of one file are one target, a rename and a move two steps.
 - Names: `rename` and a new folder's `name` meet the drive service's name rule before the write gate
-  (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`: control, text-direction and invisible characters of
-  `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, then `findInvalidNameReason()`), so a refused name never reaches a card;
-  stored names that hold such characters are written as `<U+202E>` in every card line (`buildDisplaySafeConsentLine()`).
+  (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`: control, text-direction, line-separator, tag and
+  invisible characters of `DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN`, a name of joiners only, then
+  `findInvalidNameReason()`; the joiners U+200C / U+200D inside a name are allowed), so a refused name never reaches a
+  card; stored names that hold such characters, and the joiners, are written as `<U+202E>` in every card line
+  (`buildDisplaySafeConsentLine()`, `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`).
 - Skill `CloudDrive.Management` (`CloudDriveManagementMCPPackage`, right `CloudDriveAccountRights::USE_DRIVE`).
 
 Details: [references/agent-part.md](references/agent-part.md).

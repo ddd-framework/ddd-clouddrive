@@ -266,12 +266,17 @@ read differently (key, lines) and fail closed on the click; the owner is asked a
 Names on the card (0.15.8): a `rename` of `organizeDriveFiles` and the `name` of `createDriveFolder` meet the drive
 service's name rule before `requireWriteAllowed()` (`CloudDriveManagementMCPPackage::requireValidNewNodeName()`): a
 control, text-direction or invisible character (`DriveNode::findUnsafeNameCharactersReason()`, the list
-`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN` of the service's `NAME_UNSAFE_CHARACTERS`, clouddrive-server 0.5.3), then
+`DriveNode::UNSAFE_NAME_CHARACTERS_PATTERN` of the service's `NAME_UNSAFE_CHARACTERS`, clouddrive-server 0.5.3: controls,
+text-direction controls, U+2028 / U+2029, U+200B, U+2060, U+FEFF, U+180E, the tag characters U+E0000–U+E007F; a name
+of joiners and blanks only, `DriveNode::JOINERS_ONLY_NAME_PATTERN`; the joiners U+200C / U+200D inside a name and the
+emoji variation selectors U+FE0E / U+FE0F are allowed), then
 empty, `.`, `..`, a slash or more than 255 characters (`DriveNode::findInvalidNameReason()`). The tool answers with the
 refusal and asks no consent: the owner never sees `Invoice<U+202E>fdp.exe` rendered as `Invoiceexe.pdf`. Names stored
 before (paths in the target line, a destination folder, a restore's `<name> (drive/<id>)`, a space title) are written
 visibly as `<U+202E>` in the target and consequence lines (`CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine()`,
-`DriveNode::escapeUnsafeNameCharacters()`; a text key escapes its values, its template stays). A line without such
+`DriveNode::escapeUnsafeNameCharacters()` over `DriveNode::ESCAPED_NAME_CHARACTERS_PATTERN`: the refused characters
+and the joiners, so a card line of a name stored with a joiner reads, and hashes, as before the joiners were allowed;
+a text key escapes its values, its template stays). A line without such
 characters is unchanged, and so is its lines hash; a step stored before 0.15.8 on a name that holds one reads
 differently now and fails closed on the click (asked again). The target key is the node and does not change.
 

@@ -166,7 +166,7 @@ class UnsafeNodeNameConsentTest extends TestCase
 
     public function testTheRuleMatchesTheServiceList(): void
     {
-        foreach ([0x0000, 0x001F, 0x007F, 0x0085, 0x009F, 0x061C, 0x180E, 0x200B, 0x200D, 0x200E, 0x200F, 0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF] as $codePoint) {
+        foreach ([0x0000, 0x001F, 0x007F, 0x0085, 0x009F, 0x061C, 0x180E, 0x200B, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF, 0xE0000, 0xE0041, 0xE007F] as $codePoint) {
             self::assertNotNull(DriveNode::findUnsafeNameCharactersReason('a' . mb_chr($codePoint, 'UTF-8') . 'b'), sprintf('U+%04X', $codePoint));
         }
         foreach (['Rechnung März.pdf', 'عربي.txt', 'שלום.docx', '日本語.xlsx', 'emoji 🎉.png'] as $name) {
@@ -174,6 +174,26 @@ class UnsafeNodeNameConsentTest extends TestCase
         }
         self::assertSame('a name must be valid UTF-8', DriveNode::findUnsafeNameCharactersReason("bad\xC3\x28"));
         self::assertNull(DriveNode::findInvalidNameReason(self::SPOOFED_NAME), 'a stored name stays valid for listing and moves');
+    }
+
+    public function testJoinersAreAllowedInsideANameButNotAlone(): void
+    {
+        // Persian with a ZWNJ, a family emoji ZWJ sequence, emoji variation selectors
+        foreach (["\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}.txt", "family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}.png", "heart \u{2764}\u{FE0F}\u{2764}\u{FE0E}.png"] as $name) {
+            self::assertNull(DriveNode::findUnsafeNameCharactersReason($name), bin2hex($name));
+        }
+        foreach (["\u{200D}", "\u{200C} \u{200D}"] as $name) {
+            self::assertStringContainsString('joiners', (string)DriveNode::findUnsafeNameCharactersReason($name), bin2hex($name));
+        }
+    }
+
+    public function testTheCardOfAStoredNameWithAJoinerReadsAsBefore(): void
+    {
+        $consentLine = OwnerConsentLine::of(DriveOrganizeConsentStepTexts::ORGANIZE_RENAME_CONSEQUENCE_LINE_MESSAGE, ['newName' => "Ar\u{200D}chive"]);
+        $escapedLine = CloudDriveManagementMCPPackage::buildDisplaySafeConsentLine($consentLine);
+        self::assertInstanceOf(OwnerConsentLine::class, $escapedLine);
+        self::assertSame(['newName' => 'Ar<U+200D>chive'], $escapedLine->replacements, 'the escape of 0.15.8 before the joiners were allowed');
+        self::assertSame("tag<U+E0041> line<U+2028>", DriveNode::escapeUnsafeNameCharacters("tag\u{E0041} line\u{2028}"));
     }
 
     protected function findRequestOfHeldOrganize(DriveFilesOrganizeRequestDto $organizeRequestDto): OwnerConsentRequest
