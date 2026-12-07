@@ -95,6 +95,26 @@ Since: v0.14.2
   cross-space search sends `includeSystem=false` when not set. Unit tests cover the settings rules (`scan` false,
   missing, unreadable with one ask per 30 s, `work` scanned by the service) and the segment pattern. `vendor/bin/phpunit`
   with the integration suite (PostgreSQL 5436): 525 tests green, none skipped; `web/`: typecheck and 259 tests green.
+- Second pass over `5a89a1a` (a session that built neither the release nor the review fixes; code, the drive
+  service's path resolution and system marking at its committed HEAD, ddd-agent-browser's web root, ddd-agents'
+  listing output). The sink's refusal holds against the forms tried: case (`Work/`) and look-alike or zero-width names
+  are other folders, both sides compare a root name byte-exactly and the service normalizes no names; `./work`,
+  `/work`, `work//x` and URL-encoded segments are unsafe and fall back to `web/<domain>`; `work/` is `work`;
+  `drive/<id>` is a literal path (the sink sends `folderPath`, the service never resolves a reference there); a rename
+  of `work` unmarks and scans its subtree on the service; equal bytes never reuse a blob released unscanned (the
+  service's reservation and F6 skip `isScanSkipped`); a downloads root below `work/` is refused file by file. Not
+  covered, as the check is the client's: a `scan` change reaches a process after up to 600 s, a refresh that fails
+  after expiry answers `work` only, and a folder taken out of `systemFolders` stays system and unscanned while the sink
+  allows it. The fallback "unreadable: `work` only" is acceptable because the write needs the same service; refusing
+  every system folder except `.agent` is not possible there, the names come from the settings that failed. `listFiles`
+  and `findFiles` agree for the own drive and a mounted space (`includesSystemNodesBelow()`); a connected drive goes to
+  its provider and has no system nodes. Internal callers of the searches all send a bool; the screen sends false for
+  search, cross-space search, children, family counts and folders. Gaps filled: browser-file-sink.md (what the refusal
+  does not cover), agent-part.md (`totalCount` counts hidden system folders), SKILL.md Troubleshooting (the list calls
+  that send nothing for false). `vendor/bin/phpunit` with the integration suite (port 18189, PostgreSQL 5436) against
+  the drive service's working tree: 75 errors, all one server-side cause (an uncommitted change there drops a
+  `DriveBlobs` column and the schema step refuses the destructive diff); against an export of its committed HEAD:
+  525 tests green. `web/`: typecheck and 259 tests green.
 - Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (agent-part.md,
   browser-file-sink.md, scan-and-malware-scanners.md, web-screen-and-places.md, two Troubleshooting rows from the
   change and one from the pass); no new trigger needed, "agent part", the drive search, the browser sink and the
@@ -131,5 +151,16 @@ Since: v0.14.2
 - The browser sink's refusal of an unscanned system folder is per file: ddd-agent-browser's `folder` argument still
   takes `work/<x>` (its `readFolder()` checks the shape only), so a download job there ends with every file refused
   and the reason on each line instead of an early answer of the tool.
+- The scan rule of the browser sink is enforced by the client only: the drive service takes an untrusted write
+  (`isContentUntrusted`) into a system folder whose `scan` is off. A refusal (or a forced scan) of such writes on the
+  service would close the 600 s window after a `scan` change, the stale fallback after a failed refresh
+  (`DriveServiceSettingsService.php:115`) and a folder taken out of `systemFolders`.
+- With a service before 0.5.0 `.agent` counts as scanned (`DriveServiceSettingsService.php:30`); a host that named
+  `.agent` in that service's `systemFolders` had it released unscanned there.
+- `listFiles` at a mount's root announces `totalCount` from `childCount`, hidden system folders included
+  (`CloudDriveAgentDriveStoreService.php:222`); ddd-agents' "+N more" may promise entries no page answers.
+- The list calls send nothing for `includeSystem` false (`DriveNodesService.php:356`, `:408`, `:570`, `:579`,
+  `DriveArchivesService.php:54`), so the service shows system nodes to a MANAGE caller; the screen's uploader filter
+  (`web/src/screen/useCloudDriveFileAdapter.ts:343`) does not set it and lists uploaders of `work/` files to a manager.
 - A host whose drive service is unreachable when the sink asks for the settings refuses only `work` for 30 s (a
   further unscanned system folder of its own configuration is not known then); the write itself fails in that case.

@@ -31,6 +31,17 @@ like any other); always `work` (`KNOWN_UNSCANNED_SYSTEM_FOLDER_NAMES`) unless th
 Settings that cannot be read: `work` only, asked again after `UNAVAILABLE_RETRY_SECONDS` (30 s). Names compare exactly,
 as the drive compares a root folder's name (`Work/`, `research/work/` are ordinary folders).
 
+What the refusal does not cover (the check is the client's; the drive itself takes an untrusted write into a folder
+whose `scan` is off):
+- The target is always a path of the own drive: `drive/123` is a folder `drive` with a subfolder `123`, never a
+  reference. `./work`, `/work`, `work//x`, `%77ork` are unsafe and fall back to `web/<domain>`; `work/` is `work`.
+- A change of `scan` on the service reaches a client process after at most `CACHE_SECONDS` (600 s); until then the old
+  list decides. A refresh that fails after the cache expired answers `work` only, not the last known list.
+- A system folder taken out of the service's `systemFolders` keeps its nodes as system nodes, released unscanned
+  (service 0.5.0: a system node below no configured folder is not scanned), while the sink no longer refuses it.
+- A downloads root `AI.Browser.downloads.rootFolder` below `work/` is refused for every file (the browser module does
+  not check the root's place).
+
 `.agent` is a system folder of the service from 0.5.0: hidden from the owner's lists, and its files ARE
 malware-scanned on ingest like any download: the service scans a system folder by its own `scan` option
 (`systemFolders.<name>.scan`: `.agent` true, `work` false).

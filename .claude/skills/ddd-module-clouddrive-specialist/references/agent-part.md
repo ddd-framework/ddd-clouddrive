@@ -92,7 +92,8 @@ find its own scratch by a plain search, because a whole-drive search would list 
 the shell already sees its own folder (cwd `work/<conversation>/`); it finds it by naming that folder. `listFiles`
 follows the same rule (`includesSystemNodesBelow()` of the listed folder): the root of every mount, the own drive and a
 mounted space alike, hides them (since 0.15.0; before, a mounted space showed them), and the inside of a system folder
-named by path or reference is listed. A service before 0.5.0 never searches system nodes, `in` = a system folder then
+named by path or reference is listed. The listing's `totalCount` is the folder's `childCount` and counts the hidden
+system folders, so a root listing may announce more entries than any page answers. A service before 0.5.0 never searches system nodes, `in` = a system folder then
 finds nothing. System nodes are a matter of visibility, not a right: the service answers them to any reader that asks
 with `includeSystem` true (not given: only to a caller with MANAGE); the agent asks only below a system folder it
 names, and `readDocument` / `listFiles` reach a system file by its path or reference as before. Other agent paths
