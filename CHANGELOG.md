@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.15.7
+
+- **Changed (Composer):** require-dev ddd-agents `^0.28.1`; the bundle replacement of the organize steps needs ddd-agents 0.28.1 or later.
 
 - **Fixed: the owner's card of `organizeDriveFiles` did not show where a file moves or its new name.** The consent
   step's consequence line now names the destination folder (`moveTo`, as the folder's workspace path, also when the
