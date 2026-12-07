@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.5
 
 - **Security: restore asked no consent on a WRITE_WITH_CONSENT mount (since 0.1.0).** `restoreDriveFiles` refused
   only a read-only mount: a trashed file of a shared space came back, visible to the space's audience again, without
