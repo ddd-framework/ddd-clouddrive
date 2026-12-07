@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - **Changed (breaking for a host that relies on it): `DriveNodesService::findChildren()` hides system nodes by
   default.** `$includeSystem` defaults to `false` (was `true`); no caller in this package relied on true (the
