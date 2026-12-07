@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.1
 
 - **Changed (Composer):** require-dev ddd-agents moves to `^0.24.0`; the client runs unchanged beside ddd-agents 0.24 (a `MY_DRIVE` rule root fans out into one space for My Drive through the existing rule-root path).
 
