@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.8
 
 No host step: no schema, configuration or API change of the host.
 
