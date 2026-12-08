@@ -8,7 +8,7 @@ import type { ConfirmOptions } from '@mgamadeus/ddd-admin-ui/logic';
 import type { CloudDriveApi } from '../api.ts';
 import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
-import { driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
+import { drivePlaceReadOnlyText, driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
 import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
@@ -131,8 +131,9 @@ const unwrapAbortable = <TResult>(request: { unwrap: () => Promise<TResult>; abo
 export const externalDrivePurposeOf = (options: FileDownloadOptions): 'DOWNLOAD' | 'INLINE' => (drivePurposeOf(options) === 'DOWNLOAD' ? 'DOWNLOAD' : 'INLINE');
 
 /**
- * Why a change of an item is refused before any request (`null`: it may run): the space's right, then the provider's
- * answer for the item. An item the lists did not show is left to the server.
+ * Why a change of an item is refused before any request (`null`: it may run): the space's right, then a place set to
+ * read only (`isPlaceReadOnly`: the item lies in one or is one), then the provider's answer for the item. An item the
+ * lists did not show is left to the server.
  */
 export const externalDriveRefusalOf = (
   action: 'edit' | 'trash' | 'addInside',
@@ -145,6 +146,7 @@ export const externalDriveRefusalOf = (
     if (action !== 'trash' && !spaceRights.canWrite) return translateText('Your access to this drive does not include changes.');
   }
   if (fact === undefined) return null;
+  if (fact.isPlaceReadOnly) return drivePlaceReadOnlyText();
   const replacements = { provider: providerName, name: fact.name };
   if (action === 'trash') return fact.canTrash ? null : translateText('%provider% does not allow deleting “%name%”.', { replacements });
   if (fact.canEdit) return null;

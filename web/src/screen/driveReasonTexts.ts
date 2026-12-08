@@ -37,13 +37,20 @@ const DRIVE_REASON_TEXTS: Readonly<Record<string, string>> = {
   TOO_MANY: m('Too many files for one transfer.', { context: 'drive-reason' }),
   // a new name with a control, text-direction or invisible character: a refused row, or the 400 of a whole request
   NAME_UNSAFE_CHARACTERS: m('The name contains invisible or control characters. Please choose another name.', { context: 'drive-reason' }),
+  // a write into a place of a connected drive its owner set to read only (403 of the file manager and of the gate)
+  PLACE_READ_ONLY: m('This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.', { context: 'drive-reason' }),
 };
 
 /**
- * The codes of a refused request (400 with `reasonCode`) whose text the screen shows instead of the server's sentence:
- * rename, new folder, upload and "Copy to" in our spaces and in connected drives.
+ * The codes of a refused request whose text the screen shows instead of the server's sentence: a name with invisible
+ * characters (400; rename, new folder, upload and "Copy to" in our spaces and in connected drives) and a write into a
+ * place of a connected drive set to read only (403 `PLACE_READ_ONLY`: new folder, upload, copy into, rename, move,
+ * trash).
  */
-const DRIVE_REFUSAL_REASON_CODES: ReadonlySet<string> = new Set(['NAME_UNSAFE_CHARACTERS']);
+const DRIVE_REFUSAL_REASON_CODES: ReadonlySet<string> = new Set(['NAME_UNSAFE_CHARACTERS', 'PLACE_READ_ONLY']);
+
+/** The text of a write into a place of a connected drive set to read only (`PLACE_READ_ONLY`), in the person's language. */
+export const drivePlaceReadOnlyText = (): string => driveReasonTextOf('PLACE_READ_ONLY', null);
 
 /** The reason of a left-out entry: the text of its code, else the server's sentence, else the code itself. */
 export const driveReasonTextOf = (reasonCode: string | null | undefined, fallback: string | null | undefined): string => {

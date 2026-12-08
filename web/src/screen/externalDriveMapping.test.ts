@@ -16,10 +16,12 @@ import {
   externalDriveFolderViewsOf,
   externalDriveItemFactOf,
   externalDriveProviderNameOf,
+  externalDriveReadOnlyNoticeOf,
   externalDriveRightsOf,
   externalDriveRootTextOf,
   externalDriveSearchArgOf,
   externalDriveSpaceDetailOf,
+  externalDriveSpaceRightsOf,
   externalDriveStatusNoticeOf,
   externalDriveVisibilityTextOf,
   externalItemsNameUnknownFolders,
@@ -184,8 +186,10 @@ describe('an item of a connected drive as a file of the manager', () => {
       webViewLink: 'https://drive.google.com/file/d/abc/view',
       canEdit: true,
       canTrash: false,
+      isPlaceReadOnly: false,
       revision: 'rev-41',
     });
+    assert.equal(externalDriveItemFactOf(item({ canEdit: false, canTrash: false, isPlaceReadOnly: true })).isPlaceReadOnly, true);
     const readOnly = externalDriveItemFactOf(item({ canEdit: false, webViewLink: null, revision: null }));
     assert.equal(readOnly.canEdit, false);
     assert.equal(readOnly.webViewLink, null);
@@ -328,6 +332,18 @@ describe('the rights chip of the banner', () => {
   it('never names more than the server allows, whatever the level says', () => {
     assert.equal(externalDriveRightsOf(facts({ level: 'DELETE_WITH_APPROVAL', canWrite: true, canTrash: false })), 'WRITE');
     assert.equal(externalDriveRightsOf(facts({ level: 'DELETE_WITH_APPROVAL', canWrite: false, canTrash: true })), 'READ');
+  });
+
+  it('offers no write above the level the server reports (a place set to read only)', () => {
+    assert.equal(externalDriveRightsOf(facts({ level: 'READ', isPlaceReadOnly: true, canWrite: true, canTrash: true })), 'READ');
+    assert.deepEqual(externalDriveSpaceRightsOf(facts({ level: 'READ', isPlaceReadOnly: true, canWrite: true, canTrash: true })), { canWrite: false, canTrash: false });
+    assert.deepEqual(externalDriveSpaceRightsOf(facts({ level: 'DELETE_WITH_APPROVAL', canWrite: true, canTrash: true })), { canWrite: true, canTrash: true });
+    assert.deepEqual(externalDriveSpaceRightsOf(facts({ level: 'WRITE_WITH_APPROVAL', canWrite: true, canTrash: false })), { canWrite: true, canTrash: false });
+  });
+
+  it('says why a place is read only when its owner set it so', () => {
+    assert.equal(externalDriveReadOnlyNoticeOf(facts({ isPlaceReadOnly: true })), 'The owner of the connection set this place to read only: its files can be opened, but not changed.');
+    assert.equal(externalDriveReadOnlyNoticeOf(facts({ level: 'READ' })), 'You may read this space, but not change it.');
   });
 
   it('names what the release grants while the connection is expired or paused', () => {

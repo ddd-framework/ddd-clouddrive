@@ -1464,6 +1464,14 @@
       "hint": "Drive screen: why a file or folder was left out of a copy, a move, the trash, a restore or a final delete; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Short, friendly. Here: an entry of that name already exists in the target folder. German: „Den Namen gibt es dort schon.“"
     },
     {
+      "key": "The owner of the connection set this place to read only: its files can be opened, but not changed.",
+      "text": "The owner of the connection set this place to read only: its files can be opened, but not changed.",
+      "files": [
+        "screen/externalDriveMapping.ts"
+      ],
+      "hint": "Notice above the file list of a connected drive (e.g. a Google Drive folder) whose owner set this place to read only for the team: files can be opened and downloaded, but nothing can be uploaded, renamed, moved or deleted, also not by the person reading this. German: „Der Inhaber der Verbindung hat diesen Ort auf „nur lesen“ gestellt: Die Dateien lassen sich öffnen, aber nicht ändern.“"
+    },
+    {
       "key": "The provider could not export it.__drive-reason",
       "text": "The provider could not export it.",
       "context": "drive-reason",
@@ -1631,6 +1639,15 @@
       "hint": "Search over all places, a place whose search failed without a reason. German: „Dieser Ort konnte nicht durchsucht werden.“"
     },
     {
+      "key": "This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.__drive-reason",
+      "text": "This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen, connected drive (e.g. a Google Drive folder): why an upload, a new folder, a copy, a rename, a move or a delete was refused — the owner of the connection set this place (a released folder) to read only. Shown in the error of the dialog or the upload tray, or after a name in the notice of skipped entries. German: „Dieser Ort steht auf „nur lesen“: Hier lässt sich nichts hochladen, anlegen, hineinkopieren, umbenennen, verschieben oder löschen.“"
+    },
+    {
       "key": "Too many files for one transfer.__drive-reason",
       "text": "Too many files for one transfer.",
       "context": "drive-reason",
@@ -1765,7 +1782,8 @@
       "text": "You may read this space, but not change it.",
       "files": [
         "canvas/CloudDriveFolderCanvasBody.tsx",
-        "screen/CloudDriveScreen.tsx"
+        "screen/CloudDriveScreen.tsx",
+        "screen/externalDriveMapping.ts"
       ],
       "hint": "Notice above the drive's file list when the user may open and download files of this space but not upload, rename, move or delete."
     },

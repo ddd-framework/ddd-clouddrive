@@ -884,7 +884,13 @@ export interface DriveExternalSpaceFacts {
   rootKind: DriveExternalRootKind;
   /** A folder root's path in the account (`My Drive/Clients/Reports`); only for the connection's owner or a manager of it. */
   rootPath?: string | null;
+  /** The viewer's level here: `READ` in a place set to READ ({@link DriveExternalSpaceFacts.isPlaceReadOnly}). */
   level: DriveExternalFilesLevel;
+  /**
+   * The owner of the connection set the place of the root to READ: the level is `READ` although the connection allows
+   * more, every write answers 403 `PLACE_READ_ONLY` (ddd-clouddrive ≥ 0.16.1 with ddd-agents ≥ 0.38.0).
+   */
+  isPlaceReadOnly?: boolean | null;
   /** New folder, upload, replace, rename, move (level and a connected connection). */
   canWrite: boolean;
   /** Trash (level and a connected connection). */
@@ -958,6 +964,11 @@ export interface DriveExternalItem extends Omit<DriveNodeListItem, 'family'> {
   agentPath?: string | null;
   /** Who changed it last at the provider. */
   modifiedByName?: string | null;
+  /**
+   * The item lies in a place of the connection set to READ, or is such a place: no write at it or into it (`canEdit`,
+   * `canTrash` false); a write answers 403 `PLACE_READ_ONLY` (ddd-clouddrive ≥ 0.16.1 with ddd-agents ≥ 0.38.0).
+   */
+  isPlaceReadOnly?: boolean | null;
 }
 
 export interface DriveExternalSpacesResponse {

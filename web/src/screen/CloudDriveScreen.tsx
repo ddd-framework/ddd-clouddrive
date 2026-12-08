@@ -22,7 +22,7 @@ import { type CloudDriveAreaSearchContext, createCloudDriveAreaSearchHook } from
 import { DRIVE_EVENT_LABELS } from './driveFileMapping.ts';
 import { driveDeepLinkWritesOf, isDriveDeepLinkPending } from './driveDeepLink.ts';
 import { externalDriveDeleteConfirmOf } from './externalDriveActions.ts';
-import { EXTERNAL_DRIVE_GROUP_LABEL, driveAreaRefsOf, externalDriveProviderNameOf, isExternalDriveSpace, mergeDriveSpaceItems } from './externalDriveMapping.ts';
+import { EXTERNAL_DRIVE_GROUP_LABEL, driveAreaRefsOf, externalDriveProviderNameOf, externalDriveReadOnlyNoticeOf, externalDriveSpaceRightsOf, isExternalDriveSpace, mergeDriveSpaceItems } from './externalDriveMapping.ts';
 import { type ExternalDriveConnectionHrefBuilder, ExternalDriveProviderIcon, type ExternalDriveReconnectHrefBuilder, ExternalDriveSpaceBanner } from './ExternalDriveSpaceBanner.tsx';
 import { parseRecentDriveSpaceIds, RECENT_DRIVE_SPACES_STORAGE_ID, startDriveSpaceIdOf, withRecentDriveSpace } from './recentDriveSpaces.ts';
 import { useCloudDriveAreaHead } from './cloudDriveAreaHead.tsx';
@@ -531,7 +531,8 @@ export const CloudDriveScreen = ({
         title={heading}
         description={description}
         headerActions={headerActions}
-        canWrite={spaceItem?.canWrite ?? false}
+        // a connected drive: the level the server reports decides too (a place set to read only offers no write)
+        canWrite={(spaceItem?.canWrite ?? false) && (!externalSpace || externalDriveSpaceRightsOf(externalSpace.external).canWrite)}
         urlStateAdapter={listUrl}
         drawerUrlAdapter={drawerUrl}
         loadPdfJs={loadPdfJs}
@@ -585,7 +586,13 @@ export const CloudDriveScreen = ({
         renderAreaSettings={isPartner || externalSpace ? undefined : (renderAreaSettings ?? renderSpaceSettings)}
         formatEventType={eventLabel}
         // a locked place of a connected drive reads nothing: its lock says why, no "you may read" above it
-        readOnlyNotice={externalSpace && externalSpace.external.status !== 'CONNECTED' ? undefined : t('You may read this space, but not change it.')}
+        readOnlyNotice={
+          externalSpace && externalSpace.external.status !== 'CONNECTED'
+            ? undefined
+            : externalSpace
+              ? t(externalDriveReadOnlyNoticeOf(externalSpace.external))
+              : t('You may read this space, but not change it.')
+        }
       />
     </ConfirmContext.Provider>
   );

@@ -51,6 +51,7 @@ const fact = (overrides: Partial<ExternalDriveItemFact> = {}): ExternalDriveItem
   webViewLink: null,
   canEdit: true,
   canTrash: true,
+  isPlaceReadOnly: false,
   revision: 'rev-7',
   ...overrides,
 });
@@ -503,5 +504,37 @@ describe('names a connected drive refuses', () => {
       { results: { elements: [{ driveExternalItemId: 812, isOk: false, reasonCode: 'NAME_UNSAFE_CHARACTERS', reason: 'a name cannot contain <U+202E>' }] }, okCount: 0 } as never,
     ]);
     assert.deepEqual(result.skipped, [{ id: '812', reason: UNSAFE_NAME_TEXT }]);
+  });
+});
+
+describe('a place of a connected drive set to read only', () => {
+  const PLACE_READ_ONLY_TEXT = 'This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.';
+  const placeRefusal = {
+    status: 403,
+    data: { error: 'The place "Reports" of the connection "Team drive" is set to read only: …', reasonCode: 'PLACE_READ_ONLY', agentConnectionDriveRootId: 7001 },
+  };
+
+  it('refuses a change at an item of such a place before any request, by the place, not the provider', () => {
+    const provider = 'Google Drive';
+    const inPlace = fact({ canEdit: false, canTrash: false, isPlaceReadOnly: true });
+    assert.equal(externalDriveRefusalOf('edit', inPlace, { canWrite: true, canTrash: true }, provider), PLACE_READ_ONLY_TEXT);
+    assert.equal(externalDriveRefusalOf('trash', inPlace, { canWrite: true, canTrash: true }, provider), PLACE_READ_ONLY_TEXT);
+    assert.equal(externalDriveRefusalOf('addInside', fact({ name: 'Reports', isFolder: true, canEdit: false, isPlaceReadOnly: true }), { canWrite: true, canTrash: true }, provider), PLACE_READ_ONLY_TEXT);
+  });
+
+  it('says the refusal of the server in the person\'s language, status and code kept', async () => {
+    const { actions } = setup({ completionRefusal: { atCall: 1, error: placeRefusal } });
+    await assert.rejects(
+      actions.upload!({ areaKey: SPACE_ID, folderId: 640, file: upload('Plan.pdf'), links: [] } as never, { onProgress: () => undefined }),
+      (error: { status: number; data: { error: string; reasonCode: string; agentConnectionDriveRootId: number } }) =>
+        error.status === 403 && error.data.error === PLACE_READ_ONLY_TEXT && error.data.reasonCode === 'PLACE_READ_ONLY' && error.data.agentConnectionDriveRootId === 7001
+    );
+  });
+
+  it('says a skipped item of a bulk action by the same text', () => {
+    const result = externalDriveEntriesResultOf([
+      { results: { elements: [{ driveExternalItemId: 812, isOk: false, reasonCode: 'PLACE_READ_ONLY', reason: 'The place … is set to read only' }] }, okCount: 0 } as never,
+    ]);
+    assert.deepEqual(result.skipped, [{ id: '812', reason: PLACE_READ_ONLY_TEXT }]);
   });
 });

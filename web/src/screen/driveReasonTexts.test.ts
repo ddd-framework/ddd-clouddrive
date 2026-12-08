@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { driveReasonTextOf, driveRefusalTextOf, withDriveRefusalText, withDriveRefusalTexts } from './driveReasonTexts.ts';
+import { drivePlaceReadOnlyText, driveReasonTextOf, driveRefusalTextOf, withDriveRefusalText, withDriveRefusalTexts } from './driveReasonTexts.ts';
 
 const UNSAFE_NAME_TEXT = 'The name contains invisible or control characters. Please choose another name.';
 
@@ -49,5 +49,20 @@ describe('texts of refused names', () => {
     await assert.rejects(actions.trashFiles(), (error: { data: { error: string } }) => error.data.error.startsWith('"rename" refused'));
     assert.equal('checkUploadNames' in actions, true);
     assert.equal(actions.checkUploadNames, undefined);
+  });
+});
+
+describe('texts of a place set to read only', () => {
+  const PLACE_READ_ONLY_TEXT = 'This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.';
+
+  it('reads the 403 of a write into such a place by its code and keeps status, code and place', () => {
+    const refusal = { status: 403, data: { error: 'The place "Reports" … is set to read only', reasonCode: 'PLACE_READ_ONLY', agentConnectionDriveRootId: 7001 } };
+    assert.equal(driveRefusalTextOf(refusal), PLACE_READ_ONLY_TEXT);
+    assert.equal(drivePlaceReadOnlyText(), PLACE_READ_ONLY_TEXT);
+    assert.deepEqual(withDriveRefusalText(refusal), {
+      status: 403,
+      data: { error: PLACE_READ_ONLY_TEXT, reasonCode: 'PLACE_READ_ONLY', agentConnectionDriveRootId: 7001 },
+    });
+    assert.equal(driveReasonTextOf('PLACE_READ_ONLY', 'The place … is set to read only'), PLACE_READ_ONLY_TEXT);
   });
 });

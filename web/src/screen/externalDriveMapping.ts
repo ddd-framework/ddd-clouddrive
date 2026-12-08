@@ -180,6 +180,8 @@ export interface ExternalDriveItemFact {
   webViewLink: string | null;
   canEdit: boolean;
   canTrash: boolean;
+  /** The item lies in a place set to read only, or is one (`isPlaceReadOnly`). */
+  isPlaceReadOnly: boolean;
   revision: string | null;
 }
 
@@ -191,6 +193,7 @@ export const externalDriveItemFactOf = (item: DriveExternalItem): ExternalDriveI
   webViewLink: item.webViewLink ?? null,
   canEdit: item.canEdit === true,
   canTrash: item.canTrash === true,
+  isPlaceReadOnly: item.isPlaceReadOnly === true,
   revision: item.revision ?? null,
 });
 
@@ -259,14 +262,15 @@ const WRITE_LEVELS: readonly DriveExternalFilesLevel[] = ['WRITE_WITH_APPROVAL',
 const TRASH_LEVELS: readonly DriveExternalFilesLevel[] = ['DELETE_WITH_APPROVAL', 'SEND_WITH_APPROVAL', 'SEND_BY_RULE'];
 
 /**
- * The rights of the chip. A usable connection: what the server answers (`canWrite`, `canTrash`). A connection that is
- * expired or paused answers both as false; the chip then names what the release grants (`level`), and the banner's
- * notice says why nothing works right now.
+ * The rights of the chip, and of the writes the screen offers. A usable connection: what the server answers
+ * (`canWrite`, `canTrash`), never above the level it reports (`level`: `READ` in a place set to read only). A
+ * connection that is expired or paused answers both as false; the chip then names what the release grants (`level`),
+ * and the banner's notice says why nothing works right now.
  */
 export const externalDriveRightsOf = (external: Pick<DriveExternalSpaceFacts, 'level' | 'canWrite' | 'canTrash' | 'status'>): ExternalDriveRights => {
   const isConnected = external.status === 'CONNECTED';
-  const canWrite = isConnected ? external.canWrite === true : WRITE_LEVELS.includes(external.level);
-  const canTrash = isConnected ? external.canTrash === true : TRASH_LEVELS.includes(external.level);
+  const canWrite = WRITE_LEVELS.includes(external.level) && (!isConnected || external.canWrite === true);
+  const canTrash = TRASH_LEVELS.includes(external.level) && (!isConnected || external.canTrash === true);
   if (!canWrite) return 'READ';
   return canTrash ? 'WRITE_AND_TRASH' : 'WRITE';
 };
@@ -280,6 +284,18 @@ export const EXTERNAL_DRIVE_RIGHTS_LABELS: Readonly<Record<ExternalDriveRights, 
 
 /** The chip's tone: reading is neutral, writing informs, deleting warns. */
 export const EXTERNAL_DRIVE_RIGHTS_TONES = { READ: 'neutral', WRITE: 'info', WRITE_AND_TRASH: 'warning' } as const satisfies Readonly<Record<ExternalDriveRights, string>>;
+
+/** What the viewer may write in a connected drive by the level the server reports: the screen hides every other write. */
+export const externalDriveSpaceRightsOf = (external: Pick<DriveExternalSpaceFacts, 'level' | 'canWrite' | 'canTrash' | 'status'>): { canWrite: boolean; canTrash: boolean } => {
+  const rights = externalDriveRightsOf(external);
+  return { canWrite: rights !== 'READ', canTrash: rights === 'WRITE_AND_TRASH' };
+};
+
+/** The notice above a connected drive the viewer may only read: a place set to read only names its owner's choice. */
+export const externalDriveReadOnlyNoticeOf = (external: Pick<DriveExternalSpaceFacts, 'isPlaceReadOnly'>): string =>
+  external.isPlaceReadOnly === true
+    ? m('The owner of the connection set this place to read only: its files can be opened, but not changed.')
+    : m('You may read this space, but not change it.');
 
 /** The notice of a connection that cannot be used (`null`: it is connected). */
 export const externalDriveStatusNoticeOf = (status: string | null | undefined): string | null => {

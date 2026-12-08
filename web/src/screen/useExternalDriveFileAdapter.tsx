@@ -39,6 +39,7 @@ import {
   externalDriveProviderNameOf,
   EXTERNAL_DRIVE_TYPES_BY_FAMILY,
   externalDriveSearchArgOf,
+  externalDriveSpaceRightsOf,
   externalItemsNameUnknownFolders,
   hasExternalDocumentView,
   isExternalDriveSearch,
@@ -480,7 +481,8 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
         buildExternalDriveFileActions(triggers, {
           spaceId,
           rootNodeId,
-          getSpaceRights: () => (spaceOfLastRender ? { canWrite: spaceOfLastRender.external.canWrite === true, canTrash: spaceOfLastRender.external.canTrash === true } : null),
+          // the level the server reports decides too: a place set to read only offers no write
+          getSpaceRights: () => (spaceOfLastRender ? externalDriveSpaceRightsOf(spaceOfLastRender.external) : null),
           getProviderName: providerName,
           getPlaceLine: () =>
             spaceOfLastRender
