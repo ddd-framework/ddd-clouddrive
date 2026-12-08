@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.1
 
 Host steps (all optional; nothing breaks without them):
 
