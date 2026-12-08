@@ -29,6 +29,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversationWidget;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Exceptions\DriveUnsafeNodeNameException;
@@ -449,6 +450,40 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $agentDriveFileContent = $this->getContentService()->readForAgent($driveSpace, $driveReach, $driveExternalItem, $maxBytes, $accountId);
         $agentDriveFileContent->workspacePath = $agentDrivePath->agentDriveMount->getPathPrefix() . (string)$driveExternalItem->path;
         return $agentDriveFileContent;
+    }
+
+    /**
+     * The `DriveFolder` block of a folder of a connected drive (`showDriveFolder`): the folder under the call's reach,
+     * its reference `external/<id>`, the space's title and the card's facts from one listing of the folder
+     * ({@see DriveFolderConversationWidget::applyFolderContentsOfExternalItems()}). The canvas reads the folder again
+     * under the viewer's reach.
+     *
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function buildFolderWidgetOfPath(AgentToolCallProvenance $callProvenance, AgentDrivePath $folderPath): DriveFolderConversationWidget
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($folderPath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $folderItem = $this->resolveItem($driveSpace, $driveReach, $folderPath, $accountId);
+        if (!$folderItem->isFolder()) {
+            throw new BadRequestException('showDriveFolder opens a folder; a file is shown with showFiles.');
+        }
+        $driveFolderWidget = new DriveFolderConversationWidget();
+        $driveFolderWidget->driveSpaceId = (int)$driveSpace->id;
+        $driveFolderWidget->externalItemId = (int)$folderItem->id;
+        $driveFolderWidget->reference = $folderItem->buildReference();
+        $isRoot = $folderItem->parentProviderItemId === null;
+        $driveFolderWidget->name = $isRoot ? null : mb_substr(DriveNode::escapeUnsafeNameCharacters((string)$folderItem->displayName), 0, 160);
+        $driveFolderWidget->path = '/' . trim((string)$folderItem->path, '/');
+        $driveFolderWidget->spaceTitle = mb_substr(DriveNode::escapeUnsafeNameCharacters((string)$driveSpace->title), 0, 160);
+        try {
+            $driveFolderWidget->applyFolderContentsOfExternalItems($this->getContentService()->listFolder($driveSpace, $driveReach, trim((string)$folderItem->path, '/'), $accountId));
+        } catch (NotFoundException|ForbiddenException|BadRequestException $listingRefusal) {
+            // the card still opens the folder; its facts are left out
+            DDDService::instance()->getLogger()->info('[CloudDrive] the facts of a connected folder card were not read', ['reason' => $listingRefusal->getMessage()]);
+        }
+        return $driveFolderWidget;
     }
 
     public function buildAgentDriveFile(AgentDriveMount $agentDriveMount, DriveExternalItem $driveExternalItem): AgentDriveFile

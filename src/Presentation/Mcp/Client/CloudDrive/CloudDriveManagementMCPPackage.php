@@ -431,6 +431,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * Opens a drive folder for the owner in the canvas beside the chat: a small file manager in which they walk into
      * folders, preview and download files and — by their own rights on the space — upload, rename, move and trash. Use
      * it when the owner should look through a folder, pick from it or tidy it; a few named files are `showFiles`.
+     * A folder of a connected drive (`drivespaces/<name>/…`, `external/<id>`) opens the same way.
      *
      * @example {"path": "reports"}
      * @example {"path": "drivespaces/library/Brand", "title": "Logos and templates"}
@@ -446,13 +447,38 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
         AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
-        // a folder of a connected external drive has no node of ours: the folder view is ours only (drive lane)
         // the call is passed for ddd-agents' named mounts (an older ddd-agents ignores the argument)
         $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveStoresService->findMountsOfCall($callProvenance), (string)($requestDto->path ?? ''), $callProvenance);
         if (ExternalDriveAgentStoreService::isExternalMount($agentDrivePath->agentDriveMount)) {
-            throw new BadRequestException(sprintf('showDriveFolder opens folders of our drives only; %s lies in a connected external drive: list it with listFiles, show single files with showFiles.', $agentDrivePath->getWorkspacePath()));
+            // a folder of a connected drive (`drivespaces/<name>/…`, `external/<id>`): read under the call's reach
+            /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+            $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+            $driveFolderWidget = $externalDriveAgentStoreService->buildFolderWidgetOfPath($callProvenance, $agentDrivePath);
+        } else {
+            $driveFolderWidget = $this->buildFolderWidgetOfNode($agentDriveStoresService, $driveNodesService, $cloudDriveAgentDriveStoreService, $callProvenance, (string)($requestDto->path ?? ''));
         }
-        $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, (string)($requestDto->path ?? ''));
+        $driveFolderWidget->title = $requestDto->title !== null && trim($requestDto->title) !== '' ? mb_substr(trim($requestDto->title), 0, 160) : null;
+        $driveFolderWidget->widgetSelfHydrationKey = $callProvenance->agentSpace?->getWidgetSelfHydrationKey();
+        $conversationWidgetDelivery = $aIConversationMessagesService->appendWidget($callProvenance, $driveFolderWidget);
+        $dictationNote = $driveFolderWidget->buildDictationNote($conversationWidgetDelivery, 'Say in one short sentence which folder is open.');
+        return DriveMcpResponseDto::withLines([], $dictationNote ?? 'The folder is open beside the chat. Write one short line about it; do not list its files and do not write a URL.');
+    }
+
+    /**
+     * The `DriveFolder` block of a folder of our drive: the node under the call's rights, its space's display name, the
+     * admin link and the card's facts from the first listing page (at most
+     * {@see DriveFolderConversationWidget::MAX_LISTED_ENTRIES} entries and one more to know there are more)
+     *
+     * @throws BadRequestException|NotFoundException
+     */
+    protected function buildFolderWidgetOfNode(
+        AgentDriveStoresService $agentDriveStoresService,
+        DriveNodesService $driveNodesService,
+        CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
+        AgentToolCallProvenance $callProvenance,
+        string $argument
+    ): DriveFolderConversationWidget {
+        $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $argument);
         $driveNode = $driveMountedNode->driveNode;
         if (!$driveNode->isFolder()) {
             throw new BadRequestException('showDriveFolder opens a folder; a file is shown with showFiles.');
@@ -463,16 +489,19 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveFolderWidget = new DriveFolderConversationWidget();
         $driveFolderWidget->driveSpaceId = (int)$driveNode->driveSpaceId;
         $driveFolderWidget->driveNodeId = (int)$driveNode->id;
+        $driveFolderWidget->reference = $driveNode->buildReference();
         $driveFolderWidget->name = $driveNode->isRoot() ? null : mb_substr((string)$driveNode->name, 0, 160);
         $driveFolderWidget->path = $driveNodesService->buildPath($driveNode);
         // the name the pickers show for the space (the host's label of what it belongs to), not its stored title
         $driveFolderWidget->spaceTitle = mb_substr($driveSpacesService->buildSpaceDisplayName($driveSpace), 0, 160);
         $driveFolderWidget->adminLink = static::buildAdminLinkOfNode($driveNode, $driveFolderWidget->path);
-        $driveFolderWidget->title = $requestDto->title !== null && trim($requestDto->title) !== '' ? mb_substr(trim($requestDto->title), 0, 160) : null;
-        $driveFolderWidget->widgetSelfHydrationKey = $callProvenance->agentSpace?->getWidgetSelfHydrationKey();
-        $conversationWidgetDelivery = $aIConversationMessagesService->appendWidget($callProvenance, $driveFolderWidget);
-        $dictationNote = $driveFolderWidget->buildDictationNote($conversationWidgetDelivery, 'Say in one short sentence which folder is open.');
-        return DriveMcpResponseDto::withLines([], $dictationNote ?? 'The folder is open beside the chat. Write one short line about it; do not list its files and do not write a URL.');
+        try {
+            $driveFolderWidget->applyFolderContentsOfDriveNodes($driveNodesService->findChildren($driveNode, null, DriveFolderConversationWidget::MAX_LISTED_ENTRIES + 1));
+        } catch (NotFoundException|BadRequestException|ForbiddenException $listingRefusal) {
+            // the card still opens the folder; its facts are left out
+            DDDService::instance()->getLogger()->info('[CloudDrive] the facts of a folder card were not read', ['reason' => $listingRefusal->getMessage()]);
+        }
+        return $driveFolderWidget;
     }
 
     /**
