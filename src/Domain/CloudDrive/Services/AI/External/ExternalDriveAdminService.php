@@ -305,7 +305,8 @@ class ExternalDriveAdminService extends Service
     protected function buildSpaceFacts(DriveSpace $driveSpace, DriveExternalSpace $driveExternalSpace, AgentConnection $agentConnection, int $accountId, bool $managesSystemConnections = false): DriveExternalSpaceFacts
     {
         $rootItemId = (string)$driveExternalSpace->externalRootItemId;
-        $level = $this->getAgentConnectionsService()->getEffectiveLevel($agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $accountId, AgentConnectionReach::ofPerson($rootItemId));
+        $connectionLevel = $this->getAgentConnectionsService()->getEffectiveLevel($agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $accountId, AgentConnectionReach::ofPerson($rootItemId));
+        $level = $this->lowerLevelBySpacePlaceOfPerson($connectionLevel, $driveSpace);
         $agentConnectionDriveRoot = $this->findDriveRoot($agentConnection, $rootItemId);
         $driveExternalSpaceFacts = new DriveExternalSpaceFacts();
         $driveExternalSpaceFacts->provider = (string)$agentConnection->provider;
@@ -315,6 +316,7 @@ class ExternalDriveAdminService extends Service
         $driveExternalSpaceFacts->driveRootId = isset($agentConnectionDriveRoot->id) ? (int)$agentConnectionDriveRoot->id : null;
         $driveExternalSpaceFacts->rootItemId = $rootItemId;
         $driveExternalSpaceFacts->level = $level;
+        $driveExternalSpaceFacts->isPlaceReadOnly = $level !== $connectionLevel;
         $driveExternalSpaceFacts->status = (string)$agentConnection->status;
         $isUsable = $agentConnection->isUsable();
         $driveExternalSpaceFacts->canWrite = $isUsable && static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE);
@@ -930,7 +932,9 @@ class ExternalDriveAdminService extends Service
         $offset = static::parseOffsetCursor($cursor);
         $pageItems = array_slice($children, $offset, $limit);
         $driveExternalItemsPage = new DriveExternalItemsPage();
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet($pageItems), $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
+        $connectionLevel = $this->findLevel($driveReach, $accountId);
+        $level = $this->lowerLevelByPlaceOfPerson($driveReach, $connectionLevel, $driveSpace, $folderItem);
+        $driveExternalItemsPage->items = static::markPlaceReadOnly($this->buildListItems($driveSpace, static::toItemSet($pageItems), $level, $this->findAgentMountName($driveSpace, $accountId)), $level !== $connectionLevel);
         if ($offset + count($pageItems) < count($children)) {
             $driveExternalItemsPage->nextCursor = (string)($offset + count($pageItems));
         }
@@ -965,7 +969,10 @@ class ExternalDriveAdminService extends Service
         $folderItems = array_values($contentService->findKnownFolders($driveSpace, static::MAX_KNOWN_FOLDERS + 1)->getElements());
         $driveExternalItemsPage = new DriveExternalItemsPage();
         $driveExternalItemsPage->isTruncated = count($folderItems) > static::MAX_KNOWN_FOLDERS;
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet(array_slice($folderItems, 0, static::MAX_KNOWN_FOLDERS)), $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
+        // the level at the root; a folder that is a place set to READ is marked on its own row
+        $connectionLevel = $this->findLevel($driveReach, $accountId);
+        $level = $this->lowerLevelByPlaceOfPerson($driveReach, $connectionLevel, $driveSpace, null);
+        $driveExternalItemsPage->items = static::markPlaceReadOnly($this->buildListItems($driveSpace, static::toItemSet(array_slice($folderItems, 0, static::MAX_KNOWN_FOLDERS)), $level, $this->findAgentMountName($driveSpace, $accountId)), $level !== $connectionLevel);
         return $driveExternalItemsPage;
     }
 
@@ -1004,7 +1011,13 @@ class ExternalDriveAdminService extends Service
         } catch (NotFoundException $notFoundException) {
             throw DriveExternalNotFoundAtProviderException::forReason(DriveExternalNotFoundAtProviderException::REASON_ITEM_NOT_FOUND_AT_PROVIDER, $notFoundException->getMessage(), null, null);
         }
-        return $this->buildItemDetails($driveSpace, $insideItem, $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
+        $connectionLevel = $this->findLevel($driveReach, $accountId);
+        $level = $this->lowerLevelByPlaceOfPerson($driveReach, $connectionLevel, $driveSpace, $insideItem);
+        $driveExternalItemDetails = $this->buildItemDetails($driveSpace, $insideItem, $level, $this->findAgentMountName($driveSpace, $accountId));
+        if ($level !== $connectionLevel && isset($driveExternalItemDetails->item)) {
+            $driveExternalItemDetails->item->isPlaceReadOnly = true;
+        }
+        return $driveExternalItemDetails;
     }
 
     /**
@@ -1138,7 +1151,10 @@ class ExternalDriveAdminService extends Service
             }
         }
         $driveExternalItemsPage = new DriveExternalItemsPage();
-        $driveExternalItemsPage->items = $this->buildListItems($driveSpace, static::toItemSet([...$fileItems, ...$folderItems]), $this->findLevel($driveReach, $accountId), $this->findAgentMountName($driveSpace, $accountId));
+        // the level at the root; a hit that is a place set to READ is marked on its own row
+        $connectionLevel = $this->findLevel($driveReach, $accountId);
+        $level = $this->lowerLevelByPlaceOfPerson($driveReach, $connectionLevel, $driveSpace, null);
+        $driveExternalItemsPage->items = static::markPlaceReadOnly($this->buildListItems($driveSpace, static::toItemSet([...$fileItems, ...$folderItems]), $level, $this->findAgentMountName($driveSpace, $accountId)), $level !== $connectionLevel);
         $driveExternalItemsPage->nextCursor = $foundItems->nextPageToken;
         return $driveExternalItemsPage;
     }
@@ -1499,8 +1515,9 @@ class ExternalDriveAdminService extends Service
     public function createFolder(DriveSpace $driveSpace, int $accountId, ?int $parentItemId, string $name): DriveExternalItemDetails
     {
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
+        $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $folderItem);
         $this->requireProviderAllowsEdit($folderItem);
         $name = static::requireValidName($name);
         $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_CREATE_FOLDER);
@@ -1524,7 +1541,7 @@ class ExternalDriveAdminService extends Service
         $driveExternalItem = $this->requireItem($driveExternalItemId);
         $driveSpace = $this->requireSpace((int)$driveExternalItem->driveSpaceId);
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_UPDATE);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_UPDATE, $driveSpace, $driveExternalItem);
         if ($targetParentItemId === null && $name === null) {
             throw new BadRequestException('Name the new folder, the new name, or both.');
         }
@@ -1551,6 +1568,7 @@ class ExternalDriveAdminService extends Service
             if ((string)$targetFolderItem->providerItemId === (string)$driveExternalItem->parentProviderItemId) {
                 $targetFolderItem = null;
             } else {
+                $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $targetFolderItem);
                 $this->requireProviderAllowsEdit($targetFolderItem);
             }
         }
@@ -1587,7 +1605,7 @@ class ExternalDriveAdminService extends Service
         $driveExternalItem = $this->requireItem($driveExternalItemId);
         $driveSpace = $this->requireSpace((int)$driveExternalItem->driveSpaceId);
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_DELETE);
+        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_DELETE, $driveSpace, $driveExternalItem);
         if (($driveExternalItem->parentProviderItemId ?? null) === null) {
             throw new BadRequestException('The root of an external drive is never trashed.');
         }
@@ -1665,7 +1683,7 @@ class ExternalDriveAdminService extends Service
         $driveSpace = $this->requireSpace($driveSpaceId);
         $driveExternalItemIds = static::requireBulkItemIds($driveExternalItemIds);
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         $mountName = $this->findAgentMountName($driveSpace, $accountId);
         /** @var DriveExternalCopyRun $driveExternalCopyRun */
         $driveExternalCopyRun = $this->runPlaceRead(
@@ -1681,6 +1699,8 @@ class ExternalDriveAdminService extends Service
         );
         $driveExternalCopyRun->copyNameTemplate = $copyNameTemplate;
         $driveExternalCopyRun->copyNameTemplateNumbered = $copyNameTemplateNumbered;
+        // a target folder inside a place set to READ: refused before a file is read, stored or scanned
+        $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $driveExternalCopyRun->targetFolderItem);
         $this->requireProviderAllowsEdit($driveExternalCopyRun->targetFolderItem);
         $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
         foreach ($driveExternalItemIds as $driveExternalItemId) {
@@ -1870,7 +1890,7 @@ class ExternalDriveAdminService extends Service
         $driveSpace = $this->requireSpace($driveSpaceId);
         $driveNodeIds = static::requireBulkItemIds($driveNodeIds, 'driveNodeIds');
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         $mountName = $this->findAgentMountName($driveSpace, $accountId);
         /** @var DriveExternalCopyRun $driveExternalCopyRun */
         $driveExternalCopyRun = $this->runPlaceRead(
@@ -1886,6 +1906,8 @@ class ExternalDriveAdminService extends Service
         );
         $driveExternalCopyRun->copyNameTemplate = $copyNameTemplate;
         $driveExternalCopyRun->copyNameTemplateNumbered = $copyNameTemplateNumbered;
+        // a target folder inside a place set to READ: refused before a file is read, stored or scanned
+        $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $driveExternalCopyRun->targetFolderItem);
         $this->requireProviderAllowsEdit($driveExternalCopyRun->targetFolderItem);
         $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
         foreach ($driveNodeIds as $driveNodeId) {
@@ -2215,7 +2237,8 @@ class ExternalDriveAdminService extends Service
     public function reserveUpload(DriveSpace $driveSpace, int $accountId, DriveUploadRequest $driveUploadRequest): DriveUploadReservation
     {
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        // a place set to READ refuses before any byte is stored
+        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         // K9; the upload token stays with the host (its upload routes stream the bytes, D1)
         return $this->getExternalDriveBlobsService()->reserveUpload((int)$driveSpace->id, $driveUploadRequest)->reservation;
     }
@@ -2234,7 +2257,7 @@ class ExternalDriveAdminService extends Service
             throw new NotFoundException('Upload not found: it may already have arrived (reload the folder) or it expired (upload the file again).');
         }
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         return $driveBlob;
     }
 
@@ -2342,8 +2365,10 @@ class ExternalDriveAdminService extends Service
     ): DriveExternalItemDetails {
         $driveSpace = $this->requireSpace((int)$driveBlob->driveSpaceId);
         $driveReach = $this->requireReach($driveSpace, $accountId);
-        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, $driveSpace);
         $folderItem = $this->requireFolderOfSpace($driveSpace, $driveReach, $accountId, $parentItemId);
+        // a folder inside a place set to READ: refused before the bytes pass the intake (scan) or reach the provider
+        $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $folderItem);
         $name = trim($name);
         $existingItem = null;
         foreach ($this->findFreshChildren($driveSpace, $driveReach, $folderItem, $accountId)->getElements() as $childItem) {
@@ -2618,9 +2643,16 @@ class ExternalDriveAdminService extends Service
      *
      * @param string $level the account's FILES level for the space's root
      * @param string|null $agentMountName the agent's mount of the space ({@see findAgentMountName()}): each item gets its `agentPath`
+     *
+     * An item that is itself a place set to READ is marked on its own row (`isPlaceReadOnly`, no `canEdit` /
+     * `canTrash`; {@see ExternalDriveAgentStoreService::findReadOnlyPlaceItemIdsOfSpace()}, ddd-agents 0.38.0); the
+     * items of a list read inside such a place are marked by the read ({@see markPlaceReadOnly()}).
      */
     public function buildListItems(DriveSpace $driveSpace, DriveExternalItems $driveExternalItems, string $level, ?string $agentMountName = null): DriveExternalNodeListItems
     {
+        $readOnlyPlaceItemIds = static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE) && $this->arePersonPlaceLevelsAvailable()
+            ? $this->getAgentStoreService()->findReadOnlyPlaceItemIdsOfSpace((int)$driveSpace->id)
+            : [];
         $mirrorItemIdsByProviderItemId = [];
         foreach ($driveExternalItems->getElements() as $driveExternalItem) {
             $mirrorItemIdsByProviderItemId[(string)$driveExternalItem->providerItemId] = (int)$driveExternalItem->id;
@@ -2639,10 +2671,26 @@ class ExternalDriveAdminService extends Service
                 }
                 $parentItemId = $mirrorItemIdsByProviderItemId[$parentProviderItemId];
             }
-            $driveExternalNodeListItem = $this->buildListItem($driveExternalItem, $parentItemId, $canWrite, $canTrash);
+            $isItemPlaceReadOnly = in_array((string)$driveExternalItem->providerItemId, $readOnlyPlaceItemIds, true);
+            $driveExternalNodeListItem = $this->buildListItem($driveExternalItem, $parentItemId, $canWrite && !$isItemPlaceReadOnly, $canTrash && !$isItemPlaceReadOnly);
+            $driveExternalNodeListItem->isPlaceReadOnly = $isItemPlaceReadOnly;
             // the path is the mirror's own (filesystem names below the root): no query per item
             $driveExternalNodeListItem->agentPath = $agentMountName !== null && $agentMountName !== '' ? static::buildAgentPath($agentMountName, $driveExternalItem) : null;
             $driveExternalNodeListItems->add($driveExternalNodeListItem);
+        }
+        return $driveExternalNodeListItems;
+    }
+
+    /**
+     * The items of a list read inside a place set to READ (`$isPlaceReadOnly`: the read lowered the level by the place),
+     * marked `isPlaceReadOnly`; their `canEdit` / `canTrash` are false by the lowered level already
+     */
+    protected static function markPlaceReadOnly(DriveExternalNodeListItems $driveExternalNodeListItems, bool $isPlaceReadOnly): DriveExternalNodeListItems
+    {
+        if ($isPlaceReadOnly) {
+            foreach ($driveExternalNodeListItems->getElements() as $driveExternalNodeListItem) {
+                $driveExternalNodeListItem->isPlaceReadOnly = true;
+            }
         }
         return $driveExternalNodeListItems;
     }
@@ -2746,25 +2794,44 @@ class ExternalDriveAdminService extends Service
         return $this->getSpacesService()->requireReachOfSpaceForPerson($driveSpace, $accountId);
     }
 
-    /** The FILES level the account has with this reach (the release that holds the space's root, or the owner's) */
-    protected function findLevel(AgentConnectionDriveReach $driveReach, int $accountId): string
+    /**
+     * The FILES level the account works with: the level of its reach (the release that holds the space's root, or the
+     * owner's), lowered by the place a person writes into when `$driveSpace` is named
+     * ({@see lowerLevelByPlaceOfPerson()}: READ inside a place set to READ, ddd-agents 0.38.0). Without `$driveSpace`
+     * the level of the reach alone.
+     *
+     * @param DriveExternalItem|null $placeItem the folder or item the person works at (null: the space's root)
+     */
+    protected function findLevel(AgentConnectionDriveReach $driveReach, int $accountId, ?DriveSpace $driveSpace = null, ?DriveExternalItem $placeItem = null): string
     {
-        return $this->getAgentConnectionsService()->getEffectiveLevel(
+        $level = $this->getAgentConnectionsService()->getEffectiveLevel(
             $driveReach->agentConnection,
             AgentConnectionPermission::CAPABILITY_FILES,
             $accountId,
             $driveReach->agentConnectionReach ?? AgentConnectionReach::ofPerson()
         );
+        return $driveSpace !== null ? $this->lowerLevelByPlaceOfPerson($driveReach, $level, $driveSpace, $placeItem) : $level;
     }
 
     /**
      * The level of the account when it is enough for the operation (the gate checks it again right before the
-     * provider call; here a person gets a clear answer before anything is prepared).
+     * provider call; here a person gets a clear answer before anything is prepared, read or stored). With
+     * `$driveSpace` the place counts as well: a write into a place set to READ answers 403
+     * `AgentConnectionPlaceReadOnlyException` (`reasonCode` `PLACE_READ_ONLY`, `agentConnectionDriveRootId`), as the
+     * gate's own refusal ({@see findReadOnlyPlaceOfPerson()}).
      *
+     * @param DriveExternalItem|null $placeItem the item the write changes, or the folder it writes into (null: the space's root)
+     * @param DriveExternalItem|null $targetFolderItem the folder a move puts the item into (its place counts too)
      * @throws ForbiddenException
      */
-    protected function requireLevelFor(AgentConnectionDriveReach $driveReach, int $accountId, string $operation): string
-    {
+    protected function requireLevelFor(
+        AgentConnectionDriveReach $driveReach,
+        int $accountId,
+        string $operation,
+        ?DriveSpace $driveSpace = null,
+        ?DriveExternalItem $placeItem = null,
+        ?DriveExternalItem $targetFolderItem = null
+    ): string {
         $level = $this->findLevel($driveReach, $accountId);
         if (!static::isLevelEnoughFor($level, $operation)) {
             throw new ForbiddenException(sprintf(
@@ -2774,7 +2841,231 @@ class ExternalDriveAdminService extends Service
                 AgentConnectionPermission::levelNeededFor($operation, false)
             ));
         }
+        if ($driveSpace !== null) {
+            $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $placeItem);
+            if ($targetFolderItem !== null) {
+                $this->requirePlaceAllowsPersonWrite($driveReach, $driveSpace, $targetFolderItem);
+            }
+        }
         return $level;
+    }
+
+    /**
+     * Refuses a person's write at `$placeItem` (null: the space's root) when it lies in a place set to READ: 403
+     * `AgentConnectionPlaceReadOnlyException` (`reasonCode` `PLACE_READ_ONLY`), before anything is read, stored or
+     * scanned for the write. Nothing with ddd-agents before 0.38.0 ({@see findReadOnlyPlaceOfPerson()}).
+     *
+     * @throws ForbiddenException
+     */
+    protected function requirePlaceAllowsPersonWrite(AgentConnectionDriveReach $driveReach, DriveSpace $driveSpace, ?DriveExternalItem $placeItem): void
+    {
+        $readOnlyPlace = $this->findReadOnlyPlaceOfPerson($driveReach, $driveSpace, $placeItem);
+        if ($readOnlyPlace !== null) {
+            throw $this->buildPlaceReadOnlyRefusal($driveReach, $readOnlyPlace);
+        }
+    }
+
+    /**
+     * `$level` lowered by the place a person works at: `AgentConnectionPermission::lowerLevel($level,
+     * AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel(<place level>))`, so READ inside a place set to READ
+     * (the space's own place, a stricter place inside it, or one above it) and unchanged elsewhere: WRITE_WITH_APPROVAL
+     * and SEND_BY_RULE take nothing from a person ({@see findReadOnlyPlaceOfPerson()}). Unchanged with ddd-agents
+     * before 0.38.0 and without the column of place levels.
+     */
+    protected function lowerLevelByPlaceOfPerson(AgentConnectionDriveReach $driveReach, string $level, DriveSpace $driveSpace, ?DriveExternalItem $placeItem): string
+    {
+        if (!static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE)) {
+            // nothing a place could take away: no write action is offered anyway
+            return $level;
+        }
+        $readOnlyPlace = $this->findReadOnlyPlaceOfPerson($driveReach, $driveSpace, $placeItem);
+        return $readOnlyPlace !== null
+            ? AgentConnectionPermission::lowerLevel($level, AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel($readOnlyPlace->filesLevel))
+            : $level;
+    }
+
+    /**
+     * `$level` lowered by the space's own place only (the roots, no provider read): the level a list of places shows
+     * for the space ({@see buildSpaceFacts()}). A stricter place inside the space, or one above its root, shows at the
+     * folder lists ({@see lowerLevelByPlaceOfPerson()}); the gate refuses such a write in any case.
+     */
+    protected function lowerLevelBySpacePlaceOfPerson(string $level, DriveSpace $driveSpace): string
+    {
+        if (!static::isLevelEnoughFor($level, AgentConnectionAction::OPERATION_CREATE) || !$this->arePersonPlaceLevelsAvailable()) {
+            return $level;
+        }
+        return AgentConnectionPermission::lowerLevel(
+            $level,
+            AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel($this->getAgentStoreService()->findPlaceFilesLevelOfSpace((int)$driveSpace->id))
+        );
+    }
+
+    /**
+     * Whether the person's levels of places of ddd-agents 0.38.0 apply here: `personCeilingOfPlaceFilesLevel()`, the
+     * place refusal and the place reads exist, and the column of place levels does
+     * ({@see ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()}). False with an older ddd-agents: the
+     * screen and the checks behave as before, without an error.
+     */
+    public function arePersonPlaceLevelsAvailable(): bool
+    {
+        return method_exists(AgentConnectionDriveRoot::class, 'personCeilingOfPlaceFilesLevel')
+            && class_exists(static::PLACE_READ_ONLY_EXCEPTION_CLASS)
+            && method_exists(ExternalDriveAgentStoreService::PLACE_FILES_LEVELS_SERVICE_CLASS, 'findPlaceFilesLevelOfItem')
+            && $this->getAgentStoreService()->arePlaceFilesLevelsAvailable();
+    }
+
+    /** @var string The refusal of ddd-agents (0.38.0) of a person's write into a place set to READ */
+    public const string PLACE_READ_ONLY_EXCEPTION_CLASS = 'DDD\Domain\AI\Exceptions\Connections\AgentConnectionPlaceReadOnlyException';
+
+    /** @var string The gate's text of that refusal in ddd-agents (0.38.0): the same words before the gate is reached */
+    public const string PLACE_READ_ONLY_FOR_PERSON_CONSTANT = 'DDD\Domain\AI\Services\Connections\AgentConnectionOperationsService::PLACE_READ_ONLY_FOR_PERSON';
+
+    /**
+     * The place set to READ a person's write at `$placeItem` (null: the space's root) would touch, else null:
+     * 1. the space's own place ({@see ExternalDriveAgentStoreService::findPlaceFilesLevelOfSpace()}, the roots only);
+     * 2. while the connection has another place set to READ ({@see ExternalDriveAgentStoreService::findReadOnlyPlaceItemIdsOfSpace()}):
+     *    such a place on the path of the item — the item, the folders above it in the mirror up to the space's root, and
+     *    the folders above that root at the provider ({@see findAncestorIdsOfRoot()}, cached) — read then as the gate
+     *    reads it (`AgentConnectionDrivePlaceLevelsService::findPlaceFilesLevelOfItem()`: the strictest place, its row
+     *    and name). No place set to READ on the path: no provider read at all.
+     * Null without person place levels ({@see arePersonPlaceLevelsAvailable()}): ddd-agents before 0.38.0 or without the
+     * column of place levels.
+     *
+     * @return \DDD\Domain\AI\Entities\Connections\AgentConnectionDrivePlaceLevel|null
+     */
+    protected function findReadOnlyPlaceOfPerson(AgentConnectionDriveReach $driveReach, DriveSpace $driveSpace, ?DriveExternalItem $placeItem): ?object
+    {
+        if (!$this->arePersonPlaceLevelsAvailable()) {
+            return null;
+        }
+        $externalDriveAgentStoreService = $this->getAgentStoreService();
+        $driveSpaceId = (int)$driveSpace->id;
+        $rootItemId = trim((string)($this->getSpacesService()->findBindingOfSpace($driveSpaceId)?->externalRootItemId ?? ''));
+        $spacePlaceLevel = $externalDriveAgentStoreService->findPlaceFilesLevelOfSpace($driveSpaceId);
+        if ($spacePlaceLevel !== null && AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel($spacePlaceLevel) === AgentConnectionPermission::LEVEL_READ) {
+            return $this->buildPlaceLevelOfRoot($driveReach->agentConnection, $rootItemId, (string)$driveSpace->title);
+        }
+        $readOnlyPlaceItemIds = array_values(array_diff($externalDriveAgentStoreService->findReadOnlyPlaceItemIdsOfSpace($driveSpaceId), [$rootItemId]));
+        if ($readOnlyPlaceItemIds === [] || $rootItemId === '') {
+            return null;
+        }
+        $pathItemIds = [...$this->findMirrorPathIdsOfItem($driveSpace, $placeItem, $rootItemId), ...$this->findAncestorIdsOfRoot($driveReach, $driveSpaceId, $rootItemId)];
+        $matchedPlaceItemIds = array_values(array_intersect($pathItemIds, $readOnlyPlaceItemIds));
+        if ($matchedPlaceItemIds === []) {
+            return null;
+        }
+        $providerItemId = trim((string)($placeItem->providerItemId ?? '')) !== '' ? (string)$placeItem->providerItemId : $rootItemId;
+        try {
+            $drivePlaceLevel = $this->getPlaceLevelsService()->findPlaceFilesLevelOfItem($driveReach->agentConnection, $driveReach->driveAdapter, $providerItemId);
+        } catch (AgentConnectionRefusedException) {
+            // the provider does not answer for the item now: the place set to READ on its path decides
+            $drivePlaceLevel = null;
+        }
+        if ($drivePlaceLevel !== null) {
+            return $drivePlaceLevel->isReadOnly() ? $drivePlaceLevel : null;
+        }
+        return $this->buildPlaceLevelOfRoot($driveReach->agentConnection, $matchedPlaceItemIds[0], (string)($placeItem->displayName ?? $driveSpace->title));
+    }
+
+    /**
+     * The provider ids of the item and the folders above it as the mirror knows them, up to the space's root (included)
+     *
+     * @return string[]
+     */
+    protected function findMirrorPathIdsOfItem(DriveSpace $driveSpace, ?DriveExternalItem $placeItem, string $rootItemId): array
+    {
+        if ($placeItem === null) {
+            return [$rootItemId];
+        }
+        $contentService = $this->getContentService();
+        $pathItemIds = [(string)$placeItem->providerItemId];
+        $currentItem = $placeItem;
+        for ($depth = 0; $depth < static::MAX_PATH_DEPTH && ($currentItem->parentProviderItemId ?? null) !== null; $depth++) {
+            $parentProviderItemId = (string)$currentItem->parentProviderItemId;
+            if (in_array($parentProviderItemId, $pathItemIds, true)) {
+                break;
+            }
+            $pathItemIds[] = $parentProviderItemId;
+            $parentItem = $contentService->findItemByProviderId($driveSpace, $parentProviderItemId);
+            if ($parentItem === null) {
+                break;
+            }
+            $currentItem = $parentItem;
+        }
+        return in_array($rootItemId, $pathItemIds, true) ? $pathItemIds : [...$pathItemIds, $rootItemId];
+    }
+
+    /** @var string Cache key prefix of the folders above a space's root at the provider ({@see findAncestorIdsOfRoot()}) */
+    public const string ROOT_ANCESTORS_CACHE_KEY_PREFIX = 'clouddrive_external_root_ancestors_';
+
+    /**
+     * The provider ids of the folders above the space's root (nearest first; the root itself left out), read at the
+     * provider once and kept {@see ROOT_PATH_CACHE_SECONDS}: a place above the root counts for every folder of the space.
+     * A refused read answers none (the gate decides at the write).
+     *
+     * @return string[]
+     */
+    protected function findAncestorIdsOfRoot(AgentConnectionDriveReach $driveReach, int $driveSpaceId, string $rootItemId): array
+    {
+        $cachedAncestorIds = $this->findCachedRootAncestorIds($driveSpaceId, $rootItemId);
+        if ($cachedAncestorIds !== null) {
+            return $cachedAncestorIds;
+        }
+        try {
+            $ancestorIds = array_values(array_diff($this->getDriveScopeService()->findItemAndAncestorIds($driveReach->driveAdapter, $rootItemId), [$rootItemId]));
+        } catch (AgentConnectionRefusedException) {
+            return [];
+        }
+        $this->storeCachedRootAncestorIds($driveSpaceId, $rootItemId, $ancestorIds);
+        return $ancestorIds;
+    }
+
+    /** @return string[]|null the cached folders above a root ({@see findAncestorIdsOfRoot()}); null when none are cached */
+    protected function findCachedRootAncestorIds(int $driveSpaceId, string $rootItemId): ?array
+    {
+        $cachedAncestorIds = Cache::instance()->get(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId));
+        return is_array($cachedAncestorIds) ? array_values(array_filter($cachedAncestorIds, 'is_string')) : null;
+    }
+
+    /** @param string[] $ancestorIds */
+    protected function storeCachedRootAncestorIds(int $driveSpaceId, string $rootItemId, array $ancestorIds): void
+    {
+        Cache::instance()->set(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId), $ancestorIds, static::ROOT_PATH_CACHE_SECONDS);
+    }
+
+    /**
+     * The place set to READ of a root by its provider id: its row (id and name) when it is a root of the connection,
+     * else (a rule root) the name the person sees
+     *
+     * @return \DDD\Domain\AI\Entities\Connections\AgentConnectionDrivePlaceLevel
+     */
+    protected function buildPlaceLevelOfRoot(AgentConnection $agentConnection, string $rootItemId, string $fallbackPlaceName): object
+    {
+        $placeLevelClass = 'DDD\Domain\AI\Entities\Connections\AgentConnectionDrivePlaceLevel';
+        $agentConnectionDriveRoot = $rootItemId !== '' ? $this->findDriveRoot($agentConnection, $rootItemId) : null;
+        if ($agentConnectionDriveRoot !== null) {
+            return $placeLevelClass::of($agentConnectionDriveRoot, AgentConnectionPermission::LEVEL_READ);
+        }
+        $drivePlaceLevel = new $placeLevelClass();
+        $drivePlaceLevel->placeName = $fallbackPlaceName;
+        $drivePlaceLevel->filesLevel = AgentConnectionPermission::LEVEL_READ;
+        return $drivePlaceLevel;
+    }
+
+    /**
+     * The 403 of a person's write into a place set to READ, as the gate of ddd-agents answers it: its text, `reasonCode`
+     * `PLACE_READ_ONLY` and the root that is the place
+     *
+     * @param \DDD\Domain\AI\Entities\Connections\AgentConnectionDrivePlaceLevel $readOnlyPlace
+     */
+    protected function buildPlaceReadOnlyRefusal(AgentConnectionDriveReach $driveReach, object $readOnlyPlace): ForbiddenException
+    {
+        $exceptionClass = static::PLACE_READ_ONLY_EXCEPTION_CLASS;
+        $message = DriveNode::escapeUnsafeNameCharacters(sprintf(constant(static::PLACE_READ_ONLY_FOR_PERSON_CONSTANT), $readOnlyPlace->placeName, $driveReach->agentConnection->getLabel()));
+        /** @var ForbiddenException $placeReadOnlyException */
+        $placeReadOnlyException = new $exceptionClass($message);
+        $placeReadOnlyException->agentConnectionDriveRootId = $readOnlyPlace->agentConnectionDriveRootId > 0 ? $readOnlyPlace->agentConnectionDriveRootId : null;
+        return $placeReadOnlyException;
     }
 
     /**
@@ -3056,6 +3347,24 @@ class ExternalDriveAdminService extends Service
         /** @var AgentConnectionOperationsService $agentConnectionOperationsService */
         $agentConnectionOperationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
         return $agentConnectionOperationsService;
+    }
+
+    protected function getAgentStoreService(): ExternalDriveAgentStoreService
+    {
+        /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+        $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+        return $externalDriveAgentStoreService;
+    }
+
+    /**
+     * The place levels of ddd-agents ({@see ExternalDriveAgentStoreService::PLACE_FILES_LEVELS_SERVICE_CLASS}); asked
+     * only after {@see arePersonPlaceLevelsAvailable()}
+     *
+     * @return \DDD\Domain\AI\Services\Connections\AgentConnectionDrivePlaceLevelsService
+     */
+    protected function getPlaceLevelsService(): object
+    {
+        return DDDService::instance()->getService(ExternalDriveAgentStoreService::PLACE_FILES_LEVELS_SERVICE_CLASS);
     }
 
     protected function getDriveScopeService(): AgentConnectionDriveScopeService

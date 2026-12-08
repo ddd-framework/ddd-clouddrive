@@ -79,4 +79,17 @@ class ExternalTestDriveAdminService extends ExternalDriveAdminService
     {
         $this->cachedRootPaths[$driveSpaceId . '/' . $rootItemId] = $rootPath;
     }
+
+    /** @var array<string, string[]> the cached folders above a root */
+    public array $cachedRootAncestorIds = [];
+
+    protected function findCachedRootAncestorIds(int $driveSpaceId, string $rootItemId): ?array
+    {
+        return $this->cachedRootAncestorIds[$driveSpaceId . '/' . $rootItemId] ?? null;
+    }
+
+    protected function storeCachedRootAncestorIds(int $driveSpaceId, string $rootItemId, array $ancestorIds): void
+    {
+        $this->cachedRootAncestorIds[$driveSpaceId . '/' . $rootItemId] = $ancestorIds;
+    }
 }

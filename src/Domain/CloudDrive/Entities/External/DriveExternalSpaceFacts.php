@@ -51,8 +51,17 @@ class DriveExternalSpaceFacts extends ValueObject
      */
     public string $rootKind = self::ROOT_KIND_FOLDER;
 
-    /** @var string The effective FILES level of the account for this root (AgentConnectionPermission::LEVEL_*) */
+    /**
+     * @var string The effective FILES level of the account for this root (AgentConnectionPermission::LEVEL_*); READ
+     *     when the place the root is (or lies in) is set to READ ({@see $isPlaceReadOnly}, ddd-agents 0.38.0)
+     */
     public string $level = '';
+
+    /**
+     * @var bool The place of the root is set to READ by the connection's owner: the level is READ although the
+     *     connection allows more, every write is refused with 403 `PLACE_READ_ONLY` (ddd-agents 0.38.0; false before)
+     */
+    public bool $isPlaceReadOnly = false;
 
     /** @var bool New folder, upload, replace, rename, move */
     public bool $canWrite = false;

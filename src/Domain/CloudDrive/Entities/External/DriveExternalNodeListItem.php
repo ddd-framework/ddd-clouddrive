@@ -24,6 +24,13 @@ class DriveExternalNodeListItem extends DriveNodeListItem
 
     public bool $canTrash = false;
 
+    /**
+     * @var bool The item lies in a place set to READ, or is such a place (a released folder whose level its owner set
+     *     to READ): no write at it or into it ({@see $canEdit} and {@see $canTrash} are false), a write answers 403
+     *     `PLACE_READ_ONLY` (ddd-agents 0.38.0; false before)
+     */
+    public bool $isPlaceReadOnly = false;
+
     /** @var string|null The provider's revision of the content (sent back to replace exactly this content) */
     public ?string $revision = null;
 

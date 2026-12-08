@@ -61,6 +61,35 @@ class ExternalMountPlaceLevelsTest extends TestCase
         $this->assertNull(ExternalDriveAgentStoreService::findStrictestPlaceFilesLevel($endedRoots, 'root-a', $noRuleItems), 'an ended root counts no more');
     }
 
+    public function testTheReadOnlyPlacesOfAPersonAreTheActiveRootsSetToReadOrToAnUnknownValue(): void
+    {
+        $ruleRootsResolved = 0;
+        $resolveRuleItems = static function (AgentConnectionDriveRoot $agentConnectionDriveRoot) use (&$ruleRootsResolved): array {
+            $ruleRootsResolved++;
+            return ['shared-1', 'shared-2'];
+        };
+        $agentConnectionDriveRoots = static::buildRoots([
+            'root-a' => AgentConnectionPermission::LEVEL_READ,
+            'root-b' => AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL,
+            'root-c' => AgentConnectionPermission::LEVEL_SEND_BY_RULE,
+            'root-d' => null,
+            'root-e' => 'SOMETHING_ELSE',
+        ]);
+        $this->assertSame(['root-a', 'root-e'], ExternalDriveAgentStoreService::findReadOnlyPlaceItemIds($agentConnectionDriveRoots, $resolveRuleItems));
+        $this->assertSame(0, $ruleRootsResolved, 'no rule root, nothing resolved');
+
+        $ruleRoot = AgentConnectionDriveRoot::newInstance();
+        $ruleRoot->id = 9;
+        $ruleRoot->itemId = null;
+        $ruleRoot->rootKind = AgentConnectionDriveRootRulesService::RULES[0];
+        $ruleRoot->status = AgentConnectionDriveRoot::STATUS_ACTIVE;
+        $ruleRoot->filesLevel = AgentConnectionPermission::LEVEL_READ;
+        $agentConnectionDriveRoots->add($ruleRoot);
+        $agentConnectionDriveRoots->first()->status = AgentConnectionDriveRoot::STATUS_REVOKED;
+        $this->assertSame(['root-e', 'shared-1', 'shared-2'], ExternalDriveAgentStoreService::findReadOnlyPlaceItemIds($agentConnectionDriveRoots, $resolveRuleItems), 'an ended root counts no more; a rule root by what it stands for');
+        $this->assertSame(1, $ruleRootsResolved);
+    }
+
     public function testARuleRootReachesTheSharedDrivesItStandsFor(): void
     {
         $agentConnectionDriveRoots = new AgentConnectionDriveRoots();

@@ -214,6 +214,63 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     }
 
     /**
+     * The provider ids of the places of the connection behind an EXTERNAL space that keep a PERSON from writing: its
+     * active roots set to READ (a stored value no level knows counts as READ), a rule root through what it stands for
+     * now. Empty when no root carries such a level, before place levels exist, and for a space without binding. Only
+     * the roots are read (a rule root through the rules service's cache); nothing at the provider beyond that. The
+     * person's screen uses it to mark a folder that is such a place, and to decide whether a folder may lie inside
+     * one ({@see ExternalDriveAdminService::findReadOnlyPlaceOfPerson()}).
+     *
+     * @return string[]
+     */
+    public function findReadOnlyPlaceItemIdsOfSpace(int $driveSpaceId): array
+    {
+        if (!$this->arePlaceFilesLevelsAvailable()) {
+            return [];
+        }
+        $driveExternalSpace = $this->getSpacesService()->findBindingOfSpace($driveSpaceId);
+        if ($driveExternalSpace === null) {
+            return [];
+        }
+        $agentConnection = $this->getAgentConnectionsService()->findIgnoringRights((int)$driveExternalSpace->agentConnectionId);
+        if (!$agentConnection instanceof AgentConnection) {
+            return [];
+        }
+        return static::findReadOnlyPlaceItemIds($this->findRootsOfConnection($agentConnection), fn (AgentConnectionDriveRoot $ruleRoot): array => $this->resolveRuleRootItemIds($agentConnection, $ruleRoot));
+    }
+
+    /**
+     * The provider ids of the active roots set to READ (a value no level knows counts as READ; a rule root through
+     * `$resolveRuleRootItemIds`, called only for such a root)
+     *
+     * @param callable(AgentConnectionDriveRoot): string[] $resolveRuleRootItemIds
+     * @return string[]
+     */
+    public static function findReadOnlyPlaceItemIds(AgentConnectionDriveRoots $agentConnectionDriveRoots, callable $resolveRuleRootItemIds): array
+    {
+        $readOnlyItemIds = [];
+        foreach ($agentConnectionDriveRoots->getElements() as $agentConnectionDriveRoot) {
+            $placeLevel = $agentConnectionDriveRoot->filesLevel ?? null;
+            if (!$agentConnectionDriveRoot->isActive() || $placeLevel === null) {
+                continue;
+            }
+            $isReadOnly = $placeLevel === AgentConnectionPermission::LEVEL_READ || !isset(static::PLACE_STRICTNESS_BY_LEVEL[$placeLevel]);
+            if (!$isReadOnly) {
+                continue;
+            }
+            $rootItemIds = AgentConnectionDriveRootRulesService::isRuleRoot($agentConnectionDriveRoot)
+                ? $resolveRuleRootItemIds($agentConnectionDriveRoot)
+                : [trim((string)($agentConnectionDriveRoot->itemId ?? ''))];
+            foreach ($rootItemIds as $rootItemId) {
+                if ($rootItemId !== '' && !in_array($rootItemId, $readOnlyItemIds, true)) {
+                    $readOnlyItemIds[] = $rootItemId;
+                }
+            }
+        }
+        return $readOnlyItemIds;
+    }
+
+    /**
      * The mount mode of an EXTERNAL space at a FILES level: below WRITE_WITH_APPROVAL (or none) read-only; SEND_BY_RULE
      * read and write (the outward step still asks where the connection's rules or an untrusted read say so); every
      * level between write with consent. The consent itself is asked by the outward step

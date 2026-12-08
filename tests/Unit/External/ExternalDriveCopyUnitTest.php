@@ -228,7 +228,7 @@ class ExternalDriveCopyUnitTest extends TestCase
                 return (new ReflectionClass(AgentConnectionDriveReach::class))->newInstanceWithoutConstructor();
             }
 
-            protected function requireLevelFor(AgentConnectionDriveReach $driveReach, int $accountId, string $operation): string
+            protected function requireLevelFor(AgentConnectionDriveReach $driveReach, int $accountId, string $operation, ?DriveSpace $driveSpace = null, ?DriveExternalItem $placeItem = null, ?DriveExternalItem $targetFolderItem = null): string
             {
                 return 'WRITE';
             }

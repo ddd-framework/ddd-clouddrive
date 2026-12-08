@@ -16,6 +16,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnectionScopeBoundary;
 use DDD\Domain\AI\Services\Connections\Adapters\Fake\FakeAgentConnectionAdapter;
 use DDD\Domain\AI\Services\Connections\AgentConnectionActionsService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionAdaptersService;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDrivePlaceLevelsService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveReleasesService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveScopeService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveStepsService;
@@ -27,6 +28,7 @@ use DDD\Domain\CloudDrive\Entities\External\DriveExternalNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveStepContentSourceService;
@@ -50,6 +52,7 @@ use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConne
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConnectionDriveReleasesService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestAgentConnectionsService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestDriveAdminService;
+use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\ExternalTestDrivePlaceLevelsService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveContentService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveItemsService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryExternalDriveSpacesService;
@@ -110,6 +113,9 @@ abstract class ExternalDriveAdminTestCase extends TestCase
 
     protected ExternalTestDriveAdminService $externalDriveAdminService;
 
+    /** The place levels of ddd-agents (0.38.0: a place set to READ refuses a person's writes too) */
+    protected ExternalTestDrivePlaceLevelsService $drivePlaceLevelsService;
+
 
     /** @var array<int, array<string, mixed>> the items of the FAKE world, by id (a test changes one and seeds again) */
     protected array $worldItemsById = [];
@@ -160,6 +166,7 @@ abstract class ExternalDriveAdminTestCase extends TestCase
         $this->driveServiceSettingsService = new DriveServiceSettingsService();
         $this->driveServiceSettingsService->setSettings($driveServiceSettings);
         $this->externalDriveAdminService = new ExternalTestDriveAdminService();
+        $this->drivePlaceLevelsService = new ExternalTestDrivePlaceLevelsService();
         // folder listings are stamped with the real time: the service's clock starts there and a test moves it on
         $this->externalDriveAdminService->testTimestamp = time();
         $agentConnectionAdaptersService = new AgentConnectionAdaptersService();
@@ -182,6 +189,8 @@ abstract class ExternalDriveAdminTestCase extends TestCase
             ExternalDriveSpacesService::class => $this->externalDriveSpacesService,
             ExternalDriveContentService::class => $this->externalDriveContentService,
             ExternalDriveAdminService::class => $this->externalDriveAdminService,
+            ExternalDriveAgentStoreService::class => new ExternalDriveAgentStoreService(),
+            AgentConnectionDrivePlaceLevelsService::class => $this->drivePlaceLevelsService,
             ExternalDriveStepContentSourceService::class => $externalDriveStepContentSourceService,
             DriveExternalItemsService::class => new InMemoryExternalDriveItemsService($this->externalDriveContentService),
             ExternalDriveBlobsService::class => $this->driveService,
