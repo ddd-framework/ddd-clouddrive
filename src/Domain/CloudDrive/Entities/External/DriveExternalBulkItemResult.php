@@ -7,9 +7,10 @@ namespace DDD\Domain\CloudDrive\Entities\External;
 use DDD\Domain\Base\Entities\ValueObject;
 
 /**
- * The result of one item of a bulk move or bulk trash of a connected drive: done (`isOk`), or skipped with a reason
+ * The result of one item of a bulk move, trash or copy of a connected drive: done (`isOk`), or skipped with a reason
  * (`NOT_FOUND`, `FORBIDDEN`, `INVALID`, `NAME_UNSAFE_CHARACTERS`, `PROVIDER_ERROR`) and the sentence a person reads.
- * One item never stops the others.
+ * One item never stops the others. A copy from our drive (`…/items/copyFromDrive`) answers per file of our drive:
+ * `driveNodeId` names it, `driveExternalItemId` is 0.
  */
 class DriveExternalBulkItemResult extends ValueObject
 {
@@ -21,6 +22,9 @@ class DriveExternalBulkItemResult extends ValueObject
     public const string REASON_PROVIDER_ERROR = 'PROVIDER_ERROR';
 
     public int $driveExternalItemId = 0;
+
+    /** @var int|null Copy from our drive: the file of our drive this result is about */
+    public ?int $driveNodeId = null;
 
     public bool $isOk = false;
 
@@ -57,8 +61,24 @@ class DriveExternalBulkItemResult extends ValueObject
         return $driveExternalBulkItemResult;
     }
 
+    /** A file of our drive copied into the connected drive ({@see $driveNodeId}) */
+    public static function okForNode(int $driveNodeId): static
+    {
+        $driveExternalBulkItemResult = static::ok(0);
+        $driveExternalBulkItemResult->driveNodeId = $driveNodeId;
+        return $driveExternalBulkItemResult;
+    }
+
+    /** A file of our drive not copied, with the reason */
+    public static function skippedForNode(int $driveNodeId, string $reasonCode, string $reason): static
+    {
+        $driveExternalBulkItemResult = static::skipped(0, $reasonCode, $reason);
+        $driveExternalBulkItemResult->driveNodeId = $driveNodeId;
+        return $driveExternalBulkItemResult;
+    }
+
     public function uniqueKey(): string
     {
-        return static::uniqueKeyStatic((string)$this->driveExternalItemId);
+        return static::uniqueKeyStatic($this->driveNodeId !== null ? 'node:' . $this->driveNodeId : (string)$this->driveExternalItemId);
     }
 }

@@ -85,6 +85,7 @@ use DDD\Domain\CloudDrive\Services\DriveImportsService;
 use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
 use DDD\Domain\Common\Entities\Files\Sources\FileContent;
@@ -1843,6 +1844,166 @@ class ExternalDriveAdminService extends Service
             }
         }
         return null;
+    }
+
+    // ── copy from our own drive into a connected drive ─────────────────────────────────────────────────────────────
+
+    /**
+     * Copies files of OUR drive into one folder of a connected drive ("save in Google Drive"), file by file: each file is
+     * read under the person's own context (its READ right on our space decides; 404 when it may not read it), as its
+     * released current version only; its bytes pass the intake of the target's EXTERNAL space (type policy, scan) and
+     * reach the provider as ONE outward step `UPLOAD` of the person (level CREATE of the connection, the stage guard,
+     * the limits; a person's step is no agent write, so the FILES level of a place does not apply). A name taken in the
+     * target folder gets the host's copy name ({@see DriveSpacesService::buildCopyNameTemplates()}); a name with a
+     * control, text-direction or invisible character is skipped (`NAME_UNSAFE_CHARACTERS`). A folder of our drive is
+     * skipped (`INVALID`): its files are copied by selecting them. Every file answers done (`driveNodeId`, the copy as
+     * `item`, `copiedFileCount` 1) or skipped with its reason; refusals of the whole call (the target folder, the
+     * connection) answer the place's codes ({@see runPlaceRead()}).
+     *
+     * @param int[] $driveNodeIds at most {@see MAX_BULK_ITEMS}
+     * @throws BadRequestException no nodes, too many
+     * @throws ForbiddenException the level
+     * @throws NotFoundException the target space or folder
+     */
+    public function copyDriveNodesIntoFolder(int $driveSpaceId, array $driveNodeIds, int $accountId, int $targetParentItemId, string $copyNameTemplate, string $copyNameTemplateNumbered): DriveExternalBulkItemResults
+    {
+        $driveSpace = $this->requireSpace($driveSpaceId);
+        $driveNodeIds = static::requireBulkItemIds($driveNodeIds);
+        $driveReach = $this->requireReach($driveSpace, $accountId);
+        $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
+        $mountName = $this->findAgentMountName($driveSpace, $accountId);
+        /** @var DriveExternalCopyRun $driveExternalCopyRun */
+        $driveExternalCopyRun = $this->runPlaceRead(
+            $driveSpace,
+            $accountId,
+            $targetParentItemId,
+            DriveExternalNotFoundAtProviderException::REASON_FOLDER_NOT_FOUND_AT_PROVIDER,
+            $this->readCopyTarget(...),
+            $driveSpace,
+            $driveReach,
+            $accountId,
+            $targetParentItemId
+        );
+        $driveExternalCopyRun->copyNameTemplate = $copyNameTemplate;
+        $driveExternalCopyRun->copyNameTemplateNumbered = $copyNameTemplateNumbered;
+        $this->requireProviderAllowsEdit($driveExternalCopyRun->targetFolderItem);
+        $driveExternalBulkItemResults = new DriveExternalBulkItemResults();
+        foreach ($driveNodeIds as $driveNodeId) {
+            try {
+                $driveExternalBulkItemResult = $this->copyDriveNodeIntoFolder($driveNodeId, $driveSpace, $driveReach, $accountId, $driveExternalCopyRun, $level, $mountName);
+            } catch (NotFoundException $notFoundException) {
+                $driveExternalBulkItemResult = DriveExternalBulkItemResult::skippedForNode($driveNodeId, DriveExternalBulkItemResult::REASON_NOT_FOUND, $notFoundException->getMessage());
+            } catch (ForbiddenException $forbiddenException) {
+                $driveExternalBulkItemResult = DriveExternalBulkItemResult::skippedForNode($driveNodeId, DriveExternalBulkItemResult::REASON_FORBIDDEN, $forbiddenException->getMessage());
+            } catch (DriveUnsafeNodeNameException $unsafeNodeNameException) {
+                $driveExternalBulkItemResult = DriveExternalBulkItemResult::skippedForNode($driveNodeId, DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS, $unsafeNodeNameException->getMessage());
+            } catch (BadRequestException $badRequestException) {
+                $driveExternalBulkItemResult = DriveExternalBulkItemResult::skippedForNode($driveNodeId, DriveExternalBulkItemResult::REASON_INVALID, $badRequestException->getMessage());
+            } catch (AgentConnectionProviderException $providerException) {
+                $driveExternalBulkItemResult = DriveExternalBulkItemResult::skippedForNode($driveNodeId, DriveExternalBulkItemResult::REASON_PROVIDER_ERROR, $providerException->getMessage());
+            }
+            $driveExternalBulkItemResults->add($driveExternalBulkItemResult);
+        }
+        return $driveExternalBulkItemResults;
+    }
+
+    /**
+     * One file of {@see copyDriveNodesIntoFolder()}: read, through the intake, uploaded under a free name and mirrored;
+     * the run takes its name once it is written
+     *
+     * @throws NotFoundException|ForbiddenException|BadRequestException|InternalErrorException
+     */
+    protected function copyDriveNodeIntoFolder(
+        int $driveNodeId,
+        DriveSpace $driveSpace,
+        AgentConnectionDriveReach $driveReach,
+        int $accountId,
+        DriveExternalCopyRun $driveExternalCopyRun,
+        string $level,
+        string $mountName
+    ): DriveExternalBulkItemResult {
+        $driveNode = $this->requireReadableDriveNode($driveNodeId);
+        if ($driveNode->isFolder()) {
+            throw new BadRequestException('A folder of the drive is copied by its files: select the files in it.');
+        }
+        if ($driveNode->currentVersionId === null) {
+            throw new BadRequestException('Its content is not released (its malware scan is still running, or it was blocked): copy it again in a minute.');
+        }
+        $targetFolderItem = $driveExternalCopyRun->targetFolderItem;
+        $copyName = DriveSpacesService::findFreeCopyName((string)$driveNode->name, true, $driveExternalCopyRun->takenNames, $driveExternalCopyRun->copyNameTemplate, $driveExternalCopyRun->copyNameTemplateNumbered);
+        // the copy is a new name at the provider: a stored name with such characters is not copied
+        static::requireNameWithoutUnsafeCharacters($copyName);
+        $maxBytes = min(ExternalDriveSpacesService::EXTERNAL_MAXIMUM_FILE_BYTES, $driveSpace->getEffectiveMaxFileSizeBytes());
+        if ($driveNode->sizeBytes !== null && (int)$driveNode->sizeBytes > $maxBytes) {
+            throw new BadRequestException(sprintf('"%s" is larger than the %d MB a connected drive takes here.', DriveNode::escapeUnsafeNameCharacters((string)$driveNode->name), intdiv($maxBytes, 1024 * 1024)));
+        }
+        $content = $this->readDriveNodeContent($driveNode, $maxBytes);
+        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
+        $driveUploadRequest = DriveUploadRequest::newInstance();
+        $driveUploadRequest->sizeBytes = strlen($content);
+        $driveUploadRequest->contentType = $driveNode->contentType !== null && $driveNode->contentType !== '' ? $driveNode->contentType : null;
+        $driveUploadRequest->sha256 = hash('sha256', $content);
+        $driveUploadRequest->fileName = $copyName;
+        $driveExternalUpload = $externalDriveBlobsService->reserveUpload((int)$driveSpace->id, $driveUploadRequest);
+        if (!$driveExternalUpload->reservation->isContentKnown) {
+            $externalDriveBlobsService->sendUploadContent($driveExternalUpload->getDriveBlobId(), $content, strlen($content), $driveExternalUpload);
+        }
+        $uploadedBlobId = $driveExternalUpload->getDriveBlobId();
+        $uploadedBlob = $externalDriveBlobsService->findBlob($uploadedBlobId);
+        if ($uploadedBlob === null) {
+            throw new InternalErrorException('The drive does not show the upload it just reserved.');
+        }
+        $releasedBlob = $this->ingestUpload($driveSpace, $uploadedBlob, $copyName, null);
+        $isBlobKept = false;
+        try {
+            $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_UPLOAD);
+            $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
+            $stepArguments->fileName = $copyName;
+            $stepArguments->contentReference = ExternalDriveStepContentSourceService::buildContentReference($releasedBlob);
+            $sendResult = $this->runPersonStep($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE, 'drive.copyFromDrive', $stepArguments);
+            $writtenItem = $this->mirrorWrittenItem($driveSpace, $driveReach, (string)$sendResult->externalId, $targetFolderItem, $accountId);
+            // the provider's new revision holds exactly these bytes: they are its rendition, nothing is fetched again
+            $this->getContentService()->storeRenditionOfBlob($writtenItem, $releasedBlob, DriveExternalRendition::FORMAT_ORIGINAL);
+            $isBlobKept = true;
+        } finally {
+            if (!$isBlobKept) {
+                $this->discardUploadedBlob($releasedBlob, $uploadedBlobId);
+            }
+        }
+        $driveExternalCopyRun->recordCopy($copyName, 1);
+        $driveExternalBulkItemResult = DriveExternalBulkItemResult::okForNode($driveNodeId);
+        $driveExternalBulkItemResult->copiedFileCount = 1;
+        $driveExternalBulkItemResult->item = $this->buildItemDetails($driveSpace, $writtenItem, $level, $mountName)->item ?? null;
+        return $driveExternalBulkItemResult;
+    }
+
+    /**
+     * A node of our drive under the request's own context (USER: the person's READ right decides); 404 when it is gone
+     * or not readable, or lies in a connected drive's space (those copy inside their drive)
+     *
+     * @throws NotFoundException
+     */
+    protected function requireReadableDriveNode(int $driveNodeId): DriveNode
+    {
+        /** @var DriveNodesService $driveNodesService */
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        $driveNode = $driveNodesService->findNodeDetails($driveNodeId)?->driveNode;
+        if (!$driveNode instanceof DriveNode || $driveNode->trashedAt !== null || $this->getSpacesService()->findBindingOfSpace((int)$driveNode->driveSpaceId) !== null) {
+            throw new NotFoundException(sprintf('drive/%d is not a file of the drive you may read.', $driveNodeId));
+        }
+        return $driveNode;
+    }
+
+    /**
+     * The bytes of the released current version of a file of our drive, under the request's own context (D4: its
+     * READ right); a content larger than `$maxBytes` is refused by the service, never cut
+     */
+    protected function readDriveNodeContent(DriveNode $driveNode, int $maxBytes): string
+    {
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        $response = $driveServiceClient->requestBytes('GET', '/nodes/' . (int)$driveNode->id . '/bytes', ['versionId' => (int)$driveNode->currentVersionId, 'maxBytes' => $maxBytes], null, [], $maxBytes);
+        return (string)$response->bytes;
     }
 
     /**

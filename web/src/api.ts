@@ -83,6 +83,7 @@ import type {
   DriveExternalItemsBulkResponse,
   DriveExternalItemsCopyArg,
   DriveExternalItemsCopyResponse,
+  DriveExternalCopyFromDriveArg,
   DriveExternalUploadCompleteArg,
   DriveCrossSpaceSearchArg,
   DriveCrossSpaceSearchResponse,
@@ -226,6 +227,8 @@ export interface CloudDriveApi {
   useMoveExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsBulkArg, DriveExternalItemsBulkResponse>;
   /** `POST {external}/spaces/{id}/items/copy`: up to 200 items into a folder of the same drive, a result per item. */
   useCopyExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsCopyArg, DriveExternalItemsCopyResponse>;
+  /** `POST {external}/spaces/{id}/items/copyFromDrive`: up to 200 files of our drive into a folder of a connected drive, a result per file. */
+  useCopyDriveNodesIntoExternalDriveMutation: ApiMutationHook<DriveExternalCopyFromDriveArg, DriveExternalItemsCopyResponse>;
   /** `POST {external}/spaces/{id}/items/trash`: up to 200 items to the provider's trash, a result per item. */
   useTrashExternalDriveItemsMutation: ApiMutationHook<DriveExternalItemsBulkArg, DriveExternalItemsBulkResponse>;
   /**
@@ -367,6 +370,7 @@ const endpointDefinitionsOf = (requests: CloudDriveRequests) => ({
     adminUiDriveExternalItemsMove: { kind: 'mutation', request: requests.externalBulkMove, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalItemsCopy: { kind: 'mutation', request: requests.externalBulkCopy, invalidatesTags: [EXTERNAL_ITEMS] },
     adminUiDriveExternalItemsTrash: { kind: 'mutation', request: requests.externalBulkTrash, invalidatesTags: [EXTERNAL_ITEMS] },
+    adminUiDriveExternalCopyFromDrive: { kind: 'mutation', request: requests.externalCopyFromDrive, invalidatesTags: [EXTERNAL_ITEMS] },
 }) as const satisfies Record<string, InjectedEndpointDefinition<never>>;
 
 /** The operations as injected, on `apiPrefix` (the external drive routes on `externalApiPrefix`). */
@@ -443,6 +447,7 @@ const CLOUD_DRIVE_HOOK_ENDPOINTS = {
   useMoveExternalDriveItemsMutation: 'adminUiDriveExternalItemsMove',
   useCopyExternalDriveItemsMutation: 'adminUiDriveExternalItemsCopy',
   useTrashExternalDriveItemsMutation: 'adminUiDriveExternalItemsTrash',
+  useCopyDriveNodesIntoExternalDriveMutation: 'adminUiDriveExternalCopyFromDrive',
 } as const satisfies Record<keyof CloudDriveHooks, CloudDriveEndpointName>;
 
 const CLOUD_DRIVE_HOOK_NAMES = Object.keys(CLOUD_DRIVE_HOOK_ENDPOINTS) as (keyof CloudDriveHooks)[];
@@ -679,6 +684,7 @@ export const createStaticCloudDriveApi = (data: StaticCloudDriveData): CloudDriv
   useCreateExternalDriveArchiveMutation: staticMutationHook(NOT_AVAILABLE),
   useMoveExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
   useCopyExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
+  useCopyDriveNodesIntoExternalDriveMutation: staticMutationHook(NOT_AVAILABLE),
   useTrashExternalDriveItemsMutation: staticMutationHook(NOT_AVAILABLE),
   useFetchDriveCrossSpaceSearchMutation: staticMutationHook(arg => data.crossSpaceSearch?.(arg) ?? { items: { elements: [] } }),
   useFetchExternalDriveSearchMutation: staticMutationHook(arg => {

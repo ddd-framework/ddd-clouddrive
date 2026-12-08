@@ -37,6 +37,7 @@ use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGrantResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentPostRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyFromDriveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalFolderCreateRequestDto;
@@ -536,6 +537,32 @@ trait CloudDriveExternalControllerTrait
         return DriveExternalItemsBulkResponseDto::ofResults($this->getExternalDriveAdminService()->copyItems(
             $requestDto->driveSpaceId,
             $requestDto->driveExternalItemIds,
+            $accountId,
+            $requestDto->targetParentItemId,
+            $driveCopyNameTemplates->copyNameTemplate,
+            $driveCopyNameTemplates->copyNameTemplateNumbered
+        ));
+    }
+
+    /**
+     * Copies files of our drive into one folder of a connected drive ("save in Google Drive"), file by file: each read
+     * under the person's own rights (its READ right on our space), through the intake of the connected drive, uploaded
+     * under a free name (the host's copy name), each done (`driveNodeId`, the copy as `item`) or skipped with its
+     * reason. Level CREATE of the connection, like an upload; folders of our drive are skipped (select their files).
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     */
+    #[Post('/spaces/{driveSpaceId}/items/copyFromDrive')]
+    #[Summary('DriveExternalItems Copy From Drive')]
+    public function copyDriveNodesIntoExternalDrive(DriveExternalCopyFromDriveRequestDto $requestDto, DriveSpacesService $driveSpacesService): DriveExternalItemsBulkResponseDto
+    {
+        $accountId = $this->prepareCloudDriveExternalAction();
+        $driveCopyNameTemplates = $driveSpacesService->buildCopyNameTemplates();
+        return DriveExternalItemsBulkResponseDto::ofResults($this->getExternalDriveAdminService()->copyDriveNodesIntoFolder(
+            $requestDto->driveSpaceId,
+            $requestDto->driveNodeIds,
             $accountId,
             $requestDto->targetParentItemId,
             $driveCopyNameTemplates->copyNameTemplate,

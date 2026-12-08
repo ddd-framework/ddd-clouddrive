@@ -75,6 +75,7 @@ import type {
   DriveExternalItemsBulkResponse,
   DriveExternalItemsCopyArg,
   DriveExternalItemsCopyResponse,
+  DriveExternalCopyFromDriveArg,
   DriveExternalUploadCompleteArg,
   DriveCrossSpaceSearchArg,
   DriveCrossSpaceSearchResponse,
@@ -270,6 +271,9 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     }),
     externalBulkCopy: ({ driveSpaceId, ...body }: DriveExternalItemsCopyArg): CloudDriveRequest => ({
       url: `${external}/spaces/${idOf(driveSpaceId)}/items/copy`, method: 'POST', body,
+    }),
+    externalCopyFromDrive: ({ driveSpaceId, ...body }: DriveExternalCopyFromDriveArg): CloudDriveRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/items/copyFromDrive`, method: 'POST', body,
     }),
     externalBulkTrash: ({ driveSpaceId, driveExternalItemIds }: DriveExternalItemsBulkArg): CloudDriveRequest => ({
       url: `${external}/spaces/${idOf(driveSpaceId)}/items/trash`, method: 'POST', body: { driveExternalItemIds },

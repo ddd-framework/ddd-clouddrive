@@ -1190,7 +1190,10 @@ export interface DriveExternalItemsBulkArg {
 
 /** One item of a bulk call: done, or skipped with `reasonCode` (`NOT_FOUND`, `FORBIDDEN`, `INVALID`, `PROVIDER_ERROR`) and `reason`. */
 export interface DriveExternalBulkItemResult {
+  /** The item of the connected drive; 0 for a copy from our drive (`driveNodeId` names the file). */
   driveExternalItemId: number;
+  /** Copy from our drive (`…/items/copyFromDrive`): the file of our drive (ddd-clouddrive ≥ 0.16.0). */
+  driveNodeId?: number | null;
   isOk: boolean;
   reasonCode: string | null;
   reason: string | null;
@@ -1224,6 +1227,21 @@ export interface DriveExternalItemsCopyArg {
 export interface DriveExternalItemsCopyResponse extends DriveExternalItemsBulkResponse {
   copiedFileCount: number;
   refusedLines?: string[] | null;
+}
+
+/**
+ * `POST {external}/spaces/{id}/items/copyFromDrive` ("save in Google Drive"): at most 200 files of OUR drive into one
+ * folder of a connected drive, file by file (read under the viewer's rights, through the intake, uploaded under a free
+ * name). Gate: the connection's create level. A folder of our drive is skipped (`INVALID`): send its files. A result
+ * per file (`driveNodeId`, `item` = the copy); ddd-clouddrive ≥ 0.16.0.
+ */
+export interface DriveExternalCopyFromDriveArg {
+  /** The connected drive (its space) the files go into. */
+  driveSpaceId: number;
+  /** The files of our drive. */
+  driveNodeIds: number[];
+  /** The target folder: an item of that connected drive (its top folder included). */
+  targetParentItemId: number;
 }
 
 /** What an entry of the trash over every space is: a trashed file or folder, or an older version trashed on its own. */
