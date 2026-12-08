@@ -1,169 +1,112 @@
-# Knowledge check 0.16.0
+# Knowledge check 0.16.1
 
-Version: 0.16.0
-Since: v0.15.10
+Version: 0.16.1
+Since: v0.16.0
 
 ## Changelog entries
 
-- **Connected drives follow the FILES level of their place** (ddd-agents 0.36.0; mount mode, the four
-  `…InMount()` writes through `runOutwardStep()`, the Management tools' routing, read-only without place levels) —
-  SKILL.md ("The agent part — short", troubleshooting row "the agent's write into a connected drive answers
-  read-only"); references/agent-part.md ("Mode by the level of the place", "Writes through the mount", evals);
-  README.md ("Connected drives writable by place", Evals).
-- **`DriveFolder` card facts** (`fileCount`, `folderCount`, `filesSizeBytes`, `hasMoreEntries`, `thumbnails`; web row,
-  `+N`, "Opened") — references/agent-part.md ("The composed-node schema part"); references/web-screen-and-places.md
-  ("The chat widgets `DriveFolder` and `DriveLocation`"); web/README.md (block `DriveFolder`); references/web-exports.md.
-- **`showDriveFolder` opens folders of connected drives** (`externalItemId`, `reference` `external/<id>`, nullable
-  `driveNodeId`, `externalItemIdOfCanvasReference()`) — references/agent-part.md; references/web-screen-and-places.md;
-  README.md (tool list).
-- **Copy files of our drive into a connected drive** (`POST {external}/spaces/{id}/items/copyFromDrive`,
-  `ExternalDriveAdminService::copyDriveNodesIntoFolder()`, `DriveExternalBulkItemResult::$driveNodeId`) — SKILL.md
-  (map row "Copy to"); references/external-drives-and-search.md (route table and the `copyFromDrive` paragraph);
-  web/README.md (`useCopyDriveNodesIntoExternalDriveMutation`).
-- **`registerCloudDriveCanvases({ folderCanvasBody, renderFolderThumbnailRow })`** — references/web-screen-and-places.md;
-  web/README.md (`./canvas` row and "a host's own folder body").
-- Host steps 1–4 of `## Unreleased` — CHANGELOG.md; the same references.
+- **A place of a connected drive set to READ is read only in the file manager** (lowered `level`,
+  `DriveExternalSpaceFacts::$isPlaceReadOnly`, `DriveExternalNodeListItem::$isPlaceReadOnly`,
+  `ExternalDriveAdminService::findReadOnlyPlaceOfPerson()`, the space's own place, a stricter place inside, a place
+  above the root) — references/external-drives-and-search.md ("A place set to READ for a person"); SKILL.md
+  ("Connected drives — short", troubleshooting row `PLACE_READ_ONLY`); README.md ("A place set to READ").
+- **Writes into such a place refuse before any work** (new folder, rename, move, trash, upload, copy inside, copy from
+  our drive; `ExternalDriveAdminService::requireLevelFor()`, `ExternalDriveAdminService::requirePlaceAllowsPersonWrite()`)
+  — references/external-drives-and-search.md (same section, and the `copyFromDrive` paragraph); README.md.
+- **A bulk move or trash row refused by such a place answers `PLACE_READ_ONLY`**
+  (`DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY`, added in this pass) — references/external-drives-and-search.md
+  (route table, move / trash row); README.md (bulk result codes).
+- **Web** (`drivePlaceReadOnlyText()`, `externalDriveRightsOf()` never above `level`, `externalDriveSpaceRightsOf()`,
+  `externalDriveReadOnlyNoticeOf()`, the item refusal by `isPlaceReadOnly`, the nested-place limitation of the upload
+  button) — references/web-screen-and-places.md ("A place set to read only"); references/web-exports.md.
+- Host steps 1–3 of `## Unreleased` (ddd-agents ^0.38.0 for development, the new optional trailing parameters of
+  `findLevel()` / `requireLevelFor()` for subclasses, two text keys) — CHANGELOG.md; references/external-drives-and-search.md
+  ("Override points"); web/i18n-keys.json and web/i18n/hints.json.
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveExternalControllerTrait::copyDriveNodesIntoExternalDrive()` | src/Presentation/Api/Admin/CloudDrive/CloudDriveExternalControllerTrait.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveExternalBulkItemResult::$driveNodeId` | src/Domain/CloudDrive/Entities/External/DriveExternalBulkItemResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveExternalBulkItemResult::okForNode()` | src/Domain/CloudDrive/Entities/External/DriveExternalBulkItemResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveExternalBulkItemResult::skippedForNode()` | src/Domain/CloudDrive/Entities/External/DriveExternalBulkItemResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveExternalCopyFromDriveRequestDto` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveExternalCopyFromDriveRequestDto.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveFolderConversationWidget::$externalItemId` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$fileCount` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$filesSizeBytes` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$folderCount` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$hasMoreEntries` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$reference` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::$thumbnails` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::MAX_LISTED_ENTRIES` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::MAX_THUMBNAILS` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::applyFolderContents()` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::applyFolderContentsOfDriveNodes()` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidget::applyFolderContentsOfExternalItems()` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderConversationWidget.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderConversationWidgetOptions` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `DriveFolderThumbnail` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderThumbnail.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderThumbnailRowProps` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `DriveFolderThumbnails` | src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/DriveFolderThumbnails.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveFolderWidgetFacts` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `DriveFolderWidgetThumbnail` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `ExternalDriveAdminService::copyDriveNodesIntoFolder()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAdminService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `ExternalDriveAgentStoreService::PLACE_FILES_LEVELS_SERVICE_CLASS` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::PLACE_STRICTNESS_BY_LEVEL` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::buildAudienceDescriptionOfMode()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::buildFolderWidgetOfPath()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::buildMountModeOfFilesLevel()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::createFolderInMount()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::findEffectiveFilesLevelOfSpace()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::findPlaceFilesLevelOfSpace()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::findStrictestPlaceFilesLevel()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::moveItemInMount()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::renameItemInMount()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::trashItemInMount()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `MAX_DRIVE_FOLDER_THUMBNAILS` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `createDriveFolderConversationWidget` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `externalItemIdOfCanvasReference` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `hiddenDriveFolderEntryCountOf` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
+| `DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY` | src/Domain/CloudDrive/Entities/External/DriveExternalBulkItemResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveExternalNodeListItem::$isPlaceReadOnly` | src/Domain/CloudDrive/Entities/External/DriveExternalNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveExternalSpaceFacts::$isPlaceReadOnly` | src/Domain/CloudDrive/Entities/External/DriveExternalSpaceFacts.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAdminService::PLACE_READ_ONLY_EXCEPTION_CLASS` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAdminService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAdminService::PLACE_READ_ONLY_FOR_PERSON_CONSTANT` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAdminService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAdminService::ROOT_ANCESTORS_CACHE_KEY_PREFIX` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAdminService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAdminService::arePersonPlaceLevelsAvailable()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAdminService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAgentStoreService::findReadOnlyPlaceItemIds()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ExternalDriveAgentStoreService::findReadOnlyPlaceItemIdsOfSpace()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `drivePlaceReadOnlyText` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `externalDriveReadOnlyNoticeOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `externalDriveSpaceRightsOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Done by a session that did not build the change, over `git diff v0.15.10..HEAD` and `## Unreleased`.
+Done by a session that did not build the change, over `git diff v0.16.0..HEAD` and `## Unreleased`.
 
-- **Skill description:** `ddd-module-clouddrive-specialist` rewritten to 1,016 characters (limit 1,024, no `#`):
-  adds "connected drives as places (writable by place level, copy from our drive)", "chat folder card and canvas" and
-  the triggers "the agent … cannot write a connected drive", "saving drive files into Google Drive", "a host's own
-  folder canvas". To make room it drops the words "REMOTE repositories", "copy origin", "list sort and filters
-  (origin)", "(stream, x-accel)", "(prefix per scope)" and the triggers "delete an old version", "a space should show
-  before it holds a file" (all still in the map table and the body).
-- **References and READMEs updated by the change:** references/agent-part.md, references/external-drives-and-search.md,
-  references/web-screen-and-places.md, README.md, web/README.md; this pass adds the troubleshooting row in SKILL.md.
-- **Stale knowledge removed in this pass:** "external drives stay read-only" in an eval (README.md › Evals,
-  references/agent-part.md) — a FAKE connection's drive now mounts by its place's level, `writableMounts` does not
-  apply to it; code comments that still said "one read-only mount" / "read-only, checked per call" / "read-only mount"
-  (`ExternalDriveAgentStoreService` class doc and `buildMountsOfCall()`, `CloudDriveAgentDriveStoreService::findMountsOfCall()`,
-  `DriveSpace::EXTERNAL_SPACE_KIND`). Checked and already current: SKILL.md agent part (no "External spaces are
-  read-only mounts"), the old refusal "showDriveFolder opens folders of our drives only" (gone from the code), the
-  `driveNodeId` of the block ("always" only for blocks written before), the host registering the folder canvas
-  (web/README.md and the reference say the host registers no canvas kind of its own). Linked skills of ddd-agents and
-  agent-sandbox name no read-only connected drive of this package; the sandbox's state line ("connected drives: not
-  in /workspace") still holds (the shell never writes them).
-- **ddd-standards check (copyFromDrive):** names: every copy name passes `requireNameWithoutUnsafeCharacters()`
-  (refusal `NAME_UNSAFE_CHARACTERS`), card and error names through `DriveNode::escapeUnsafeNameCharacters()`; the card's
-  provider names (`applyFolderContentsOfExternalItems()`) and the folder title escaped too. Sizes: at most 200 ids
-  (`MAX_BULK_ITEMS`), each file refused above `min(EXTERNAL_MAXIMUM_FILE_BYTES, the space's largest file)` before the
-  read, and the byte read capped by `maxBytes` on the service. Foreign bytes: our released blob passes the external
-  space's intake (type policy, scan) before the upload step. Rights: each node read under the person's USER context
-  (`findNodeDetails()`, 404 when not readable), only `currentVersionId` (the released head), trashed nodes and nodes of
-  an EXTERNAL space refused. No own token, HMAC or secret.
-- **Trigger questions** (fresh-session choice: `ddd-module-clouddrive-specialist`):
-  - "The agent says the Google Drive folder is read-only although I set the place to write — why?"
-  - "How does a person save files of our drive into a connected Google Drive from our screen?"
-  - "Can the agent open a folder of a connected drive beside the chat, with thumbnails?"
-  - "Our host has its own folder canvas — how do we plug it into the drive's `cloudDriveFolder` canvas?"
-- **Checks:** `vendor/bin/phpunit` 618 tests OK (75 skipped: server-backed); integration suite against the server
-  (`DDD_CLOUDDRIVE_SERVER_TEST_DB=1`, server PostgreSQL 5436 in docker, stopped afterwards) 75 tests OK; `web/`:
-  `pnpm typecheck` clean, `pnpm test` 273 tests OK, `pnpm build` OK, `pnpm i18n:check` 225 keys OK;
-  `ddd-knowledge-check release --since v0.15.10`: 41 of 41 new symbols named, 781 symbols and 19 links, 0 findings;
+- **Skill description:** `ddd-module-clouddrive-specialist` already carries the trigger "a write answers
+  PLACE_READ_ONLY" (1,018 characters, limit 1,024, no `#`); no further change.
+- **References and READMEs updated by the change:** references/external-drives-and-search.md (new section "A place set
+  to READ for a person", `copyFromDrive` paragraph), references/web-screen-and-places.md, references/web-exports.md,
+  SKILL.md (connected drives short, troubleshooting row), README.md. This pass adds the bulk row code to README.md and
+  the route table, and the nested-place limitation to the CHANGELOG (it was documented in web-screen-and-places.md only).
+- **Stale knowledge removed in this pass:** SKILL.md troubleshooting row "the agent's write into a connected drive
+  answers read-only" said "A person's own writes in the screen follow the connection's level" — now "lowered only by a
+  place set to READ". The 0.16.0 statement "a person's step … the FILES level of a place does not apply" in
+  external-drives-and-search.md was already rewritten by the change; the 0.16.0 CHANGELOG entry and the 0.16.0
+  knowledge check's design point stay as history (this release builds that design point). The linked ddd-agents
+  reference ("The level of a place" in `ddd-module-agents-tools-specialist`, ddd-agents 0.38.0) exists and matches
+  (`AgentConnectionOperationsService::PLACE_READ_ONLY_FOR_PERSON`, `AgentConnectionPlaceReadOnlyException`).
+- **ddd-standards check:** no own token, HMAC, link format or secret. The refusal is ddd-agents' own exception and
+  text, its place name escaped by `DriveNode::escapeUnsafeNameCharacters()`; the provider path of a root is kept in
+  Core's `Cache` under `ROOT_ANCESTORS_CACHE_KEY_PREFIX` with a hashed item id (no foreign string as a key); no
+  foreign input is interpreted. Rights stay with ddd-agents' gate (checked again at the provider call); the host only
+  refuses earlier.
+- **Trigger questions** (fresh-session choice: `ddd-module-clouddrive-specialist`; it routes the level of a place to
+  `ddd-module-agents-tools-specialist`):
+  - "An upload into a Google Drive folder answers 403 PLACE_READ_ONLY — why, and where does the owner change it?"
+  - "The upload button shows in a read-only folder of a connected drive — is that a bug?" (a nested place: admin-ui has
+    no write flag per folder; the request is refused with the place's text)
+  - "A bulk trash of a connected drive skips every row with 'The provider does not allow it.' although the provider
+    allows it" (before this pass: the row of a READ place answered FORBIDDEN)
+- **Checks:** `php -l` over src, config, tests clean; `vendor/bin/phpunit` 628 tests OK (76 skipped: 75 server-backed,
+  1 runs only against ddd-agents before 0.38.0); `ddd-server-messages build --check` 89 messages, 0 problems; `web/`:
+  `pnpm typecheck` clean, `pnpm test` 279 tests OK, `pnpm i18n:check` 227 keys OK, `pnpm build` OK;
+  `ddd-knowledge-check release --since v0.16.0`: 12 of 12 new symbols named, 807 symbols and 21 links, 0 findings;
   only the version complaint before the bump.
 
 ## Review findings
 
 Fixed in this pass:
 
-- `fix(web)`: `parseDriveFolderWidgetPayload()` read `driveNodeId` / `externalItemId` only as JSON numbers; before
-  0.16.0 `Number(driveNodeId)` also took a numeric string, so such a block drew nothing (test added).
-- `fix(external)`: an empty `driveNodeIds` list was refused naming `driveExternalItemIds`
-  (`requireBulkItemIds()` takes the field name; test added, also the 200 cap).
+- `fix(external)`: a bulk move or trash row refused by a place set to READ answered `reasonCode` `FORBIDDEN` (the
+  place refusal is a `ForbiddenException`), which the screen reads as "The provider does not allow it."; the changelog
+  promised the place's text for a bulk row. Now `DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY` (test added).
 
 Checked, no defect:
 
-- Every mount write path honours the level: `createDriveFolder`, `organizeDriveFiles` (rename, `moveTo`) and
-  `trashDriveFiles` refuse a read-only mount (`requireWritableExternalPath()`) and otherwise end in
-  `runOutwardStep()` with `itemId` / `parentFolderId`; a move takes both, so ddd-agents applies the stricter place;
-  `moveTo` into another connected drive or our drive is refused (copy instead); `copyFiles` is a gated target
-  (`transferIntoMount()`, no second mount consent); `saveDriveFiles` and `ensureDriveFolder` refuse an external
-  target; the sandbox never mirrors connected drives. Older ddd-agents: `arePlaceFilesLevelsAvailable()` is false
-  without the service class or on a failing probe (logged), every mount stays `READ_ONLY`, the write methods are never
-  reached, so the classes new in 0.36.0 are never loaded.
-- copyFromDrive: per-file result, one refusal never stops the others (same catch set as `copyItems()`); a name taken
-  in the target or earlier in the same batch gets the host's copy name (`recordCopy()`); the uploaded blob is
-  discarded when the step fails.
-- Thumbnail cost: one listing per `showDriveFolder` (our drive: one page of 51 nodes, `includeSystem` false; a
-  connected drive: the mirror listing the agent's `listFiles` uses); the pictures are fetched by the viewer's card
-  query, never by the tool. A failed listing leaves the facts out.
-- A block without facts renders the launcher exactly as before (`facts === null` returns it unchanged).
+- **Provider calls only with a READ place:** `arePersonPlaceLevelsAvailable()` and both place lookups
+  (`findPlaceFilesLevelOfSpace()`, `findReadOnlyPlaceItemIdsOfSpace()`) read the roots only; the space facts never read
+  the provider (`lowerLevelBySpacePlaceOfPerson()`); the folders above a root (`findAncestorIdsOfRoot()`, cached) and
+  `findPlaceFilesLevelOfItem()` run only while the connection has a root set to READ other than the space's own, the
+  latter only when such a place lies on the path. A READ root of an unrelated space of the same connection costs one
+  cached ancestor read per space.
+- **Every write refused before storing or scanning:** createFolder, moveItem (item and target), trashItem, moveItems /
+  trashItems (through the single calls), copyItems and copyDriveNodesIntoFolder (target folder after `runPlaceRead()`,
+  before a file is read), reserveUpload / requireUpload (space's place, before a byte is stored), completeUpload
+  (target folder before `ingestUpload()`; a replace goes through the same folder check). A place nested inside a
+  writable space cannot be known at the reservation (no folder yet): its bytes are stored but not scanned or sent —
+  as the test asserts and the reference says.
+- **Signature change** of `findLevel()` / `requireLevelFor()` is named in the CHANGELOG (host step 2) and the reference
+  ("Override points").
+- **Nested-place upload button:** documented in references/web-screen-and-places.md; now in the CHANGELOG too.
+- **Older ddd-agents (0.36/0.37):** `arePersonPlaceLevelsAvailable()` is false without `personCeilingOfPlaceFilesLevel()`,
+  the exception class or `findPlaceFilesLevelOfItem()`; then `findReadOnlyPlaceOfPerson()` answers null, levels are not
+  lowered, `buildListItems()` reads no place ids, `isPlaceReadOnly` stays false and the writes pass as in 0.16.0
+  (`testWithAnOlderDddAgentsEverythingStaysAsBefore`, `testWithoutTheColumnOfPlaceLevelsEverythingStaysAsBefore`). The
+  classes named by string constants are never loaded. Web: `externalDriveRightsOf()` adds the level check, which agrees
+  with the server's `canWrite` / `canTrash` at every level (same rank table), so nothing changes there either.
 
 Open (not fixed here):
 
-- **ddd-agents overrides the mount's consent decision.** `AgentDriveStoresService::applyOutwardWriteConsentDecision()`
-  resets `isOutwardWriteConsentRequired` of every outward-visible `READ_WRITE` mount to `AI.drives.outwardWritesNeedConsent`
-  (default true), so a SEND_BY_RULE connected drive shows "write with consent" in the mount list although
-  `runOutwardStep()` writes without a yes. Harmless (stricter wording, no second card: the tools only refuse
-  `READ_ONLY`, `copyFiles` skips the mount consent for a gated target), but misleading for the model. Smallest fix in
-  ddd-agents: keep a decision the store already made (`isOutwardWriteConsentRequired !== null`).
-- `trashDriveFiles` with several connected-drive paths at WRITE_WITH_APPROVAL asks one card per path in turn (no
-  bundle key on `runMountWriteStep()`), and our-drive paths before them run again on the retry.
-- copyFromDrive applies no file-flow rule to a PERSONAL file going out into a connected drive; the agent's
-  `transferIntoMount()` does not either. Acceptable for a person's own step (the person could download it), a point for
-  the owner if outward copies of personal folders should ask.
-- The card's facts (file names of up to four thumbnails, counts) are written into the block under the agent's
-  call; a reader of the conversation without the read right sees those names (the canvas and the pictures stay
-  under the viewer's rights).
-
-## Design point: copyFromDrive follows the connection's CREATE level, not the place level
-
-ddd-agents 0.36.0 enforces the place level only in `runOutwardStep()` (the agent); `runPersonStep()` checks the
-person's reach and the connection's level for the operation. copyFromDrive is consistent with every other person's
-write of the screen (upload, new folder, rename, move, copy within the drive): none of them looks at the place level.
-Against "the place level limits the agent; the team works with the place's level" it does **not** match: a place set
-to READ ("read only here") still takes a person's upload or copy. Smallest change (not built): in ddd-agents
-`runPersonStep()` apply `AgentConnectionDrivePlaceLevelsService::findPlaceFilesLevelOfOperation()` for FILES writes
-with a READ place refusing (403 naming the place); WRITE_WITH_APPROVAL and SEND_BY_RULE pass for a person (their
-click is the yes). In this package, `ExternalDriveAdminService::requireLevelFor()` would lower the answered level by
-`AgentConnectionDriveRoot::ceilingOfPlaceFilesLevel(findPlaceFilesLevelOfSpace())` so the screen hides the write
-actions of a READ place. Owner decision first.
+- `README.md` bulk result codes list `NAME_UNSAFE_CHARACTERS` only in the reference, not in the README (pre-existing).
