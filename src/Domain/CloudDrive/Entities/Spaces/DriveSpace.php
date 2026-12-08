@@ -40,7 +40,7 @@ class DriveSpace extends Entity
 
     public const string DEFAULT_SPACE_KIND = 'default';
 
-    /** @var string The kind of an EXTERNAL space: no quota or retention of ours, read-only mount, writes through the tools */
+    /** @var string The kind of an EXTERNAL space: no quota or retention of ours, mounted by the level of its place, every write through its connection */
     public const string EXTERNAL_SPACE_KIND = 'externalDrive';
 
     /** @var string The kind of a library (the agent's read-only pool; DriveSpaceMountResolverService::LIBRARY_SPACE_KIND) */

@@ -78,7 +78,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($agentSpace !== null) {
             $this->addSpaceMountsOfCall($callProvenance, $agentSpace, $agentDriveMounts);
         }
-        // the external drives the acting account reaches through its drive connections: read-only, checked per call
+        // the external drives the acting account reaches through its drive connections: by the level of their place, checked per call
         // (only beside AgentConnections of ddd-agents)
         if (class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS)) {
             foreach ($this->getExternalDriveAgentStoreService()->buildMountsOfCall($callProvenance)->getElements() as $externalDriveMount) {

@@ -685,8 +685,8 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
 - **Evals:** every case gets a throwaway own drive `evalScratch:<workspaceKey>` seeded from its `scratchFiles`
   (`CloudDriveEvalWorkspaceParticipantService`, SYSTEM); further mounts are read-only during the case, except those
   the case names in `writableMounts` (ddd-agents ≥ 0.21.2; mount name or space key, `*` as wildcard; seam
-  `CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()`; the audience's write lock still applies, external
-  drives stay read-only and only FAKE connections mount); the space is erased at the end (`--keepWorkspace` keeps it).
+  `CloudDriveAgentDriveStoreService::isMountWritableInEvalCase()`; the audience's write lock still applies; external
+  drives mount by the level of their place as outside an eval, and only FAKE connections mount); the space is erased at the end (`--keepWorkspace` keeps it).
   The space gets the scope keys of the agent space's own drive
   (`DriveSpaceMountResolverService::findOwnDriveScopeKeysOfAgentSpace()`) and the eval owner's own-drive key (seam
   `buildScratchSpaceScopeKeys()`): the agent's tools call it as the conversation's account, without unrestricted

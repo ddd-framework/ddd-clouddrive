@@ -98,7 +98,7 @@ those the case names in `writableMounts` (ddd-agents ≥ 0.21.2,
 `AgentToolCallProvenance::isMountWritableInEvalWorkspace()`: the mount name or the space key, `*` as wildcard, case
 ignored; seam `isMountWritableInEvalCase()` of `CloudDriveAgentDriveStoreService`, `false` on an older ddd-agents).
 Such a mount keeps its own mode: a library mount stays read-only, a space write-locked for the agent's audience too.
-External drives stay read-only and only FAKE connections mount in an eval. Writes into a writable mount are real and
+Only FAKE connections mount in an eval; their drives keep the mode of their place's level (`writableMounts` does not apply to them). Writes into a writable mount are real and
 stay after the case. The scratch space is erased at the case's end (`--keepWorkspace` keeps it). The agent's file tools call the scratch drive as the
 conversation's account (USER), so the space gets scope keys (`buildScratchSpaceScopeKeys()`, protected seam): those
 of the agent space's own drive (`findOwnDriveScopeKeysOfAgentSpace()`) and the own-drive key of the eval's owner

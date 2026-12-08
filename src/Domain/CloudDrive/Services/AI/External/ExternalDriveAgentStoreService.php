@@ -66,8 +66,8 @@ use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use Throwable;
 
 /**
- * The EXTERNAL spaces inside the agent's drive mounts: one read-only mount per space the acting account reaches through
- * its drive connections ({@see ExternalDriveSpacesService::findReachableSpacesOfAccount()}). Every list and read checks
+ * The EXTERNAL spaces inside the agent's drive mounts: one mount per space the acting account reaches through its
+ * drive connections, read-only or writable by the FILES level of its place ({@see buildMountModeOfFilesLevel()}) ({@see ExternalDriveSpacesService::findReachableSpacesOfAccount()}). Every list and read checks
  * the reach again (connection usable, access of the account, FILES level, the space's root inside the roots of that
  * reach) and goes to the provider through {@see ExternalDriveContentService} (the gate, the roots walk, the intake).
  * Mount keys are `external/<space id>`, references `external/<mirror item id>`.
@@ -261,7 +261,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         return null;
     }
 
-    /** One read-only mount per reachable EXTERNAL space of the acting account; none without an account */
+    /** One mount per reachable EXTERNAL space of the acting account (its mode by the place's level); none without an account */
     public function buildMountsOfCall(AgentToolCallProvenance $callProvenance): AgentDriveMounts
     {
         $agentDriveMounts = new AgentDriveMounts();
