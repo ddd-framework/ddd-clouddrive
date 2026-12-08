@@ -340,7 +340,13 @@ const scan = ({ path, name }) => {
 
 const build = () => {
   const hints = existsSync(hintsPath) ? JSON.parse(readFileSync(hintsPath, 'utf8')) : {};
-  const englishTexts = existsSync(englishTextsPath) ? JSON.parse(readFileSync(englishTextsPath, 'utf8')) : {};
+  const englishTextsOnDisk = existsSync(englishTextsPath) ? JSON.parse(readFileSync(englishTextsPath, 'utf8')) : {};
+  const englishTextProblems = [];
+  const englishTexts = {};
+  for (const [key, englishText] of Object.entries(englishTextsOnDisk)) {
+    if (typeof englishText === 'string') englishTexts[key] = englishText;
+    else englishTextProblems.push(`English text of ${JSON.stringify(key)} is not a string`);
+  }
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
   const byKey = new Map();
   const scanned = sourceFiles().map(scan);
@@ -355,7 +361,6 @@ const build = () => {
     .sort((left, right) => compareKeys(left.key, right.key))
     .map(entry => ({ ...entry, text: englishTexts[entry.key] ?? entry.text, hint: hints[entry.key] ?? '', files: [...entry.files].sort() }));
   const textOfKey = new Map(keys.map(entry => [entry.key, entry.text]));
-  const englishTextProblems = [];
   for (const [key, englishText] of Object.entries(englishTexts)) {
     const entry = byKey.get(key);
     if (!entry) englishTextProblems.push(`English text without a usage: ${JSON.stringify(key)}`);
