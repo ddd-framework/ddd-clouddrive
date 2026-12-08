@@ -9,6 +9,7 @@ import {
   sameCanvasIdentity,
   useConversationWidgetContext,
 } from '@mgamadeus/ddd-agents/renderer';
+import { getWidgetSelfHydrationKeyFieldName } from '@mgamadeus/ddd-agents/provider';
 import { CanvasLauncherWidget } from '@mgamadeus/ddd-agents/widgets';
 import { FileFamilyIcon, fileFamilyOfContentType, formatBytes } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
@@ -20,9 +21,13 @@ import {
   hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
+import { buildDriveFolderCardCountsText, type DriveFolderCardTranslate } from './driveFolderCardTexts.ts';
 import {
+  buildDriveFolderFactsLoaderInput,
   DRIVE_FOLDER_FACTS_LISTED_ENTRIES,
   type DriveFolderFactsLoader,
+  type DriveFolderFactsLoaderInput,
+  driveFolderAgentSpaceKeyOf,
   driveFolderFactsOfDriveNodes,
   driveFolderFactsOfExternalItems,
   loadDriveFolderFactsOnce,
@@ -58,28 +63,37 @@ export interface DriveFolderConversationWidgetOptions {
   /**
    * The host's reader of a folder's facts for a block without counts (written before 0.16.0), in place of the first
    * listing page through `api`; read once per folder (`loadDriveFolderFactsOnce`). Without it and without `api` such a
-   * block keeps the bare card.
+   * block keeps the bare card. It gets one argument object: the block's folder fields plus its agent space
+   * (`agentSpaceKey` under the host's block field, e.g. `locationId`) and the folder's id (`folderId`).
    */
   loadFolderFacts?: DriveFolderFactsLoader | null;
+  /**
+   * The host's translation function of the card's texts (the counts as ICU plurals, "More than %counts%", "Opened";
+   * context `drive-folder-card`, keys in `i18n-keys.json`), in the shape of admin-ui's `translateText(text, { context,
+   * count, replacements })`. Default: admin-ui's translation store (`useTranslate`). A chat whose texts are not in that
+   * store (only `AgentsEnvironment.texts` is set) passes its own, or the counts stay English.
+   */
+  translate?: DriveFolderCardTranslate | null;
 }
 
 /** The facts of a block without them, read through the host's loader (once per folder and loader). */
-const useLoadedFolderFacts = (loadFolderFacts: DriveFolderFactsLoader | null, folder: DriveFolderWidgetFields | null): DriveFolderWidgetFacts | null => {
-  const [loaded, setLoaded] = useState<{ reference: string; facts: DriveFolderWidgetFacts | null } | null>(null);
-  const folderToLoad = loadFolderFacts !== null && folder !== null && folder.facts === null ? folder : null;
+const useLoadedFolderFacts = (loadFolderFacts: DriveFolderFactsLoader | null, input: DriveFolderFactsLoaderInput | null): DriveFolderWidgetFacts | null => {
+  const [loaded, setLoaded] = useState<{ loadKey: string; facts: DriveFolderWidgetFacts | null } | null>(null);
+  const inputToLoad = loadFolderFacts !== null && input !== null && input.facts === null ? input : null;
+  const loadKey = inputToLoad === null ? null : `${inputToLoad.reference}|${inputToLoad.agentSpaceKey ?? ''}`;
   useEffect(() => {
-    if (loadFolderFacts === null || folderToLoad === null) return undefined;
+    if (loadFolderFacts === null || inputToLoad === null || loadKey === null) return undefined;
     let isCurrent = true;
-    void loadDriveFolderFactsOnce(loadFolderFacts, folderToLoad).then(facts => {
-      if (isCurrent) setLoaded({ reference: folderToLoad.reference, facts });
+    void loadDriveFolderFactsOnce(loadFolderFacts, inputToLoad).then(facts => {
+      if (isCurrent) setLoaded({ loadKey, facts });
     });
     return () => {
       isCurrent = false;
     };
-    // the folder is named by its reference; a new payload object of the same folder reads nothing again
+    // the folder is named by its reference and its agent space; a new payload object of the same folder reads nothing again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadFolderFacts, folderToLoad?.reference]);
-  return folderToLoad !== null && loaded?.reference === folderToLoad.reference ? loaded.facts : null;
+  }, [loadFolderFacts, loadKey]);
+  return loadKey !== null && loaded?.loadKey === loadKey ? loaded.facts : null;
 };
 
 /**
@@ -168,7 +182,9 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
  * with facts (ddd-clouddrive ≥ 0.16.0) adds a row under the card: up to four thumbnails (pictures through the cards
  * route of `api`, else the file's type), `+N` for the rest and the counts; while its canvas is open the card wears a
  * soft accent ring and says "Opened". A block without facts (written before 0.16.0) reads them once per folder: through
- * the host's `loadFolderFacts`, else the folder's first listing page through `api`; with neither it renders as before.
+ * the host's `loadFolderFacts` (given the block's folder, its agent space and the folder's id), else the folder's first
+ * listing page through `api`; with neither it renders as before. Every word of the card goes through `translate`
+ * (default admin-ui's translation store) with a key of `i18n-keys.json` (`buildDriveFolderCardCountsText`).
  * Styled by the package's stylesheet (`@mgamadeus/ddd-clouddrive/styles.css`, no Tailwind); the `data-slot` attributes
  * are the styling API for hosts. The block names a node of our drive or
  * an item of a connected drive (`external/<id>`); what the canvas shows is read under the viewer's rights. A block
@@ -178,19 +194,24 @@ export const createDriveFolderConversationWidget = ({
   api = null,
   renderThumbnailRow,
   loadFolderFacts = null,
+  translate = null,
 }: DriveFolderConversationWidgetOptions = {}): ComponentType<PayloadConversationWidgetProps> => {
   // the loader wins over the api; neither: a block without counts keeps the bare card
-  const useFallbackFacts = (folder: DriveFolderWidgetFields | null): DriveFolderWidgetFacts | null => {
-    const loadedFacts = useLoadedFolderFacts(loadFolderFacts, folder);
+  const useFallbackFacts = (folder: DriveFolderWidgetFields | null, input: DriveFolderFactsLoaderInput | null): DriveFolderWidgetFacts | null => {
+    const loadedFacts = useLoadedFolderFacts(loadFolderFacts, input);
     // the hook of the host's api, or none: the api and the loader never change during the widget's life
     const listedFacts = loadFolderFacts === null && api !== null ? useListedFolderFacts(api, folder?.facts === null ? folder : null) : null;
     return loadedFacts ?? listedFacts;
   };
-  const DriveFolderConversationWidgetOfHost = ({ payload, justDelivered = false, messageId }: PayloadConversationWidgetProps) => {
+  const DriveFolderConversationWidgetOfHost = (props: PayloadConversationWidgetProps) => {
+    const { payload, justDelivered = false, messageId } = props;
     const { t } = useTranslate();
     const { canvas: openCanvas } = useConversationWidgetContext();
     const folder = parseDriveFolderWidgetPayload(payload);
-    const fallbackFacts = useFallbackFacts(folder);
+    // the block's agent space (the host's block field, e.g. `locationId`): a prop of the block, else a field of its payload
+    const agentSpaceKey = driveFolderAgentSpaceKeyOf(props, payload, getWidgetSelfHydrationKeyFieldName());
+    const loaderInput = folder === null ? null : buildDriveFolderFactsLoaderInput(folder, agentSpaceKey);
+    const fallbackFacts = useFallbackFacts(folder, loaderInput);
     const facts = folder?.facts ?? fallbackFacts;
     const thumbnailUrlsByReference = useThumbnailUrls(api, facts);
     if (folder === null) return null;
@@ -217,12 +238,7 @@ export const createDriveFolderConversationWidget = ({
     // a block written before the facts, with no loader and no api (or while they read): the card exactly as it was
     if (facts === null) return launcher;
     const isOpen = canvas !== undefined && openCanvas !== null && openCanvas !== undefined && sameCanvasIdentity(openCanvas, canvas);
-    const countParts = [
-      t('{count, plural, one {# file} other {# files}}', { count: facts.fileCount, context: 'drive-folder-card' }),
-      facts.folderCount > 0 ? t('{count, plural, one {# folder} other {# folders}}', { count: facts.folderCount, context: 'drive-folder-card' }) : null,
-      facts.filesSizeBytes !== null && facts.filesSizeBytes > 0 ? formatBytes(facts.filesSizeBytes) : null,
-    ].filter((part): part is string => part !== null);
-    const countsText = facts.hasMoreEntries ? t('More than %counts%', { replacements: { counts: countParts.join(' · ') }, context: 'drive-folder-card' }) : countParts.join(' · ');
+    const countsText = buildDriveFolderCardCountsText(facts, { isOpen, translate: translate ?? t, formatSize: formatBytes });
     const rowProps: DriveFolderThumbnailRowProps = { folder, facts, thumbnailUrlsByReference };
     return (
       <div data-slot="drive-folder-card" data-open={isOpen ? 'true' : undefined} className={styles.card}>
@@ -230,7 +246,7 @@ export const createDriveFolderConversationWidget = ({
         <div className={styles.details} data-slot="drive-folder-details">
           {renderThumbnailRow ? renderThumbnailRow(rowProps) : <DriveFolderThumbnailRow {...rowProps} />}
           <span className={styles.counts} data-slot="drive-folder-counts">
-            {isOpen ? `${t('Opened', { context: 'drive-folder-card' })} · ${countsText}` : countsText}
+            {countsText}
           </span>
         </div>
       </div>

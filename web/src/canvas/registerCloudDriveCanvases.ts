@@ -38,6 +38,7 @@ import {
 } from './cloudDriveRegistration.ts';
 import { type CloudDriveFileCanvasOptions, createCloudDriveFileCanvasBody } from './CloudDriveFileCanvasBody.tsx';
 import { type CloudDriveFolderCanvasOptions, createCloudDriveFolderCanvasBody } from './CloudDriveFolderCanvasBody.tsx';
+import type { DriveFolderCardTranslate } from './driveFolderCardTexts.ts';
 import type { DriveFolderFactsLoader } from './driveFolderFactsFallback.ts';
 import { createDriveFolderConversationWidget, type DriveFolderConversationWidgetOptions } from './DriveFolderConversationWidget.tsx';
 import { createDriveLocationConversationWidget } from './DriveLocationConversationWidget.tsx';
@@ -142,6 +143,8 @@ export interface RegisterCloudDriveChatWidgetsOptions {
   renderFolderThumbnailRow?: DriveFolderConversationWidgetOptions['renderThumbnailRow'];
   /** The host's reader of a folder's facts for a `DriveFolder` block without counts; wins over `api` for them. */
   loadFolderFacts?: DriveFolderFactsLoader;
+  /** The host's translation function of the `DriveFolder` card's texts (`DriveFolderConversationWidgetOptions.translate`). */
+  translateFolderCard?: DriveFolderCardTranslate;
   /** The widgets to register; default both (`CLOUD_DRIVE_CHAT_WIDGET_NAMES`). */
   widgets?: readonly CloudDriveChatWidgetName[];
 }
@@ -156,12 +159,18 @@ export const registerCloudDriveChatWidgets = ({
   screenRoute,
   renderFolderThumbnailRow,
   loadFolderFacts,
+  translateFolderCard,
   widgets = CLOUD_DRIVE_CHAT_WIDGET_NAMES,
 }: RegisterCloudDriveChatWidgetsOptions = {}): CloudDriveRegistrationReport => {
   const report = createCloudDriveRegistrationReport();
   const buildEntry: Record<CloudDriveChatWidgetName, () => Omit<ConversationWidgetEntry, 'name'>> = {
     [DRIVE_FOLDER_WIDGET_NAME]: () => ({
-      component: createDriveFolderConversationWidget({ api, renderThumbnailRow: renderFolderThumbnailRow, loadFolderFacts }),
+      component: createDriveFolderConversationWidget({
+        api,
+        renderThumbnailRow: renderFolderThumbnailRow,
+        loadFolderFacts,
+        translate: translateFolderCard ?? null,
+      }),
       opensCanvases: [CLOUD_DRIVE_FOLDER_CANVAS_ID],
     }),
     [DRIVE_LOCATION_WIDGET_NAME]: () => ({ component: createDriveLocationConversationWidget({ api, screenRoute }) }),
@@ -228,6 +237,8 @@ export interface RegisterCloudDriveCanvasesOptions extends Omit<CloudDriveFileCa
   renderFolderThumbnailRow?: DriveFolderConversationWidgetOptions['renderThumbnailRow'];
   /** The host's reader of a folder's facts for a `DriveFolder` block without counts (`DriveFolderFactsLoader`). */
   loadFolderFacts?: DriveFolderFactsLoader;
+  /** The host's translation function of the `DriveFolder` card's texts (`DriveFolderConversationWidgetOptions.translate`). */
+  translateFolderCard?: DriveFolderCardTranslate;
 }
 
 /**
@@ -258,6 +269,7 @@ export const registerCloudDriveCanvases = ({
   folderCanvasBody,
   renderFolderThumbnailRow,
   loadFolderFacts,
+  translateFolderCard,
   kinds,
   widgets,
   storeOpener,
@@ -267,7 +279,14 @@ export const registerCloudDriveCanvases = ({
   const reports: CloudDriveRegistrationReport[] = [];
   if (plan.kinds.includes('file')) reports.push(registerCloudDriveFileCanvas({ ...options, api: api as CloudDriveApi }));
   if (plan.kinds.includes('folder')) reports.push(registerCloudDriveFolderCanvas({ ...options, api, folderCanvasBody }));
-  reports.push(registerCloudDriveChatWidgets({ api, screenRoute: options.screenRoute, renderFolderThumbnailRow, loadFolderFacts, widgets: plan.widgets }));
+  reports.push(registerCloudDriveChatWidgets({
+      api,
+      screenRoute: options.screenRoute,
+      renderFolderThumbnailRow,
+      loadFolderFacts,
+      translateFolderCard,
+      widgets: plan.widgets,
+    }));
   if (plan.storeOpener) reports.push(registerCloudDriveStoreOpener({ store }));
   return {
     registered: reports.flatMap(report => report.registered),

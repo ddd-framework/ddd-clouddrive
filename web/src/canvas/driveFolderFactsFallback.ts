@@ -19,11 +19,57 @@ export const DRIVE_FOLDER_FACTS_LISTED_ENTRIES = 50;
 export const DRIVE_FOLDER_PICTURE_CONTENT_TYPES: readonly string[] = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 /**
- * A host's own reader of a folder's facts for a `DriveFolder` block without them (a block written before 0.16.0): the
- * folder as the block names it in, its facts (or `null` when it has none to show) out. Read under the viewer's rights;
- * called at most once per folder reference and loader (`loadDriveFolderFactsOnce`).
+ * The one argument of a host's `DriveFolderFactsLoader`: the folder as the block names it (every field of
+ * `DriveFolderWidgetFields`, so a loader written for 0.16 / 0.17 reads it as before), plus the block's agent space and
+ * the folder's id, so one loader serves the cards of every agent space (a location, a team) of the host.
  */
-export type DriveFolderFactsLoader = (folder: DriveFolderWidgetFields) => Promise<DriveFolderWidgetFacts | null>;
+export interface DriveFolderFactsLoaderInput extends DriveFolderWidgetFields {
+  /**
+   * The key of the block's agent space as the block carries it, under the field the host declares
+   * (`AgentsEnvironment.widgetSelfHydrationKeyFieldName`, default `agentSpaceId`; e.g. `locationId`): a number from a
+   * block field, a string from a markdown attribute; `null` when the block names none (a block of the active space).
+   */
+  agentSpaceKey: string | number | null;
+  /** The folder's id: `driveNodeId` for our drive, `externalItemId` for a connected drive. */
+  folderId: number;
+}
+
+/**
+ * A host's own reader of a folder's facts for a `DriveFolder` block without them (a block written before 0.16.0): one
+ * argument object in (`DriveFolderFactsLoaderInput`: the folder, its agent space, the folder's id), its facts (or `null`
+ * when it has none to show) out. Read under the viewer's rights; called at most once per folder reference, agent space
+ * and loader (`loadDriveFolderFactsOnce`).
+ */
+export type DriveFolderFactsLoader = (input: DriveFolderFactsLoaderInput) => Promise<DriveFolderWidgetFacts | null>;
+
+const agentSpaceKeyOfValue = (value: unknown): string | number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') return value.trim() === '' ? null : value.trim();
+  return null;
+};
+
+/**
+ * The key of a `DriveFolder` block's agent space: the widget's prop under `fieldName` (the host's declared block field,
+ * `getWidgetSelfHydrationKeyFieldName()` of ddd-agents), else that field of the block's payload; `null` when neither
+ * carries one.
+ */
+export const driveFolderAgentSpaceKeyOf = (props: object, payload: string | null | undefined, fieldName: string): string | number | null => {
+  const fromProps = agentSpaceKeyOfValue((props as Record<string, unknown>)[fieldName]);
+  if (fromProps !== null) return fromProps;
+  try {
+    const fields: unknown = JSON.parse(payload ?? '');
+    return fields !== null && typeof fields === 'object' && !Array.isArray(fields) ? agentSpaceKeyOfValue((fields as Record<string, unknown>)[fieldName]) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The loader's argument of a block's folder and agent space (`DriveFolderFactsLoaderInput`). */
+export const buildDriveFolderFactsLoaderInput = (folder: DriveFolderWidgetFields, agentSpaceKey: string | number | null): DriveFolderFactsLoaderInput => ({
+  ...folder,
+  agentSpaceKey,
+  folderId: folder.driveNodeId ?? folder.externalItemId ?? 0,
+});
 
 const MAX_THUMBNAIL_NAME_LENGTH = 160;
 
@@ -105,24 +151,30 @@ export const driveFolderFactsOfExternalItems = (items: readonly DriveExternalIte
 const factsByReferenceOfLoader = new WeakMap<DriveFolderFactsLoader, Map<string, Promise<DriveFolderWidgetFacts | null>>>();
 
 /**
- * The host loader's facts of one folder, read once per folder reference and loader: later cards of the same folder get
- * the same promise. A loader that throws or answers something of another shape gives `null` (the card stays the bare
- * launcher), and that answer is kept too, so a failing loader is not asked again on every render.
+ * The host loader's facts of one folder, read once per folder reference, agent space and loader: later cards of the
+ * same folder in the same agent space get the same promise. A loader that throws or answers something of another shape
+ * gives `null` (the card stays the bare launcher), and that answer is kept too, so a failing loader is not asked again
+ * on every render. A folder without `agentSpaceKey` / `folderId` (a caller of 0.17) is read with `agentSpaceKey: null`.
  */
-export const loadDriveFolderFactsOnce = (loader: DriveFolderFactsLoader, folder: DriveFolderWidgetFields): Promise<DriveFolderWidgetFacts | null> => {
+export const loadDriveFolderFactsOnce = (
+  loader: DriveFolderFactsLoader,
+  folder: DriveFolderWidgetFields | DriveFolderFactsLoaderInput
+): Promise<DriveFolderWidgetFacts | null> => {
+  const input = 'agentSpaceKey' in folder && 'folderId' in folder ? folder : buildDriveFolderFactsLoaderInput(folder, null);
   let factsByReference = factsByReferenceOfLoader.get(loader);
   if (factsByReference === undefined) {
     factsByReference = new Map();
     factsByReferenceOfLoader.set(loader, factsByReference);
   }
-  const known = factsByReference.get(folder.reference);
+  const cacheKey = `${input.reference}|${input.agentSpaceKey ?? ''}`;
+  const known = factsByReference.get(cacheKey);
   if (known !== undefined) return known;
   const loading = Promise.resolve()
-    .then(() => loader(folder))
+    .then(() => loader(input))
     .then(
       facts => parseDriveFolderWidgetFacts(facts),
       () => null
     );
-  factsByReference.set(folder.reference, loading);
+  factsByReference.set(cacheKey, loading);
   return loading;
 };

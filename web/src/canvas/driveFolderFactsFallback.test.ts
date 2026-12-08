@@ -4,7 +4,10 @@ import { describe, it } from 'node:test';
 import type { DriveExternalItem, DriveNode } from '../types.ts';
 import { parseDriveFolderWidgetPayload } from './cloudDriveFileCanvas.ts';
 import {
+  buildDriveFolderFactsLoaderInput,
   DRIVE_FOLDER_FACTS_LISTED_ENTRIES,
+  type DriveFolderFactsLoaderInput,
+  driveFolderAgentSpaceKeyOf,
   driveFolderFactsOfDriveNodes,
   driveFolderFactsOfExternalItems,
   escapeUnsafeNameCharacters,
@@ -98,5 +101,49 @@ describe('the facts of a DriveFolder card written before the counts', () => {
     assert.equal(failingCalls, 1);
     // an answer of another shape is no facts
     assert.equal(await loadDriveFolderFactsOnce(async () => ({ fileCount: -1 }) as never, folder), null);
+  });
+
+  it('reads the block’s agent space from its prop, else from its payload, under the host’s field', () => {
+    const payload = JSON.stringify({ driveNodeId: 40, locationId: 12 });
+    assert.equal(driveFolderAgentSpaceKeyOf({ locationId: '7' }, payload, 'locationId'), '7');
+    assert.equal(driveFolderAgentSpaceKeyOf({}, payload, 'locationId'), 12);
+    assert.equal(driveFolderAgentSpaceKeyOf({ agentSpaceId: 3 }, payload, 'agentSpaceId'), 3);
+    assert.equal(driveFolderAgentSpaceKeyOf({ locationId: ' ' }, '{not json', 'locationId'), null);
+    assert.equal(driveFolderAgentSpaceKeyOf({}, JSON.stringify({ locationId: { id: 1 } }), 'locationId'), null);
+  });
+
+  it('hands the loader one object: the folder’s fields, its agent space and its id', async () => {
+    const folder = parseDriveFolderWidgetPayload(JSON.stringify({ externalItemId: 55, driveSpaceId: 9, name: 'Shared' }));
+    assert.ok(folder !== null);
+    const received: DriveFolderFactsLoaderInput[] = [];
+    const loader = async (input: DriveFolderFactsLoaderInput) => {
+      received.push(input);
+      return { fileCount: 1, folderCount: 0 } as never;
+    };
+    await loadDriveFolderFactsOnce(loader, buildDriveFolderFactsLoaderInput(folder, 12));
+    await loadDriveFolderFactsOnce(loader, buildDriveFolderFactsLoaderInput(folder, 12));
+    // the same folder in another agent space is read again (the host may answer under that space's rights)
+    await loadDriveFolderFactsOnce(loader, buildDriveFolderFactsLoaderInput(folder, 13));
+    assert.deepEqual(
+      received.map(input => [input.reference, input.folderId, input.driveSpaceId, input.agentSpaceKey]),
+      [
+        ['external/55', 55, 9, 12],
+        ['external/55', 55, 9, 13],
+      ]
+    );
+  });
+
+  it('keeps a loader of 0.17 that reads only the folder’s fields working', async () => {
+    const folder = parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 70, driveSpaceId: 4 }));
+    assert.ok(folder !== null);
+    // typed as 0.17 typed it: the folder's fields only
+    const oldLoader = async (oldFolder: NonNullable<typeof folder>) => ({ fileCount: oldFolder.driveNodeId ?? 0, folderCount: 0 }) as never;
+    assert.equal((await loadDriveFolderFactsOnce(oldLoader, folder))?.fileCount, 70);
+    let seen: DriveFolderFactsLoaderInput | null = null;
+    await loadDriveFolderFactsOnce(async input => {
+      seen = input;
+      return null;
+    }, folder);
+    assert.deepEqual(seen === null ? null : [(seen as DriveFolderFactsLoaderInput).agentSpaceKey, (seen as DriveFolderFactsLoaderInput).folderId], [null, 70]);
   });
 });

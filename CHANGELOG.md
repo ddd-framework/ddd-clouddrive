@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+Host steps (optional, nothing breaks):
+
+1. **A chat that does not load admin-ui's translation store** (only `AgentsEnvironment.texts` is set) passes the
+   `DriveFolder` card its translation function: `registerCloudDriveCanvases({ …, translateFolderCard })` (or
+   `registerCloudDriveChatWidgets` / `createDriveFolderConversationWidget({ translate })`), type
+   `DriveFolderCardTranslate` in the shape of admin-ui's `translateText(text, { context, count, replacements })`. Its
+   keys are the ICU plurals of `i18n-keys.json` with the context `drive-folder-card`; translate them with every plural
+   form of the language (Romanian `one`, `few`, `other`) and re-run the text export (the hints now say so).
+2. **A host with one `loadFolderFacts` per location** can use one: the loader's argument now carries the block's agent
+   space (`agentSpaceKey`) and the folder's id (`folderId`). A loader that reads only the folder's fields keeps working.
+
+- **Fix: the `DriveFolder` card's counts stayed English in a translated chat.** The card is drawn among ddd-agents'
+  widgets, which translate through `AgentsEnvironment.texts.translate`, while its count texts went only through
+  admin-ui's translation store (`useTranslate`) with no hook for the host; a chat that does not fill that store in the
+  viewer's language showed "7 files" in English beside a translated launcher. Every word of the card now comes from
+  `buildDriveFolderCardCountsText()` through one translation function (the card's `translate`, default admin-ui's
+  store), each with a key of `i18n-keys.json` (the counts as ICU plurals, the form of the package's other plural keys);
+  a test holds it. The hints of the two plural keys now name them as ICU plurals with every plural form of the language.
+- **`DriveFolderFactsLoader` gets the block's agent space:** one argument object, `DriveFolderFactsLoaderInput` — the
+  block's `DriveFolderWidgetFields` plus `agentSpaceKey` (the block field the host declares as
+  `widgetSelfHydrationKeyFieldName`, e.g. `locationId`; the prop, else the payload field, `driveFolderAgentSpaceKeyOf()`)
+  and `folderId`; `loadDriveFolderFactsOnce()` caches per folder, agent space and loader, and still takes a bare folder
+  (then `agentSpaceKey: null`). New exports of `./canvas`: `buildDriveFolderCardCountsText`,
+  `DRIVE_FOLDER_CARD_TEXT_CONTEXT`, `DRIVE_FOLDER_CARD_PART_SEPARATOR`, `buildDriveFolderFactsLoaderInput`,
+  `driveFolderAgentSpaceKeyOf`, types `DriveFolderCardTranslate`, `DriveFolderCardTranslateOptions`,
+  `DriveFolderCardCountsOptions`, `DriveFolderFactsLoaderInput`; options `translate` / `translateFolderCard`.
+
 ## 0.17.0
 
 Host steps:

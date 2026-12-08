@@ -8,7 +8,7 @@ the Composer package `mgamadeus/ddd-clouddrive` (same repository, same version, 
 | `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api; `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })` — one injection for a prefix per scope, `forScope(scope)` answers each scope's api ([Prefix per scope](#prefix-per-scope)) — and the payload types | `@mgamadeus/ddd-admin-ui` |
 | `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui` ≥ 0.15.0, `react`, `lucide-react` ≥ 1.57.0 |
 | `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute?, buildDriveScreenHref?, buildCardOpenLink?, texts?, translate? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
-| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api?, screenRoute?, fileHeaderVariant?, folderCanvasBody?, renderFolderThumbnailRow?, loadFolderFacts?, kinds?, widgets?, storeOpener?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` (or the parts alone: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`) — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` | `@mgamadeus/ddd-agents` ≥ 0.17.0, `@mgamadeus/ddd-admin-ui` ≥ 0.15.0, `react`, `lucide-react` ≥ 1.57.0 |
+| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api?, screenRoute?, fileHeaderVariant?, folderCanvasBody?, renderFolderThumbnailRow?, loadFolderFacts?, translateFolderCard?, kinds?, widgets?, storeOpener?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` (or the parts alone: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`) — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` | `@mgamadeus/ddd-agents` ≥ 0.17.0, `@mgamadeus/ddd-admin-ui` ≥ 0.15.0, `react`, `lucide-react` ≥ 1.57.0 |
 | `@mgamadeus/ddd-clouddrive/styles.css` | the package's own stylesheet (the `DriveFolder` card; plain CSS, no Tailwind): import it once in the chat app | none |
 | `@mgamadeus/ddd-clouddrive/pure` | the request builders of every route (`buildCloudDriveRequests(apiPrefix, externalApiPrefix?)`, `defaultExternalApiPrefixOf`, type `CloudDriveRequest`), the upload sender (`sendDriveUpload`, `driveUploadIdempotencyKeyOf`, `DRIVE_UPLOAD_ATTEMPTS`, `DRIVE_UPLOAD_BODY_TYPE`, types `DriveUploadSender`, `DriveUploadProgress`, `DriveUploadIdentity`), `formatDriveSize`, `parseDriveTime` and the payload types — for a host that sends the requests itself ([Without React](#without-react-pure)) | none (no React, no RTK, no `@mgamadeus/ddd-admin-ui`) |
 
@@ -225,16 +225,29 @@ Call it once, outside React, before the first chat (next to `registerDriveFileCa
   just arrived opens it by itself. A block with facts (ddd-clouddrive ≥ 0.16.0) adds up to four thumbnails (pictures
   through `POST {apiPrefix}/cards`, else the file type), `+N` and the counts; while its canvas is open the card wears an
   accent ring and says "Opened". A host draws its own row with `renderFolderThumbnailRow`, or renders the card itself
-  with `createDriveFolderConversationWidget({ api, renderThumbnailRow, loadFolderFacts })`. A block without facts
-  (written before 0.16.0) reads them once per folder: through the host's `loadFolderFacts` (type
-  `DriveFolderFactsLoader`: the parsed block in, `DriveFolderWidgetFacts` or `null` out; `loadDriveFolderFactsOnce()`
-  caches it per folder and loader, a throw is kept as `null`), else through `api` — the folder's first listing page
+  with `createDriveFolderConversationWidget({ api, renderThumbnailRow, loadFolderFacts, translate })`. A block without
+  facts (written before 0.16.0) reads them once per folder: through the host's `loadFolderFacts` (type
+  `DriveFolderFactsLoader`: one argument object in, `DriveFolderWidgetFacts` or `null` out; the object,
+  `DriveFolderFactsLoaderInput`, is the parsed block (`reference`, `driveNodeId`, `externalItemId`, `driveSpaceId`,
+  `title`, `location`, `facts`) plus `agentSpaceKey` — the block's agent space under the field the host declares
+  (`AgentsEnvironment.widgetSelfHydrationKeyFieldName`, e.g. `locationId`; a prop of the block, else a field of its
+  payload, `driveFolderAgentSpaceKeyOf()`; `null` when it names none) — and `folderId` (the node or item id), so one
+  loader serves every location; a loader written for 0.17 that reads only the block's fields works unchanged;
+  `loadDriveFolderFactsOnce()` caches it per folder, agent space and loader, a throw is kept as `null`), else through
+  `api` — the folder's first listing page
   (`GET {apiPrefix}/spaces/{id}/children`, `DRIVE_FOLDER_FACTS_LISTED_ENTRIES` entries, `includeSystem=false`; the node
   first when the block names no space; for a connected drive its item, then `GET {externalApiPrefix}/spaces/{id}/children`),
   cached per folder by the api's query cache and counted like the tool (`driveFolderFactsOfDriveNodes()`,
   `driveFolderFactsOfExternalItems()`, pictures `DRIVE_FOLDER_PICTURE_CONTENT_TYPES`; `parseDriveFolderWidgetFacts()`
   reads a loader's answer). Without a loader and an api, and while they read, the card is the bare launcher as
-  before. A folder of a connected drive (`external/<id>`) opens in that drive's compact manager.
+  before. A folder of a connected drive (`external/<id>`) opens in that drive's compact manager. The card's words (the
+  counts as ICU plurals `{count, plural, one {# file} other {# files}}` and `… {# folder} … {# folders}`, "More than
+  %counts%", "Opened"; context `drive-folder-card`) all go through one translation function
+  (`buildDriveFolderCardCountsText()`): admin-ui's translation store by default, or the host's `translate`
+  (`registerCloudDriveCanvases({ translateFolderCard })`, type `DriveFolderCardTranslate`, the shape of admin-ui's
+  `translateText(text, { context, count, replacements })`: it picks the plural form by `count` and answers the finished
+  text). A chat whose texts are only in `AgentsEnvironment.texts` (admin-ui's store not loaded with the language) passes
+  its own, else the counts stay English.
 - **a host's own folder body**: `registerCloudDriveCanvases({ …, folderCanvasBody })` puts the host's component into the
   canvas kind `cloudDriveFolder` (the kind, its behaviour and its openers stay the package's): the host registers no
   canvas kind of its own, and needs no `api` for it.
@@ -278,7 +291,7 @@ Every option of the selection is optional; without them the call registers what 
 registers the folder canvas with the host's body, both chat widgets and the store opener, no file canvas. The parts
 alone, each with its own options and the same rule: `registerCloudDriveFolderCanvas({ folderCanvasBody } | { api, … })`
 (`RegisterCloudDriveFolderCanvasOptions`), `registerCloudDriveFileCanvas({ api, … })`,
-`registerCloudDriveChatWidgets({ api?, screenRoute?, renderFolderThumbnailRow?, loadFolderFacts?, widgets? })`
+`registerCloudDriveChatWidgets({ api?, screenRoute?, renderFolderThumbnailRow?, loadFolderFacts?, translateFolderCard?, widgets? })`
 (`RegisterCloudDriveChatWidgetsOptions`; also registers the node schema part), `registerCloudDriveStoreOpener({ store? })`.
 
 **Existing registrations are kept, never overwritten or doubled.** Before each part the package asks the registry of
@@ -368,7 +381,11 @@ the query string, `method`, `body`).
 Every text of the drive screen goes through `@mgamadeus/ddd-admin-ui/i18n` (`t()`, `m()`, `translateText()`). The
 package ships its text manifest `@mgamadeus/ddd-clouddrive/i18n-keys.json` (keys, contexts, translator hints, the
 files that use them; the format of `@mgamadeus/ddd-admin-ui/i18n-keys.json`): a host's text export merges it next to
-admin-ui's. The package ships no translations; the host adds them to its translation store.
+admin-ui's. The package ships no translations; the host adds them to its translation store. A plural text is one ICU
+key (`{count, plural, one {# file} other {# files}}`, context e.g. `drive-folder-card`): the host translates it with
+every plural form of the language (Romanian `one`, `few`, `other`) in the same syntax; `translateText(text, { count })`
+picks the form. The chat card `DriveFolder` takes the same keys through the host's `translateFolderCard` when the
+chat does not load admin-ui's store (a test holds that every word of the card is such a key).
 
 The manifest is built from `src/` by `scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check`
 fails on a stale manifest, a key without a hint, a hint without a key, and a text call it cannot read: a template

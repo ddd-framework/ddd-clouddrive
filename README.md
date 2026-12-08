@@ -770,7 +770,10 @@ agent chat (`./canvas`) and the source of the `DriveFiles` cards of `@mgamadeus/
 card `DriveFolder` brings its own stylesheet (`@mgamadeus/ddd-clouddrive/styles.css`, no Tailwind; its `data-slot`
 attributes are the styling API); a host with its own routes registers only the canvas parts it wants (`kinds`,
 `widgets`, `storeOpener`, or `registerCloudDriveFolderCanvas` and the other parts one by one; its own registrations
-first, the package keeps them). See [web/README.md](web/README.md).
+first, the package keeps them). The card's counts are ICU plural keys of `web/i18n-keys.json` (context
+`drive-folder-card`), translated through admin-ui's store or the host's `translateFolderCard`; its fallback loader
+`loadFolderFacts` gets one object with the block's folder, its agent space (`agentSpaceKey`, e.g. a `locationId`) and
+the folder's id. See [web/README.md](web/README.md).
 
 ## Server messages (text export)
 

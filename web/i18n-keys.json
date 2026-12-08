@@ -694,7 +694,7 @@
       "text": "More than %counts%",
       "context": "drive-folder-card",
       "files": [
-        "canvas/DriveFolderConversationWidget.tsx"
+        "canvas/driveFolderCardTexts.ts"
       ],
       "hint": "Agent chat, folder card of the drive: counts line when the folder holds more entries than were read for the card; %counts% is the already translated counts text (e.g. \"50 files · 2 folders · 3 MB\"). German: \"Mehr als %counts%\"."
     },
@@ -925,7 +925,7 @@
       "text": "Opened",
       "context": "drive-folder-card",
       "files": [
-        "canvas/DriveFolderConversationWidget.tsx"
+        "canvas/driveFolderCardTexts.ts"
       ],
       "hint": "Agent chat, folder card of the drive: state shown while the folder is open in the side canvas, before the counts (e.g. \"Opened · 7 files\"). German: \"Geöffnet\"."
     },
@@ -1859,9 +1859,9 @@
       "text": "{count, plural, one {# file} other {# files}}",
       "context": "drive-folder-card",
       "files": [
-        "canvas/DriveFolderConversationWidget.tsx"
+        "canvas/driveFolderCardTexts.ts"
       ],
-      "hint": "Agent chat, folder card of the drive: how many files the folder holds (direct content). German: \"{count, plural, one {# Datei} other {# Dateien}}\"."
+      "hint": "Agent chat, folder card of the drive: how many files the folder holds (direct content). ICU plural; # is the number of files; keep the plural syntax and give every plural form of the language (e.g. Romanian one, few, other). German: \"{count, plural, one {# Datei} other {# Dateien}}\"."
     },
     {
       "key": "{count, plural, one {# file} other {# files}}__drive-overview",
@@ -1877,9 +1877,9 @@
       "text": "{count, plural, one {# folder} other {# folders}}",
       "context": "drive-folder-card",
       "files": [
-        "canvas/DriveFolderConversationWidget.tsx"
+        "canvas/driveFolderCardTexts.ts"
       ],
-      "hint": "Agent chat, folder card of the drive: how many subfolders the folder holds (direct content). German: \"{count, plural, one {# Ordner} other {# Ordner}}\"."
+      "hint": "Agent chat, folder card of the drive: how many subfolders the folder holds (direct content). ICU plural; # is the number of subfolders; keep the plural syntax and give every plural form of the language (e.g. Romanian one, few, other). German: \"{count, plural, one {# Ordner} other {# Ordner}}\"."
     },
     {
       "key": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",
