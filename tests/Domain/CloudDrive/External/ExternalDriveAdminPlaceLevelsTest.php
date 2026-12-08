@@ -24,6 +24,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 {
     public function testAPlaceSetToReadShowsItsSpaceReadOnlyForTheOwnerAndAMember(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         $this->setPlaceLevel('root-a', AgentConnectionPermission::LEVEL_READ);
 
         foreach ([self::OWNER_ACCOUNT_ID, self::MEMBER_ACCOUNT_ID] as $accountId) {
@@ -46,6 +47,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 
     public function testEveryWriteIntoAPlaceSetToReadIsRefusedBeforeAnyWork(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         $rootItems = $this->listRoot(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
         $notes = $this->findListItem($rootItems, 'Notes.txt');
         $folder = $this->findListItem($rootItems, '2026');
@@ -84,6 +86,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 
     public function testAPlaceWithConsentOrByRuleTakesNothingFromAPerson(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         foreach ([AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL, AgentConnectionPermission::LEVEL_SEND_BY_RULE] as $placeLevel) {
             $this->setPlaceLevel('root-a', $placeLevel);
             $spaceListItem = $this->externalDriveAdminService->requireSpaceListItem(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
@@ -98,6 +101,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 
     public function testAStricterPlaceInsideTheSpaceIsReadOnlyWhileTheRestStaysWritable(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         $this->setPlaceLevel('root-a', AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL);
         $this->agentConnectionDriveReleasesService->addTestRoot(7009, 'sub-a', '2026')->filesLevel = AgentConnectionPermission::LEVEL_READ;
 
@@ -149,6 +153,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 
     public function testAPlaceSetToReadAboveTheSpaceMakesTheWholeSpaceReadOnly(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         $this->agentConnectionDriveReleasesService->addTestRoot(7010, 'clients', 'Clients')->filesLevel = AgentConnectionPermission::LEVEL_READ;
 
         foreach ($this->listRoot(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID)->getElements() as $listItem) {
@@ -187,6 +192,7 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
 
     public function testThePersonsCeilingOfAPlaceIsReadOnlyForReadAndUnknownValues(): void
     {
+        $this->requirePersonPlaceLevelsOfDddAgents();
         self::assertSame(AgentConnectionPermission::LEVEL_READ, AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel(AgentConnectionPermission::LEVEL_READ));
         self::assertSame(AgentConnectionPermission::LEVEL_READ, AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel('SOMETHING_ELSE'));
         self::assertSame(AgentConnectionPermission::LEVEL_SEND_BY_RULE, AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel(AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL));
@@ -196,6 +202,36 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
             ExternalDriveAdminService::PLACE_READ_ONLY_EXCEPTION_CLASS
         );
         self::assertTrue(defined(ExternalDriveAdminService::PLACE_READ_ONLY_FOR_PERSON_CONSTANT), 'the gate\'s text of ddd-agents is reused');
+    }
+
+    public function testWithAnOlderDddAgentsEverythingStaysAsBefore(): void
+    {
+        if (static::hasPersonPlaceLevelsOfDddAgents()) {
+            self::markTestSkipped('runs against ddd-agents before 0.38.0 (a lowest-dependencies run)');
+        }
+        $this->setPlaceLevel('root-a', AgentConnectionPermission::LEVEL_READ);
+
+        self::assertFalse($this->externalDriveAdminService->arePersonPlaceLevelsAvailable());
+        $spaceListItem = $this->externalDriveAdminService->requireSpaceListItem(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
+        self::assertSame(AgentConnectionPermission::LEVEL_DELETE_WITH_APPROVAL, $spaceListItem->external->level);
+        self::assertFalse($spaceListItem->external->isPlaceReadOnly);
+        self::assertTrue($this->findListItem($this->listRoot(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID), 'Notes.txt')->canEdit);
+        $itemDetails = $this->externalDriveAdminService->createFolder($this->space(self::SPACE_REPORTS), self::OWNER_ACCOUNT_ID, null, 'Drafts');
+        self::assertSame('/Drafts', $itemDetails->path, 'the person\'s write goes through as in 0.16.0');
+    }
+
+    /** ddd-agents 0.38.0: a place's level binds a person (`personCeilingOfPlaceFilesLevel()`, the place refusal) */
+    protected static function hasPersonPlaceLevelsOfDddAgents(): bool
+    {
+        return method_exists(AgentConnectionDriveRoot::class, 'personCeilingOfPlaceFilesLevel')
+            && class_exists(ExternalDriveAdminService::PLACE_READ_ONLY_EXCEPTION_CLASS);
+    }
+
+    protected function requirePersonPlaceLevelsOfDddAgents(): void
+    {
+        if (!static::hasPersonPlaceLevelsOfDddAgents()) {
+            self::markTestSkipped('needs ddd-agents 0.38.0 (a place\'s level binds a person)');
+        }
     }
 
     protected function setPlaceLevel(string $rootItemId, ?string $filesLevel): void
