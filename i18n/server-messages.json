@@ -22,6 +22,14 @@
             ]
         },
         {
+            "key": "A file goes into a connected drive with copyFiles (one step through its connection, under the level of its place); change its native documents with the document tools of the connection.",
+            "text": "A file goes into a connected drive with copyFiles (one step through its connection, under the level of its place); change its native documents with the document tools of the connection.",
+            "hint": "Error message from the server to the agent when it tries to save a new file straight into a connected drive (for example a Google Drive): it must copy the file there with the copyFiles tool, and edit the drive's native documents with the connection's document tools. copyFiles is a tool name; keep it unchanged.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService::saveDriveFiles"
+            ]
+        },
+        {
             "key": "A folder has no content.",
             "text": "A folder has no content.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a folder of the external drive is opened as if it were a file.",
@@ -42,7 +50,16 @@
             "text": "A folder is not moved into itself or into one of its own folders.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a folder is dropped onto itself or one of its own subfolders.",
             "origins": [
-                "ExternalDriveAdminService::moveItem"
+                "ExternalDriveAdminService::moveItem",
+                "ExternalDriveAgentStoreService::moveItemInMount"
+            ]
+        },
+        {
+            "key": "A folder of the drive is copied by its files: select the files in it.",
+            "text": "A folder of the drive is copied by its files: select the files in it.",
+            "hint": "Error message from the server in the file manager when a person copies a whole folder of their own drive into a connected drive: only files are copied, so the person selects the files inside the folder instead.",
+            "origins": [
+                "ExternalDriveAdminService::copyDriveNodeIntoFolder"
             ]
         },
         {
@@ -95,14 +112,6 @@
             ]
         },
         {
-            "key": "An external drive is read-only here: change its native documents with the document tools of the connection.",
-            "text": "An external drive is read-only here: change its native documents with the document tools of the connection.",
-            "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a file is saved into an external drive; the agent edits native documents of the connection with its document tools instead.",
-            "origins": [
-                "CloudDriveAgentDriveStoreService::saveDriveFiles"
-            ]
-        },
-        {
             "key": "An external drive makes its folders in its own copy step.",
             "text": "An external drive makes its folders in its own copy step.",
             "hint": "Error message from the server to the agent when it tries to create a folder on an external drive (a drive of a connected account) outside of a copy step; the agent copies the folder instead.",
@@ -145,6 +154,14 @@
             ]
         },
         {
+            "key": "Its content is not released (its malware scan is still running, or it was blocked): copy it again in a minute.",
+            "text": "Its content is not released (its malware scan is still running, or it was blocked): copy it again in a minute.",
+            "hint": "Error message from the server when a file is copied into a connected drive while its content is not released yet (the malware scan is still running or the file was blocked): the person or agent tries again a minute later.",
+            "origins": [
+                "ExternalDriveAdminService::copyDriveNodeIntoFolder"
+            ]
+        },
+        {
             "key": "Name at least one file to check.",
             "text": "Name at least one file to check.",
             "hint": "Error message from the server when the upload name check of the drive screen is sent without any file name (an empty list); shown as a toast before the upload.",
@@ -158,14 +175,6 @@
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when a move is sent without any selected file or folder. driveNodeIds is a technical field name; keep it unchanged.",
             "origins": [
                 "CloudDriveControllerTrait::findDriveTransferNodes"
-            ]
-        },
-        {
-            "key": "Name the items (driveExternalItemIds).",
-            "text": "Name the items (driveExternalItemIds).",
-            "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or beside the item when a bulk action (move, copy, trash) was sent without any selected item; points to the request parameter driveExternalItemIds.",
-            "origins": [
-                "ExternalDriveAdminService::requireBulkItemIds"
             ]
         },
         {
@@ -414,6 +423,22 @@
             ]
         },
         {
+            "key": "The top folder of a connected drive is not moved here; change the released folders in the connection settings.",
+            "text": "The top folder of a connected drive is not moved here; change the released folders in the connection settings.",
+            "hint": "Error message from the server to the agent when it tries to move the top folder of a connected drive: which folders are released is changed in the connection settings, not by moving.",
+            "origins": [
+                "ExternalDriveAgentStoreService::moveItemInMount"
+            ]
+        },
+        {
+            "key": "The top folder of a connected drive is not trashed here; change the released folders in the connection settings.",
+            "text": "The top folder of a connected drive is not trashed here; change the released folders in the connection settings.",
+            "hint": "Error message from the server to the agent when it tries to put the top folder of a connected drive into the trash: which folders are released is changed in the connection settings, not by trashing.",
+            "origins": [
+                "ExternalDriveAgentStoreService::trashItemInMount"
+            ]
+        },
+        {
             "key": "The upload is not open for bytes (no upload token); reserve it again.",
             "text": "The upload is not open for bytes (no upload token); reserve it again.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast when an upload is continued after its reservation expired or was completed: the user starts the upload again.",
@@ -508,6 +533,22 @@
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when the end of an upload refers to an upload the server no longer knows.",
             "origins": [
                 "ExternalDriveAdminService::requireUpload"
+            ]
+        },
+        {
+            "key": "`moveTo` must be a folder of the same connected drive; into another drive copy with copyFiles.",
+            "text": "`moveTo` must be a folder of the same connected drive; into another drive copy with copyFiles.",
+            "hint": "Error message from the server to the agent when it moves an item of a connected drive into a folder of another drive: a move stays inside one drive, and copyFiles copies into another. moveTo and copyFiles are technical names; keep them unchanged.",
+            "origins": [
+                "ExternalDriveAgentStoreService::moveItemInMount"
+            ]
+        },
+        {
+            "key": "`moveTo` must be a folder.",
+            "text": "`moveTo` must be a folder.",
+            "hint": "Error message from the server to the agent when the target it gives for a move (the moveTo field) is a file and not a folder. moveTo is a technical field name; keep it unchanged.",
+            "origins": [
+                "ExternalDriveAgentStoreService::moveItemInMount"
             ]
         },
         {
@@ -645,6 +686,14 @@
             "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the path names no stored file; 'commit' means saving a workspace file into the drive.",
             "origins": [
                 "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+            ]
+        },
+        {
+            "key": "showDriveFolder opens a folder; a file is shown with showFiles.",
+            "text": "showDriveFolder opens a folder; a file is shown with showFiles.",
+            "hint": "Error message from the server to the agent when it calls the showDriveFolder tool with a file instead of a folder: a single file is shown with the showFiles tool. Both are tool names; keep them unchanged.",
+            "origins": [
+                "ExternalDriveAgentStoreService::buildFolderWidgetOfPath"
             ]
         },
         {
