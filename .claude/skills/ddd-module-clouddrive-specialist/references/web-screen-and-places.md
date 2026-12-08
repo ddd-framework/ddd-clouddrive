@@ -246,5 +246,7 @@ The connected-drive, navigator and search exports one by one (types, constants, 
    `one` / `other`); export them with the host's
    other package keys, and re-run the text export after every update of the package. The manifest is built by
    `web/scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check` fails on a stale manifest, a key
-   without a hint, a hint without a key, and a text call it cannot read); it reads a `t()` nested in another call's
+   without a hint, a hint without a key, a text call it cannot read, and a plural form whose English `text` equals its
+   `one` entry's without a line in `web/i18n/english-texts.json`, the per-key English texts of the manifest:
+   `%count% files`, `%count% folders`); it reads a `t()` nested in another call's
    `replacements` as a key of its own (since 0.15.0, the reader of admin-ui 0.15.2).

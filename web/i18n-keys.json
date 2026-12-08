@@ -14,7 +14,7 @@
     },
     {
       "key": "%count% file__other",
-      "text": "%count% file",
+      "text": "%count% files",
       "context": "other",
       "files": [
         "canvas/driveFolderCardTexts.ts"
@@ -32,7 +32,7 @@
     },
     {
       "key": "%count% folder__other",
-      "text": "%count% folder",
+      "text": "%count% folders",
       "context": "other",
       "files": [
         "canvas/driveFolderCardTexts.ts"

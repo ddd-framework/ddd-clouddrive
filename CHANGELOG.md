@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Host steps:
+
+1. **Re-run the text export and correct the stored English value** of the keys `%count% file__other` and
+   `%count% folder__other` (contexts unchanged, so existing translations still match): it is now "%count% files" /
+   "%count% folders". A host whose export already stored the singular keeps showing "2 folder" in English until the
+   stored value is corrected; an export that only adds missing keys does not overwrite it.
+
+- **Fix: the `other` plural entries of the chat's counts carried the English singular.** In `i18n-keys.json` (and
+  `dist/`), `%count% file__other` and `%count% folder__other` had the `text` "%count% file" / "%count% folder" (the key
+  is the source text of the `t()` call), and a host export takes `text` as the English value, so English screens showed
+  "2 folder". The manifest builder now takes a per-key English text from `web/i18n/english-texts.json`; the two `other`
+  entries carry "%count% files" / "%count% folders". `pnpm i18n:check` fails when a plural form other than `one` has the
+  English text of its `one` entry without a line in that file (the same text there declares a word that is the same in
+  both forms), and on an English text without a usage or with other placeholders than its source text. No other entry
+  of the manifest was affected.
+
 ## 0.17.1
 
 Host steps (optional, nothing breaks):

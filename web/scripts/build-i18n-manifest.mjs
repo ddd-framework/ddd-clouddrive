@@ -7,6 +7,13 @@
 //   --dir    the package root (default: the repository's web folder this script belongs to); its `src/` is read
 //   --check  exit 1 when the manifest on disk is missing, stale or unsorted, a key has no hint or a hint no key, or a
 //            text call cannot be read (see below)
+// English texts: a key's `text` is its source text, unless i18n/english-texts.json (key => English text) names another.
+// A host's text export takes `text` as the English value, so a plural form asked with the source's singular as its key
+// (`t('%count% folder', { context: 'other' })`) carries its English plural there ("%count% folders"). `--check` fails
+// when such a text has no usage or other placeholders than its source text, and when a plural form other than `one`
+// (context `zero`, `two`, `few`, `many`, `other`) has the same text as its `one` entry without a line in that file (a
+// word that is the same in both forms is written there with that same text).
+//
 // The build copies the manifest and the hints into dist (scripts/copy-i18n-manifest.mjs); the package ships those.
 //
 // Scan rules (the same as the host export): string literals passed to `t()`, `translateText()` and `m()` with an
@@ -37,6 +44,11 @@ const compareKeys = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const sourceRoot = join(packageDir, 'src');
 const manifestPath = join(packageDir, 'i18n-keys.json');
 const hintsPath = join(packageDir, 'i18n', 'hints.json');
+const englishTextsPath = join(packageDir, 'i18n', 'english-texts.json');
+/** The plural categories (CLDR) besides `one`: a key with one of them as context is a plural form of its source text. */
+const PLURAL_CONTEXTS_BESIDES_ONE = new Set(['zero', 'two', 'few', 'many', 'other']);
+/** The placeholders of a text (`%count%`), sorted: an English text must keep those of its source text. */
+const placeholdersOf = text => [...new Set(text.match(/%[A-Za-z0-9_]+%/g) ?? [])].sort().join(' ');
 const metaPath = join(packageDir, 'package.json');
 
 const LITERAL = String.raw`'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|\x60(?:[^\x60\\$]|\\.)*\x60`;
@@ -328,6 +340,7 @@ const scan = ({ path, name }) => {
 
 const build = () => {
   const hints = existsSync(hintsPath) ? JSON.parse(readFileSync(hintsPath, 'utf8')) : {};
+  const englishTexts = existsSync(englishTextsPath) ? JSON.parse(readFileSync(englishTextsPath, 'utf8')) : {};
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
   const byKey = new Map();
   const scanned = sourceFiles().map(scan);
@@ -340,7 +353,25 @@ const build = () => {
   }
   const keys = [...byKey.values()]
     .sort((left, right) => compareKeys(left.key, right.key))
-    .map(entry => ({ ...entry, hint: hints[entry.key] ?? '', files: [...entry.files].sort() }));
+    .map(entry => ({ ...entry, text: englishTexts[entry.key] ?? entry.text, hint: hints[entry.key] ?? '', files: [...entry.files].sort() }));
+  const textOfKey = new Map(keys.map(entry => [entry.key, entry.text]));
+  const englishTextProblems = [];
+  for (const [key, englishText] of Object.entries(englishTexts)) {
+    const entry = byKey.get(key);
+    if (!entry) englishTextProblems.push(`English text without a usage: ${JSON.stringify(key)}`);
+    else if (placeholdersOf(englishText) !== placeholdersOf(entry.text)) {
+      englishTextProblems.push(`English text of ${JSON.stringify(key)} has other placeholders than its source text`);
+    }
+  }
+  for (const entry of keys) {
+    if (!PLURAL_CONTEXTS_BESIDES_ONE.has(entry.context) || Object.hasOwn(englishTexts, entry.key)) continue;
+    const singularKey = `${byKey.get(entry.key).text}__one`;
+    if (textOfKey.has(singularKey) && textOfKey.get(singularKey) === entry.text) {
+      englishTextProblems.push(
+        `plural form ${JSON.stringify(entry.key)} has the English text of ${JSON.stringify(singularKey)}: name its plural in i18n/english-texts.json (the same text when the word is the same in both forms)`,
+      );
+    }
+  }
   const missingHints = keys.filter(entry => entry.hint.trim() === '').map(entry => entry.key);
   const unusedHints = Object.keys(hints).filter(key => !byKey.has(key));
   return {
@@ -348,11 +379,12 @@ const build = () => {
     missingHints,
     unusedHints,
     unreadCalls,
+    englishTextProblems,
   };
 };
 
 const serialise = manifest => `${JSON.stringify(manifest, null, 2)}\n`;
-const { manifest, missingHints, unusedHints, unreadCalls } = build();
+const { manifest, missingHints, unusedHints, unreadCalls, englishTextProblems } = build();
 const summary = `${manifest.keys.length} keys, ${missingHints.length} without a hint, ${unusedHints.length} hints without a usage`;
 
 if (check) {
@@ -366,6 +398,7 @@ if (check) {
   }
   for (const key of missingHints) problems.push(`no hint: ${JSON.stringify(key)}`);
   for (const call of unreadCalls) problems.push(`text call not read: ${call}`);
+  problems.push(...englishTextProblems);
   if (unusedHints.length > 0) problems.push(`hints without a usage: ${unusedHints.map(key => JSON.stringify(key)).join(', ')}`);
   if (problems.length > 0) {
     console.log(`build-i18n-manifest: ${problems.join('; ')} (${summary})`);

@@ -390,11 +390,17 @@ key (`{count, plural, one {# file} other {# files}}`, context e.g. `drive-folder
 every plural form of the language (Romanian `one`, `few`, `other`) in the same syntax; `translateText(text, { count })`
 picks the form. The chat card `DriveFolder` asks these ICU keys only outside a chat with texts (or through the host's
 `translateFolderCard`); inside one it asks the chat's keys `%count% file` / `%count% folder` with the plural category
-`one` / `other` (in the manifest as `…__one`, `…__other`; a test holds that every word of the card is a key).
+`one` / `other` (in the manifest as `…__one`, `…__other`; a test holds that every word of the card is a key). A
+host's export takes an entry's `text` as the English value: the `other` entries carry the English plural
+(`%count% files`, `%count% folders`) from `i18n/english-texts.json` (key => English text), while their keys stay the
+singular source text.
 
 The manifest is built from `src/` by `scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check`
 fails on a stale manifest, a key without a hint, a hint without a key, and a text call it cannot read: a template
-literal with a placeholder, a text inside a computed first argument, an options object that does not close). It skips
+literal with a placeholder, a text inside a computed first argument, an options object that does not close), on an
+English text of `i18n/english-texts.json` without a usage or with other placeholders than its source text, and on a
+plural form (`other`, `few`, …) whose English text equals its `one` entry's without a line in that file (a word that
+is the same in both forms is written there with that same text). It skips
 comments and reads a call's options with balanced braces, so a `t()` nested in another call's `replacements` is a key
 of its own. After an update of the package, re-run the host's text export.
 
