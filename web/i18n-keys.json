@@ -690,6 +690,15 @@
       "hint": "Drive screen, banner above a connected drive: link to the settings of the connection (account, released folders, rights). German: \"Verbindung verwalten\"."
     },
     {
+      "key": "More than %counts%__drive-folder-card",
+      "text": "More than %counts%",
+      "context": "drive-folder-card",
+      "files": [
+        "canvas/DriveFolderConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, folder card of the drive: counts line when the folder holds more entries than were read for the card; %counts% is the already translated counts text (e.g. \"50 files · 2 folders · 3 MB\"). German: \"Mehr als %counts%\"."
+    },
+    {
       "key": "Move to the trash of %provider%",
       "text": "Move to the trash of %provider%",
       "files": [
@@ -910,6 +919,15 @@
         "canvas/DriveLocationConversationWidget.tsx"
       ],
       "hint": "Agent chat, row of a drive place the agent links to (a folder or a search in the drive, the file storage): button that opens that place in the drive screen. German: \"Öffnen\"."
+    },
+    {
+      "key": "Opened__drive-folder-card",
+      "text": "Opened",
+      "context": "drive-folder-card",
+      "files": [
+        "canvas/DriveFolderConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, folder card of the drive: state shown while the folder is open in the side canvas, before the counts (e.g. \"Opened · 7 files\"). German: \"Geöffnet\"."
     },
     {
       "key": "Original name__file-origin",
@@ -1819,6 +1837,15 @@
       "hint": "File manager (the admin's file area: folder tree, file list as grid or table, uploads, trash). ICU plural; # is the number."
     },
     {
+      "key": "{count, plural, one {# file} other {# files}}__drive-folder-card",
+      "text": "{count, plural, one {# file} other {# files}}",
+      "context": "drive-folder-card",
+      "files": [
+        "canvas/DriveFolderConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, folder card of the drive: how many files the folder holds (direct content). German: \"{count, plural, one {# Datei} other {# Dateien}}\"."
+    },
+    {
       "key": "{count, plural, one {# file} other {# files}}__drive-overview",
       "text": "{count, plural, one {# file} other {# files}}",
       "context": "drive-overview",
@@ -1826,6 +1853,15 @@
         "screen/CloudDriveOverview.tsx"
       ],
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): card of one own space: its file count (then its size). German: „{count, plural, one {# Datei} other {# Dateien}}“."
+    },
+    {
+      "key": "{count, plural, one {# folder} other {# folders}}__drive-folder-card",
+      "text": "{count, plural, one {# folder} other {# folders}}",
+      "context": "drive-folder-card",
+      "files": [
+        "canvas/DriveFolderConversationWidget.tsx"
+      ],
+      "hint": "Agent chat, folder card of the drive: how many subfolders the folder holds (direct content). German: \"{count, plural, one {# Ordner} other {# Ordner}}\"."
     },
     {
       "key": "{count, plural, one {# item could not be changed.} other {# items could not be changed.}}",

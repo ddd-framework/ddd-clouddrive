@@ -14,15 +14,25 @@ export {
   DRIVE_LOCATION_WIDGET_NAME,
   driveLocationLinkOf,
   driveNodeIdOfCanvasReference,
+  externalItemIdOfCanvasReference,
+  hiddenDriveFolderEntryCountOf,
+  MAX_DRIVE_FOLDER_THUMBNAILS,
   parseDriveFolderWidgetPayload,
   parseDriveLocationWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
-export type { CloudDriveChatWidgetName, DriveFolderWidgetFields, DriveLocationWidgetFields } from './cloudDriveFileCanvas.ts';
+export type {
+  CloudDriveChatWidgetName,
+  DriveFolderWidgetFacts,
+  DriveFolderWidgetFields,
+  DriveFolderWidgetThumbnail,
+  DriveLocationWidgetFields,
+} from './cloudDriveFileCanvas.ts';
 export { CloudDriveFileCanvas, createCloudDriveFileCanvasBody } from './CloudDriveFileCanvasBody.tsx';
 export type { CloudDriveFileCanvasOptions } from './CloudDriveFileCanvasBody.tsx';
 export { CloudDriveFolderCanvas, createCloudDriveFolderCanvasBody } from './CloudDriveFolderCanvasBody.tsx';
 export type { CloudDriveFolderCanvasOptions } from './CloudDriveFolderCanvasBody.tsx';
-export { DriveFolderConversationWidget } from './DriveFolderConversationWidget.tsx';
+export { createDriveFolderConversationWidget, DriveFolderConversationWidget } from './DriveFolderConversationWidget.tsx';
+export type { DriveFolderConversationWidgetOptions, DriveFolderThumbnailRowProps } from './DriveFolderConversationWidget.tsx';
 export { createDriveLocationConversationWidget } from './DriveLocationConversationWidget.tsx';
 export type { DriveLocationConversationWidgetOptions } from './DriveLocationConversationWidget.tsx';
 export { registerCloudDriveCanvases } from './registerCloudDriveCanvases.ts';

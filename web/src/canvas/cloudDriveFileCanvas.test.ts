@@ -9,6 +9,8 @@ import {
   driveLocationLinkOf,
   driveNodeIdOfCanvasReference,
   fileLocationOfDriveNode,
+  externalItemIdOfCanvasReference,
+  hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
   parseDriveLocationWidgetPayload,
   titleSlotForRowWidth,
@@ -69,17 +71,70 @@ describe('the folder canvas of the cloud drive', () => {
     assert.deepEqual(parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 40, name: 'Reports', path: '/2026/Reports', spaceTitle: 'Library' })), {
       reference: 'drive/40',
       driveNodeId: 40,
+      externalItemId: null,
+      driveSpaceId: null,
       title: 'Reports',
       location: 'Library · /2026/Reports',
+      facts: null,
     });
     // the agent's title wins; a root folder is named by its space
     assert.equal(parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 40, name: 'Reports', title: 'The weekly reports' }))?.title, 'The weekly reports');
     assert.deepEqual(parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 7, path: '/', spaceTitle: 'Library' })), {
       reference: 'drive/7',
       driveNodeId: 7,
+      externalItemId: null,
+      driveSpaceId: null,
       title: 'Library',
       location: 'Library',
+      facts: null,
     });
+  });
+
+  it('reads the facts of a card: counts, more than the first page, thumbnails with pictures of our drive only', () => {
+    const folder = parseDriveFolderWidgetPayload(
+      JSON.stringify({
+        driveSpaceId: 31,
+        driveNodeId: 40,
+        reference: 'drive/40',
+        name: 'Reports',
+        fileCount: 7,
+        folderCount: 2,
+        filesSizeBytes: 2048,
+        hasMoreEntries: true,
+        thumbnails: [
+          { reference: 'drive/41', name: 'Logo.png', contentType: 'image/png', isPicture: true },
+          { reference: 'external/9', name: 'Chart.png', contentType: 'image/png', isPicture: true },
+          { reference: 'javascript:alert(1)', name: 'x' },
+          'drive/42',
+          { reference: 'drive/43', name: 'Plan.pdf', contentType: 'application/pdf' },
+          { reference: 'drive/44', name: 'A' },
+          { reference: 'drive/45', name: 'B' },
+        ],
+      })
+    );
+    assert.equal(folder?.driveSpaceId, 31);
+    assert.deepEqual(folder?.facts?.thumbnails.map(thumbnail => [thumbnail.reference, thumbnail.isPicture]), [
+      ['drive/41', true],
+      ['external/9', false],
+      ['drive/43', false],
+      ['drive/44', false],
+    ]);
+    assert.equal(folder?.facts?.fileCount, 7);
+    assert.equal(folder?.facts?.hasMoreEntries, true);
+    assert.equal(hiddenDriveFolderEntryCountOf(folder!.facts!), 5);
+    assert.equal(hiddenDriveFolderEntryCountOf({ fileCount: 2, folderCount: 0, filesSizeBytes: null, hasMoreEntries: false, thumbnails: folder!.facts!.thumbnails.slice(0, 2) }), null);
+    // a count of the wrong shape: the card is drawn as before
+    assert.equal(parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: 40, fileCount: '7', folderCount: 1 }))?.facts, null);
+  });
+
+  it('reads a folder of a connected drive by its item', () => {
+    const folder = parseDriveFolderWidgetPayload(JSON.stringify({ driveSpaceId: 101, externalItemId: 412, reference: 'external/412', name: '2026', path: '/Reports/2026', spaceTitle: 'Team drive' }));
+    assert.equal(folder?.reference, 'external/412');
+    assert.equal(folder?.driveNodeId, null);
+    assert.equal(folder?.externalItemId, 412);
+    assert.equal(externalItemIdOfCanvasReference('external/412'), 412);
+    assert.equal(externalItemIdOfCanvasReference('drive/412'), null);
+    assert.equal(externalItemIdOfCanvasReference(null), null);
   });
 
   it('refuses a block that names no node, and cuts long texts', () => {

@@ -52,24 +52,89 @@ export const cloudDriveFolderCanvasReferenceOf = (card: Pick<DriveFileCard, 'ref
   return card.isFolder === true && nodeIdOfDriveReference(reference) !== null ? reference : null;
 };
 
-/** What a `DriveFolder` block says: the folder (a node of the drive) and the texts of its card. */
-export interface DriveFolderWidgetFields {
-  /** `drive/<nodeId>` of the folder (a space's root folder is a node too). */
+/** One file of a `DriveFolder` card's thumbnail row (pictures first, at most four). */
+export interface DriveFolderWidgetThumbnail {
+  /** `drive/<nodeId>` (its picture is read under the viewer's rights) or `external/<itemId>` (drawn as its type). */
   reference: string;
-  driveNodeId: number;
+  name: string;
+  contentType: string | null;
+  /** A released picture of our drive whose thumbnail may be asked for. */
+  isPicture: boolean;
+}
+
+/**
+ * The facts of a `DriveFolder` card, read once when the tool built the block from the folder's first listing page
+ * (ddd-clouddrive ≥ 0.16.0); `null` for a block written before.
+ */
+export interface DriveFolderWidgetFacts {
+  fileCount: number;
+  folderCount: number;
+  /** The sizes of those files added up; `null` when the block carries none. */
+  filesSizeBytes: number | null;
+  /** The folder holds more than its first page: the counts are a lower bound. */
+  hasMoreEntries: boolean;
+  /** At most four files, pictures first. */
+  thumbnails: DriveFolderWidgetThumbnail[];
+}
+
+/** What a `DriveFolder` block says: the folder (a node of the drive or an item of a connected drive) and the texts of its card. */
+export interface DriveFolderWidgetFields {
+  /** `drive/<nodeId>` of a folder of our drive (a space's root folder is a node too), or `external/<itemId>` of a connected drive. */
+  reference: string;
+  /** The node of our drive; `null` for a folder of a connected drive. */
+  driveNodeId: number | null;
+  /** The item of a connected drive; `null` for our drive. */
+  externalItemId: number | null;
+  /** The folder's space (for a connected drive its space), `null` when the block carries none. */
+  driveSpaceId: number | null;
   /** The card's headline: the agent's title, else the folder's name. */
   title: string;
   /** The space and the folder's path in it, for the card's second line; `null` when the block carries none. */
   location: string | null;
+  /** The counts and the thumbnail row; `null` for a block without them (written before). */
+  facts: DriveFolderWidgetFacts | null;
 }
 
 const MAX_FOLDER_TEXT_LENGTH = 200;
 
+/** How many thumbnails a card shows at most (`DriveFolderConversationWidget::MAX_THUMBNAILS`). */
+export const MAX_DRIVE_FOLDER_THUMBNAILS = 4;
+
 const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim().slice(0, MAX_FOLDER_TEXT_LENGTH) : '');
 
+const folderIdOf = (value: unknown): number | null => {
+  const id = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+const countOf = (value: unknown): number | null => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+const thumbnailsOf = (value: unknown): DriveFolderWidgetThumbnail[] => {
+  if (!Array.isArray(value)) return [];
+  const thumbnails: DriveFolderWidgetThumbnail[] = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const reference = textOf(record.reference);
+    if (!/^(drive|external)\/\d+$/.test(reference)) continue;
+    const contentType = textOf(record.contentType);
+    thumbnails.push({
+      reference,
+      name: textOf(record.name),
+      contentType: contentType === '' ? null : contentType,
+      // only a file of our drive has a picture the cards route answers
+      isPicture: record.isPicture === true && reference.startsWith('drive/'),
+    });
+    if (thumbnails.length >= MAX_DRIVE_FOLDER_THUMBNAILS) break;
+  }
+  return thumbnails;
+};
+
 /**
- * Reads a `DriveFolder` block (JSON fields `driveNodeId`, `name`, `title`, `path`, `spaceTitle`). Text of a model:
- * anything that is no object with a positive node id answers `null`, and every text is cut.
+ * Reads a `DriveFolder` block (JSON fields `driveNodeId` or `externalItemId` with `reference`, `driveSpaceId`, `name`,
+ * `title`, `path`, `spaceTitle`, and the facts `fileCount`, `folderCount`, `filesSizeBytes`, `hasMoreEntries`,
+ * `thumbnails`). Text of a model: anything that is no object naming a positive node or item id answers `null`, every
+ * text is cut, a fact of the wrong shape is left out (a block without counts has no `facts`).
  */
 export const parseDriveFolderWidgetPayload = (payload: string | null | undefined): DriveFolderWidgetFields | null => {
   let fields: unknown;
@@ -80,18 +145,48 @@ export const parseDriveFolderWidgetPayload = (payload: string | null | undefined
   }
   if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) return null;
   const record = fields as Record<string, unknown>;
-  const driveNodeId = Number(record.driveNodeId);
-  if (!Number.isSafeInteger(driveNodeId) || driveNodeId <= 0) return null;
+  const driveNodeId = typeof record.driveNodeId === 'number' ? folderIdOf(record.driveNodeId) : null;
+  const externalItemId = driveNodeId === null && typeof record.externalItemId === 'number' ? folderIdOf(record.externalItemId) : null;
+  if (driveNodeId === null && externalItemId === null) return null;
   const path = textOf(record.path);
   const spaceTitle = textOf(record.spaceTitle);
   const name = textOf(record.name) || path.split('/').filter(Boolean).pop() || spaceTitle;
   const location = [spaceTitle, path === '/' ? '' : path].filter(Boolean).join(' · ');
+  const fileCount = countOf(record.fileCount);
+  const folderCount = countOf(record.folderCount);
   return {
-    reference: `drive/${driveNodeId}`,
+    reference: driveNodeId !== null ? `drive/${driveNodeId}` : `external/${externalItemId}`,
     driveNodeId,
+    externalItemId,
+    driveSpaceId: typeof record.driveSpaceId === 'number' ? folderIdOf(record.driveSpaceId) : null,
     title: textOf(record.title) || name,
     location: location === '' ? null : location,
+    facts:
+      fileCount === null || folderCount === null
+        ? null
+        : {
+            fileCount,
+            folderCount,
+            filesSizeBytes: countOf(record.filesSizeBytes),
+            hasMoreEntries: record.hasMoreEntries === true,
+            thumbnails: thumbnailsOf(record.thumbnails),
+          },
   };
+};
+
+/**
+ * The `+N` cell of a card's thumbnail row: the entries of the first page not shown as a thumbnail (folders included);
+ * `null` when nothing is left. With `hasMoreEntries` the number is a lower bound (shown as `+N+`).
+ */
+export const hiddenDriveFolderEntryCountOf = (facts: DriveFolderWidgetFacts): number | null => {
+  const hiddenEntryCount = facts.fileCount + facts.folderCount - facts.thumbnails.length;
+  return hiddenEntryCount > 0 || facts.hasMoreEntries ? Math.max(hiddenEntryCount, 0) : null;
+};
+
+/** The item of a connected drive a canvas reference names (`external/412` → 412), or `null` for anything else. */
+export const externalItemIdOfCanvasReference = (reference: string | null | undefined): number | null => {
+  const match = reference === null || reference === undefined ? null : /^external\/(\d+)$/.exec(reference.trim());
+  return match ? folderIdOf(match[1]) : null;
 };
 
 /** The wire name of the location widget (`DriveLocationConversationWidget::WIDGET_TYPE`). */
