@@ -1,6 +1,20 @@
-import { type ConversationWidgetEntry, registerCanvasKind, registerConversationWidgets, registerDriveFileCanvasOpener } from '@mgamadeus/ddd-agents';
-import type { ComponentType } from 'react';
-import { type CanvasBodyProps, canvasInstanceIdForReference, registerComposedNodeSchemaPart } from '@mgamadeus/ddd-agents/renderer';
+import {
+  type ConversationWidgetEntry,
+  type DriveFileCanvasOpener,
+  registerCanvasKind,
+  registerConversationWidgets,
+  registerDriveFileCanvasOpener,
+} from '@mgamadeus/ddd-agents';
+import { type ComponentType, createElement } from 'react';
+import {
+  type CanvasBodyProps,
+  canvasBodies,
+  canvasInstanceIdForReference,
+  conversationWidgetRegistry,
+  registerComposedNodeSchemaPart,
+} from '@mgamadeus/ddd-agents/renderer';
+import { readDriveFileCanvasOpener } from '@mgamadeus/ddd-agents/widgets';
+import type { CloudDriveApi } from '../api.ts';
 import composedNodeSchemaPart from '../composed-node-schema-part.json' with { type: 'json' };
 import {
   CLOUD_DRIVE_CHAT_WIDGET_NAMES,
@@ -13,14 +27,53 @@ import {
   DRIVE_LOCATION_WIDGET_NAME,
   type CloudDriveChatWidgetName,
 } from './cloudDriveFileCanvas.ts';
+import {
+  CLOUD_DRIVE_OPENER_REFERENCE_SOURCES,
+  type CloudDriveRegistrationReport,
+  type CloudDriveRegistrationSelection,
+  createCloudDriveRegistrationReport,
+  isRegisteredByHost,
+  markRegisteredByPackage,
+  resolveCloudDriveRegistrationPlan,
+} from './cloudDriveRegistration.ts';
 import { type CloudDriveFileCanvasOptions, createCloudDriveFileCanvasBody } from './CloudDriveFileCanvasBody.tsx';
-import { createCloudDriveFolderCanvasBody } from './CloudDriveFolderCanvasBody.tsx';
+import { type CloudDriveFolderCanvasOptions, createCloudDriveFolderCanvasBody } from './CloudDriveFolderCanvasBody.tsx';
+import type { DriveFolderFactsLoader } from './driveFolderFactsFallback.ts';
 import { createDriveFolderConversationWidget, type DriveFolderConversationWidgetOptions } from './DriveFolderConversationWidget.tsx';
 import { createDriveLocationConversationWidget } from './DriveLocationConversationWidget.tsx';
 
-export interface RegisterCloudDriveCanvasesOptions extends CloudDriveFileCanvasOptions {
-  /** The store name the drive carries in `DriveFiles` blocks; default `clouddrive`. */
-  store?: string;
+/**
+ * `registerDriveFileCanvasOpener` with the optional third argument of ddd-agents ≥ 0.38.2 (`referenceSources`); the
+ * types of an older ddd-agents name two parameters, and its function ignores the third at run time.
+ */
+type RegisterDriveFileCanvasOpenerWithReferenceSources = (
+  store: string,
+  opener: DriveFileCanvasOpener,
+  options?: { referenceSources?: readonly string[] }
+) => void;
+
+const CANVAS_BEHAVIOUR = { lifetime: 'pinned', layout: 'split', widthPercent: 50, narrowViewport: 'overlay', fullBleed: false } as const;
+
+/** Registers one canvas kind unless the host registered a body of that id itself (`canvasBodies`). */
+const registerCanvasKindUnlessHostOwns = (
+  canvasId: string,
+  buildKind: () => Omit<Parameters<typeof registerCanvasKind>[0], 'canvasId'>,
+  report: CloudDriveRegistrationReport
+): void => {
+  const name = `canvas:${canvasId}`;
+  if (isRegisteredByHost(canvasBodies[canvasId])) {
+    report.kept.push(name);
+    return;
+  }
+  const kind = buildKind();
+  markRegisteredByPackage(kind.body);
+  registerCanvasKind({ canvasId, ...kind });
+  report.registered.push(name);
+};
+
+export interface RegisterCloudDriveFolderCanvasOptions extends Omit<CloudDriveFolderCanvasOptions, 'api'> {
+  /** `createCloudDriveApi(…)` of the host; needed for the package's body, optional with `folderCanvasBody`. */
+  api?: CloudDriveApi | null;
   /**
    * The host's own body of the folder canvas `cloudDriveFolder` in place of the package's compact file manager. The
    * package still registers the canvas kind (its behaviour, the `DriveFiles` and `DriveFolder` openers), so the host
@@ -28,73 +81,196 @@ export interface RegisterCloudDriveCanvasesOptions extends CloudDriveFileCanvasO
    * (`referenceOfCanvasInstanceId`: `drive/<nodeId>` or `external/<itemId>`).
    */
   folderCanvasBody?: ComponentType<CanvasBodyProps>;
-  /** The host's own thumbnail row of the `DriveFolder` card (`DriveFolderConversationWidgetOptions.renderThumbnailRow`). */
-  renderFolderThumbnailRow?: DriveFolderConversationWidgetOptions['renderThumbnailRow'];
 }
 
-// the widget registry refuses a name twice; the canvas kinds and the opener replace themselves (a hot reload calls again)
-let areWidgetsRegistered = false;
+/**
+ * Registers the folder canvas `cloudDriveFolder` alone: the package's compact file manager (needs `api`) or the host's
+ * `folderCanvasBody` (no `api` needed). A canvas body the host registered under that id itself is kept.
+ *
+ * @throws Error without `api` and without `folderCanvasBody`
+ */
+export const registerCloudDriveFolderCanvas = ({ api = null, folderCanvasBody, ...options }: RegisterCloudDriveFolderCanvasOptions): CloudDriveRegistrationReport => {
+  resolveCloudDriveRegistrationPlan({ kinds: ['folder'] }, { hasApi: api !== null, hasFolderCanvasBody: folderCanvasBody !== undefined });
+  const report = createCloudDriveRegistrationReport();
+  registerCanvasKindUnlessHostOwns(
+    CLOUD_DRIVE_FOLDER_CANVAS_ID,
+    () => ({
+      behaviour: CANVAS_BEHAVIOUR,
+      // a fresh component per call when the package builds it; the host's body is wrapped, so marking it never marks the host's own function
+      body: folderCanvasBody !== undefined ? wrapHostCanvasBody(folderCanvasBody) : createCloudDriveFolderCanvasBody({ ...options, api: api as CloudDriveApi }),
+      openedByWidgets: ['DriveFiles', DRIVE_FOLDER_WIDGET_NAME],
+    }),
+    report
+  );
+  return report;
+};
+
+/** The host's folder body under a component of the package (so the registry entry is the package's to replace). */
+const wrapHostCanvasBody = (HostCanvasBody: ComponentType<CanvasBodyProps>): ComponentType<CanvasBodyProps> => {
+  const CloudDriveHostFolderCanvasBody = (props: CanvasBodyProps) => createElement(HostCanvasBody, props);
+  return CloudDriveHostFolderCanvasBody;
+};
 
 /**
- * Opens the drive beside the agent chat. Registers
- *  - the canvas kind `cloudDriveFile`: one file in the viewer of `@mgamadeus/ddd-admin-ui/files` (preview, versions,
- *    download, "Edit" for a text file in a space the viewer may write),
- *  - the canvas kind `cloudDriveFolder`: one folder in the compact file manager (walk, open in place, and by the
- *    viewer's rights upload, new folder, rename, move, trash), a folder of a connected drive in that drive's manager;
- *    a host gives its own body with `folderCanvasBody` (the kind, its behaviour and its openers stay the package's),
- *  - the `DriveFolder` block of `showDriveFolder` (a card that opens the folder canvas, with thumbnails, counts and an
- *    open state; `renderFolderThumbnailRow` for the host's own row),
- *  - the `DriveLocation` block of `showDriveLocation` (a row with "Open": the block's `adminLink`, else the drive
- *    screen under `screenRoute`, with the search when the block names one),
- *  - the canvas opener of the drive's store, so the rows of a `DriveFiles` block open their file or folder there, and
- *  - the package's part of the ComposedView node schema (`composed-node-schema-part.json`, generated by the backend),
- *    so a `Widget` node `DriveFolder` or `DriveLocation` inside a `ComposedView` is drawn instead of dropped.
- * Both canvases are pinned for the conversation, half the split, an overlay on a narrow window. Call it once, outside
- * React, before the first chat, next to `registerDriveFileCardsSource`. The preview loaders are the drive screen's
- * (`loadPdfJs`, `loadCodeHighlighter`, `renderMarkdown`). Without this call the cards keep open-in-a-tab and download.
+ * Registers the file canvas `cloudDriveFile` alone: one file in the viewer of `@mgamadeus/ddd-admin-ui/files`. A canvas
+ * body the host registered under that id itself is kept.
+ */
+export const registerCloudDriveFileCanvas = (options: CloudDriveFileCanvasOptions): CloudDriveRegistrationReport => {
+  const report = createCloudDriveRegistrationReport();
+  registerCanvasKindUnlessHostOwns(
+    CLOUD_DRIVE_FILE_CANVAS_ID,
+    () => ({
+      // the viewer's head (name, facts, Download) sits in the close button's row, not as a second row pressed under it
+      behaviour: { ...CANVAS_BEHAVIOUR, titleBesideCloseButton: true },
+      body: createCloudDriveFileCanvasBody(options),
+      openedByWidgets: ['DriveFiles'],
+    }),
+    report
+  );
+  return report;
+};
+
+export interface RegisterCloudDriveChatWidgetsOptions {
+  /**
+   * `createCloudDriveApi(…)` of the host, optional: the `DriveFolder` card reads its pictures and, for a block without
+   * counts, its folder's first page through it; the `DriveLocation` row its space's name.
+   */
+  api?: CloudDriveApi | null;
+  /** The route the host mounted the drive screen at (`DriveLocation`'s link; default `/drive`); `null` = none. */
+  screenRoute?: string | null;
+  /** The host's own thumbnail row of the `DriveFolder` card (`DriveFolderConversationWidgetOptions.renderThumbnailRow`). */
+  renderFolderThumbnailRow?: DriveFolderConversationWidgetOptions['renderThumbnailRow'];
+  /** The host's reader of a folder's facts for a `DriveFolder` block without counts; wins over `api` for them. */
+  loadFolderFacts?: DriveFolderFactsLoader;
+  /** The widgets to register; default both (`CLOUD_DRIVE_CHAT_WIDGET_NAMES`). */
+  widgets?: readonly CloudDriveChatWidgetName[];
+}
+
+/**
+ * Registers the chat widgets `DriveFolder` and `DriveLocation` (or those of `widgets`) and the package's part of the
+ * ComposedView node schema. A name already in the widget registry (`conversationWidgetRegistry`: the host's own, or an
+ * earlier call) is kept, never registered twice (the registry throws on a duplicate).
+ */
+export const registerCloudDriveChatWidgets = ({
+  api = null,
+  screenRoute,
+  renderFolderThumbnailRow,
+  loadFolderFacts,
+  widgets = CLOUD_DRIVE_CHAT_WIDGET_NAMES,
+}: RegisterCloudDriveChatWidgetsOptions = {}): CloudDriveRegistrationReport => {
+  const report = createCloudDriveRegistrationReport();
+  const buildEntry: Record<CloudDriveChatWidgetName, () => Omit<ConversationWidgetEntry, 'name'>> = {
+    [DRIVE_FOLDER_WIDGET_NAME]: () => ({
+      component: createDriveFolderConversationWidget({ api, renderThumbnailRow: renderFolderThumbnailRow, loadFolderFacts }),
+      opensCanvases: [CLOUD_DRIVE_FOLDER_CANVAS_ID],
+    }),
+    [DRIVE_LOCATION_WIDGET_NAME]: () => ({ component: createDriveLocationConversationWidget({ api, screenRoute }) }),
+  };
+  const entries: ConversationWidgetEntry[] = [];
+  for (const name of CLOUD_DRIVE_CHAT_WIDGET_NAMES.filter(widgetName => widgets.includes(widgetName))) {
+    if (conversationWidgetRegistry.widgets.some(entry => entry.name === name)) {
+      report.kept.push(`widget:${name}`);
+      continue;
+    }
+    entries.push({ name, ...buildEntry[name]() });
+    report.registered.push(`widget:${name}`);
+  }
+  if (entries.length > 0) registerConversationWidgets(entries);
+  // the same part again changes nothing (a hot reload calls this again)
+  registerComposedNodeSchemaPart(composedNodeSchemaPart);
+  return report;
+};
+
+/**
+ * Registers the canvas opener of the drive's store (`store`, default `clouddrive`), so the rows of a `DriveFiles` block
+ * open a folder in `cloudDriveFolder` and a previewable file in `cloudDriveFile` (a canvas that is not registered leaves
+ * the row's former actions). With ddd-agents ≥ 0.38.2 the opener also serves the reference sources
+`CLOUD_DRIVE_OPENER_REFERENCE_SOURCES` (`drive`, `external`), so the files of the owner's own message open there. An
+opener the host registered for that store itself (`readDriveFileCanvasOpener`) is kept.
+ */
+export const registerCloudDriveStoreOpener = ({ store = CLOUD_DRIVE_STORE_NAME }: { store?: string } = {}): CloudDriveRegistrationReport => {
+  const report = createCloudDriveRegistrationReport();
+  const name = `storeOpener:${store}`;
+  if (isRegisteredByHost(readDriveFileCanvasOpener(store))) {
+    report.kept.push(name);
+    return report;
+  }
+  (registerDriveFileCanvasOpener as RegisterDriveFileCanvasOpenerWithReferenceSources)(
+    store,
+    markRegisteredByPackage<DriveFileCanvasOpener>(card => {
+      const folderReference = cloudDriveFolderCanvasReferenceOf(card);
+      if (folderReference !== null) {
+        return { canvasId: CLOUD_DRIVE_FOLDER_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FOLDER_CANVAS_ID, folderReference) };
+      }
+      const fileReference = cloudDriveFileCanvasReferenceOf(card);
+      return fileReference === null
+        ? null
+        : { canvasId: CLOUD_DRIVE_FILE_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FILE_CANVAS_ID, fileReference) };
+    }),
+    // the files of the owner's own message (`drive/812`, `external/412`) find this opener too (ddd-agents ≥ 0.38.2)
+    { referenceSources: CLOUD_DRIVE_OPENER_REFERENCE_SOURCES }
+  );
+  report.registered.push(name);
+  return report;
+};
+
+export interface RegisterCloudDriveCanvasesOptions extends Omit<CloudDriveFileCanvasOptions, 'api'>, CloudDriveRegistrationSelection {
+  /**
+   * `createCloudDriveApi(…)` of the host. Needed for the package's file canvas and folder body; optional when the host
+   * gives `folderCanvasBody` and registers no file canvas (`kinds: ['folder']`, or no api: the file canvas is left out).
+   */
+  api?: CloudDriveApi | null;
+  /** The store name the drive carries in `DriveFiles` blocks; default `clouddrive`. */
+  store?: string;
+  /** The host's own body of the folder canvas (`RegisterCloudDriveFolderCanvasOptions.folderCanvasBody`). */
+  folderCanvasBody?: ComponentType<CanvasBodyProps>;
+  /** The host's own thumbnail row of the `DriveFolder` card (`DriveFolderConversationWidgetOptions.renderThumbnailRow`). */
+  renderFolderThumbnailRow?: DriveFolderConversationWidgetOptions['renderThumbnailRow'];
+  /** The host's reader of a folder's facts for a `DriveFolder` block without counts (`DriveFolderFactsLoader`). */
+  loadFolderFacts?: DriveFolderFactsLoader;
+}
+
+/**
+ * Opens the drive beside the agent chat. Registers, each unless the host registered it itself first:
+ *  - the canvas kind `cloudDriveFile` (`kinds` `file`, needs `api`): one file in the viewer of
+ *    `@mgamadeus/ddd-admin-ui/files` (preview, versions, download, "Edit" for a text file in a space the viewer may write),
+ *  - the canvas kind `cloudDriveFolder` (`kinds` `folder`): one folder in the compact file manager (walk, open in place,
+ *    and by the viewer's rights upload, new folder, rename, move, trash), a folder of a connected drive in that drive's
+ *    manager; a host gives its own body with `folderCanvasBody` (then no `api` is needed),
+ *  - the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` (`widgets`),
+ *  - the canvas opener of the drive's store (`storeOpener`), so the rows of a `DriveFiles` block open there, and
+ *  - the package's part of the ComposedView node schema (`composed-node-schema-part.json`), so a `Widget` node
+ *    `DriveFolder` or `DriveLocation` inside a `ComposedView` is drawn instead of dropped.
+ * Without `kinds`, `widgets` and `storeOpener` it registers everything it can build, as before. A canvas body or store
+ * opener the host registered first is kept (`canvasBodies`, `readDriveFileCanvasOpener`); a widget name already in the
+ * registry is kept (the registry throws on a duplicate). So a host with its own parts registers them FIRST, then calls
+ * this; the answer names what was registered and what was kept. The package's own registrations are replaced by a
+ * second call (a hot reload). Call it once, outside React, before the first chat, next to `registerDriveFileCardsSource`.
+ * The parts one by one: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`,
+ * `registerCloudDriveStoreOpener`.
+ *
+ * @throws Error when `kinds` names a canvas the options cannot build (the file canvas without `api`, the folder canvas
+ *   without `api` and `folderCanvasBody`)
  */
 export const registerCloudDriveCanvases = ({
   store = CLOUD_DRIVE_STORE_NAME,
+  api = null,
   folderCanvasBody,
   renderFolderThumbnailRow,
+  loadFolderFacts,
+  kinds,
+  widgets,
+  storeOpener,
   ...options
-}: RegisterCloudDriveCanvasesOptions): void => {
-  const behaviour = { lifetime: 'pinned', layout: 'split', widthPercent: 50, narrowViewport: 'overlay', fullBleed: false } as const;
-  registerCanvasKind({
-    canvasId: CLOUD_DRIVE_FILE_CANVAS_ID,
-    // the viewer's head (name, facts, Download) sits in the close button's row, not as a second row pressed under it
-    behaviour: { ...behaviour, titleBesideCloseButton: true },
-    body: createCloudDriveFileCanvasBody(options),
-    openedByWidgets: ['DriveFiles'],
-  });
-  registerCanvasKind({
-    canvasId: CLOUD_DRIVE_FOLDER_CANVAS_ID,
-    behaviour,
-    body: folderCanvasBody ?? createCloudDriveFolderCanvasBody(options),
-    openedByWidgets: ['DriveFiles', DRIVE_FOLDER_WIDGET_NAME],
-  });
-  if (!areWidgetsRegistered) {
-    // keyed by every name of CLOUD_DRIVE_CHAT_WIDGET_NAMES: a widget without its renderer does not compile
-    const widgetEntries: Record<CloudDriveChatWidgetName, Omit<ConversationWidgetEntry, 'name'>> = {
-      [DRIVE_FOLDER_WIDGET_NAME]: {
-        component: createDriveFolderConversationWidget({ api: options.api, renderThumbnailRow: renderFolderThumbnailRow }),
-        opensCanvases: [CLOUD_DRIVE_FOLDER_CANVAS_ID],
-      },
-      [DRIVE_LOCATION_WIDGET_NAME]: { component: createDriveLocationConversationWidget({ api: options.api, screenRoute: options.screenRoute }) },
-    };
-    registerConversationWidgets(CLOUD_DRIVE_CHAT_WIDGET_NAMES.map(name => ({ name, ...widgetEntries[name] })));
-    areWidgetsRegistered = true;
-  }
-  // the same part again changes nothing (a hot reload calls this again)
-  registerComposedNodeSchemaPart(composedNodeSchemaPart);
-  registerDriveFileCanvasOpener(store, card => {
-    const folderReference = cloudDriveFolderCanvasReferenceOf(card);
-    if (folderReference !== null) {
-      return { canvasId: CLOUD_DRIVE_FOLDER_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FOLDER_CANVAS_ID, folderReference) };
-    }
-    const fileReference = cloudDriveFileCanvasReferenceOf(card);
-    return fileReference === null
-      ? null
-      : { canvasId: CLOUD_DRIVE_FILE_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FILE_CANVAS_ID, fileReference) };
-  });
+}: RegisterCloudDriveCanvasesOptions = {}): CloudDriveRegistrationReport => {
+  const plan = resolveCloudDriveRegistrationPlan({ kinds, widgets, storeOpener }, { hasApi: api !== null, hasFolderCanvasBody: folderCanvasBody !== undefined });
+  const reports: CloudDriveRegistrationReport[] = [];
+  if (plan.kinds.includes('file')) reports.push(registerCloudDriveFileCanvas({ ...options, api: api as CloudDriveApi }));
+  if (plan.kinds.includes('folder')) reports.push(registerCloudDriveFolderCanvas({ ...options, api, folderCanvasBody }));
+  reports.push(registerCloudDriveChatWidgets({ api, screenRoute: options.screenRoute, renderFolderThumbnailRow, loadFolderFacts, widgets: plan.widgets }));
+  if (plan.storeOpener) reports.push(registerCloudDriveStoreOpener({ store }));
+  return {
+    registered: reports.flatMap(report => report.registered),
+    kept: reports.flatMap(report => report.kept),
+  };
 };

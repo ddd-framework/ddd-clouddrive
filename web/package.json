@@ -22,7 +22,9 @@
   "license": "MIT",
   "author": "Marius-Eugen Gerdan <marius@gerdan.net>",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -44,6 +46,7 @@
       "types": "./dist/pure/index.d.ts",
       "import": "./dist/pure/index.js"
     },
+    "./styles.css": "./dist/styles.css",
     "./i18n-keys.json": "./dist/i18n-keys.json",
     "./package.json": "./package.json"
   },
@@ -53,7 +56,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/clean.mjs && tsup && node scripts/copy-i18n-manifest.mjs && node scripts/check-package.mjs .",
+    "build": "node scripts/clean.mjs && tsup && node scripts/copy-i18n-manifest.mjs && node scripts/copy-styles.mjs && node scripts/check-package.mjs .",
     "typecheck": "tsc -p .",
     "test": "node --experimental-strip-types --no-warnings --test \"src/**/*.test.ts\"",
     "prepack": "pnpm build",

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ComponentType, ReactNode } from 'react';
+import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 
 import {
   canvasInstanceIdForReference,
@@ -20,6 +20,14 @@ import {
   hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
+import {
+  DRIVE_FOLDER_FACTS_LISTED_ENTRIES,
+  type DriveFolderFactsLoader,
+  driveFolderFactsOfDriveNodes,
+  driveFolderFactsOfExternalItems,
+  loadDriveFolderFactsOnce,
+} from './driveFolderFactsFallback.ts';
+import styles from './DriveFolderConversationWidget.module.css';
 
 /** The folder of the card's badge (the drawing of the `DriveFiles` rows of ddd-agents). */
 const FolderGlyph = () => (
@@ -47,7 +55,68 @@ export interface DriveFolderConversationWidgetOptions {
   api?: CloudDriveApi | null;
   /** The host's own thumbnail row in place of the package's (the card, its counts and its open state stay). */
   renderThumbnailRow?: (props: DriveFolderThumbnailRowProps) => ReactNode;
+  /**
+   * The host's reader of a folder's facts for a block without counts (written before 0.16.0), in place of the first
+   * listing page through `api`; read once per folder (`loadDriveFolderFactsOnce`). Without it and without `api` such a
+   * block keeps the bare card.
+   */
+  loadFolderFacts?: DriveFolderFactsLoader | null;
 }
+
+/** The facts of a block without them, read through the host's loader (once per folder and loader). */
+const useLoadedFolderFacts = (loadFolderFacts: DriveFolderFactsLoader | null, folder: DriveFolderWidgetFields | null): DriveFolderWidgetFacts | null => {
+  const [loaded, setLoaded] = useState<{ reference: string; facts: DriveFolderWidgetFacts | null } | null>(null);
+  const folderToLoad = loadFolderFacts !== null && folder !== null && folder.facts === null ? folder : null;
+  useEffect(() => {
+    if (loadFolderFacts === null || folderToLoad === null) return undefined;
+    let isCurrent = true;
+    void loadDriveFolderFactsOnce(loadFolderFacts, folderToLoad).then(facts => {
+      if (isCurrent) setLoaded({ reference: folderToLoad.reference, facts });
+    });
+    return () => {
+      isCurrent = false;
+    };
+    // the folder is named by its reference; a new payload object of the same folder reads nothing again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadFolderFacts, folderToLoad?.reference]);
+  return folderToLoad !== null && loaded?.reference === folderToLoad.reference ? loaded.facts : null;
+};
+
+/**
+ * The facts of a block without them, read through the host's api: the folder's first listing page (of our drive, or
+ * of a connected drive after its item), cached per folder by the api's query cache. Nothing while `folder` is `null`.
+ */
+const useListedFolderFacts = (api: CloudDriveApi, folder: DriveFolderWidgetFields | null): DriveFolderWidgetFacts | null => {
+  const driveNodeId = folder?.driveNodeId ?? null;
+  const externalItemId = folder?.externalItemId ?? null;
+  const knownSpaceId = folder?.driveSpaceId ?? null;
+  // a block without its space: the node names it
+  const nodeQuery = api.useDriveNodeQuery({ driveNodeId: driveNodeId ?? 0 }, { skip: driveNodeId === null || knownSpaceId !== null });
+  const node = nodeQuery.data?.driveNode;
+  const driveSpaceId = knownSpaceId ?? (node !== undefined && node.id === driveNodeId ? node.driveSpaceId : null);
+  const childrenQuery = api.useDriveChildrenQuery(
+    { driveSpaceId: driveSpaceId ?? 0, folderNodeId: driveNodeId, limit: DRIVE_FOLDER_FACTS_LISTED_ENTRIES, includeSystem: false },
+    { skip: driveNodeId === null || driveSpaceId === null }
+  );
+  // a folder of a connected drive: its item names the space and whether it is the root
+  const itemQuery = api.useExternalDriveItemQuery({ driveExternalItemId: externalItemId ?? 0 }, { skip: externalItemId === null });
+  const item = itemQuery.data?.item;
+  const folderItem = item !== undefined && item.id === externalItemId && item.nodeType === 'FOLDER' ? item : null;
+  const isRootItem = folderItem !== null && (folderItem.parentNodeId === null || folderItem.parentNodeId === undefined);
+  const externalChildrenQuery = api.useExternalDriveChildrenQuery(
+    { driveSpaceId: folderItem?.driveSpaceId ?? 0, parentItemId: isRootItem ? null : externalItemId, limit: DRIVE_FOLDER_FACTS_LISTED_ENTRIES },
+    { skip: folderItem === null }
+  );
+  if (driveNodeId !== null) {
+    const listing = childrenQuery.data;
+    return listing ? driveFolderFactsOfDriveNodes(listing.driveNodes?.elements ?? [], Boolean(listing.nextCursor)) : null;
+  }
+  if (externalItemId !== null) {
+    const listing = externalChildrenQuery.data;
+    return listing ? driveFolderFactsOfExternalItems(listing.items?.elements ?? [], Boolean(listing.nextCursor)) : null;
+  }
+  return null;
+};
 
 const NO_THUMBNAIL_URLS: Readonly<Record<string, string>> = {};
 
@@ -71,17 +140,13 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
   const hiddenEntryCount = hiddenDriveFolderEntryCountOf(facts);
   if (facts.thumbnails.length === 0 && hiddenEntryCount === null) return null;
   return (
-    <div className="flex items-center gap-1.5" data-slot="drive-folder-thumbnails">
+    <div className={styles.thumbnails} data-slot="drive-folder-thumbnails">
       {facts.thumbnails.map(thumbnail => {
         const thumbnailUrl = thumbnailUrlsByReference[thumbnail.reference];
         return (
-          <span
-            key={thumbnail.reference}
-            title={thumbnail.name}
-            className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-tint text-muted-foreground"
-          >
+          <span key={thumbnail.reference} title={thumbnail.name} className={styles.thumbnail} data-slot="drive-folder-thumbnail">
             {thumbnailUrl ? (
-              <img src={thumbnailUrl} alt="" className="size-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+              <img src={thumbnailUrl} alt="" className={styles.picture} loading="lazy" referrerPolicy="no-referrer" />
             ) : (
               <FileFamilyIcon family={fileFamilyOfContentType(thumbnail.contentType) ?? 'OTHER'} size="sm" />
             )}
@@ -89,7 +154,7 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
         );
       })}
       {hiddenEntryCount !== null ? (
-        <span className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-md bg-tint px-2 text-[12px] font-medium text-muted-foreground">
+        <span className={styles.more} data-slot="drive-folder-more">
           {facts.hasMoreEntries ? `+${hiddenEntryCount}+` : `+${hiddenEntryCount}`}
         </span>
       ) : null}
@@ -102,19 +167,31 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
  * that opens the folder canvas — once by itself when the message was just delivered, afterwards on a click. A block
  * with facts (ddd-clouddrive ≥ 0.16.0) adds a row under the card: up to four thumbnails (pictures through the cards
  * route of `api`, else the file's type), `+N` for the rest and the counts; while its canvas is open the card wears a
- * soft accent ring and says "Opened". A block without facts renders as before. The block names a node of our drive or
+ * soft accent ring and says "Opened". A block without facts (written before 0.16.0) reads them once per folder: through
+ * the host's `loadFolderFacts`, else the folder's first listing page through `api`; with neither it renders as before.
+ * Styled by the package's stylesheet (`@mgamadeus/ddd-clouddrive/styles.css`, no Tailwind); the `data-slot` attributes
+ * are the styling API for hosts. The block names a node of our drive or
  * an item of a connected drive (`external/<id>`); what the canvas shows is read under the viewer's rights. A block
  * that names neither draws nothing.
  */
 export const createDriveFolderConversationWidget = ({
   api = null,
   renderThumbnailRow,
+  loadFolderFacts = null,
 }: DriveFolderConversationWidgetOptions = {}): ComponentType<PayloadConversationWidgetProps> => {
+  // the loader wins over the api; neither: a block without counts keeps the bare card
+  const useFallbackFacts = (folder: DriveFolderWidgetFields | null): DriveFolderWidgetFacts | null => {
+    const loadedFacts = useLoadedFolderFacts(loadFolderFacts, folder);
+    // the hook of the host's api, or none: the api and the loader never change during the widget's life
+    const listedFacts = loadFolderFacts === null && api !== null ? useListedFolderFacts(api, folder?.facts === null ? folder : null) : null;
+    return loadedFacts ?? listedFacts;
+  };
   const DriveFolderConversationWidgetOfHost = ({ payload, justDelivered = false, messageId }: PayloadConversationWidgetProps) => {
     const { t } = useTranslate();
     const { canvas: openCanvas } = useConversationWidgetContext();
     const folder = parseDriveFolderWidgetPayload(payload);
-    const facts = folder?.facts ?? null;
+    const fallbackFacts = useFallbackFacts(folder);
+    const facts = folder?.facts ?? fallbackFacts;
     const thumbnailUrlsByReference = useThumbnailUrls(api, facts);
     if (folder === null) return null;
     const numericMessageId = messageId === undefined ? Number.NaN : Number(messageId);
@@ -137,7 +214,7 @@ export const createDriveFolderConversationWidget = ({
         testId="drive-folder-widget"
       />
     );
-    // a block written before the facts: the card exactly as it was
+    // a block written before the facts, with no loader and no api (or while they read): the card exactly as it was
     if (facts === null) return launcher;
     const isOpen = canvas !== undefined && openCanvas !== null && openCanvas !== undefined && sameCanvasIdentity(openCanvas, canvas);
     const countParts = [
@@ -148,15 +225,11 @@ export const createDriveFolderConversationWidget = ({
     const countsText = facts.hasMoreEntries ? t('More than %counts%', { replacements: { counts: countParts.join(' · ') }, context: 'drive-folder-card' }) : countParts.join(' · ');
     const rowProps: DriveFolderThumbnailRowProps = { folder, facts, thumbnailUrlsByReference };
     return (
-      <div
-        data-slot="drive-folder-card"
-        data-open={isOpen ? 'true' : undefined}
-        className={`flex flex-col gap-2 rounded-xl transition-shadow ${isOpen ? 'ring-2 ring-primary/35 ring-offset-1 ring-offset-background' : ''}`}
-      >
+      <div data-slot="drive-folder-card" data-open={isOpen ? 'true' : undefined} className={styles.card}>
         {launcher}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1">
+        <div className={styles.details} data-slot="drive-folder-details">
           {renderThumbnailRow ? renderThumbnailRow(rowProps) : <DriveFolderThumbnailRow {...rowProps} />}
-          <span className="text-[12px] text-muted-foreground" data-slot="drive-folder-counts">
+          <span className={styles.counts} data-slot="drive-folder-counts">
             {isOpen ? `${t('Opened', { context: 'drive-folder-card' })} · ${countsText}` : countsText}
           </span>
         </div>

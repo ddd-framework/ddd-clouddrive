@@ -1,7 +1,9 @@
 // `@mgamadeus/ddd-clouddrive/canvas`: the drive in the canvas beside the agent chat of `@mgamadeus/ddd-agents`
 // (≥ 0.3.14) — `registerCloudDriveCanvases` opens the files and folders of `DriveFiles` blocks and the `DriveFolder`
 // block in the file viewer and the compact file manager of `@mgamadeus/ddd-admin-ui/files`, and draws the
-// `DriveLocation` block as a link into the drive screen. Loads the screen's adapter
+// `DriveLocation` block as a link into the drive screen; each part alone with `registerCloudDriveFolderCanvas`,
+// `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`. The card's styles
+// are in `@mgamadeus/ddd-clouddrive/styles.css`. Loads the screen's adapter
 // and `@mgamadeus/ddd-agents` at runtime (the entry `./agents` loads neither).
 export {
   CLOUD_DRIVE_CHAT_WIDGET_NAMES,
@@ -17,6 +19,7 @@ export {
   externalItemIdOfCanvasReference,
   hiddenDriveFolderEntryCountOf,
   MAX_DRIVE_FOLDER_THUMBNAILS,
+  parseDriveFolderWidgetFacts,
   parseDriveFolderWidgetPayload,
   parseDriveLocationWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
@@ -35,5 +38,25 @@ export { createDriveFolderConversationWidget, DriveFolderConversationWidget } fr
 export type { DriveFolderConversationWidgetOptions, DriveFolderThumbnailRowProps } from './DriveFolderConversationWidget.tsx';
 export { createDriveLocationConversationWidget } from './DriveLocationConversationWidget.tsx';
 export type { DriveLocationConversationWidgetOptions } from './DriveLocationConversationWidget.tsx';
-export { registerCloudDriveCanvases } from './registerCloudDriveCanvases.ts';
-export type { RegisterCloudDriveCanvasesOptions } from './registerCloudDriveCanvases.ts';
+export {
+  DRIVE_FOLDER_FACTS_LISTED_ENTRIES,
+  DRIVE_FOLDER_PICTURE_CONTENT_TYPES,
+  driveFolderFactsOfDriveNodes,
+  driveFolderFactsOfExternalItems,
+  loadDriveFolderFactsOnce,
+} from './driveFolderFactsFallback.ts';
+export type { DriveFolderFactsLoader } from './driveFolderFactsFallback.ts';
+export { CLOUD_DRIVE_CANVAS_KIND_NAMES, CLOUD_DRIVE_OPENER_REFERENCE_SOURCES } from './cloudDriveRegistration.ts';
+export type { CloudDriveCanvasKindName, CloudDriveRegistrationReport, CloudDriveRegistrationSelection } from './cloudDriveRegistration.ts';
+export {
+  registerCloudDriveCanvases,
+  registerCloudDriveChatWidgets,
+  registerCloudDriveFileCanvas,
+  registerCloudDriveFolderCanvas,
+  registerCloudDriveStoreOpener,
+} from './registerCloudDriveCanvases.ts';
+export type {
+  RegisterCloudDriveCanvasesOptions,
+  RegisterCloudDriveChatWidgetsOptions,
+  RegisterCloudDriveFolderCanvasOptions,
+} from './registerCloudDriveCanvases.ts';

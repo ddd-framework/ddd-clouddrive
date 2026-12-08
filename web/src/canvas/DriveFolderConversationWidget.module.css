@@ -1,0 +1,103 @@
+/*
+  The DriveFolder card of the agent chat (`DriveFolderConversationWidget`), shipped in `@mgamadeus/ddd-clouddrive/styles.css`.
+  No Tailwind: plain CSS, every colour a role. Each role reads the package's `--clouddrive-*` variable, then the chat's
+  `--agents-*` role of `@mgamadeus/ddd-agents`, then a neutral default mixed from the text colour (`currentColor`), so
+  the card fits light and dark grounds without a host value. The `data-slot` attributes are the styling API for a host
+  that wants more: `drive-folder-card` (`data-open="true"` while its canvas is open), `drive-folder-details`,
+  `drive-folder-thumbnails`, `drive-folder-thumbnail`, `drive-folder-more`, `drive-folder-counts`, `drive-folder-glyph`.
+
+  Roles (all optional):
+    --clouddrive-folder-card-radius      corner of the open ring           default --agents-card-radius, 16px
+    --clouddrive-folder-card-open-ring   ring while the canvas is open     default 35 % of --agents-fg-cta, else of the text
+    --clouddrive-folder-thumbnail-fill   ground of a thumbnail and of +N   default --agents-bg-var, else 6 % of the text
+    --clouddrive-folder-thumbnail-fg     file type icon and +N             default --agents-fg-light, else 65 % of the text
+    --clouddrive-folder-thumbnail-radius corner of a thumbnail             default 6px
+    --clouddrive-folder-thumbnail-size   edge of a thumbnail               default 40px
+    --clouddrive-folder-counts-fg        the counts line                   default --agents-fg-light, else 65 % of the text
+*/
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--clouddrive-folder-card-radius, var(--agents-card-radius, 16px));
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  transition: outline-color 150ms ease;
+}
+
+.card[data-open='true'] {
+  outline-color: var(--clouddrive-folder-card-open-ring, color-mix(in srgb, var(--agents-fg-cta, currentColor) 35%, transparent));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 4px;
+}
+
+.thumbnails {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thumbnail,
+.more {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  height: var(--clouddrive-folder-thumbnail-size, 40px);
+  overflow: hidden;
+  border-radius: var(--clouddrive-folder-thumbnail-radius, 6px);
+  background: var(--clouddrive-folder-thumbnail-fill, var(--agents-bg-var, color-mix(in srgb, currentColor 6%, transparent)));
+  color: var(--clouddrive-folder-thumbnail-fg, var(--agents-fg-light, color-mix(in srgb, currentColor 65%, transparent)));
+}
+
+.thumbnail {
+  width: var(--clouddrive-folder-thumbnail-size, 40px);
+}
+
+/* the file type icon of `@mgamadeus/ddd-admin-ui/files`: sized here too, for a host whose build does not size it */
+.thumbnail > svg,
+.thumbnail > span {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.thumbnail > span > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.more {
+  min-width: var(--clouddrive-folder-thumbnail-size, 40px);
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.counts {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--clouddrive-folder-counts-fg, var(--agents-fg-light, color-mix(in srgb, currentColor 65%, transparent)));
+}

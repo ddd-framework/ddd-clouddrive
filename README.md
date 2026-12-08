@@ -766,8 +766,11 @@ DDD_CLOUDDRIVE_SERVER_TEST_DB=1 php -d memory_limit=2G vendor/bin/phpunit tests/
 
 The npm package `@mgamadeus/ddd-clouddrive` lives in `web/` and is released with the same tag and version: the RTK Query
 client (`.`), the drive screen (`./screen`, on the file manager of `@mgamadeus/ddd-admin-ui`), the canvas beside the
-agent chat (`./canvas`) and the source of the `DriveFiles` cards of `@mgamadeus/ddd-agents` (`./agents`). See
-[web/README.md](web/README.md).
+agent chat (`./canvas`) and the source of the `DriveFiles` cards of `@mgamadeus/ddd-agents` (`./agents`). The chat
+card `DriveFolder` brings its own stylesheet (`@mgamadeus/ddd-clouddrive/styles.css`, no Tailwind; its `data-slot`
+attributes are the styling API); a host with its own routes registers only the canvas parts it wants (`kinds`,
+`widgets`, `storeOpener`, or `registerCloudDriveFolderCanvas` and the other parts one by one; its own registrations
+first, the package keeps them). See [web/README.md](web/README.md).
 
 ## Server messages (text export)
 

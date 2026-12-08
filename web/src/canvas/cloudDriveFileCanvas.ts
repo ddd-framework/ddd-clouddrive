@@ -153,8 +153,6 @@ export const parseDriveFolderWidgetPayload = (payload: string | null | undefined
   const spaceTitle = textOf(record.spaceTitle);
   const name = textOf(record.name) || path.split('/').filter(Boolean).pop() || spaceTitle;
   const location = [spaceTitle, path === '/' ? '' : path].filter(Boolean).join(' · ');
-  const fileCount = countOf(record.fileCount);
-  const folderCount = countOf(record.folderCount);
   return {
     reference: driveNodeId !== null ? `drive/${driveNodeId}` : `external/${externalItemId}`,
     driveNodeId,
@@ -162,16 +160,27 @@ export const parseDriveFolderWidgetPayload = (payload: string | null | undefined
     driveSpaceId: typeof record.driveSpaceId === 'number' ? folderIdOf(record.driveSpaceId) : null,
     title: textOf(record.title) || name,
     location: location === '' ? null : location,
-    facts:
-      fileCount === null || folderCount === null
-        ? null
-        : {
-            fileCount,
-            folderCount,
-            filesSizeBytes: countOf(record.filesSizeBytes),
-            hasMoreEntries: record.hasMoreEntries === true,
-            thumbnails: thumbnailsOf(record.thumbnails),
-          },
+    facts: parseDriveFolderWidgetFacts(record),
+  };
+};
+
+/**
+ * Reads the facts of a `DriveFolder` card (`fileCount`, `folderCount`, `filesSizeBytes`, `hasMoreEntries`,
+ * `thumbnails`) from a block's fields or from what a host's loader answered (`loadFolderFacts`): `null` without both
+ * counts, a fact of the wrong shape is left out, at most {@see MAX_DRIVE_FOLDER_THUMBNAILS} thumbnails.
+ */
+export const parseDriveFolderWidgetFacts = (value: unknown): DriveFolderWidgetFacts | null => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const fileCount = countOf(record.fileCount);
+  const folderCount = countOf(record.folderCount);
+  if (fileCount === null || folderCount === null) return null;
+  return {
+    fileCount,
+    folderCount,
+    filesSizeBytes: countOf(record.filesSizeBytes),
+    hasMoreEntries: record.hasMoreEntries === true,
+    thumbnails: thumbnailsOf(record.thumbnails),
   };
 };
 

@@ -12,8 +12,11 @@ import type { CloudDriveApi } from '../api.ts';
 import { driveLocationLinkOf, parseDriveLocationWidgetPayload } from './cloudDriveFileCanvas.ts';
 
 export interface DriveLocationConversationWidgetOptions {
-  /** `createCloudDriveApi(…)` of the host: the card reads the space's name through it (under the viewer's rights). */
-  api: CloudDriveApi;
+  /**
+   * `createCloudDriveApi(…)` of the host: the card reads the space's name through it (under the viewer's rights).
+   * Without it the row names the block's title or folder, else "Drive".
+   */
+  api?: CloudDriveApi | null;
   /** The route the host mounted the drive screen at, without the app's base path (default `/drive`); `null` = none. */
   screenRoute?: string | null;
 }
@@ -30,17 +33,18 @@ const readOrigin = (): string | null => (typeof window === 'undefined' ? null : 
  * block that names no space draws nothing.
  */
 export const createDriveLocationConversationWidget = ({
-  api,
+  api = null,
   screenRoute = '/drive',
-}: DriveLocationConversationWidgetOptions): ComponentType<PayloadConversationWidgetProps> => {
+}: DriveLocationConversationWidgetOptions = {}): ComponentType<PayloadConversationWidgetProps> => {
   const DriveLocationConversationWidget = ({ payload }: PayloadConversationWidgetProps) => {
     const { t } = useTranslate();
     // the host's router link (`AdminUiProvider.linkComponent`): the route is given without the app's base path
     const LinkComponent = useLinkComponent();
     const location = parseDriveLocationWidgetPayload(payload);
-    const spaceQuery = api.useDriveSpaceQuery({ driveSpaceId: location?.driveSpaceId ?? 0 }, { skip: location === null });
+    // the hook of the host's api, or none: an api never changes during the widget's life
+    const spaceQuery = api ? api.useDriveSpaceQuery({ driveSpaceId: location?.driveSpaceId ?? 0 }, { skip: location === null }) : null;
     if (location === null) return null;
-    const spaceItem = spaceQuery.data?.item?.id === location.driveSpaceId ? spaceQuery.data.item : null;
+    const spaceItem = spaceQuery?.data?.item?.id === location.driveSpaceId ? spaceQuery.data.item : null;
     const spaceName = spaceItem ? spaceItem.displayName || spaceItem.title || null : null;
     const title = location.title ?? location.folderName ?? spaceName ?? t('Drive');
     const place = [spaceName, location.path].filter(Boolean).join(' · ');

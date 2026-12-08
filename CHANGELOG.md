@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+Host steps:
+
+1. **Import the package's stylesheet** in the chat app once: `import '@mgamadeus/ddd-clouddrive/styles.css'` (or
+   `@import` it in the app's CSS, next to `@mgamadeus/ddd-agents/styles.css`). The `DriveFolder` card no longer uses
+   Tailwind classes; without the import it shows its launcher and counts unstyled. Nothing else changes for a host
+   with Tailwind; the drive screen still uses admin-ui's Tailwind blocks and the `@source` line.
+2. **Optional, hosts with their own routes:** register only the canvas parts you want
+   (`registerCloudDriveCanvases({ kinds, widgets, storeOpener })`, or `registerCloudDriveFolderCanvas`,
+   `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`). Register your own
+   canvas kinds, widgets and store opener FIRST: the package keeps them instead of overwriting them (a widget name
+   already registered is skipped, so no duplicate error). A call without the new options registers what it did before.
+3. **Optional:** `loadFolderFacts` gives the `DriveFolder` card of a block written before 0.16.0 its counts and
+   thumbnails from the host's own reader; with `api` and no loader the card reads the folder's first page itself.
+
+- **The `DriveFolder` card is styled by the package** (CSS module `DriveFolderConversationWidget.module.css`, shipped as
+  `./styles.css`; `sideEffects` now names `**/*.css`): no hard-coded colour, every colour a role
+  (`--clouddrive-folder-card-open-ring`, `--clouddrive-folder-thumbnail-fill`, `--clouddrive-folder-thumbnail-fg`,
+  `--clouddrive-folder-counts-fg`, with `-card-radius`, `-thumbnail-radius`, `-thumbnail-size`) over the chat's
+  `--agents-*` roles over a mix of the text colour. The `data-slot` attributes are the documented styling API
+  (`drive-folder-card` with `data-open`, `drive-folder-details` new, `drive-folder-thumbnails`,
+  `drive-folder-thumbnail` new, `drive-folder-more` new, `drive-folder-counts`, `drive-folder-glyph`).
+- **`registerCloudDriveCanvases` registers only what the host asks for:** options `kinds` (`'folder'`, `'file'`),
+  `widgets` (boolean or names), `storeOpener`; `api` is optional whenever no part needs it (a host's
+  `folderCanvasBody` alone registers the folder canvas, the file canvas is then left out); a kind named without what it
+  needs throws at start-up. The parts as functions of their own; each checks the ddd-agents registry first
+  (`canvasBodies`, `conversationWidgetRegistry`, `readDriveFileCanvasOpener`) and keeps the host's entry, and every call
+  answers a `CloudDriveRegistrationReport` (`registered`, `kept`) instead of nothing.
+- **An old `DriveFolder` block shows its folder's facts:** a block without counts reads them once per folder through
+  the host's `loadFolderFacts` (`DriveFolderFactsLoader`, `loadDriveFolderFactsOnce()`), else through `api` (the first
+  listing page, `includeSystem=false`; for a connected drive its item, then its children), counted like the tool
+  (`driveFolderFactsOfDriveNodes()`, `driveFolderFactsOfExternalItems()`, `parseDriveFolderWidgetFacts()`). Without both
+  the card stays the bare launcher.
+- **The store opener serves the references of the owner's own message:** `registerCloudDriveStoreOpener` passes
+  `{ referenceSources: ['drive', 'external'] }` (`CLOUD_DRIVE_OPENER_REFERENCE_SOURCES`) as the third argument of
+  ddd-agents' `registerDriveFileCanvasOpener`, so a file of the owner's message (`drive/812`, `external/412`) opens in
+  the drive's canvas with ddd-agents ≥ 0.38.2. An older ddd-agents ignores the argument (its types name two
+  parameters; the package calls it through a local type with the optional third).
+- **`createDriveLocationConversationWidget`** takes `api` as optional (without it the row names the block's title or
+  folder, else "Drive").
+
 ## 0.16.1
 
 Host steps (all optional; nothing breaks without them):

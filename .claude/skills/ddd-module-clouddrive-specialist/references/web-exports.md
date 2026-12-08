@@ -1,6 +1,6 @@
 # Web: the exports of the connected drives, the places and the search
 
-What `@mgamadeus/ddd-clouddrive` (root entry), `./pure`, `./agents` and `./screen` export: the scoped api, the request
+What `@mgamadeus/ddd-clouddrive` (root entry), `./pure`, `./agents`, `./canvas` and `./screen` export: the scoped api, the request
 builders, the cards source and the payload types first, then connected drives, the places navigator and the search over
 every place. How the screen uses them:
 [web-screen-and-places.md](web-screen-and-places.md). A host that mounts `CloudDriveScreen` needs none of them
@@ -25,6 +25,19 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `DriveNodeOrigin`, `DriveAIImageKind` | `.` (types) | `UPLOAD` \| `AGENT` \| `COPY` \| `IMPORT` \| `MIGRATED` (`DriveNode.origin`, `DriveNodeListItem.origin` / `currentVersionOrigin`, `DriveTrashEntry` the same, `DriveListFilters.origins` sent as `origin`); the AI mark (`DriveNode.aiImageKind`, `DriveNodeListItem.aiImageKind`, `DriveFileCard.aiImageKind`; the drive answers `GENERATED` / `EDITED` only) |
 | `DriveExternalUnavailableReason` | `.` (type) | `CONNECTION_EXPIRED`, `CONNECTION_PAUSED`, `CONNECTION_ERROR`, `ROOT_GONE` (refused before the provider was asked), `ACCESS_DENIED_AT_PROVIDER` (403), `PROVIDER_UNAVAILABLE` (502) |
 | `DriveSpaceListItem.canEmptyTrash`, `DriveFileCard.parentNodeId` | `.` (fields) | the grant that empties the trash without MANAGE (absent from an older service: read `canManage`); the folder a card's item sits in |
+
+## Canvas registration, the folder card's fallback and styles (`./canvas`)
+
+| Export | What it is |
+|---|---|
+| `registerCloudDriveCanvases(options?)`, types `RegisterCloudDriveCanvasesOptions`, `CloudDriveRegistrationSelection` (`kinds`, `widgets`, `storeOpener`) | everything as before without a selection; `api` optional with `folderCanvasBody` (no file canvas then); keeps what the host registered first; answers a `CloudDriveRegistrationReport` (`registered`, `kept`) |
+| `registerCloudDriveFolderCanvas()` (`RegisterCloudDriveFolderCanvasOptions`: `api?`, `folderCanvasBody?`, `screenRoute?`, preview loaders), `registerCloudDriveFileCanvas()`, `registerCloudDriveChatWidgets()` (`RegisterCloudDriveChatWidgetsOptions`: `api?`, `screenRoute?`, `renderFolderThumbnailRow?`, `loadFolderFacts?`, `widgets?`), `registerCloudDriveStoreOpener({ store? })` | the parts alone, same keep rule |
+| `CLOUD_DRIVE_OPENER_REFERENCE_SOURCES` | `['drive', 'external']`: the reference sources the store opener is registered for besides the store name (third argument of `registerDriveFileCanvasOpener`, ddd-agents ≥ 0.38.2; ignored by an older one) |
+| `CLOUD_DRIVE_CANVAS_KIND_NAMES`, type `CloudDriveCanvasKindName` | `['folder', 'file']` (`cloudDriveFolder`, `cloudDriveFile`) |
+| type `DriveFolderFactsLoader`, `loadDriveFolderFactsOnce(loader, folder)` | the host's reader of a folder's facts for a `DriveFolder` block without counts; read once per folder and loader, a throw or a wrong shape is `null` |
+| `driveFolderFactsOfDriveNodes(nodes, hasNextPage)`, `driveFolderFactsOfExternalItems(items, hasNextPage)`, `DRIVE_FOLDER_FACTS_LISTED_ENTRIES` (50), `DRIVE_FOLDER_PICTURE_CONTENT_TYPES` | the facts of a first listing page, counted like `DriveFolderConversationWidget::applyFolderContentsOfDriveNodes()` / `…OfExternalItems()` |
+| `parseDriveFolderWidgetFacts(value)` | the facts of a block's fields or a loader's answer (`null` without both counts) |
+| `./styles.css` | the package's stylesheet (the `DriveFolder` card; `--clouddrive-folder-*` roles, `data-slot` styling API; `web/README.md` › Styles of the chat card) |
 
 ## Connected drives in the file manager
 

@@ -20,8 +20,11 @@ export default defineConfig({
   clean: false,
   target: 'es2022',
   platform: 'browser',
-  // Class names must stay readable string literals: Tailwind scans `dist` for them.
+  // Class names must stay readable string literals: Tailwind scans `dist` for them (the screen's).
   minify: false,
+  // The package's own styles are CSS modules (`*.module.css`, the only CSS in `src`): scoped class names in the
+  // JavaScript, the rules in the entry's stylesheet, gathered into `dist/styles.css` by `scripts/copy-styles.mjs`.
+  loader: { '.css': 'local-css' },
   // The screen is client code (context, hooks, DOM). Bundling drops the sources' own directives, so every output file
   // gets one.
   banner: { js: "'use client';" },

@@ -167,8 +167,8 @@ is `File · %location%`. The folder's name is read through the node route the ca
 
 ## The chat widgets `DriveFolder` and `DriveLocation`
 
-`registerCloudDriveCanvases()` registers both renderers once. `DriveFolder` (`showDriveFolder`) is a card that opens
-the folder canvas (`createDriveFolderConversationWidget({ api, renderThumbnailRow })`, options
+`registerCloudDriveCanvases()` registers both renderers once (`registerCloudDriveChatWidgets()` alone). `DriveFolder`
+(`showDriveFolder`) is a card that opens the folder canvas (`createDriveFolderConversationWidget({ api, renderThumbnailRow, loadFolderFacts })`, options
 `DriveFolderConversationWidgetOptions`; `DriveFolderConversationWidget` is the same without an api). A block with
 facts (`parseDriveFolderWidgetPayload()` → `facts`, type `DriveFolderWidgetFacts`, thumbnails
 `DriveFolderWidgetThumbnail`) adds a row under the card: up to `MAX_DRIVE_FOLDER_THUMBNAILS` thumbnails (pictures of our
@@ -176,11 +176,40 @@ drive through `useDriveFileCardsQuery`, the rest as their file type), a `+N` cel
 `+N+` when the folder holds more) and the counts (text keys of context `drive-folder-card`); while its canvas is open
 (`useConversationWidgetContext().canvas`, `sameCanvasIdentity`) the card wears a soft accent ring and says "Opened". A
 host draws its own row with `renderThumbnailRow` (`DriveFolderThumbnailRowProps`: folder, facts, the thumbnail URLs by
-reference). A block without facts renders exactly as before. A folder of a connected drive (`external/<id>`,
+reference). A block without facts (written before 0.16.0) reads them once per folder: the host's `loadFolderFacts`
+(`DriveFolderFactsLoader`, cached by `loadDriveFolderFactsOnce()`, a throw kept as `null`, the answer read by
+`parseDriveFolderWidgetFacts()`), else the folder's first listing page through `api` (`useDriveChildrenQuery` with
+`DRIVE_FOLDER_FACTS_LISTED_ENTRIES`, after `useDriveNodeQuery` when the block names no space; a connected drive's item,
+then `useExternalDriveChildrenQuery`; cached by the query cache), counted like the tool (`driveFolderFactsOfDriveNodes()`,
+`driveFolderFactsOfExternalItems()`, pictures by `DRIVE_FOLDER_PICTURE_CONTENT_TYPES` and a released version). With
+neither, and while they read, it is the bare launcher as before. The card is styled by the package's stylesheet
+`@mgamadeus/ddd-clouddrive/styles.css` (CSS module `DriveFolderConversationWidget.module.css`, no Tailwind; roles
+`--clouddrive-folder-*` over `--agents-*` over a mix of the text colour); its `data-slot` attributes
+(`drive-folder-card` with `data-open`, `drive-folder-details`, `drive-folder-thumbnails`, `drive-folder-thumbnail`,
+`drive-folder-more`, `drive-folder-counts`, `drive-folder-glyph`) are the hosts' styling API, the class names are not
+(`web/README.md` › Styles of the chat card). A folder of a connected drive (`external/<id>`,
 `externalItemIdOfCanvasReference()`) opens in the folder canvas as the compact manager of that drive
 (`useExternalDriveFileAdapter`). `registerCloudDriveCanvases({ folderCanvasBody })` puts the host's own body into the
 canvas kind `cloudDriveFolder` (the kind, its behaviour and its openers stay the package's; the body reads the reference
-with `referenceOfCanvasInstanceId`), `renderFolderThumbnailRow` the host's row. `DriveLocation` (`showDriveLocation` only: `IS_WRITTEN_BY_TOOLS_ONLY`, the model's own block is
+with `referenceOfCanvasInstanceId`; no `api` needed then), `renderFolderThumbnailRow` the host's row.
+
+**Only some parts.** `registerCloudDriveCanvases({ kinds?, widgets?, storeOpener? })` (`CloudDriveRegistrationSelection`,
+resolved by the internal `resolveCloudDriveRegistrationPlan()`): `kinds` of `CloudDriveCanvasKindName` (`folder`,
+`file`; default every kind the options can build: the file canvas needs `api`, the folder canvas `api` or
+`folderCanvasBody`; a named kind without it throws), `widgets` `true` / `false` / names, `storeOpener` boolean. The
+parts alone: `registerCloudDriveFolderCanvas()` (`RegisterCloudDriveFolderCanvasOptions`),
+`registerCloudDriveFileCanvas()`, `registerCloudDriveChatWidgets()` (`RegisterCloudDriveChatWidgetsOptions`),
+`registerCloudDriveStoreOpener()`. Each asks the registry of ddd-agents first (`canvasBodies[id]`,
+`conversationWidgetRegistry.widgets`, `readDriveFileCanvasOpener(store)`): an entry of the host is kept, a widget name
+already present skipped (the registry throws on a duplicate), the package's own entries replaced on a second call
+(`markRegisteredByPackage()` / `isRegisteredByHost()`, internal). Order: the host's own registrations first, then the
+package's call. Every call answers a `CloudDriveRegistrationReport` (`registered`, `kept`: `canvas:<id>`,
+`widget:<name>`, `storeOpener:<store>`). The store opener is registered under the store name `clouddrive`
+(`CLOUD_DRIVE_STORE_NAME`, the `store` of `DriveFiles` blocks and `CloudDriveAgentDriveStoreService::STORE_NAME`) with
+`registerDriveFileCanvasOpener(store, opener, { referenceSources })` of ddd-agents: keyed by the store name, and with
+ddd-agents ≥ 0.38.2 also by the reference sources `CLOUD_DRIVE_OPENER_REFERENCE_SOURCES` (`drive`, `external`), so
+the files of the owner's own message (`drive/812`, `external/412`) find it; an older ddd-agents ignores the third
+argument and keys by the store name only. `DriveLocation` (`showDriveLocation` only: `IS_WRITTEN_BY_TOOLS_ONLY`, the model's own block is
 removed, also as a `Widget` node of a `ComposedView`) is one row with "Open" (`DriveLocationConversationWidget.tsx`,
 parser `parseDriveLocationWidgetPayload()`, link rule `driveLocationLinkOf()`): the block's `adminLink` is a browser
 path with the host's base path (the template is written that way) and goes out as a plain anchor (ddd-agents
@@ -193,7 +222,8 @@ the file drawer "not found"); `search` is the file list's `q`. Every template fi
 line feed and carriage return into another origin). `screenRoute: null` and a search: no
 "Open", the search shows as text. Every link passes ddd-agents' `safeDriveFileOpenLink()`. A block without a positive
 `driveSpaceId`, or with a `driveNodeId` that is no positive id, draws nothing. Exports of `./canvas`:
-`createDriveLocationConversationWidget` (options `DriveLocationConversationWidgetOptions`), `parseDriveLocationWidgetPayload`
+`createDriveLocationConversationWidget` (options `DriveLocationConversationWidgetOptions`; `api` optional: without it the
+row names the block's title or folder, else "Drive"), `parseDriveLocationWidgetPayload`
 (type `DriveLocationWidgetFields`), `driveLocationLinkOf`, `DRIVE_LOCATION_WIDGET_NAME`, `CLOUD_DRIVE_CHAT_WIDGET_NAMES`
 (type `CloudDriveChatWidgetName`).
 
