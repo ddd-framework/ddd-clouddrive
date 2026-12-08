@@ -57,7 +57,8 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
 - The texts are the keys of `@mgamadeus/ddd-admin-ui`'s translation store (English keys, the host translates).
 - Tailwind scans the class names in `dist`: add the package to the host's sources
   (`@source "../node_modules/@mgamadeus/ddd-clouddrive/dist";`) next to `@mgamadeus/ddd-admin-ui`. The screen is
-  built on admin-ui's Tailwind blocks; the chat card `DriveFolder` of `./canvas` is not: its styles are the package's
+  built on admin-ui's Tailwind blocks, and so are the canvas bodies and the `DriveLocation` row of `./canvas` (keep the
+  line for them); the chat card `DriveFolder` is not: its styles are the package's
   stylesheet `@mgamadeus/ddd-clouddrive/styles.css` ([Styles of the chat card](#styles-of-the-chat-card)).
 
 ## Prefix per scope

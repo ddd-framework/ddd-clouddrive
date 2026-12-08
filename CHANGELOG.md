@@ -6,8 +6,9 @@ Host steps:
 
 1. **Import the package's stylesheet** in the chat app once: `import '@mgamadeus/ddd-clouddrive/styles.css'` (or
    `@import` it in the app's CSS, next to `@mgamadeus/ddd-agents/styles.css`). The `DriveFolder` card no longer uses
-   Tailwind classes; without the import it shows its launcher and counts unstyled. Nothing else changes for a host
-   with Tailwind; the drive screen still uses admin-ui's Tailwind blocks and the `@source` line.
+   Tailwind classes; without the import it shows its launcher and counts unstyled. This required import is why the
+   release is a minor. Nothing else changes for a host with Tailwind; the drive screen, the canvas bodies and the
+   `DriveLocation` row still use admin-ui's Tailwind blocks and the `@source` line.
 2. **Optional, hosts with their own routes:** register only the canvas parts you want
    (`registerCloudDriveCanvases({ kinds, widgets, storeOpener })`, or `registerCloudDriveFolderCanvas`,
    `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`). Register your own
