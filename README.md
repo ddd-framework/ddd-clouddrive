@@ -610,7 +610,7 @@ items at once:
 provider, Google `files.copy` for native documents too; a folder with the files below it, at most 500 files, through
 ddd-agents' `COPY_BATCH` step, 50 per step; level CREATE; the host's copy name for a taken name; per item
 `copiedFileCount` and `refusedLines`, summed in the answer) and `…/items/trash`, a result per item
-(`isOk`, or `reasonCode` `NOT_FOUND`, `FORBIDDEN`, `INVALID`, `PROVIDER_ERROR` with `reason`; one never stops the
+(`isOk`, or `reasonCode` `NOT_FOUND`, `FORBIDDEN`, `PLACE_READ_ONLY`, `INVALID`, `PROVIDER_ERROR` with `reason`; one never stops the
 others), and a ZIP `POST /spaces/{id}/archives` (`driveExternalItemIds`): each file fetched as for a single download (a
 Google Doc, Sheet or Slides as its PDF export) and scanned, then the service's K18 builds the ZIP of the released blobs
 (`ExternalDriveAdminService::prepareArchive()`, limits `CloudDrive.settings.archives.externalMaxFiles` 500 /

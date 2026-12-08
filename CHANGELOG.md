@@ -31,7 +31,12 @@ Host steps (all optional; nothing breaks without them):
   row); the writes follow the reported level (`externalDriveRightsOf()` never above `level`,
   `externalDriveSpaceRightsOf()` for the file manager's `canWrite` and the adapter), so upload, new folder, copy into,
   rename, move and trash are hidden in a READ place; an item marked `isPlaceReadOnly` is refused before a request; the
-  read-only notice names the owner's choice (`externalDriveReadOnlyNoticeOf()`).
+  read-only notice names the owner's choice (`externalDriveReadOnlyNoticeOf()`). A stricter place nested inside a
+  writable space shows on its own rows only: admin-ui's file manager has no write flag per folder, so the upload button
+  stays visible there and the upload is refused with the place's text.
+- **A bulk move or trash row refused by such a place** answers `reasonCode` `PLACE_READ_ONLY`
+  (`DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY`) instead of `FORBIDDEN`, so the row says the place's text, not
+  "The provider does not allow it."
 
 ## 0.16.0
 

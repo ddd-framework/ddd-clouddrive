@@ -8,6 +8,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnectionDriveRoot;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionPlaceReadOnlyException;
 use DDD\Domain\AI\Services\Connections\Adapters\Fake\FakeAgentConnectionAdapter;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalBulkItemResult;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveUploadRequest;
@@ -82,6 +83,27 @@ class ExternalDriveAdminPlaceLevelsTest extends ExternalDriveAdminTestCase
         self::assertSame(0, FakeAgentConnectionAdapter::$recordedSteps?->count() ?? 0, 'nothing reached the provider');
         self::assertSame([], $this->driveService->blobsById, 'no byte was stored, nothing was scanned');
         self::assertNotNull($this->findProviderItemByName('Notes.txt', 'root-a'));
+    }
+
+    public function testABulkRowRefusedByAPlaceSetToReadNamesThePlaceCode(): void
+    {
+        $this->requirePersonPlaceLevelsOfDddAgents();
+        $rootItems = $this->listRoot(self::SPACE_REPORTS, self::OWNER_ACCOUNT_ID);
+        $notes = $this->findListItem($rootItems, 'Notes.txt');
+        $folder = $this->findListItem($rootItems, '2026');
+        $this->setPlaceLevel('root-a', AgentConnectionPermission::LEVEL_READ);
+
+        $bulkRuns = [
+            'move' => $this->externalDriveAdminService->moveItems([$notes->id], self::OWNER_ACCOUNT_ID, $folder->id),
+            'trash' => $this->externalDriveAdminService->trashItems([$notes->id], self::OWNER_ACCOUNT_ID),
+        ];
+        foreach ($bulkRuns as $bulk => $driveExternalBulkItemResults) {
+            $driveExternalBulkItemResult = $driveExternalBulkItemResults->getElements()[0];
+            self::assertFalse($driveExternalBulkItemResult->isOk, $bulk);
+            self::assertSame(DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY, $driveExternalBulkItemResult->reasonCode, $bulk . ': the row says the place, not the provider');
+            self::assertStringContainsString('"Reports"', (string)$driveExternalBulkItemResult->reason);
+        }
+        self::assertSame(0, FakeAgentConnectionAdapter::$recordedSteps?->count() ?? 0, 'nothing reached the provider');
     }
 
     public function testAPlaceWithConsentOrByRuleTakesNothingFromAPerson(): void

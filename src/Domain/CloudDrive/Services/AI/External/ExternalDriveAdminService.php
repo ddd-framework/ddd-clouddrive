@@ -2066,7 +2066,11 @@ class ExternalDriveAdminService extends Service
         } catch (NotFoundException $notFoundException) {
             return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_NOT_FOUND, $notFoundException->getMessage());
         } catch (ForbiddenException $forbiddenException) {
-            return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_FORBIDDEN, $forbiddenException->getMessage());
+            // a place set to READ keeps its own code, so the row says why in the person's language (not "the provider")
+            $reasonCode = is_a($forbiddenException, static::PLACE_READ_ONLY_EXCEPTION_CLASS)
+                ? DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY
+                : DriveExternalBulkItemResult::REASON_FORBIDDEN;
+            return DriveExternalBulkItemResult::skipped($driveExternalItemId, $reasonCode, $forbiddenException->getMessage());
         } catch (DriveUnsafeNodeNameException $unsafeNodeNameException) {
             return DriveExternalBulkItemResult::skipped($driveExternalItemId, DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS, $unsafeNodeNameException->getMessage());
         } catch (BadRequestException $badRequestException) {
