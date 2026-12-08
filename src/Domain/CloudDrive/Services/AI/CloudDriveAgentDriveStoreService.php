@@ -295,7 +295,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     public function saveDriveFiles(AgentToolCallProvenance $callProvenance, array $sourcePaths, AgentDriveMount $targetMount, string $targetFolderPath): AgentDriveSaveResult
     {
         if (ExternalDriveAgentStoreService::isExternalMount($targetMount)) {
-            throw new BadRequestException('An external drive is read-only here: change its native documents with the document tools of the connection.');
+            throw new BadRequestException('A file goes into a connected drive with copyFiles (one step through its connection, under the level of its place); change its native documents with the document tools of the connection.');
         }
         $targetSpace = $this->getDriveSpacesService()->requireSpaceWithRight((int)$targetMount->spaceKey, DriveScopeGrant::RIGHT_WRITE);
         $targetFolderNode = $this->getDriveNodesService()->findOrCreateFolderPath($targetSpace, $targetFolderPath);

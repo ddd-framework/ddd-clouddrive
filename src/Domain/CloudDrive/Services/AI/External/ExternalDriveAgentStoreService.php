@@ -19,6 +19,7 @@ use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItem;
 use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveItems;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionProviderCall;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionAction;
+use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionSendResult;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveScopeService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionOperationsService;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
@@ -53,6 +54,10 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionOperation;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionPermission;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionStepArguments;
 use DDD\Domain\AI\Services\Connections\AgentConnectionDriveStepsService;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionDriveRoot;
+use DDD\Domain\AI\Entities\Connections\AgentConnectionDriveRoots;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDriveReleasesService;
+use DDD\Domain\AI\Services\Connections\AgentConnectionDriveRootRulesService;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
@@ -89,7 +94,161 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         if (preg_match('/^[1-9][0-9]{0,17}$/', $driveSpaceId) !== 1) {
             return null;
         }
-        return $this->getSpacesService()->findFilesLevelOfSpace((int)$driveSpaceId, $accountId, AgentConnectionReach::ofCall($callProvenance));
+        return $this->findEffectiveFilesLevelOfSpace((int)$driveSpaceId, $accountId, AgentConnectionReach::ofCall($callProvenance));
+    }
+
+    /** @var string The service of ddd-agents (0.36.0) that keeps a FILES level per place of a connected drive */
+    public const string PLACE_FILES_LEVELS_SERVICE_CLASS = 'DDD\Domain\AI\Services\Connections\AgentConnectionDrivePlaceLevelsService';
+
+    /**
+     * @var array<string, int> How strict a place's level is (lowest wins), as ddd-agents ranks it for a write that
+     *     touches several places: read only, then with consent, then without consent
+     */
+    public const array PLACE_STRICTNESS_BY_LEVEL = [
+        AgentConnectionPermission::LEVEL_READ => 0,
+        AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL => 1,
+        AgentConnectionPermission::LEVEL_SEND_BY_RULE => 3,
+    ];
+
+    /**
+     * Whether ddd-agents keeps a FILES level per place of a connected drive here (ddd-agents 0.36.0 with its column
+     * `filesLevel` on the drive roots). Only then is a mount of a connected drive writable; before (an older ddd-agents,
+     * the column missing, the probe failing) every such mount stays read-only, as before.
+     */
+    public function arePlaceFilesLevelsAvailable(): bool
+    {
+        if (!class_exists(static::PLACE_FILES_LEVELS_SERVICE_CLASS)) {
+            return false;
+        }
+        try {
+            $agentConnectionDrivePlaceLevelsService = DDDService::instance()->getService(static::PLACE_FILES_LEVELS_SERVICE_CLASS);
+            return is_object($agentConnectionDrivePlaceLevelsService)
+                && method_exists($agentConnectionDrivePlaceLevelsService, 'arePlaceFilesLevelsAvailable')
+                && $agentConnectionDrivePlaceLevelsService->arePlaceFilesLevelsAvailable() === true;
+        } catch (Throwable $throwable) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] the place levels of connected drives could not be probed', ['reason' => $throwable->getMessage()]);
+            return false;
+        }
+    }
+
+    /**
+     * The FILES level the agent works with in an EXTERNAL space: the call's level of the connection (access, release,
+     * application ceiling; {@see ExternalDriveSpacesService::findFilesLevelOfSpace()}) lowered to the level of the place
+     * (the drive root) the space shows ({@see findPlaceFilesLevelOfSpace()}). Null when the call does not reach the space.
+     * Without place levels ({@see arePlaceFilesLevelsAvailable()}) the connection's level alone.
+     */
+    public function findEffectiveFilesLevelOfSpace(int $driveSpaceId, int $accountId, AgentConnectionReach $agentConnectionReach): ?string
+    {
+        $filesLevel = $this->getSpacesService()->findFilesLevelOfSpace($driveSpaceId, $accountId, $agentConnectionReach);
+        if ($filesLevel === null || !$this->arePlaceFilesLevelsAvailable()) {
+            return $filesLevel;
+        }
+        return AgentConnectionPermission::lowerLevel($filesLevel, AgentConnectionDriveRoot::ceilingOfPlaceFilesLevel($this->findPlaceFilesLevelOfSpace($driveSpaceId)));
+    }
+
+    /**
+     * The level of its own of the place an EXTERNAL space shows (`AgentConnectionDriveRoot::$filesLevel` of ddd-agents
+     * 0.36.0): of the connection's active roots that stand for the space's root (the root's item, or a rule root whose
+     * items include it), the strictest ({@see PLACE_STRICTNESS_BY_LEVEL}; a stored value no level knows counts as READ).
+     * Null when no such root carries a level (the place is as its connection), and before place levels exist. Only
+     * what the roots say: the provider is asked only for a rule root while some root carries a level.
+     */
+    public function findPlaceFilesLevelOfSpace(int $driveSpaceId): ?string
+    {
+        if (!$this->arePlaceFilesLevelsAvailable()) {
+            return null;
+        }
+        $spacesService = $this->getSpacesService();
+        $driveExternalSpace = $spacesService->findBindingOfSpace($driveSpaceId);
+        $rootItemId = trim((string)($driveExternalSpace?->externalRootItemId ?? ''));
+        if ($driveExternalSpace === null || $rootItemId === '') {
+            return null;
+        }
+        $agentConnection = $this->getAgentConnectionsService()->findIgnoringRights((int)$driveExternalSpace->agentConnectionId);
+        if (!$agentConnection instanceof AgentConnection) {
+            return null;
+        }
+        return static::findStrictestPlaceFilesLevel($this->findRootsOfConnection($agentConnection), $rootItemId, fn (AgentConnectionDriveRoot $ruleRoot): array => $this->resolveRuleRootItemIds($agentConnection, $ruleRoot));
+    }
+
+    /**
+     * The strictest level of its own of the active roots that stand for `$rootItemId` (a rule root through
+     * `$resolveRuleRootItemIds`, called only while some root carries a level); null when none carries one
+     *
+     * @param callable(AgentConnectionDriveRoot): string[] $resolveRuleRootItemIds
+     */
+    public static function findStrictestPlaceFilesLevel(AgentConnectionDriveRoots $agentConnectionDriveRoots, string $rootItemId, callable $resolveRuleRootItemIds): ?string
+    {
+        $activeRoots = [];
+        $anyRootHasLevel = false;
+        foreach ($agentConnectionDriveRoots->getElements() as $agentConnectionDriveRoot) {
+            if ($agentConnectionDriveRoot->isActive()) {
+                $activeRoots[] = $agentConnectionDriveRoot;
+                $anyRootHasLevel = $anyRootHasLevel || ($agentConnectionDriveRoot->filesLevel ?? null) !== null;
+            }
+        }
+        if (!$anyRootHasLevel) {
+            return null;
+        }
+        $strictestLevel = null;
+        $strictestRank = PHP_INT_MAX;
+        foreach ($activeRoots as $agentConnectionDriveRoot) {
+            $placeLevel = $agentConnectionDriveRoot->filesLevel ?? null;
+            if ($placeLevel === null) {
+                continue;
+            }
+            $rootItemIds = AgentConnectionDriveRootRulesService::isRuleRoot($agentConnectionDriveRoot)
+                ? $resolveRuleRootItemIds($agentConnectionDriveRoot)
+                : [trim((string)($agentConnectionDriveRoot->itemId ?? ''))];
+            if (!in_array($rootItemId, $rootItemIds, true)) {
+                continue;
+            }
+            $strictness = static::PLACE_STRICTNESS_BY_LEVEL[$placeLevel] ?? 0;
+            if ($strictness < $strictestRank) {
+                $strictestRank = $strictness;
+                $strictestLevel = isset(static::PLACE_STRICTNESS_BY_LEVEL[$placeLevel]) ? $placeLevel : AgentConnectionPermission::LEVEL_READ;
+            }
+        }
+        return $strictestLevel;
+    }
+
+    /**
+     * The mount mode of an EXTERNAL space at a FILES level: below WRITE_WITH_APPROVAL (or none) read-only; SEND_BY_RULE
+     * read and write (the outward step still asks where the connection's rules or an untrusted read say so); every
+     * level between write with consent. The consent itself is asked by the outward step
+     * ({@see AgentConnectionOperationsService::runOutwardStep()}), never by the mount.
+     */
+    public static function buildMountModeOfFilesLevel(?string $filesLevel): string
+    {
+        return match (true) {
+            $filesLevel === null || AgentConnectionPermission::rankOfLevel($filesLevel) < AgentConnectionPermission::rankOfLevel(AgentConnectionPermission::LEVEL_WRITE_WITH_APPROVAL) => AgentDriveMount::MODE_READ_ONLY,
+            $filesLevel === AgentConnectionPermission::LEVEL_SEND_BY_RULE => AgentDriveMount::MODE_READ_WRITE,
+            default => AgentDriveMount::MODE_WRITE_WITH_CONSENT,
+        };
+    }
+
+    /** The roots of a connection (override point of a test) */
+    protected function findRootsOfConnection(AgentConnection $agentConnection): AgentConnectionDriveRoots
+    {
+        /** @var AgentConnectionDriveReleasesService $agentConnectionDriveReleasesService */
+        $agentConnectionDriveReleasesService = DDDService::instance()->getService(AgentConnectionDriveReleasesService::class);
+        return $agentConnectionDriveReleasesService->findRootsOfConnection($agentConnection);
+    }
+
+    /**
+     * The provider ids a rule root stands for now (cached by the rules service; a provider failure resolves to nothing)
+     *
+     * @return string[]
+     */
+    protected function resolveRuleRootItemIds(AgentConnection $agentConnection, AgentConnectionDriveRoot $agentConnectionDriveRoot): array
+    {
+        try {
+            /** @var AgentConnectionDriveRootRulesService $agentConnectionDriveRootRulesService */
+            $agentConnectionDriveRootRulesService = DDDService::instance()->getService(AgentConnectionDriveRootRulesService::class);
+            return $agentConnectionDriveRootRulesService->resolveRuleItemIds($agentConnection, [(string)$agentConnectionDriveRoot->rootKind]);
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /**
@@ -120,6 +279,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $numberedNamesBySpaceId[(int)$driveSpace->id] = $externalDriveSpacesService->buildMountName($driveSpace);
         }
         $mountNamesBySpaceId = static::buildReadableMountNames($titlesBySpaceId, $numberedNamesBySpaceId);
+        $arePlaceFilesLevelsAvailable = $this->arePlaceFilesLevelsAvailable();
         foreach ($driveSpaces as $driveSpace) {
             $agentDriveMount = new AgentDriveMount();
             $agentDriveMount->storeName = CloudDriveAgentDriveStoreService::STORE_NAME;
@@ -128,13 +288,30 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             // the title is the provider's folder name: a control, text-direction or invisible character in it is written
             // as `<U+202E>` wherever the model or a card shows it
             $agentDriveMount->title = DriveNode::escapeUnsafeNameCharacters((string)$driveSpace->title);
-            $agentDriveMount->mode = AgentDriveMount::MODE_READ_ONLY;
+            // the mode follows the FILES level of the place (ddd-agents 0.36.0); before place levels: read-only
+            $agentDriveMount->mode = $arePlaceFilesLevelsAvailable
+                ? static::buildMountModeOfFilesLevel($this->findEffectiveFilesLevelOfSpace((int)$driveSpace->id, $accountId, AgentConnectionReach::ofCall($callProvenance)))
+                : AgentDriveMount::MODE_READ_ONLY;
             $agentDriveMount->isOutwardVisible = true;
-            $agentDriveMount->audienceDescription = 'a connected external drive: read here; edit native documents with the document tools of the connection';
+            if ($agentDriveMount->mode === AgentDriveMount::MODE_READ_WRITE && property_exists($agentDriveMount, 'isOutwardWriteConsentRequired')) {
+                // the outward step of the connection asks where it must; the mount adds no consent of its own
+                $agentDriveMount->isOutwardWriteConsentRequired = false;
+            }
+            $agentDriveMount->audienceDescription = static::buildAudienceDescriptionOfMode($agentDriveMount->mode);
             $agentDriveMounts->add($agentDriveMount);
         }
         $this->addOmissionNotesOfOwnConnections($agentDriveMounts, $accountId, AgentConnectionReach::ofCall($callProvenance), $onlyProvider);
         return $agentDriveMounts;
+    }
+
+    /** The audience line of an EXTERNAL mount by its mode ({@see buildMountModeOfFilesLevel()}) */
+    public static function buildAudienceDescriptionOfMode(string $mountMode): string
+    {
+        return match ($mountMode) {
+            AgentDriveMount::MODE_READ_WRITE => 'a connected external drive: read, create, upload, copy into, rename, move and trash here (each write goes through its connection; it asks the owner where the connection says so)',
+            AgentDriveMount::MODE_WRITE_WITH_CONSENT => 'a connected external drive: read here; create, upload, copy into, rename, move and trash with the owner\'s consent (each write goes through its connection)',
+            default => 'a connected external drive: read here; edit native documents with the document tools of the connection',
+        };
     }
 
     /**
@@ -290,7 +467,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             // a Sheet's read view is no text: its figures come from the cells
             $driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_SHEET => 'Google Sheet: figures and rows with describeSpreadsheet / readSheetRange (Agent.Connections.Documents), not readDocument',
             $driveExternalItem->isNativeDocument() => 'native document (read view; edit with the document tools)',
-            default => 'external, read-only',
+            $agentDriveMount->mode === AgentDriveMount::MODE_READ_ONLY => 'external, read-only',
+            default => 'external',
         };
         if ((string)$driveExternalItem->webViewLink !== '') {
             $agentDriveFile->setOpenLinkIfSafe($driveExternalItem->webViewLink);
@@ -479,11 +657,16 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     {
         $agentConnection = $driveReach->agentConnection;
         return DriveNode::escapeUnsafeNameCharacters(sprintf(
-            '%s · Google Drive "%s" · connection %s · account %s · read-only for the shell; create, rename, move, trash: Agent.Connections.Files',
+            '%s · Google Drive "%s" · connection %s · account %s · %s',
             rtrim($agentDriveMount->getPathPrefix(), '/'),
             $rootTitle,
             $agentConnection->getLabel(),
-            (string)($agentConnection->externalAddress ?? '?')
+            (string)($agentConnection->externalAddress ?? '?'),
+            match ($agentDriveMount->mode) {
+                AgentDriveMount::MODE_READ_WRITE => 'writable (each write through the connection): new folders, rename, move, trash with createDriveFolder / organizeDriveFiles / trashDriveFiles, files in with copyFiles',
+                AgentDriveMount::MODE_WRITE_WITH_CONSENT => 'writable with the owner\'s consent (each write through the connection): new folders, rename, move, trash with createDriveFolder / organizeDriveFiles / trashDriveFiles, files in with copyFiles',
+                default => 'read-only for the shell; create, rename, move, trash: Agent.Connections.Files',
+            }
         ));
     }
 
@@ -610,6 +793,193 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             ...array_map(static fn (string $refusedLine): string => DriveNode::escapeUnsafeNameCharacters($refusedLine), array_values($sendResult->refusedLines)),
         ];
         return $agentDriveSaveResult;
+    }
+
+    /**
+     * A new folder in a folder of a writable EXTERNAL mount, as the outward step `CREATE_FOLDER` of the connection
+     * (`parentFolderId` = the folder: the place level decides; with consent the owner is asked). The caller checked
+     * the name's character rule and that the mount is writable.
+     *
+     * @return string the line of the new folder for the agent (its path, and its reference once the provider lists it)
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function createFolderInMount(AgentToolCallProvenance $callProvenance, AgentDrivePath $parentPath, string $folderName, string $toolName): string
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($parentPath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $parentItem = $this->resolveItem($driveSpace, $driveReach, $parentPath, $accountId);
+        if (!$parentItem->isFolder()) {
+            throw new BadRequestException(sprintf('%s is a file: a folder is created in a folder.', DriveNode::escapeUnsafeNameCharacters($parentPath->getWorkspacePath())));
+        }
+        static::requireSafeNewPath($folderName);
+        $folderPath = static::joinPath((string)$parentItem->path, $folderName);
+        $workspacePath = $parentPath->agentDriveMount->getPathPrefix() . $folderPath;
+        $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_CREATE_FOLDER);
+        $stepArguments->parentFolderId = (string)$parentItem->providerItemId;
+        $stepArguments->fileName = $folderName;
+        $this->runMountWriteStep(
+            $callProvenance,
+            $driveReach,
+            $accountId,
+            $toolName,
+            $stepArguments,
+            sprintf('Create the folder %s', $workspacePath),
+            sprintf('Creates the folder "%s" in %s.', $folderName, $parentPath->agentDriveMount->getPathPrefix() . (string)$parentItem->path)
+        );
+        $contentService = $this->getContentService();
+        $contentService->forgetFolderListing($driveSpace, $parentItem);
+        try {
+            $folderItem = $contentService->requireItemByPath($driveSpace, $driveReach, $folderPath, $accountId);
+            return '- ' . $this->buildAgentDriveFile($parentPath->agentDriveMount, $folderItem)->buildLlmLine();
+        } catch (NotFoundException|ForbiddenException|BadRequestException) {
+            // made; the next listing shows it
+            return '- ' . DriveNode::escapeUnsafeNameCharacters($workspacePath) . '/';
+        }
+    }
+
+    /**
+     * Renames an item of a writable EXTERNAL mount in its folder, as the outward step `RENAME` (`itemId` = the item);
+     * the mirror follows through the listener of the step ({@see ExternalDriveMirrorFollowService}).
+     *
+     * @return string the item's line after the rename
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function renameItemInMount(AgentToolCallProvenance $callProvenance, AgentDrivePath $itemPath, string $newName, string $toolName): string
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($itemPath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $driveExternalItem = $this->resolveItem($driveSpace, $driveReach, $itemPath, $accountId);
+        static::requireSafeNewPath($newName);
+        $workspacePath = $itemPath->agentDriveMount->getPathPrefix() . (string)$driveExternalItem->path;
+        $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_RENAME);
+        $stepArguments->itemId = (string)$driveExternalItem->providerItemId;
+        $stepArguments->fileName = $newName;
+        $this->runMountWriteStep(
+            $callProvenance,
+            $driveReach,
+            $accountId,
+            $toolName,
+            $stepArguments,
+            sprintf('Rename %s to "%s"', $workspacePath, $newName),
+            sprintf('Renames %s to "%s" (same folder).', $workspacePath, $newName)
+        );
+        return $this->buildLineOfWrittenItem($itemPath->agentDriveMount, $driveSpace, $driveExternalItem, 'renamed ' . $workspacePath);
+    }
+
+    /**
+     * Moves an item of a writable EXTERNAL mount into another folder of the same mount, as the outward step `MOVE`
+     * (`itemId` = the item, `parentFolderId` = the target: the stricter of the two places decides). A released root is
+     * never moved; a folder never into itself (the step refuses both again).
+     *
+     * @return string the item's line after the move
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function moveItemInMount(AgentToolCallProvenance $callProvenance, AgentDrivePath $itemPath, AgentDrivePath $targetFolderPath, string $toolName): string
+    {
+        if ($targetFolderPath->agentDriveMount?->spaceKey !== $itemPath->agentDriveMount?->spaceKey) {
+            throw new BadRequestException('`moveTo` must be a folder of the same connected drive; into another drive copy with copyFiles.');
+        }
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($itemPath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $driveExternalItem = $this->resolveItem($driveSpace, $driveReach, $itemPath, $accountId);
+        $targetFolderItem = $this->resolveItem($driveSpace, $driveReach, $targetFolderPath, $accountId);
+        if (!$targetFolderItem->isFolder()) {
+            throw new BadRequestException('`moveTo` must be a folder.');
+        }
+        if ($driveExternalItem->parentProviderItemId === null) {
+            throw new BadRequestException('The top folder of a connected drive is not moved here; change the released folders in the connection settings.');
+        }
+        if ((string)$targetFolderItem->providerItemId === (string)$driveExternalItem->providerItemId
+            || ($driveExternalItem->isFolder() && str_starts_with(trim((string)$targetFolderItem->path, '/') . '/', trim((string)$driveExternalItem->path, '/') . '/'))
+        ) {
+            throw new BadRequestException('A folder is not moved into itself or into one of its own folders.');
+        }
+        $prefix = $itemPath->agentDriveMount->getPathPrefix();
+        $workspacePath = $prefix . (string)$driveExternalItem->path;
+        $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_MOVE);
+        $stepArguments->itemId = (string)$driveExternalItem->providerItemId;
+        $stepArguments->parentFolderId = (string)$targetFolderItem->providerItemId;
+        $this->runMountWriteStep(
+            $callProvenance,
+            $driveReach,
+            $accountId,
+            $toolName,
+            $stepArguments,
+            sprintf('Move %s into %s', $workspacePath, rtrim($prefix . (string)$targetFolderItem->path, '/')),
+            sprintf('Moves %s into the folder %s of the same drive.', $workspacePath, rtrim($prefix . (string)$targetFolderItem->path, '/'))
+        );
+        return $this->buildLineOfWrittenItem($itemPath->agentDriveMount, $driveSpace, $driveExternalItem, 'moved ' . $workspacePath);
+    }
+
+    /**
+     * Moves an item of a writable EXTERNAL mount into the provider's trash (restorable there), as the outward step
+     * `TRASH` (`itemId` = the item; a delete counts as a write of the place); a released root is never trashed.
+     *
+     * @return string the result line
+     * @throws NotFoundException|ForbiddenException|BadRequestException
+     */
+    public function trashItemInMount(AgentToolCallProvenance $callProvenance, AgentDrivePath $itemPath, string $toolName): string
+    {
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $driveSpace = $this->requireSpaceOfPath($itemPath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $driveExternalItem = $this->resolveItem($driveSpace, $driveReach, $itemPath, $accountId);
+        if ($driveExternalItem->parentProviderItemId === null) {
+            throw new BadRequestException('The top folder of a connected drive is not trashed here; change the released folders in the connection settings.');
+        }
+        $workspacePath = $itemPath->agentDriveMount->getPathPrefix() . (string)$driveExternalItem->path;
+        $stepArguments = AgentConnectionStepArguments::forDriveStep(AgentConnectionDriveStepsService::STEP_TRASH);
+        $stepArguments->itemId = (string)$driveExternalItem->providerItemId;
+        $this->runMountWriteStep(
+            $callProvenance,
+            $driveReach,
+            $accountId,
+            $toolName,
+            $stepArguments,
+            sprintf('Move %s to the trash of the drive', $workspacePath),
+            sprintf('Moves %s to the trash of the connected drive (restorable there).', $workspacePath)
+        );
+        return DriveNode::escapeUnsafeNameCharacters('- trashed ' . $workspacePath . ' · restore it in the connected drive itself');
+    }
+
+    /**
+     * One write of the agent through a mount of a connected drive: the connection's outward step
+     * ({@see AgentConnectionOperationsService::runOutwardStep()}) with the item and folder named (`itemId`,
+     * `parentFolderId`), so the FILES level of the place decides (READ refuses, WRITE_WITH_APPROVAL asks the owner or
+     * opens an approval request, SEND_BY_RULE writes), beside the connection's level, the stage guard and the limits.
+     *
+     * @throws AgentConnectionRefusedException
+     */
+    protected function runMountWriteStep(
+        AgentToolCallProvenance $callProvenance,
+        AgentConnectionDriveReach $driveReach,
+        int $accountId,
+        string $toolName,
+        AgentConnectionStepArguments $stepArguments,
+        string $approvalSummary,
+        string $approvalContent
+    ): AgentConnectionSendResult {
+        $operation = AgentConnectionDriveStepsService::operationOfStep($stepArguments->stepKind) ?? AgentConnectionAction::OPERATION_UPDATE;
+        $agentConnectionOperation = AgentConnectionOperation::create($driveReach->agentConnection, AgentConnectionPermission::CAPABILITY_FILES, $operation, $toolName, $accountId, $callProvenance);
+        $agentConnectionOperation->stepArguments = $stepArguments;
+        // names and paths of the owner's card are written visibly (`<U+202E>`)
+        $agentConnectionOperation->approvalSummary = DriveNode::escapeUnsafeNameCharacters($approvalSummary . ' (' . $driveReach->agentConnection->getLabel() . ')');
+        $agentConnectionOperation->approvalContent = DriveNode::escapeUnsafeNameCharacters($approvalContent);
+        // refusals (the level of the place or the connection, the stage guard, the limits), the consent and the approval
+        // request reach the tool as ddd-agents throws them
+        return $this->getAgentConnectionOperationsService()->runOutwardStep($agentConnectionOperation);
+    }
+
+    /** The line of an item after a rename or a move: the mirror's row as the step's listener left it, else `$fallbackLine` */
+    protected function buildLineOfWrittenItem(AgentDriveMount $agentDriveMount, DriveSpace $driveSpace, DriveExternalItem $driveExternalItem, string $fallbackLine): string
+    {
+        $writtenItem = $this->getContentService()->findItemById($driveSpace, (int)$driveExternalItem->id);
+        return $writtenItem !== null
+            ? '- ' . $this->buildAgentDriveFile($agentDriveMount, $writtenItem)->buildLlmLine()
+            : DriveNode::escapeUnsafeNameCharacters('- ' . $fallbackLine . ' (outside the released folders now)');
     }
 
     /**

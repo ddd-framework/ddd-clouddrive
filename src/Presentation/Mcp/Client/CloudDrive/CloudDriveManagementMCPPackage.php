@@ -197,7 +197,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * Moves, renames, tags or describes one file or folder of a mounted space. A read-only mount refuses; a space
      * people outside the staff see asks the owner first. In the own drive use mv in the shell and commit. To rename
      * AND move one file, give `rename` and `moveTo` in ONE call (one step); a second call for the same file and the same
-     * kind of change replaces the first while the owner has not answered it.
+     * kind of change replaces the first while the owner has not answered it. A writable connected drive
+     * (`drivespaces/<name>/…`, `external/<id>`) takes one rename or one move into a folder of the same drive per call,
+     * through its connection; no tags or description there.
      *
      * @example {"path": "drivespaces/library/Brand/Logo alt.svg", "moveTo": "drivespaces/library/Brand/Archiv"}
      * @example {"path": "drive/812", "moveTo": "drivespaces/library/Brand/Archiv", "rename": "Logo 2025.svg"}
@@ -219,6 +221,11 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         // before the write gate: a spoofed name never reaches the owner's consent card
         if ($newName !== null) {
             static::requireValidNewNodeName('rename', $newName);
+        }
+        $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $requestDto->path);
+        if ($externalPath !== null) {
+            // a connected drive: the write goes through its connection, the FILES level of the place decides
+            return $this->organizeExternalItem($agentDriveStoresService, $callProvenance, $requestDto, $externalPath, $newName);
         }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
@@ -265,7 +272,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * Moves files or folders of a mounted space to its trash (restorable for 30 days with restoreDriveFiles). Only
+     * Moves files or folders of a mounted space to its trash (restorable for 30 days with restoreDriveFiles; a file of a
+     * writable connected drive into the provider's trash, through its connection). Only
      * when the owner asked for it; never empties the trash. In the own drive use rm in the shell and commit.
      *
      * @example {"paths": ["drivespaces/library/Brand/Entwurf.svg"]}
@@ -288,6 +296,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         $resultLines = [];
         foreach ($paths as $path) {
+            $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $path);
+            if ($externalPath !== null) {
+                // a connected drive: into the provider's trash through its connection (the place's level decides)
+                $resultLines[] = $this->requireWritableExternalPath($externalPath, $path, $callProvenance)->trashItemInMount($callProvenance, $externalPath, 'trashDriveFiles');
+                continue;
+            }
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
@@ -549,7 +563,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * Creates a folder in a mounted space. A read-only mount refuses; a space people outside the staff see asks the
+     * Creates a folder in a mounted space (also in a writable connected drive, through its connection). A read-only mount refuses; a space people outside the staff see asks the
      * owner first. In the own drive use mkdir in the shell and commit.
      *
      * @example {"parentPath": "drivespaces/space-12/Rechnungen", "name": "2026"}
@@ -573,6 +587,14 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         }
         // before the write gate: a spoofed name never reaches the owner's consent card
         static::requireValidNewNodeName('name', $folderName);
+        $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $requestDto->parentPath);
+        if ($externalPath !== null) {
+            // a connected drive: the folder is made through its connection (the place's level decides)
+            return DriveMcpResponseDto::withLines(
+                [$this->requireWritableExternalPath($externalPath, $requestDto->parentPath, $callProvenance)->createFolderInMount($callProvenance, $externalPath, $folderName, 'createDriveFolder')],
+                'Created the folder.'
+            );
+        }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->parentPath);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $parentNode = $driveMountedNode->driveNode;
@@ -773,6 +795,73 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveMountedNode->agentDriveMount = $agentDriveMount;
         $driveMountedNode->driveNode = $driveNode;
         return $driveMountedNode;
+    }
+
+    /**
+     * The path of a connected drive an argument names (a path below its mount or `external/<id>`); null for every
+     * other argument, which the tool handles as a path of our drive
+     */
+    protected function findExternalPathOfArgument(AgentDriveStoresService $agentDriveStoresService, AgentToolCallProvenance $callProvenance, string $argument): ?AgentDrivePath
+    {
+        $agentDrivePath = $agentDriveStoresService->resolveDrivePath($agentDriveStoresService->findMountsOfCall($callProvenance), $argument, $callProvenance);
+        return ExternalDriveAgentStoreService::isExternalMount($agentDrivePath->agentDriveMount) ? $agentDrivePath : null;
+    }
+
+    /**
+     * The store of connected drives for a write into `$externalPath`: a read-only mount (the place or the connection
+     * reads only, or ddd-agents keeps no place levels yet) refuses with the refusal of before
+     * ({@see buildExternalItemRefusal()}), naming what its level allows
+     *
+     * @throws BadRequestException
+     */
+    protected function requireWritableExternalPath(AgentDrivePath $externalPath, string $argument, AgentToolCallProvenance $callProvenance): ExternalDriveAgentStoreService
+    {
+        /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+        $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+        if ($externalPath->agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
+            throw new BadRequestException(static::buildExternalItemRefusal(
+                $argument,
+                $externalPath->getWorkspacePath(),
+                $externalDriveAgentStoreService->findFilesLevelOfMount($callProvenance, $externalPath->agentDriveMount)
+            ));
+        }
+        return $externalDriveAgentStoreService;
+    }
+
+    /**
+     * `organizeDriveFiles` on an item of a writable connected drive: one rename or one move into a folder of the same
+     * drive per call (each its own outward step); tags and descriptions are not kept for a connected drive
+     *
+     * @throws BadRequestException|NotFoundException|ForbiddenException
+     */
+    protected function organizeExternalItem(
+        AgentDriveStoresService $agentDriveStoresService,
+        AgentToolCallProvenance $callProvenance,
+        DriveFilesOrganizeRequestDto $requestDto,
+        AgentDrivePath $externalPath,
+        ?string $newName
+    ): DriveMcpResponseDto {
+        $externalDriveAgentStoreService = $this->requireWritableExternalPath($externalPath, $requestDto->path, $callProvenance);
+        if ($requestDto->tags !== null || $requestDto->description !== null) {
+            throw new BadRequestException('Tags and descriptions are kept for our drive only; a connected drive takes a rename or a move.');
+        }
+        $moveTo = $requestDto->moveTo !== null && trim($requestDto->moveTo) !== '' ? trim($requestDto->moveTo) : null;
+        if ($moveTo !== null && $newName !== null) {
+            throw new BadRequestException('In a connected drive rename and move are two calls: first one, then the other.');
+        }
+        if ($newName !== null) {
+            $resultLine = $externalDriveAgentStoreService->renameItemInMount($callProvenance, $externalPath, $newName, 'organizeDriveFiles');
+            return DriveMcpResponseDto::withLines([$resultLine], 'Renamed in the connected drive.');
+        }
+        if ($moveTo === null) {
+            throw new BadRequestException('Name `rename` or `moveTo`.');
+        }
+        $targetFolderPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $moveTo);
+        if ($targetFolderPath === null) {
+            throw new BadRequestException('`moveTo` must be a folder of the same connected drive; into our drive copy with copyFiles.');
+        }
+        $resultLine = $externalDriveAgentStoreService->moveItemInMount($callProvenance, $externalPath, $targetFolderPath, 'organizeDriveFiles');
+        return DriveMcpResponseDto::withLines([$resultLine], 'Moved in the connected drive.');
     }
 
     /**
