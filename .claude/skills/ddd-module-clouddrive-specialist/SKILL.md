@@ -3,7 +3,7 @@ name: ddd-module-clouddrive-specialist
 description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (place levels, copy from our drive), search and trash over every space, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving files into Google Drive, own canvas parts, an unstyled chat card, a spoofed name, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
-  version: 0.16.1
+  version: 0.17.0
   framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
