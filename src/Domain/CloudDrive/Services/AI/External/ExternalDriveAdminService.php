@@ -1868,7 +1868,7 @@ class ExternalDriveAdminService extends Service
     public function copyDriveNodesIntoFolder(int $driveSpaceId, array $driveNodeIds, int $accountId, int $targetParentItemId, string $copyNameTemplate, string $copyNameTemplateNumbered): DriveExternalBulkItemResults
     {
         $driveSpace = $this->requireSpace($driveSpaceId);
-        $driveNodeIds = static::requireBulkItemIds($driveNodeIds);
+        $driveNodeIds = static::requireBulkItemIds($driveNodeIds, 'driveNodeIds');
         $driveReach = $this->requireReach($driveSpace, $accountId);
         $level = $this->requireLevelFor($driveReach, $accountId, AgentConnectionAction::OPERATION_CREATE);
         $mountName = $this->findAgentMountName($driveSpace, $accountId);
@@ -2055,14 +2055,15 @@ class ExternalDriveAdminService extends Service
 
     /**
      * @param int[] $driveExternalItemIds
+     * @param string $fieldName the request field the ids came in, named by the refusal of an empty list
      * @return int[]
      * @throws BadRequestException
      */
-    public static function requireBulkItemIds(array $driveExternalItemIds): array
+    public static function requireBulkItemIds(array $driveExternalItemIds, string $fieldName = 'driveExternalItemIds'): array
     {
         $driveExternalItemIds = array_values(array_unique(array_filter(array_map('intval', $driveExternalItemIds), static fn(int $driveExternalItemId): bool => $driveExternalItemId > 0)));
         if ($driveExternalItemIds === []) {
-            throw new BadRequestException('Name the items (driveExternalItemIds).');
+            throw new BadRequestException(sprintf('Name the items (%s).', $fieldName));
         }
         if (count($driveExternalItemIds) > static::MAX_BULK_ITEMS) {
             throw new BadRequestException(sprintf('One call takes at most %d items; %d were sent.', static::MAX_BULK_ITEMS, count($driveExternalItemIds)));

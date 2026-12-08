@@ -7,6 +7,8 @@ namespace DDD\Tests\CloudDrive\Domain\CloudDrive\External;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalBulkItemResult;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 
 /**
@@ -61,6 +63,18 @@ class ExternalDriveAdminCopyFromDriveTest extends ExternalDriveAdminTestCase
         $this->listRoot(self::SPACE_TEAM_B, self::MEMBER_ACCOUNT_ID);
         $this->expectException(ForbiddenException::class);
         $this->externalDriveAdminService->copyDriveNodesIntoFolder(self::SPACE_TEAM_B, [901], self::MEMBER_ACCOUNT_ID, (int)$this->mirrorItem(self::SPACE_TEAM_B, 'root-b')->id, '%name% (copy)', '%name% (copy %number%)');
+    }
+
+    public function testAnEmptyOrTooLongListIsRefusedNamingItsField(): void
+    {
+        try {
+            $this->externalDriveAdminService->copyDriveNodesIntoFolder(self::SPACE_REPORTS, [0, -1], self::MEMBER_ACCOUNT_ID, 1, '%name% (copy)', '%name% (copy %number%)');
+            self::fail('an empty list is refused');
+        } catch (BadRequestException $badRequestException) {
+            self::assertStringContainsString('driveNodeIds', $badRequestException->getMessage());
+        }
+        $this->expectException(BadRequestException::class);
+        $this->externalDriveAdminService->copyDriveNodesIntoFolder(self::SPACE_REPORTS, range(1, ExternalDriveAdminService::MAX_BULK_ITEMS + 1), self::MEMBER_ACCOUNT_ID, 1, '%name% (copy)', '%name% (copy %number%)');
     }
 
     protected function addDriveNode(int $driveNodeId, string $name, ?string $contentType, ?string $content, bool $isFolder = false, bool $isReleased = true): void
