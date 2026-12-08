@@ -20,8 +20,8 @@ Host steps (optional, nothing breaks):
   widgets, which translate through `AgentsEnvironment.texts.translate`, while its count texts went only through
   admin-ui's translation store (`useTranslate`) with no hook for the host; a chat that does not fill that store in the
   viewer's language showed "7 files" in English beside a translated launcher. Every word of the card now comes from
-  `buildDriveFolderCardCountsText()` through one translation function (the card's `translate`, default admin-ui's
-  store), each with a key of `i18n-keys.json` (the counts as ICU plurals, the form of the package's other plural keys);
+  `buildDriveFolderCardCountsText()` through one translation function (the host's `translate`, else the chat's texts,
+  else admin-ui's store: next entry), each with a key of `i18n-keys.json` (the counts as ICU plurals, the form of the package's other plural keys);
   a test holds it. The hints of the two plural keys now name them as ICU plurals with every plural form of the language.
 - **The `DriveFolder` card's default translation is the chat's own text function.** Inside a chat whose
   `AgentsEnvironment.texts` is set (`useAgentsTexts()` other than ddd-agents' default) the card translates through it,
