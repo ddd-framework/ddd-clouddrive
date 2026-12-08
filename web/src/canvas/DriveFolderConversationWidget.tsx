@@ -9,7 +9,7 @@ import {
   sameCanvasIdentity,
   useConversationWidgetContext,
 } from '@mgamadeus/ddd-agents/renderer';
-import { getWidgetSelfHydrationKeyFieldName } from '@mgamadeus/ddd-agents/provider';
+import { DEFAULT_AGENTS_TEXTS, getWidgetSelfHydrationKeyFieldName, useAgentsTexts } from '@mgamadeus/ddd-agents/provider';
 import { CanvasLauncherWidget } from '@mgamadeus/ddd-agents/widgets';
 import { FileFamilyIcon, fileFamilyOfContentType, formatBytes } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
@@ -21,7 +21,7 @@ import {
   hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
-import { buildDriveFolderCardCountsText, type DriveFolderCardTranslate } from './driveFolderCardTexts.ts';
+import { buildDriveFolderCardCountsText, type DriveFolderCardTranslate, selectDriveFolderCardTranslate } from './driveFolderCardTexts.ts';
 import {
   buildDriveFolderFactsLoaderInput,
   DRIVE_FOLDER_FACTS_LISTED_ENTRIES,
@@ -70,8 +70,9 @@ export interface DriveFolderConversationWidgetOptions {
   /**
    * The host's translation function of the card's texts (the counts as ICU plurals, "More than %counts%", "Opened";
    * context `drive-folder-card`, keys in `i18n-keys.json`), in the shape of admin-ui's `translateText(text, { context,
-   * count, replacements })`. Default: admin-ui's translation store (`useTranslate`). A chat whose texts are not in that
-   * store (only `AgentsEnvironment.texts` is set) passes its own, or the counts stay English.
+   * count, replacements })`; it wins over both defaults. Default: the chat's own text function
+   * (`AgentsEnvironment.texts`, the source of the launcher part) when the chat has texts loaded, else admin-ui's
+   * translation store (`useTranslate`).
    */
   translate?: DriveFolderCardTranslate | null;
 }
@@ -183,8 +184,9 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
  * route of `api`, else the file's type), `+N` for the rest and the counts; while its canvas is open the card wears a
  * soft accent ring and says "Opened". A block without facts (written before 0.16.0) reads them once per folder: through
  * the host's `loadFolderFacts` (given the block's folder, its agent space and the folder's id), else the folder's first
- * listing page through `api`; with neither it renders as before. Every word of the card goes through `translate`
- * (default admin-ui's translation store) with a key of `i18n-keys.json` (`buildDriveFolderCardCountsText`).
+ * listing page through `api`; with neither it renders as before. Every word of the card goes through one translation
+ * function with a key of `i18n-keys.json` (`buildDriveFolderCardCountsText`): the host's `translate`, else the chat's
+ * texts when it has any (`selectDriveFolderCardTranslate`), else admin-ui's translation store.
  * Styled by the package's stylesheet (`@mgamadeus/ddd-clouddrive/styles.css`, no Tailwind); the `data-slot` attributes
  * are the styling API for hosts. The block names a node of our drive or
  * an item of a connected drive (`external/<id>`); what the canvas shows is read under the viewer's rights. A block
@@ -206,6 +208,9 @@ export const createDriveFolderConversationWidget = ({
   const DriveFolderConversationWidgetOfHost = (props: PayloadConversationWidgetProps) => {
     const { payload, justDelivered = false, messageId } = props;
     const { t } = useTranslate();
+    // the chat's texts (the launcher part's source) when the chat has any; ddd-agents' default means none are loaded
+    const agentsTexts = useAgentsTexts();
+    const cardTranslate = selectDriveFolderCardTranslate({ translate, chatTexts: agentsTexts === DEFAULT_AGENTS_TEXTS ? null : agentsTexts, storeTranslate: t });
     const { canvas: openCanvas } = useConversationWidgetContext();
     const folder = parseDriveFolderWidgetPayload(payload);
     // the block's agent space (the host's block field, e.g. `locationId`): a prop of the block, else a field of its payload
@@ -238,7 +243,7 @@ export const createDriveFolderConversationWidget = ({
     // a block written before the facts, with no loader and no api (or while they read): the card exactly as it was
     if (facts === null) return launcher;
     const isOpen = canvas !== undefined && openCanvas !== null && openCanvas !== undefined && sameCanvasIdentity(openCanvas, canvas);
-    const countsText = buildDriveFolderCardCountsText(facts, { isOpen, translate: translate ?? t, formatSize: formatBytes });
+    const countsText = buildDriveFolderCardCountsText(facts, { isOpen, translate: cardTranslate, formatSize: formatBytes });
     const rowProps: DriveFolderThumbnailRowProps = { folder, facts, thumbnailUrlsByReference };
     return (
       <div data-slot="drive-folder-card" data-open={isOpen ? 'true' : undefined} className={styles.card}>

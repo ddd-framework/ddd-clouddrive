@@ -6,9 +6,12 @@ import { setTranslations, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { DriveFolderWidgetFacts } from './cloudDriveFileCanvas.ts';
 import {
   buildDriveFolderCardCountsText,
+  buildDriveFolderCardTranslateOfChatTexts,
   DRIVE_FOLDER_CARD_PART_SEPARATOR,
   DRIVE_FOLDER_CARD_TEXT_CONTEXT,
+  type DriveFolderCardChatTexts,
   type DriveFolderCardTranslateOptions,
+  selectDriveFolderCardTranslate,
 } from './driveFolderCardTexts.ts';
 
 interface ManifestEntry {
@@ -120,6 +123,88 @@ describe('the texts of the DriveFolder card', () => {
     // no translate call and no counts text built beside the pure builder
     assert.doesNotMatch(source, /\bt\(\s*['"`]/);
     assert.doesNotMatch(source, /translateText\(/);
-    assert.match(source, /buildDriveFolderCardCountsText\(facts, \{ isOpen, translate: translate \?\? t, formatSize: formatBytes \}\)/);
+    assert.match(source, /buildDriveFolderCardCountsText\(facts, \{ isOpen, translate: cardTranslate, formatSize: formatBytes \}\)/);
+    // the default is the chat's own text function (the launcher part's source) once the chat has texts loaded
+    assert.match(source, /const agentsTexts = useAgentsTexts\(\);/);
+    assert.match(source, /selectDriveFolderCardTranslate\(\{ translate, chatTexts: agentsTexts === DEFAULT_AGENTS_TEXTS \? null : agentsTexts, storeTranslate: t \}\)/);
+  });
+});
+
+/** A chat text function as a host sets it (`AgentsEnvironment.texts`): its dictionary keyed `<key>__<context>`, else the key. */
+const chatTextsOf = (dictionary: Record<string, string>): DriveFolderCardChatTexts & { calls: [string, string | undefined][] } => {
+  const calls: [string, string | undefined][] = [];
+  return {
+    calls,
+    translate: (key, replacements, context) => {
+      calls.push([key, context]);
+      const text = dictionary[context ? `${key}__${context}` : key] ?? dictionary[key] ?? key;
+      return text.replace(/%([A-Za-z0-9_]+)%/g, (placeholder, name: string) => (replacements && name in replacements ? String(replacements[name]) : placeholder));
+    },
+  };
+};
+
+const ROMANIAN_CHAT_TEXTS = {
+  '%count% file__one': '%count% fișier',
+  '%count% file__other': '%count% fișiere',
+  '%count% folder__one': '%count% dosar',
+  '%count% folder__other': '%count% dosare',
+  'More than %counts%__drive-folder-card': 'Mai mult de %counts%',
+  'Opened__drive-folder-card': 'Deschis',
+};
+
+describe('the default translation of the DriveFolder card', () => {
+  const formatSize = () => '3 MB';
+
+  it('speaks the chat’s language inside a chat with texts, with no host option', () => {
+    const chatTexts = chatTextsOf(ROMANIAN_CHAT_TEXTS);
+    // admin-ui's store holds no Romanian: the card must not go there
+    const translate = selectDriveFolderCardTranslate({ translate: null, chatTexts, storeTranslate: translateText });
+    assert.equal(buildDriveFolderCardCountsText(facts({ fileCount: 1, folderCount: 1 }), { isOpen: false, translate, formatSize }), '1 fișier · 1 dosar · 3 MB');
+    assert.equal(
+      buildDriveFolderCardCountsText(facts({ fileCount: 7, folderCount: 2, hasMoreEntries: true }), { isOpen: true, translate, formatSize }),
+      'Deschis · Mai mult de 7 fișiere · 2 dosare · 3 MB'
+    );
+    // the chat's shape: `%count%` keys with the plural category, the card's context for the other texts
+    assert.deepEqual(chatTexts.calls.slice(-4), [
+      ['%count% file', 'other'],
+      ['%count% folder', 'other'],
+      ['More than %counts%', DRIVE_FOLDER_CARD_TEXT_CONTEXT],
+      ['Opened', DRIVE_FOLDER_CARD_TEXT_CONTEXT],
+    ]);
+  });
+
+  it('reads English plurals from a chat function that answers its keys unchanged', () => {
+    const translate = buildDriveFolderCardTranslateOfChatTexts(chatTextsOf({}));
+    assert.equal(buildDriveFolderCardCountsText(facts({ fileCount: 7, folderCount: 2 }), { isOpen: false, translate, formatSize }), '7 files · 2 folders · 3 MB');
+    assert.equal(buildDriveFolderCardCountsText(facts({ fileCount: 1, folderCount: 1 }), { isOpen: false, translate, formatSize }), '1 file · 1 folder · 3 MB');
+  });
+
+  it('lets the host’s translate win over the chat’s texts', () => {
+    const chatTexts = chatTextsOf(ROMANIAN_CHAT_TEXTS);
+    const hostTranslate = (text: string, options: DriveFolderCardTranslateOptions) => `host:${text}:${options.count ?? ''}`;
+    const translate = selectDriveFolderCardTranslate({ translate: hostTranslate, chatTexts, storeTranslate: translateText });
+    assert.equal(
+      buildDriveFolderCardCountsText(facts({ fileCount: 3, folderCount: 0, filesSizeBytes: 0 }), { isOpen: false, translate, formatSize }),
+      'host:{count, plural, one {# file} other {# files}}:3'
+    );
+    assert.equal(chatTexts.calls.length, 0);
+  });
+
+  it('uses admin-ui’s store outside a chat with texts', () => {
+    setTranslations('ro', 'FORMAL', {
+      '{count, plural, one {# file} other {# files}}__drive-folder-card': '{count, plural, one {# fișier} few {# fișiere} other {# de fișiere}}',
+    });
+    try {
+      const translate = selectDriveFolderCardTranslate({ translate: null, chatTexts: null, storeTranslate: translateText });
+      assert.equal(buildDriveFolderCardCountsText(facts({ fileCount: 21, folderCount: 0 }), { isOpen: false, translate, formatSize }), '21 de fișiere · 3 MB');
+    } finally {
+      setTranslations('en', 'FORMAL', {});
+    }
+  });
+
+  it('lists the chat’s counted keys in i18n-keys.json with their plural categories', () => {
+    for (const key of ['%count% file__one', '%count% file__other', '%count% folder__one', '%count% folder__other']) {
+      assert.ok(manifestKeys.has(key), `${key} is missing from i18n-keys.json`);
+    }
   });
 });

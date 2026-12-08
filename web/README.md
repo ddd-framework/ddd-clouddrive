@@ -243,11 +243,15 @@ Call it once, outside React, before the first chat (next to `registerDriveFileCa
   before. A folder of a connected drive (`external/<id>`) opens in that drive's compact manager. The card's words (the
   counts as ICU plurals `{count, plural, one {# file} other {# files}}` and `… {# folder} … {# folders}`, "More than
   %counts%", "Opened"; context `drive-folder-card`) all go through one translation function
-  (`buildDriveFolderCardCountsText()`): admin-ui's translation store by default, or the host's `translate`
-  (`registerCloudDriveCanvases({ translateFolderCard })`, type `DriveFolderCardTranslate`, the shape of admin-ui's
-  `translateText(text, { context, count, replacements })`: it picks the plural form by `count` and answers the finished
-  text). A chat whose texts are only in `AgentsEnvironment.texts` (admin-ui's store not loaded with the language) passes
-  its own, else the counts stay English.
+  (`buildDriveFolderCardCountsText()`). Default: inside a chat whose `AgentsEnvironment.texts` is set, the chat's own
+  text function — the source of the card's launcher part, so a translated chat needs no host step; the chat's shape
+  (`translate(key, replacements, context)`, the plural category as context) is met by
+  `buildDriveFolderCardTranslateOfChatTexts()` (type `DriveFolderCardChatTexts`): the counts are asked as
+  `%count% file` / `%count% folder` with `one` / `other` (a host function that answers the bare key for `other` gets
+  the English plural), the other texts with `drive-folder-card`. Without chat texts: admin-ui's translation store. The
+  host's `translate` (`registerCloudDriveCanvases({ translateFolderCard })`, type `DriveFolderCardTranslate`, the
+  shape of admin-ui's `translateText(text, { context, count, replacements })`: it picks the plural form by `count` and
+  answers the finished text) wins over both.
 - **a host's own folder body**: `registerCloudDriveCanvases({ …, folderCanvasBody })` puts the host's component into the
   canvas kind `cloudDriveFolder` (the kind, its behaviour and its openers stay the package's): the host registers no
   canvas kind of its own, and needs no `api` for it.
@@ -384,8 +388,9 @@ files that use them; the format of `@mgamadeus/ddd-admin-ui/i18n-keys.json`): a 
 admin-ui's. The package ships no translations; the host adds them to its translation store. A plural text is one ICU
 key (`{count, plural, one {# file} other {# files}}`, context e.g. `drive-folder-card`): the host translates it with
 every plural form of the language (Romanian `one`, `few`, `other`) in the same syntax; `translateText(text, { count })`
-picks the form. The chat card `DriveFolder` takes the same keys through the host's `translateFolderCard` when the
-chat does not load admin-ui's store (a test holds that every word of the card is such a key).
+picks the form. The chat card `DriveFolder` asks these ICU keys only outside a chat with texts (or through the host's
+`translateFolderCard`); inside one it asks the chat's keys `%count% file` / `%count% folder` with the plural category
+`one` / `other` (in the manifest as `…__one`, `…__other`; a test holds that every word of the card is a key).
 
 The manifest is built from `src/` by `scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check`
 fails on a stale manifest, a key without a hint, a hint without a key, and a text call it cannot read: a template

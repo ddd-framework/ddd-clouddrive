@@ -4,12 +4,15 @@
 
 Host steps (optional, nothing breaks):
 
-1. **A chat that does not load admin-ui's translation store** (only `AgentsEnvironment.texts` is set) passes the
-   `DriveFolder` card its translation function: `registerCloudDriveCanvases({ …, translateFolderCard })` (or
-   `registerCloudDriveChatWidgets` / `createDriveFolderConversationWidget({ translate })`), type
-   `DriveFolderCardTranslate` in the shape of admin-ui's `translateText(text, { context, count, replacements })`. Its
-   keys are the ICU plurals of `i18n-keys.json` with the context `drive-folder-card`; translate them with every plural
-   form of the language (Romanian `one`, `few`, `other`) and re-run the text export (the hints now say so).
+1. **Nothing to do for the `DriveFolder` card's language** when the chat's texts are loaded (`AgentsEnvironment.texts`
+   set): the card now translates through the chat's own text function, as its launcher part does. Re-run the text
+   export: the chat path asks the keys `%count% file` (the key ddd-agents asks for file counts) and `%count% folder`,
+   each with the plural category `one` / `other` as context; "More than %counts%" and "Opened" keep the context
+   `drive-folder-card`. A chat without texts keeps admin-ui's store (the ICU plural keys of context
+   `drive-folder-card`, every plural form of the language). `registerCloudDriveCanvases({ translateFolderCard })` (or
+   `registerCloudDriveChatWidgets` / `createDriveFolderConversationWidget({ translate })`, type
+   `DriveFolderCardTranslate` in the shape of admin-ui's `translateText(text, { context, count, replacements })`) stays
+   an explicit override with priority over both.
 2. **A host with one `loadFolderFacts` per location** can use one: the loader's argument now carries the block's agent
    space (`agentSpaceKey`) and the folder's id (`folderId`). A loader that reads only the folder's fields keeps working.
 
@@ -20,6 +23,13 @@ Host steps (optional, nothing breaks):
   `buildDriveFolderCardCountsText()` through one translation function (the card's `translate`, default admin-ui's
   store), each with a key of `i18n-keys.json` (the counts as ICU plurals, the form of the package's other plural keys);
   a test holds it. The hints of the two plural keys now name them as ICU plurals with every plural form of the language.
+- **The `DriveFolder` card's default translation is the chat's own text function.** Inside a chat whose
+  `AgentsEnvironment.texts` is set (`useAgentsTexts()` other than ddd-agents' default) the card translates through it,
+  the source of its launcher part, so a translated chat needs no host option; otherwise admin-ui's store as before; a
+  host's `translate` / `translateFolderCard` wins over both. The chat's shape (`translate(key, replacements, context)`,
+  plural category as context, no ICU) is adapted in one place, `buildDriveFolderCardTranslateOfChatTexts()` (type
+  `DriveFolderCardChatTexts`): the count texts become `%count% file` / `%count% folder` with `one` / `other`, and a
+  host function that answers the bare key for `other` gets the English plural.
 - **`DriveFolderFactsLoader` gets the block's agent space:** one argument object, `DriveFolderFactsLoaderInput` — the
   block's `DriveFolderWidgetFields` plus `agentSpaceKey` (the block field the host declares as
   `widgetSelfHydrationKeyFieldName`, e.g. `locationId`; the prop, else the payload field, `driveFolderAgentSpaceKeyOf()`)

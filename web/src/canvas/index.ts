@@ -48,8 +48,18 @@ export {
   loadDriveFolderFactsOnce,
 } from './driveFolderFactsFallback.ts';
 export type { DriveFolderFactsLoader, DriveFolderFactsLoaderInput } from './driveFolderFactsFallback.ts';
-export { buildDriveFolderCardCountsText, DRIVE_FOLDER_CARD_PART_SEPARATOR, DRIVE_FOLDER_CARD_TEXT_CONTEXT } from './driveFolderCardTexts.ts';
-export type { DriveFolderCardCountsOptions, DriveFolderCardTranslate, DriveFolderCardTranslateOptions } from './driveFolderCardTexts.ts';
+export {
+  buildDriveFolderCardCountsText,
+  buildDriveFolderCardTranslateOfChatTexts,
+  DRIVE_FOLDER_CARD_PART_SEPARATOR,
+  DRIVE_FOLDER_CARD_TEXT_CONTEXT,
+} from './driveFolderCardTexts.ts';
+export type {
+  DriveFolderCardChatTexts,
+  DriveFolderCardCountsOptions,
+  DriveFolderCardTranslate,
+  DriveFolderCardTranslateOptions,
+} from './driveFolderCardTexts.ts';
 export { CLOUD_DRIVE_CANVAS_KIND_NAMES, CLOUD_DRIVE_OPENER_REFERENCE_SOURCES } from './cloudDriveRegistration.ts';
 export type { CloudDriveCanvasKindName, CloudDriveRegistrationReport, CloudDriveRegistrationSelection } from './cloudDriveRegistration.ts';
 export {

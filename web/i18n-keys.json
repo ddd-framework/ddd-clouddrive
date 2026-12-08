@@ -4,6 +4,42 @@
   "generatedBy": "scripts/build-i18n-manifest.mjs",
   "keys": [
     {
+      "key": "%count% file__one",
+      "text": "%count% file",
+      "context": "one",
+      "files": [
+        "canvas/driveFolderCardTexts.ts"
+      ],
+      "hint": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts; the same key ddd-agents asks for file counts): how many files the folder holds, for a count of one; %count% is the number. German: \"%count% Datei\"."
+    },
+    {
+      "key": "%count% file__other",
+      "text": "%count% file",
+      "context": "other",
+      "files": [
+        "canvas/driveFolderCardTexts.ts"
+      ],
+      "hint": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts; the same key ddd-agents asks for file counts): how many files the folder holds, for every count other than one (translate the plural; %count% is the number). German: \"%count% Dateien\"."
+    },
+    {
+      "key": "%count% folder__one",
+      "text": "%count% folder",
+      "context": "one",
+      "files": [
+        "canvas/driveFolderCardTexts.ts"
+      ],
+      "hint": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts): how many subfolders the folder holds, for a count of one; %count% is the number. German: \"%count% Ordner\"."
+    },
+    {
+      "key": "%count% folder__other",
+      "text": "%count% folder",
+      "context": "other",
+      "files": [
+        "canvas/driveFolderCardTexts.ts"
+      ],
+      "hint": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts): how many subfolders the folder holds, for every count other than one (translate the plural; %count% is the number). German: \"%count% Ordner\"."
+    },
+    {
       "key": "%count% more %group%__drive-places",
       "text": "%count% more %group%",
       "context": "drive-places",
