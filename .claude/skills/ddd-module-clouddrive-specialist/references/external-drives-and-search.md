@@ -75,6 +75,7 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `POST /spaces/{id}/items/copy` | `copyExternalDriveItems`: `ExternalDriveAdminService::copyItems()` at the provider (a folder: STEP_CREATE_FOLDER, then its files as `COPY_BATCH` parts with their folder path, 50 per step, ≤ `MAX_COPY_FILES` 500, ≤ 30 levels; empty folders below a copied folder as folder parts `isFolder` of the same batch), level CREATE, copy name `DriveSpacesService::findFreeCopyName()`; per item `copiedFileCount`, `refusedLines`; a copy whose name would hold a control, text-direction or invisible character is skipped (`DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS`), such a file or folder below a copied folder is a refused line `<path with <U+202E>>: not copied, …` |
 | `POST /spaces/{id}/archives` | `createExternalDriveArchive`: a ZIP (`prepareArchive()`: folders walked, each file `materializeAs()` as for a download, Google Docs as PDF, then the service's K18; `DriveArchive` with the host's `downloadUrl`; limits `CloudDrive.settings.archives.externalMaxFiles` / `externalMaxBytes`) |
 | `POST /items/{id}/copyToDrive` | `copyExternalDriveItemToDrive`: into one of our spaces (see below) |
+| `POST /spaces/{id}/items/copyFromDrive` | `CloudDriveExternalControllerTrait::copyDriveNodesIntoExternalDrive()`: files of OUR drive into a folder of this connected drive (see below) |
 
 Items answer in the shape of the node routes (`DriveNodeListItem` with a few fields more), so one file-manager mapping
 draws both. `agentPath` is `drivespaces/<agentMountName>/<filesystem names below the root>`; a native document has
@@ -163,6 +164,22 @@ the drive's import (`DriveImportsService::importFileContentOfOrigin()`: flow rul
 with the refused line; a rule that asks for consent answers `needsOwnerConsent` and `refusalReason`, and the client
 repeats with `hasOwnerConsent`. The copy keeps its typed origin ([copy-origin.md](copy-origin.md)).
 
+## Copy from our spaces into a connected drive
+
+`copyFromDrive` (`ExternalDriveAdminService::copyDriveNodesIntoFolder()`, body `driveNodeIds` ≤ 200 and
+`targetParentItemId`, DTO `DriveExternalCopyFromDriveRequestDto`, answer `DriveExternalItemsBulkResponseDto`): level
+CREATE of the connection and the provider's edit right on the target folder for the whole call; then file by file:
+the node read under the person's own context (`requireReadableDriveNode()`, its READ right; 404 → `NOT_FOUND`), its
+released current version only (`readDriveNodeContent()`), the space's file size limit, the intake of the target's
+external space (type policy, scan), then ONE person's step `UPLOAD` (`drive.copyFromDrive`) under a free copy name
+(`DriveSpacesService::findFreeCopyName()`), the mirror and the rendition of the new revision. A result per file
+(`DriveExternalBulkItemResult::okForNode()` / `DriveExternalBulkItemResult::skippedForNode()`: `DriveExternalBulkItemResult::$driveNodeId`, `driveExternalItemId` 0, the copy as
+`item`). Skipped: a folder (`INVALID`: select its files), a file without released content (`INVALID`), a copy name with
+a control, text-direction or invisible character (`NAME_UNSAFE_CHARACTERS`). A person's step is no agent write: the
+FILES level of a place does not apply (ddd-agents exempts person steps), the connection's level does. The agent's way
+into a connected drive is `copyFiles` (`transferIntoMount()`), under the place's level. Web:
+`useCopyDriveNodesIntoExternalDriveMutation` (`DriveExternalCopyFromDriveArg`).
+
 ## The mirror and how it follows
 
 `ExternalDriveContentService` keeps a metadata mirror per space (`DriveExternalItems`: unique filesystem names per
@@ -200,6 +217,7 @@ which set filters it did not). Answer: `items` (each with `driveSpaceId`), `next
 
 - A caller with unrestricted rights (the default provider: SUPERADMIN or ADMIN) still sees only the external spaces
   its connections reach.
-- The sandbox runner does not mount external drives; the agent reads them through the file tools (read-only mounts),
-  writes through the connection tools.
+- The sandbox runner does not mount external drives; the agent reads them through the file tools and writes through
+  the connection tools or, where the place's level allows, through the mount (create folder, rename, move, trash,
+  `copyFiles`).
 - `modifiedByName` stays null until the adapter of ddd-agents delivers it (Google: `lastModifyingUser`).

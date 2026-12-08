@@ -602,7 +602,10 @@ the space's erase goes into the outbox.
 `CloudDriveExternalControllerTrait` (admin audience only): `GET /spaces/list` (`items` and `connections`: every drive
 connection the account reaches, also one without a released root or expired, no provider call), `GET /spaces/{id}`,
 `…/children`, `…/folders`, `…/search`, `GET /items/{id}`, content, rendition, create a folder, uploads, move, trash and
-`copyToDrive` into one of our spaces (through the import, typed origin); several items at once:
+`copyToDrive` into one of our spaces (through the import, typed origin), `POST /spaces/{id}/items/copyFromDrive`
+(`driveNodeIds`, `targetParentItemId`: files of our drive into a folder of the connected drive, each read under the
+person's rights, through the intake, one upload step of the person, a free copy name; folders are skipped); several
+items at once:
 `POST /spaces/{id}/items/move` (`driveExternalItemIds`, `targetParentItemId`), `…/items/copy` (same body; at the
 provider, Google `files.copy` for native documents too; a folder with the files below it, at most 500 files, through
 ddd-agents' `COPY_BATCH` step, 50 per step; level CREATE; the host's copy name for a taken name; per item
@@ -668,7 +671,11 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   `CloudDriveAccountRights::USE_DRIVE`): `driveStatus`, `commitDriveChanges`, `getDriveFile`, `listDriveFileEvents`,
   `getDriveSpace`, `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles`, `restoreDriveFiles`,
   `rescanDriveFileVersion`, `setDriveSpaceSettings`, `showDriveFolder`, `showDriveLocation`; widgets `DriveFolder` and
-  `DriveLocation`.
+  `DriveLocation`. `showDriveFolder` opens folders of connected drives too and writes the card's facts (counts, up to
+  four thumbnails, more than the first page).
+- **Connected drives writable by place** (ddd-agents 0.36.0): a connected drive mounts read-only, with consent or
+  writable by the effective FILES level of its place; create folder, rename, move and trash through the mount, and
+  `copyFiles` into it, are each one outward step of the connection. An older ddd-agents keeps them read-only.
 - **People and the agent write the same files:** a version a person saves beside a conversation
   (`agentConversationId` of `…/complete`) is noted there as `DRIVE_FILE_CHANGED_BY_PERSON`
   (`CloudDriveConversationSignalSource`, `DriveAgentConversationNotesService`); the agent's save and the browser sink

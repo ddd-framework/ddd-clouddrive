@@ -23,7 +23,7 @@ Hooks of 0.11: `useDriveUploadersQuery` (`GET …/spaces/{id}/uploaders`), `useD
 (`GET …/spaces/{id}/familyCounts`, `DriveFamilyCountsArg`, `DriveFamilyCount`, `DriveFamilyCountsResponse`),
 `useCopyDriveNodesMutation` (`POST …/spaces/{id}/nodes/copy`, `DriveNodesCopyArg`, `DriveNodeCopyResult` with `items`
 and `skippedInside`), `useCreateDriveArchiveMutation` and `useCreateExternalDriveArchiveMutation` (ZIP, `DriveArchive*`
-types), `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`, `useCopyExternalDriveItemsMutation`
+types), `useMoveExternalDriveItemsMutation`, `useTrashExternalDriveItemsMutation`, `useCopyDriveNodesIntoExternalDriveMutation`, `useCopyExternalDriveItemsMutation`
 (`DriveExternalItemsBulk*`); `useDriveSpacesQuery({ includeHiddenSpaces })`. `DriveListOrder` has 8 orders (`name`,
 `created`, `updated`, `size`, `kind`, `extension`, `status`, `uploader`); `DriveListFilters` adds `families`,
 `updatedFrom` / `updatedTo`, `uploadedBy`; `DriveFileFamily` has `CODE` and `AUDIO` (`.json`, `.xml`, `.yaml` are CODE; between TEXT and CODE the extension decides, so `notes.md` sniffed as `text/html` is TEXT). `DriveUploader.isDeletedAccount`: the uploader filter shows such an account as "Deleted account" (web i18n key), a host's own label as sent, never `account:<id>`.
@@ -158,7 +158,19 @@ is `File · %location%`. The folder's name is read through the node route the ca
 ## The chat widgets `DriveFolder` and `DriveLocation`
 
 `registerCloudDriveCanvases()` registers both renderers once. `DriveFolder` (`showDriveFolder`) is a card that opens
-the folder canvas. `DriveLocation` (`showDriveLocation` only: `IS_WRITTEN_BY_TOOLS_ONLY`, the model's own block is
+the folder canvas (`createDriveFolderConversationWidget({ api, renderThumbnailRow })`, options
+`DriveFolderConversationWidgetOptions`; `DriveFolderConversationWidget` is the same without an api). A block with
+facts (`parseDriveFolderWidgetPayload()` → `facts`, type `DriveFolderWidgetFacts`, thumbnails
+`DriveFolderWidgetThumbnail`) adds a row under the card: up to `MAX_DRIVE_FOLDER_THUMBNAILS` thumbnails (pictures of our
+drive through `useDriveFileCardsQuery`, the rest as their file type), a `+N` cell (`hiddenDriveFolderEntryCountOf()`,
+`+N+` when the folder holds more) and the counts (text keys of context `drive-folder-card`); while its canvas is open
+(`useConversationWidgetContext().canvas`, `sameCanvasIdentity`) the card wears a soft accent ring and says "Opened". A
+host draws its own row with `renderThumbnailRow` (`DriveFolderThumbnailRowProps`: folder, facts, the thumbnail URLs by
+reference). A block without facts renders exactly as before. A folder of a connected drive (`external/<id>`,
+`externalItemIdOfCanvasReference()`) opens in the folder canvas as the compact manager of that drive
+(`useExternalDriveFileAdapter`). `registerCloudDriveCanvases({ folderCanvasBody })` puts the host's own body into the
+canvas kind `cloudDriveFolder` (the kind, its behaviour and its openers stay the package's; the body reads the reference
+with `referenceOfCanvasInstanceId`), `renderFolderThumbnailRow` the host's row. `DriveLocation` (`showDriveLocation` only: `IS_WRITTEN_BY_TOOLS_ONLY`, the model's own block is
 removed, also as a `Widget` node of a `ComposedView`) is one row with "Open" (`DriveLocationConversationWidget.tsx`,
 parser `parseDriveLocationWidgetPayload()`, link rule `driveLocationLinkOf()`): the block's `adminLink` is a browser
 path with the host's base path (the template is written that way) and goes out as a plain anchor (ddd-agents

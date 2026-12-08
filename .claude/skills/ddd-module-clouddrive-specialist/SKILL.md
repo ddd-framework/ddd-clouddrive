@@ -32,7 +32,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 | Change feed and outbox, host tables, crons | "Change feed and outbox"; `DriveFeedConsumerService`, `DriveOutboxService` |
 | Files of other sources: the source `drive`, imports | "Files of other sources"; `Services/Files/CloudDriveFileSourceService.php`, `DriveImportsService` |
 | Lists (sort, families, uploader filter, origin filter, `…/uploaders`, counts per family `…/familyCounts`) and ZIP downloads | README "Routes"; items' `DriveNodeListItem::$origin` / `$currentVersionOrigin`, `DriveNodeListQuery::$origins` (`ORIGINS`); the browser upload route always records `UPLOAD` (`CloudDriveControllerTrait::findOriginOfPersonUpload()`, a host hook); `DriveNodesService::findNodeListPage()` / `findUploaderPage()` (a `DriveUploadersPage`: `DriveUploaders` of `DriveUploader`, `isTruncated`; a deleted account is `isDeletedAccount` under the host hook `buildDeletedUploaderLabel()`, after the named creators), the family rule `DriveFileFamily::findFamily()` (`TEXTUAL_FAMILIES`: between TEXT and CODE the extension decides), `CloudDriveControllerTrait::getDriveFamilyCounts()` (`DriveFamilyCounts` of `DriveFamilyCount`), `DriveArchivesService` (`DriveArchiveBlobEntries` of `DriveArchiveBlobEntry`, `DriveArchiveSkippedItems` of `DriveArchiveSkippedItem`), `DriveArchiveContentToken` |
-| Copy to (`…/nodes/copy`, connected drives `…/items/copy`), copy names in the host's language | README "Routes" and "External drives"; `CloudDriveControllerTrait::copyDriveNodes()` (`DriveNodeCopyItems` of `DriveNodeCopyItem`, `DriveNodeCopySkips` of `DriveNodeCopySkip`), `ExternalDriveAdminService::copyItems()`, `DriveSpacesService::buildCopyNameTemplates()` (a `DriveCopyNameTemplates`) |
+| Copy to (`…/nodes/copy`, connected drives `…/items/copy`, our files into a connected drive `…/items/copyFromDrive`), copy names in the host's language | README "Routes" and "External drives"; `CloudDriveControllerTrait::copyDriveNodes()` (`DriveNodeCopyItems` of `DriveNodeCopyItem`, `DriveNodeCopySkips` of `DriveNodeCopySkip`), `ExternalDriveAdminService::copyItems()`, `DriveSpacesService::buildCopyNameTemplates()` (a `DriveCopyNameTemplates`) |
 | Name searches with `*.<extension>` words | `DriveNameQuery::extractExtensions()` (a `DriveExtensionQuery`: `nameQuery`, `extensions`), used by `findFiles` in our spaces and in connected drives |
 | Error answers: internals only for administrators; codes of a connected drive's reads | README "What the client is", "External drives"; `DriveServiceClient::applyAnswerAudience()`, `DriveCallContextsService::mayExposeServiceInternals()`, `ExternalDriveAdminService::runPlaceRead()` |
 | Where a copy came from | [references/copy-origin.md](references/copy-origin.md); `DriveCopyOriginsService` |
@@ -180,8 +180,11 @@ answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
 - `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces; system folders `work/`,
   `.agent/` only when `in` names a folder inside one), `CloudDriveAgentFileChangesService`
   records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
-- External spaces are read-only mounts `external/<space id>`, also for a call without an agent space (the space part
-  is the seam `addSpaceMountsOfCall()`); writes go through `Agent.Connections.Files`.
+- External spaces mount as `external/<space id>`, also for a call without an agent space (the space part is the seam
+  `addSpaceMountsOfCall()`). The mode follows the effective FILES level of the place (ddd-agents 0.36.0): READ →
+  read-only, WRITE_WITH_APPROVAL → consent, SEND_BY_RULE → writes; every write through the mount is one
+  `runOutwardStep()` naming `itemId` / `parentFolderId`; an older ddd-agents keeps them read-only
+  ([references/agent-part.md](references/agent-part.md) "External drives for the agent").
 - A writable shared space is mounted `READ_WRITE` and outward-visible: ddd-agents decides the consent of its writes
   (`getEffectiveWriteMode()`, setting `AI.drives.outwardWritesNeedConsent`, ddd-agents 0.27.2; default and older
   ddd-agents: consent), the step's consequence line is its text key (`buildWriteConsentConsequenceLine()`).

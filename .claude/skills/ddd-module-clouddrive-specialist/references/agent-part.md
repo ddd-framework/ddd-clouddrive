@@ -186,15 +186,40 @@ it never fails the tool.
 
 ## External drives for the agent
 
-- `ExternalDriveAgentStoreService`: one **read-only** mount per external space the acting account reaches (mount key
+- `ExternalDriveAgentStoreService`: one mount per external space the acting account reaches (mount key
   `external/<space id>`, references `external/<mirror item id>`, `SPACE_KEY_PREFIX`). Every list and read checks the
   reach again and goes to the provider through `ExternalDriveContentService`.
+- **Mode by the level of the place** (ddd-agents 0.36.0, `AgentConnectionDriveRoot::$filesLevel`): the connection's
+  FILES level for the call, lowered by the strictest place level over the roots that hold the space's root
+  (`ExternalDriveAgentStoreService::findEffectiveFilesLevelOfSpace()`, `ExternalDriveAgentStoreService::findPlaceFilesLevelOfSpace()`,
+  `ExternalDriveAgentStoreService::findStrictestPlaceFilesLevel()`, strictness `ExternalDriveAgentStoreService::PLACE_STRICTNESS_BY_LEVEL`),
+  becomes the mode (`ExternalDriveAgentStoreService::buildMountModeOfFilesLevel()`): below WRITE_WITH_APPROVAL
+  `READ_ONLY`, WRITE_WITH_APPROVAL `WRITE_WITH_CONSENT`, SEND_BY_RULE `READ_WRITE` (with
+  `isOutwardWriteConsentRequired = false`); the mount's audience text follows it
+  (`ExternalDriveAgentStoreService::buildAudienceDescriptionOfMode()`). The place line and each file's state line say
+  which (`external, read-only` only for a read-only mount). Without the place levels
+  (`ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()` false: ddd-agents' service
+  `ExternalDriveAgentStoreService::PLACE_FILES_LEVELS_SERVICE_CLASS` missing, the column not there yet, a failing
+  check) every connected drive stays read-only, without an error.
+- **Writes through the mount** are each ONE outward step of the connection (`runMountWriteStep()` →
+  `AgentConnectionOperationsService::runOutwardStep()`, capability FILES, the operation of the step kind), naming the
+  item and the folder so the gate applies the place's level, asks the owner or refuses:
+  `ExternalDriveAgentStoreService::createFolderInMount()` (CREATE_FOLDER, `parentFolderId`),
+  `ExternalDriveAgentStoreService::renameItemInMount()` (RENAME, `itemId`),
+  `ExternalDriveAgentStoreService::moveItemInMount()` (MOVE, `itemId` + target `parentFolderId`, same space only),
+  `ExternalDriveAgentStoreService::trashItemInMount()` (TRASH = DELETE, `itemId`; never the top folder).
+  The Management tools `organizeDriveFiles` (rename or `moveTo`, no tags or description), `createDriveFolder` and
+  `trashDriveFiles` route an external path there (`requireWritableExternalPath()`: a read-only mount keeps the old
+  refusal); `copyFiles` into the mount is `transferIntoMount()` (below); an upload of new bytes is `copyFiles` too
+  (`saveDriveFiles` refuses an external target with that pointer). Consent and refusals of the gate propagate
+  unchanged.
 - In a conversation others read, the account's own connections set "Only for me" do not mount; each one that holds a
   place is named in the mount list as an omission note (`addOmissionNotesOfOwnConnections()`,
   `ExternalDriveSpacesService::findOwnConnectionsLeftOutOfConversation()`; ddd-agents 0.21.6 `AgentDriveMounts::$omissionNotes`),
   so the agent says why the drive is missing and what helps instead of answering "no such file".
-- The place line (`buildPlaceLine()`) names path, drive root, connection and account and says: read-only for the
-  shell; create, rename, move, trash through `Agent.Connections.Files`.
+- The place line (`buildPlaceLine()`) names path, drive root, connection and account and says, by the mode: read-only
+  for the shell (create, rename, move, trash through `Agent.Connections.Files`), or that writes go through the
+  connection with the owner's approval, or under the connection's rules.
 - It also resolves references for the connection tools: `resolveConnectionItemReference()` (an `external/<id>`) and
   `findConnectionItemsOfProviderItem()` (port `AgentConnectionProviderItemResolver`): a bare provider item id maps to
   the mirror items of the mounted spaces with their connection, without asking the provider.
@@ -233,8 +258,9 @@ with it in `config/app/AI/skillRequirements.php` of ddd-agents. Binding: `'Cloud
 'agent.files']`. It manages our drive (facts, versions, history, commit, organize, folders, trash and restore, quota,
 write lock, a failed scan again, a folder beside the chat); finding, listing, reading, copying and showing files are
 `Agent.Files`. An `external/<id>` item or a path below an external mount is refused with a pointer to the read tools
-and `Agent.Connections.Files` (`CloudDriveManagementMCPPackage::buildExternalItemRefusal()`): it names only the
-connection's write tools its FILES level allows for the call (`ExternalDriveAgentStoreService::findFilesLevelOfMount()`,
+and `Agent.Connections.Files` (`CloudDriveManagementMCPPackage::buildExternalItemRefusal()`) unless the mount is writable (`organizeDriveFiles`,
+`createDriveFolder`, `trashDriveFiles` then write through the mount, see "External drives for the agent"); the refusal
+names only the connection's write tools its FILES level allows for the call (`ExternalDriveAgentStoreService::findFilesLevelOfMount()`,
 `ExternalDriveSpacesService::findFilesLevelOfSpace()`); below the write level it says the drive is read-only here.
 
 Owner consent of the write tools: `organizeDriveFiles`, `createDriveFolder`, `trashDriveFiles` and `restoreDriveFiles`
@@ -313,6 +339,21 @@ The agent side of file sources (references in the drive tools, `viewImages`, `AI
 skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.
 
 ## The composed-node schema part
+
+`showDriveFolder` writes the `DriveFolder` block of a folder of our drive (`driveNodeId`, `reference` `drive/<id>`)
+or of a connected drive (`drivespaces/<name>/…`, `external/<id>`: `externalItemId`, `reference` `external/<id>`, the
+external space as `driveSpaceId`; `ExternalDriveAgentStoreService::buildFolderWidgetOfPath()`). The card's facts are
+read once from the first listing page (`DriveFolderConversationWidget::MAX_LISTED_ENTRIES` 50, one more to know there
+are more): `DriveFolderConversationWidget::$fileCount`, `DriveFolderConversationWidget::$folderCount`,
+`DriveFolderConversationWidget::$filesSizeBytes`, `DriveFolderConversationWidget::$hasMoreEntries` (the counts are a
+lower bound) and `DriveFolderConversationWidget::$thumbnails` (`DriveFolderThumbnails` of `DriveFolderThumbnail`: at
+most `DriveFolderConversationWidget::MAX_THUMBNAILS` 4, pictures first; only a released picture of our drive is
+`isPicture`), set by `DriveFolderConversationWidget::applyFolderContents()` through
+`DriveFolderConversationWidget::applyFolderContentsOfDriveNodes()` / `DriveFolderConversationWidget::applyFolderContentsOfExternalItems()`.
+The folder is named by `DriveFolderConversationWidget::$reference` and, for a connected drive,
+`DriveFolderConversationWidget::$externalItemId`.
+The block stores references, never thumbnail URLs (they expire); a failed listing leaves the facts out. A block written
+before has none of these fields and `driveNodeId` always.
 
 The widget types of this package (`DriveFolder`, `DriveLocation`; `src/Domain/CloudDrive/Entities/AI/Conversations/Widgets/`,
 owned through `CloudDriveModule::OWNED_NAMESPACES`) are not in ddd-agents' `composed-node-schema.json`: the package

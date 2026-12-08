@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+Host steps (all optional; nothing breaks without them):
+
+1. **Writable connected drives for the agent** need ddd-agents ^0.36.0 and its schema (the FILES level per drive place,
+   `AgentConnectionDriveRoot::$filesLevel`). Without them every connected drive stays a read-only mount, as before.
+2. **A host that registered its own folder canvas** (`registerCanvasKind({ canvasId: 'cloudDriveFolder', … })`) and its
+   own `DriveFolder` card drops both and passes its body instead: `registerCloudDriveCanvases({ …, folderCanvasBody })`;
+   an own thumbnail row goes in `renderFolderThumbnailRow`. Its payload parser should accept a block without
+   `driveNodeId` (a folder of a connected drive names `externalItemId` and `reference` `external/<id>`).
+3. **Text export:** four new keys of the chat card (`i18n-keys.json`, context `drive-folder-card`).
+4. **"Save in Google Drive" from the drive screen or a host screen:** `useCopyDriveNodesIntoExternalDriveMutation`
+   (`POST {external}/spaces/{id}/items/copyFromDrive`).
+
+- **Connected drives follow the FILES level of their place** (ddd-agents 0.36.0). `ExternalDriveAgentStoreService`
+  mounts a connected drive by the effective level of its place (the connection's level lowered by the strictest place
+  that holds the space's root): READ read-only, WRITE_WITH_APPROVAL with the owner's consent, SEND_BY_RULE writable.
+  Every write through the mount is one outward step of the connection naming the item and folder (`itemId`,
+  `parentFolderId`), so the gate applies the place's level: `createFolderInMount()`, `renameItemInMount()`,
+  `moveItemInMount()`, `trashItemInMount()`; `copyFiles` into the mount already was one (`transferIntoMount()`). The
+  Management tools `organizeDriveFiles` (rename, `moveTo`), `createDriveFolder` and `trashDriveFiles` route a path of a
+  connected drive there; a read-only mount keeps the old refusal. Place and state lines say the mode. Older ddd-agents
+  or no place levels: read-only, no error.
+- **`DriveFolder` card facts.** `showDriveFolder` reads the folder's first listing page (at most 50 entries) when it
+  builds the block: `fileCount`, `folderCount`, `filesSizeBytes`, `hasMoreEntries` and up to four `thumbnails`
+  (references, pictures first; `DriveFolderThumbnail`, `DriveFolderThumbnails`). The web card shows them as a thumbnail
+  row with `+N` and the counts and wears an accent ring with "Opened" while its canvas is open
+  (`createDriveFolderConversationWidget({ api, renderThumbnailRow })`). A block without facts renders as before.
+- **`showDriveFolder` opens folders of connected drives** (`drivespaces/<name>/…`, `external/<id>`): the block names
+  `externalItemId` and `reference` `external/<id>`; `driveNodeId` is now nullable (absent for those). The folder canvas
+  opens them in the connected drive's compact manager (`externalItemIdOfCanvasReference()`).
+- **Copy files of our drive into a connected drive:** `POST {external}/spaces/{id}/items/copyFromDrive`
+  (`driveNodeIds` ≤ 200, `targetParentItemId`; `ExternalDriveAdminService::copyDriveNodesIntoFolder()`): each file read
+  under the person's rights, through the connected drive's intake, uploaded as one person's step under a free copy
+  name; a result per file (`DriveExternalBulkItemResult::$driveNodeId`). Folders, files without released content and
+  names with invisible characters are skipped with their reason. Level CREATE of the connection; a person's step is no
+  agent write, so the place level does not apply.
+- **`registerCloudDriveCanvases({ folderCanvasBody, renderFolderThumbnailRow })`**: a host's own body of the folder
+  canvas and its own thumbnail row; the package keeps the canvas kind and its openers.
+
 ## 0.15.10
 
 No host step: no schema, configuration or PHP change. A host's text export picks up one new key of the drive screen
