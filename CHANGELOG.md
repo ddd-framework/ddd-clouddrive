@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+Host steps (all optional; nothing breaks without them):
+
+1. **A place set to READ is read only for people too** with ddd-agents ^0.38.0 (develop against it; the range of
+   `suggest` stays). Nothing to configure. With an older ddd-agents, or before its column of place levels exists, the
+   file manager behaves exactly as in 0.16.0.
+2. **A subclass that overrides `ExternalDriveAdminService::findLevel()` or `requireLevelFor()`** adds their new optional
+   trailing parameters (`?DriveSpace $driveSpace = null`, `?DriveExternalItem $placeItem = null`, and for
+   `requireLevelFor()` `?DriveExternalItem $targetFolderItem = null`).
+3. **Text export:** two new keys of the drive screen (`i18n-keys.json`: the refusal `PLACE_READ_ONLY` in the context
+   `drive-reason`, the read-only notice of such a place).
+
+- **A place of a connected drive set to READ is read only in the file manager** (ddd-agents 0.38.0 refuses a person's
+  write there with 403 `AgentConnectionPlaceReadOnlyException`, `reasonCode` `PLACE_READ_ONLY`, the owner included).
+  The level a person sees is the connection's level lowered by the place
+  (`AgentConnectionPermission::lowerLevel()` with `AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel()`): the
+  space's own place, a stricter place inside the space and a place above its root
+  (`ExternalDriveAdminService::findReadOnlyPlaceOfPerson()`; the provider is read only while such a place lies on the
+  path, `AgentConnectionDrivePlaceLevelsService::findPlaceFilesLevelOfItem()`). Space facts and lists carry the
+  lowered `level`, `canWrite` / `canEdit` / `canTrash` and the new `isPlaceReadOnly`
+  (`DriveExternalSpaceFacts::$isPlaceReadOnly`, `DriveExternalNodeListItem::$isPlaceReadOnly`).
+- **Writes into such a place refuse before any work:** new folder, rename, move (item and target), trash, upload
+  (reserve and bytes by the space's place, the completion by the folder's before the intake scans), copy inside the
+  drive and copy from our drive (`copyFromDrive`, before a file is read) answer the 403 `PLACE_READ_ONLY` with
+  ddd-agents' own text and `agentConnectionDriveRootId` (`ExternalDriveAdminService::requireLevelFor()`,
+  `ExternalDriveAdminService::requirePlaceAllowsPersonWrite()`).
+- **Web:** the 403 `PLACE_READ_ONLY` is said in the person's language (`drivePlaceReadOnlyText()`, also for a bulk
+  row); the writes follow the reported level (`externalDriveRightsOf()` never above `level`,
+  `externalDriveSpaceRightsOf()` for the file manager's `canWrite` and the adapter), so upload, new folder, copy into,
+  rename, move and trash are hidden in a READ place; an item marked `isPlaceReadOnly` is refused before a request; the
+  read-only notice names the owner's choice (`externalDriveReadOnlyNoticeOf()`).
+
 ## 0.16.0
 
 Host steps (all optional; nothing breaks without them):

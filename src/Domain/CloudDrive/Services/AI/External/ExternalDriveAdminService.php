@@ -1873,7 +1873,8 @@ class ExternalDriveAdminService extends Service
      * read under the person's own context (its READ right on our space decides; 404 when it may not read it), as its
      * released current version only; its bytes pass the intake of the target's EXTERNAL space (type policy, scan) and
      * reach the provider as ONE outward step `UPLOAD` of the person (level CREATE of the connection, the stage guard,
-     * the limits; a person's step is no agent write, so the FILES level of a place does not apply). A name taken in the
+     * the limits; a person's step is no agent write: a place set to READ refuses it before a file is read, 403
+     * `PLACE_READ_ONLY` with ddd-agents 0.38.0, {@see requirePlaceAllowsPersonWrite()}). A name taken in the
      * target folder gets the host's copy name ({@see DriveSpacesService::buildCopyNameTemplates()}); a name with a
      * control, text-direction or invisible character is skipped (`NAME_UNSAFE_CHARACTERS`). A folder of our drive is
      * skipped (`INVALID`): its files are copied by selecting them. Every file answers done (`driveNodeId`, the copy as

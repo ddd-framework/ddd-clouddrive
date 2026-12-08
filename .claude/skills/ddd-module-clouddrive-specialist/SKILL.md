@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs and extends mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (writable by place level, copy from our drive), search and trash over every space, version trash, feed, outbox, npm screen, chat folder card and canvas, agent part. Use when adding the drive to a host, granting team or partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted or cannot write a connected drive, saving drive files into Google Drive, a host's own folder canvas, a spoofed name, or wiring the drive for the agent, browser or evals."
+description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (writable by place level, copy from our drive), search and trash over every space, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving files into Google Drive, a host's own folder canvas, a spoofed name, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
   version: 0.16.0
@@ -165,8 +165,11 @@ A released root of a drive connection is a space of kind `externalDrive` (`Drive
 service under `external:<agentConnectionId>:<rootProviderItemId>`, reached only as SYSTEM after the host checked the
 connection's reach (`ExternalDriveBlobsService`, the one seam). The host keeps binding, mirror and renditions
 (`Repo\DB\External\`); a revoke deletes the mirror rows and puts the space's erase into the outbox. Unusable places
-answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. Details:
-[references/external-drives-and-search.md](references/external-drives-and-search.md).
+answer 403 `DriveExternalSpaceUnavailableException` with `reasonCode`. A place set to READ by the connection's owner
+(ddd-agents 0.38.0) is read only for a person too: the file manager reports `level` READ and `isPlaceReadOnly`, hides
+the writes and refuses them with 403 `PLACE_READ_ONLY` before any work (`ExternalDriveAdminService::requireLevelFor()`,
+`ExternalDriveAdminService::findReadOnlyPlaceOfPerson()`; the place levels: skill `ddd-module-agents-tools-specialist`
+› "The level of a place"). Details: [references/external-drives-and-search.md](references/external-drives-and-search.md).
 
 ## The agent part — short
 
@@ -245,6 +248,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
 | the agent's write into a connected drive answers "read-only" (or a file line says `external, read-only`) | the mount follows the FILES level of its place: ddd-agents before 0.36.0 or its `filesLevel` column missing (`ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()` false) keeps every connected drive read-only; else the place or the connection reads only (the drives drawer's "Files here"). A person's own writes in the screen follow the connection's level: [agent-part.md](references/agent-part.md) |
 | a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |
+| a write into a connected drive answers 403 `PLACE_READ_ONLY`, the screen shows the place read only although the connection allows writes | the owner set the place (or a place above or around the folder) to READ: intended from ddd-agents 0.38.0, for the owner too; change the level of the place in the connection's drive settings. With ddd-agents before 0.38.0 the screen offers the write and ddd-agents does not refuse it: [external-drives-and-search.md](references/external-drives-and-search.md) |
 | partners still see a moved record's space | the host's save does not call `DriveSpaceTitlesService::alignAccessOfAnchor()` for the column that moves the record (the asynchronous title refresh aligns only later), or `findScopeKeysOfAnchoredSpace()` answers null |
 | the host's build fails with `"FolderUser" is not exported by lucide-react` | the host's `lucide-react` is older than 1.57.0, the peer floor of `@mgamadeus/ddd-clouddrive` from 0.12.5 (`web/README.md`); raise it within `<2` |
 | `findSpacesByScopeKeys()` answers 400 "Name driveSpaceIds, spaceKeys or spaceKind." | the drive service is older than 0.3.2 (B4 / K5 without `scopeKeys`); update the service: [anchored-spaces.md](references/anchored-spaces.md) |

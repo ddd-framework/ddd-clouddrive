@@ -129,7 +129,17 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   (`NAME_UNSAFE_CHARACTERS`: a control, text-direction or invisible character in a new name) shows the code's text,
   in our spaces and in connected drives: both adapters wrap their actions in `withDriveRefusalTexts()`, which puts
   `driveRefusalTextOf()` into the error's `data.error`; a refused row of a bulk copy says the same text by
-  `driveReasonTextOf()`. Any other error keeps the server's sentence.
+  `driveReasonTextOf()`. Any other error keeps the server's sentence. The same holds for the 403 `PLACE_READ_ONLY` of
+  a write into a place of a connected drive set to read only (`drivePlaceReadOnlyText()`, text key
+  "This place is set to read only: …" in the context `drive-reason`).
+- **A place set to read only** (ddd-agents 0.38.0; [external-drives-and-search.md](external-drives-and-search.md)):
+  the server reports the lowered `level` (`READ`) and `isPlaceReadOnly` in the space facts; the screen offers no write
+  above that level (`externalDriveRightsOf()`, `externalDriveSpaceRightsOf()` feed the file manager's `canWrite` and
+  the adapter's space rights: upload, new folder, copy into, rename, move and trash are hidden), and the read-only
+  notice names the owner's choice (`externalDriveReadOnlyNoticeOf()`). An item marked `isPlaceReadOnly` (a folder that
+  is such a place, the items inside one) is refused before any request with the place's text
+  (`externalDriveRefusalOf()`). A nested place inside a writable space shows on its rows only: admin-ui's file manager
+  has no write flag per folder, so the upload button stays and the request is refused with that text.
 - **A connected drive's failed reads:** decided by `reasonCode` (`externalDriveReasonCodeOf()`,
   `externalDriveListFailureOf()` as admin-ui's `FileListFailure`): `PROVIDER_UNAVAILABLE` (try again),
   `FOLDER_NOT_FOUND_AT_PROVIDER` (back to the root), `ACCESS_DENIED_AT_PROVIDER`; `ITEM_NOT_FOUND_AT_PROVIDER` drops

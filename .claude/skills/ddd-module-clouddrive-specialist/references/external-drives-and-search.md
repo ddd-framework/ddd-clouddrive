@@ -1,8 +1,8 @@
 # External drives (connected drives) in the file manager, and the search over every place
 
-Contents: what an external space is · mounting the admin routes · the routes · connections in the list · an
-unusable place · the copy into our spaces · the mirror and how it follows the agent · the search request shape ·
-`GET …/search` over our spaces · traps.
+Contents: what an external space is · a place set to READ for a person · mounting the admin routes · the routes ·
+connections in the list · an unusable place · the copy into our spaces · the mirror and how it follows the agent · the
+search request shape · `GET …/search` over our spaces · traps.
 
 Needs mgamadeus/ddd-agents with AgentConnections (the classes below `…\External\` register only while
 `CloudDriveModule::AGENT_CONNECTIONS_CLASS` exists) and `AI.agentConnections.enabled`.
@@ -43,6 +43,51 @@ level, roots, stage guard, audit; the person's click is the yes). The check is
 `ExternalDriveSpacesService::requireReachOfSpace()` (agent calls) / `requireReachOfSpaceForPerson()` (the admin
 routes); the drive's own rights never reach an external space (the service refuses a USER call on one, even for an
 unrestricted caller), and the external services run as SYSTEM after that check.
+
+## A place set to READ for a person (ddd-agents 0.38.0)
+
+The owner of a connection gives each place (a root, `AgentConnectionDriveRoot::$filesLevel`) a FILES level of its own
+(ddd-agents skill `ddd-module-agents-tools-specialist` › `references/agent-files-and-connected-drives.md` › "The level
+of a place"). From ddd-agents 0.38.0 a place set to READ binds a PERSON too: the gate of a person's step
+(`AgentConnectionOperationsService::runPersonStep()`) refuses every write into it with 403
+`AgentConnectionPlaceReadOnlyException` (`reasonCode` `PLACE_READ_ONLY`, `agentConnectionDriveRootId`), the
+connection's owner included; WRITE_WITH_APPROVAL and SEND_BY_RULE take nothing from a person (the click is the yes).
+The file manager follows it, so the screen never offers what the gate refuses:
+
+- **The level a person sees** is the connection's level lowered by the place:
+  `AgentConnectionPermission::lowerLevel($level, AgentConnectionDriveRoot::personCeilingOfPlaceFilesLevel($placeLevel))`
+  (`ExternalDriveAdminService::findLevel()` with the space, `ExternalDriveAdminService::lowerLevelByPlaceOfPerson()`).
+  The place is `ExternalDriveAdminService::findReadOnlyPlaceOfPerson()`: the space's own place
+  (`ExternalDriveAgentStoreService::findPlaceFilesLevelOfSpace()`, the roots only), else a place set to READ on the
+  path of the folder or item — the item, its folders in the mirror up to the space's root, and the folders above that
+  root at the provider (`ExternalDriveAdminService::findAncestorIdsOfRoot()`, cached `ROOT_PATH_CACHE_SECONDS` under
+  `ExternalDriveAdminService::ROOT_ANCESTORS_CACHE_KEY_PREFIX`) —
+  read then as the gate reads it (`AgentConnectionDrivePlaceLevelsService::findPlaceFilesLevelOfItem()`, the strictest
+  place with its row and name). The candidates are `ExternalDriveAgentStoreService::findReadOnlyPlaceItemIdsOfSpace()`
+  (active roots set to READ or to a value no level knows; a rule root by what it stands for; the rule itself is
+  `ExternalDriveAgentStoreService::findReadOnlyPlaceItemIds()`): while the connection has none, nothing is read at the
+  provider.
+- **What the answers carry:** the space facts (`DriveExternalSpaceFacts::$level`, `canWrite`, `canTrash`, and
+  `DriveExternalSpaceFacts::$isPlaceReadOnly`) take the space's own place only (`lowerLevelBySpacePlaceOfPerson()`, no
+  provider read per listed space); the lists and details of a folder take the place of that folder (children, details;
+  known folders and the search at the root), so `canEdit` / `canTrash` are false inside a place set to READ and
+  `DriveExternalNodeListItem::$isPlaceReadOnly` marks its items. A folder that is itself such a place is marked on its
+  own row in every list (`buildListItems()`), so "add inside", rename, move and trash of it are refused before a request.
+- **Writes refuse before any work** (`ExternalDriveAdminService::requireLevelFor()` with the space, the item and a move's
+  target folder; `ExternalDriveAdminService::requirePlaceAllowsPersonWrite()` once a folder is read): new folder,
+  rename, move (the item's place and the target's), trash, upload (`reserveUpload()` / `requireUpload()` by the
+  space's place before any byte is stored; `completeUpload()` by the target folder's place before the intake scans the
+  bytes), copy inside the drive (`copyItems()`) and copy from our drive (`copyDriveNodesIntoFolder()`, before a file is
+  read). The refusal is ddd-agents' own exception with its text
+  (`ExternalDriveAdminService::PLACE_READ_ONLY_EXCEPTION_CLASS`,
+  `ExternalDriveAdminService::PLACE_READ_ONLY_FOR_PERSON_CONSTANT`); the gate checks again at the provider call.
+- **Older ddd-agents, no column:** `ExternalDriveAdminService::arePersonPlaceLevelsAvailable()` is false with
+  ddd-agents before 0.38.0 (no `personCeilingOfPlaceFilesLevel()`, no place refusal, no `findPlaceFilesLevelOfItem()`)
+  and while the column of place levels is missing: levels, flags and writes are exactly as before, without an error.
+- **Override points:** `findLevel()` and `requireLevelFor()` take optional trailing parameters (the space, the item,
+  the target folder): a subclass that overrides them declares them too.
+- Web: the 403 says `PLACE_READ_ONLY` in the person's language; the writes follow the reported level
+  ([web-screen-and-places.md](web-screen-and-places.md)).
 
 ## Mounting the admin routes
 
@@ -175,8 +220,9 @@ external space (type policy, scan), then ONE person's step `UPLOAD` (`drive.copy
 (`DriveSpacesService::findFreeCopyName()`), the mirror and the rendition of the new revision. A result per file
 (`DriveExternalBulkItemResult::okForNode()` / `DriveExternalBulkItemResult::skippedForNode()`: `DriveExternalBulkItemResult::$driveNodeId`, `driveExternalItemId` 0, the copy as
 `item`). Skipped: a folder (`INVALID`: select its files), a file without released content (`INVALID`), a copy name with
-a control, text-direction or invisible character (`NAME_UNSAFE_CHARACTERS`). A person's step is no agent write: the
-FILES level of a place does not apply (ddd-agents exempts person steps), the connection's level does. The agent's way
+a control, text-direction or invisible character (`NAME_UNSAFE_CHARACTERS`). A person's step is no agent write: a
+place set to WRITE_WITH_APPROVAL asks nothing, but a place set to READ refuses it before a file is read (403
+`PLACE_READ_ONLY`, ddd-agents 0.38.0; see "A place set to READ for a person"). The agent's way
 into a connected drive is `copyFiles` (`transferIntoMount()`), under the place's level. Web:
 `useCopyDriveNodesIntoExternalDriveMutation` (`DriveExternalCopyFromDriveArg`).
 

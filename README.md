@@ -635,6 +635,16 @@ owner must connect again: the grant expired (`EXPIRED`) or, with ddd-agents 0.25
 
 A guard's refusal (level, limits) keeps its own answer.
 
+**A place set to READ** (ddd-agents 0.38.0): the owner of a connection sets a place (a root) to read only, and a
+person's writes there are refused too, the owner's included. The file manager shows such a place read only — the
+space facts and lists carry the lowered `level` (`READ`), `canWrite` / `canEdit` / `canTrash` false and
+`isPlaceReadOnly` (a stricter place inside a space, or one above its root, on the lists of its folders) — and new
+folder, rename, move, trash, upload, copy inside the drive and copy from our drive answer 403 with `reasonCode`
+`PLACE_READ_ONLY` and `agentConnectionDriveRootId` before anything is read, stored or scanned
+(`ExternalDriveAdminService::requireLevelFor()`, `ExternalDriveAdminService::findReadOnlyPlaceOfPerson()`). The
+screen hides those writes and says the refusal in the person's language. With ddd-agents before 0.38.0, or before the
+column of place levels exists, nothing changes. Details: the skill reference `external-drives-and-search.md`.
+
 **One request shape for every search** (`DriveSearchRequest`: `query`, `kinds`, `changedSince`, `changedUntil`,
 `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and `GET /search`;
 answers name `unsupportedFilters` and `isCut`. Our spaces have no content search; `GET /search` never covers connected
