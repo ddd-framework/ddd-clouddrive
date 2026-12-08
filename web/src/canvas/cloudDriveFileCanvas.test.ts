@@ -137,6 +137,14 @@ describe('the folder canvas of the cloud drive', () => {
     assert.equal(externalItemIdOfCanvasReference(null), null);
   });
 
+  it('reads a block that names its node as a numeric string, as before the facts', () => {
+    const folder = parseDriveFolderWidgetPayload(JSON.stringify({ driveNodeId: '812', name: 'Reports', path: '/Reports', spaceTitle: 'Library' }));
+    assert.equal(folder?.reference, 'drive/812');
+    assert.equal(folder?.driveNodeId, 812);
+    assert.equal(folder?.facts, null);
+    assert.equal(parseDriveFolderWidgetPayload(JSON.stringify({ externalItemId: '412' }))?.reference, 'external/412');
+  });
+
   it('refuses a block that names no node, and cuts long texts', () => {
     for (const payload of [undefined, null, '', 'not json', '[]', '"drive/40"', '{}', '{"driveNodeId":0}', '{"driveNodeId":"abc"}', '{"driveNodeId":1.5}', '{"driveNodeId":-3}']) {
       assert.equal(parseDriveFolderWidgetPayload(payload), null, String(payload));

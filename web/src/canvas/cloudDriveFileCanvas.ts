@@ -145,8 +145,9 @@ export const parseDriveFolderWidgetPayload = (payload: string | null | undefined
   }
   if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) return null;
   const record = fields as Record<string, unknown>;
-  const driveNodeId = typeof record.driveNodeId === 'number' ? folderIdOf(record.driveNodeId) : null;
-  const externalItemId = driveNodeId === null && typeof record.externalItemId === 'number' ? folderIdOf(record.externalItemId) : null;
+  // a numeric string names the node too, as before 0.16.0 (`Number(driveNodeId)`)
+  const driveNodeId = folderIdOf(record.driveNodeId);
+  const externalItemId = driveNodeId === null ? folderIdOf(record.externalItemId) : null;
   if (driveNodeId === null && externalItemId === null) return null;
   const path = textOf(record.path);
   const spaceTitle = textOf(record.spaceTitle);
