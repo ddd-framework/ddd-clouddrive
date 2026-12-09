@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.6
 
 - feat(agents): `trashDriveFiles` trashes a FILE the conversation made itself (its delegation tree's file changes
   added or downloaded it: `CloudDriveAgentFileChangesService::isNodeMadeInConversationOfCall()`) without the owner's
