@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.5
 
 - feat(storage): beside ddd-agents with the storage port (0.45.0 and later), the drive states its places for
   `describeStorage` (`CloudDriveStorageFactsProviderService`) LIVE from the drive service's settings: normal folders
