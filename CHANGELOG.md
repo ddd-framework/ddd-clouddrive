@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- feat(agents): `trashDriveFiles` trashes a FILE the conversation made itself (its delegation tree's file changes
+  added or downloaded it: `CloudDriveAgentFileChangesService::isNodeMadeInConversationOfCall()`) without the owner's
+  consent, also in a space that asks first; the answer says "(made in this conversation)". Folders, others' files and
+  connected drives keep the consent step; a read-only mount still refuses. `CloudDrive.Management`: own intermediate
+  material is deleted without asking once nothing depends on it.
+
 ## 0.17.5
 
 - feat(storage): beside ddd-agents with the storage port (0.45.0 and later), the drive states its places for

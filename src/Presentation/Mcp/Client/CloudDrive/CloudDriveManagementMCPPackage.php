@@ -273,15 +273,17 @@ class CloudDriveManagementMCPPackage extends MCPPackage
 
     /**
      * Moves files or folders of a mounted space to its trash (restorable for 30 days with restoreDriveFiles; a file of a
-     * writable connected drive into the provider's trash, through its connection). Only
-     * when the owner asked for it; never empties the trash. In the own drive use rm in the shell and commit.
+     * writable connected drive into the provider's trash, through its connection). A file this conversation made itself
+     * (added or downloaded, by the record of its file changes) is the agent's own material: trashed without the
+     * owner's consent, also in a space that asks first, and named as such. Everything else only when the owner asked
+     * for it; never empties the trash. In the own drive use rm in the shell and commit.
      *
      * @example {"paths": ["drivespaces/library/Brand/Entwurf.svg"]}
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::DELETE)]
     #[MCPToolRequiresOwnerConfirmation]
-    #[MCPToolSummary('Moves files or folders of a mounted drive space to its trash (restorable); only on the owner\'s request.')]
+    #[MCPToolSummary('Moves files or folders of a mounted drive space to its trash (restorable); files this conversation made itself freely, everything else only on the owner\'s request.')]
     public function trashDriveFiles(
         DriveFilesTrashRequestDto $requestDto,
         AgentDriveStoresService $agentDriveStoresService,
@@ -305,7 +307,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
-            $ownerConsentReservation = $this->requireWriteAllowed(
+            $isOwnMaterial = $this->isOwnMaterialOfConversation($callProvenance, $driveNode);
+            if ($isOwnMaterial && $agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
+                throw new ForbiddenException($this->buildReadOnlyRefusal($agentDriveMount, $callProvenance));
+            }
+            // the conversation's own material asks nobody; anything else passes the mount's write gate
+            $ownerConsentReservation = $isOwnMaterial ? null : $this->requireWriteAllowed(
                 $agentDriveMount,
                 $ownerConsentsService,
                 $callProvenance,
@@ -320,7 +327,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
             }
             $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_DELETED, $pathBeforeTrash);
-            $resultLines[] = '- trashed ' . $path . ' · restore with ' . $driveNode->buildReference();
+            $resultLines[] = '- trashed ' . $path . ($isOwnMaterial ? ' (made in this conversation)' : '') . ' · restore with ' . $driveNode->buildReference();
         }
         return DriveMcpResponseDto::withLines($resultLines);
     }
@@ -782,6 +789,20 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         /** @var CloudDriveAgentFileChangesService $cloudDriveAgentFileChangesService */
         $cloudDriveAgentFileChangesService = DDDService::instance()->getService(CloudDriveAgentFileChangesService::class);
         $cloudDriveAgentFileChangesService->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, $changeType, $path, $previousPath);
+    }
+
+    /**
+     * Whether a node is the conversation's own material: a FILE this conversation (its delegation tree) added or
+     * downloaded, by the record of its file changes. A folder never is (it may hold files of others).
+     */
+    protected function isOwnMaterialOfConversation(AgentToolCallProvenance $callProvenance, DriveNode $driveNode): bool
+    {
+        if (!$driveNode->isFile() || !CloudDriveAgentFileChangesService::isAvailable()) {
+            return false;
+        }
+        /** @var CloudDriveAgentFileChangesService $cloudDriveAgentFileChangesService */
+        $cloudDriveAgentFileChangesService = DDDService::instance()->getService(CloudDriveAgentFileChangesService::class);
+        return $cloudDriveAgentFileChangesService->isNodeMadeInConversationOfCall($callProvenance, $driveNode);
     }
 
     /**

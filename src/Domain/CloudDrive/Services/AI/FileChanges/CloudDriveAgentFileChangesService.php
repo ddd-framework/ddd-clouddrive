@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\AI\FileChanges;
 
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
+use DDD\Domain\AI\Entities\Conversations\AIConversation;
 use DDD\Domain\AI\Entities\Conversations\FileChanges\AIConversationFileChange;
 use DDD\Domain\AI\Entities\Conversations\FileChanges\AIConversationFileChangeDraft;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
@@ -50,6 +51,12 @@ class CloudDriveAgentFileChangesService extends Service
     /** @var string A folder created (the value of AIConversationFileChange::CHANGE_DIRECTORY_CREATED) */
     public const string CHANGE_DIRECTORY_CREATED = 'DIRECTORY_CREATED';
 
+    /** @var string A file the browser downloaded (the change type DOWNLOADED of the file changes of ddd-agents) */
+    public const string CHANGE_DOWNLOADED = 'DOWNLOADED';
+
+    /** @var string[] The changes that make a node material the conversation made itself */
+    public const array OWN_MATERIAL_CHANGE_TYPES = [self::CHANGE_ADDED, self::CHANGE_DIRECTORY_CREATED, self::CHANGE_DOWNLOADED];
+
     /** @var string[] Content types beside `text/*` whose bytes are a text */
     public const array TEXT_CONTENT_TYPES = [
         'application/json',
@@ -73,6 +80,27 @@ class CloudDriveAgentFileChangesService extends Service
     public static function isAvailable(): bool
     {
         return class_exists(AIConversationFileChangesService::class);
+    }
+
+    /**
+     * Whether the conversation of the call (its whole delegation tree) made this node itself: a recorded change of the
+     * tree added, downloaded or created it (the agent removes its own intermediate material without asking). False
+     * without a conversation, without the record or for a node without an id.
+     */
+    public function isNodeMadeInConversationOfCall(AgentToolCallProvenance $callProvenance, DriveNode $driveNode): bool
+    {
+        $aiConversationFileChangesService = $this->findRecorderOfCall($callProvenance);
+        if ($aiConversationFileChangesService === null || !$callProvenance->conversation instanceof AIConversation || !isset($driveNode->id)) {
+            return false;
+        }
+        foreach ($aiConversationFileChangesService->findOfConversationTree($callProvenance->conversation)->getElements() as $aiConversationFileChange) {
+            if (($aiConversationFileChange->driveNodeId ?? null) === (int)$driveNode->id
+                && in_array($aiConversationFileChange->changeType ?? null, static::OWN_MATERIAL_CHANGE_TYPES, true)
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

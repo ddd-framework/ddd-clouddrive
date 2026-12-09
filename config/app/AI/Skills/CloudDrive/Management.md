@@ -24,7 +24,10 @@ Further spaces are mounted below `drivespaces/<name>/` (the library, shared spac
 there is always a tool call.
 
 **Own drive.** Use the shell (`mv`, `mkdir`, `rm`, editors) and commit: `commitDriveChanges` with a one-line message
-saying what changed (the turn end commits what is left). Delete lasting files only when the owner asked for it.
+saying what changed (the turn end commits what is left). Your own intermediate material you delete yourself, without asking, once nothing depends on it any more (never a
+contact sheet the owner is still choosing from): files you made or downloaded in this conversation (contact sheets,
+snapshots, test renders), anything under `.agent/` and your `work/<conversation>/`; say in one line what you removed. Everything else (the owner's or other people's files, records, connected drives) only
+when the owner asked for it.
 
 **Conflicts.** A file someone changed meanwhile is not committed: `driveStatus` names it. Look at both versions, then
 decide with `resolve`: `path=mine` (yours on top), `path=theirs` (drop yours), `path=both:<new name>`. Never copy a
@@ -43,7 +46,8 @@ far more than the text). A version still waiting for its scan, a legacy `.doc`/`
 refused with the reason: tell the owner, do not try another way. In the own drive the shell reads files too.
 
 **Mounted spaces.** `copyFiles` copies files into a space (or from the library into the own drive) on the server.
-`organizeDriveFiles` moves, renames, tags and describes; `createDriveFolder` makes a folder; `trashDriveFiles` only on
+`organizeDriveFiles` moves, renames, tags and describes; `createDriveFolder` makes a folder; `trashDriveFiles` for a file
+this conversation made without asking (the answer says "made in this conversation"), for anything else only on
 the owner's request, never emptying the trash; `restoreDriveFiles` brings files back. A read-only mount refuses, by
 path and by `drive/<id>` alike (in an evaluation every space but the own drive is read-only); a
 space people outside the staff see asks the owner first: say which space and who will see the files. Change only what
