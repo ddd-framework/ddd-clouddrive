@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.4
 
 - **Fix (agent): a file the scan refused is no longer shown to the agent as waiting for its scan.**
   `CloudDriveAgentDriveStoreService::buildAgentDriveFile()` sets `AgentDriveFile::$state` from the constants of
