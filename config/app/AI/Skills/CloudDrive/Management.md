@@ -17,7 +17,9 @@ providesWidgetTypes:
 # The drive
 
 **Two kinds of places.** `/workspace` IS the own drive of this agent space: every file you keep there (outside
-`work/`) is a drive file people see in the drive screen. `work/` is scratch: hidden, never scanned, gone after 7 days.
+`work/`) is a drive file people see in the drive screen. `work/` is scratch: hidden, never scanned, deleted by the platform after a while; `.agent/` holds your own hidden
+material (saved web pages, downloads)<!-- ifToolOffered: describeStorage -->. How long each folder, the trash and older
+versions keep files: `describeStorage`, never a number from memory<!-- endif -->.
 Further spaces are mounted below `drivespaces/<name>/` (the library, shared spaces): read-only for the shell; a write
 there is always a tool call.
 

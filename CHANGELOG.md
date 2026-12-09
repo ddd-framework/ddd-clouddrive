@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- feat(storage): beside ddd-agents with the storage port (0.45.0 and later), the drive states its places for
+  `describeStorage` (`CloudDriveStorageFactsProviderService`) LIVE from the drive service's settings: normal folders
+  (kept until someone deletes them), each system folder of `systemFolders` (hidden, its `expiryDays` and `scan`;
+  `.agent` without expiry is said to be kept and cleaned up by nobody), the trash and older versions of the own
+  drive's space kind, mounted spaces and connected drives; a service that does not answer is stated as unknown.
+- docs(skill): `CloudDrive.Management` no longer names `work/`'s 7 days; it names `.agent/` and `describeStorage`.
+
 ## 0.17.4
 
 - **Fix (agent): a file the scan refused is no longer shown to the agent as waiting for its scan.**

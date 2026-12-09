@@ -64,6 +64,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The record of file changes of ddd-agents: the drive tools' record registers only beside it */
     public const string AGENT_FILE_CHANGES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AIConversationFileChangesService';
 
+    /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
+    public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
+
     public static function getOwnedNamespaces(): array
     {
         return self::OWNED_NAMESPACES;
@@ -102,6 +105,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\SavePrecheck\\' => self::AGENTS_SAVE_PRECHECK_CLASS,
             // a class below FileChanges\\ needs the record of file changes of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileChanges\\' => self::AGENT_FILE_CHANGES_CLASS,
+            // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
             // external drives (spaces of a drive connection) need AgentConnections of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\External\\' => self::AGENT_CONNECTIONS_CLASS,
