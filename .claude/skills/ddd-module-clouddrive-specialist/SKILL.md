@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (place levels, copy from our drive), search and trash over every space, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title or a rename throws ServiceNotFoundException, an upload asks when a name is taken, a writer empties the trash, an uploader shows as account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names a space it has not mounted or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving files into Google Drive, own canvas parts, an unstyled chat card, a spoofed name, or wiring the drive for the agent, browser or evals."
+description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (levels, copy from our drive), search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties the trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, own canvas parts, unstyled chat cards, a spoofed name, how long the agent's files are kept, or wiring the drive for the agent, browser or evals."
 metadata:
   author: mgamadeus
   version: 0.17.4
@@ -184,7 +184,10 @@ the writes and refuses them with 403 `PLACE_READ_ONLY` before any work (`Externa
   read-only there unless the case names them in `writableMounts` (ddd-agents ≥ 0.21.2, `isMountWritableInEvalCase()`).
 - `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces; system folders `work/`,
   `.agent/` only when `in` names a folder inside one), `CloudDriveAgentFileChangesService`
-  records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck.
+  records a call's file changes, `CloudDriveAgentDriveSavePrecheckService` runs the import precheck,
+  `CloudDriveStorageFactsProviderService` states the drive's places and their lifetimes for `describeStorage`, live from
+  the service's settings (ddd-agents ≥ 0.45.0, gated by `CloudDriveModule::AGENT_STORAGE_FACTS_PROVIDER_CLASS`;
+  [references/agent-part.md](references/agent-part.md) "Storage facts").
 - External spaces mount as `external/<space id>`, also for a call without an agent space (the space part is the seam
   `addSpaceMountsOfCall()`). The mode follows the effective FILES level of the place (ddd-agents 0.36.0): READ →
   read-only, WRITE_WITH_APPROVAL → consent, SEND_BY_RULE → writes; every write through the mount is one

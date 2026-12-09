@@ -1,12 +1,12 @@
 # The agent part (with mgamadeus/ddd-agents)
 
 Contents: the drive store and mounts · eval scratch drives · findFiles in the drive (stem search) · imports for the agent · the save
-precheck · file changes of a call · external drives for the agent · the bytes of a connection step · the Management
+precheck · file changes of a call · storage facts (describeStorage) · external drives for the agent · the bytes of a connection step · the Management
 skill · traps.
 
 Classes below `Services\AI\` register only beside ddd-agents (`CloudDriveModule::getNamespacesRequiringClasses()`);
-`…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Browser\` the
-browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
+`…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Storage\` the
+storage facts port (ddd-agents 0.45.0), `…\Browser\` the browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
 the call acts for (the operator as `onBehalfOfPrincipalKey`); own drives and scratch drives are found and created by
 their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls no general client service takes are in
 `AgentDriveServiceCallsService`.
@@ -126,9 +126,9 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
-**System folders** (`work/`: the sandbox's scratch of every conversation, 7 days, not malware-scanned; `.agent/`: the
-agent's hidden material such as saved web pages, no expiry, scanned; the service's `systemFolders` with `expiryDays`
-and `scan`; a file moved out of one becomes an ordinary file, and what was never scanned is scanned first, pending
+**System folders** (`work/`: the sandbox's scratch of every conversation, expires, not malware-scanned; `.agent/`: the
+agent's hidden material such as saved web pages, scanned; the service's `systemFolders` with `expiryDays`
+and `scan` decide the lifetime and the scan, never a number in a text: see "Storage facts"; a file moved out of one becomes an ordinary file, and what was never scanned is scanned first, pending
 until then): `findFiles` over a whole mount or below an
 ordinary folder never answers them; with `in` naming a folder inside one (`work/<conversation>`, `.agent/web`) it
 searches there (`CloudDriveAgentDriveFileFinderService::includesSystemNodesBelow()`). The choice is always sent as
@@ -195,6 +195,30 @@ copy the rule refuses is never put to the owner.
 limit, read through `DriveVersionsService::readVersionContent()` under the acting account's rights, released content
 only) and `recordNodeChange()` (moved, renamed, trashed, restored, created). A failing record is logged and skipped;
 it never fails the tool.
+
+## Storage facts (`describeStorage`)
+
+`CloudDriveStorageFactsProviderService` implements the port `AgentStorageFactsProvider` of ddd-agents 0.45.0 (tag
+`ai.agent_storage_facts_provider`, autoconfigured): `describeStorage` lists its places and a storing tool names the
+lifetime of its folder. It registers only when the port exists: the namespace `…\Services\AI\Storage\` is gated by
+`CloudDriveModule::AGENT_STORAGE_FACTS_PROVIDER_CLASS` in `getNamespacesRequiringClasses()`; beside an older
+ddd-agents the class is neither a service nor loaded. Everything is read LIVE from the drive service's settings
+(`DriveServiceSettingsService::getSettings()`, cached `CACHE_SECONDS`), never a number in code or a skill text:
+
+- the own drive's normal folders: kept until someone deletes them, scanned; a deleted file goes to the trash;
+- one place per entry of `systemFolders` (`work/`, `.agent/`, any the service adds): hidden, scanned as `scan` says
+  (`getUnscannedSystemFolderNames()`), trashed `expiryDays` after the last change; without `expiryDays` it is said to
+  be kept until someone deletes it, cleaned up by nobody;
+- the trash (`trashRetentionDays`) and older versions (`keptVersions`, `versionRetentionDays`) of the own drive's space
+  kind (`findSpaceKindSetting(DriveSpace::OWN_DRIVE_SPACE_KIND, …)`, falling back to `default`);
+- the mounted spaces `drivespaces/<name>/`, and the connected drives `external/<id>` only while AgentConnections is
+  switched on.
+
+A drive service that does not answer its settings gives one place whose lifetime says "unknown right now" with the
+reason: stated, never left out and never failing the tool. A host changes the wording by a subclass (the constants
+`SYSTEM`, `OTHER_DRIVES_SYSTEM`, `DRIVE_MAINTENANCE`, `SYSTEM_FOLDER_CONTENTS` and the protected `build…()` methods).
+The skill text `CloudDrive.Management` names no lifetime; it points at `describeStorage` (only when that tool is
+offered).
 
 ## External drives for the agent
 
