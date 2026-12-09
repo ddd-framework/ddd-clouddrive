@@ -18,6 +18,17 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
   `DriveImportsService`; the owner's consent of a mount whose effective write mode is `WRITE_WITH_CONSENT` counts as
   the flow rule's consent.
+- **File states** (`AgentDriveFile::$state`, built by `buildAgentDriveFile()` through the protected
+  `findAgentDriveFileStateOfNode()`): a file whose newest version is not its current one gets the state of that
+  version's blob scan (`DriveBlob::findScanStatus()`, read with D5 `findVersionStates()`): INFECTED is
+  `AgentDriveFile::STATE_QUARANTINED`, BLOCKED (type policy, above the scanner's limit) `AgentDriveFile::STATE_BLOCKED`,
+  anything else (waiting, a failed scan that runs again, no answer) `AgentDriveFile::STATE_PENDING_SCAN`; ddd-agents
+  words the refused ones "… by the scan, will not be available" (`AgentDriveFile::buildStateText()`). Otherwise content
+  of a third party is `AgentDriveFile::STATE_WRITTEN_BY_THIRD_PARTY`. `listDriveFiles()` reads the scan states of a
+  page in one call (`prefetchScanStatusesOfNewestVersions()`); a refused or failed lookup keeps `pending scan` and
+  never fails the listing. The constants come with ddd-agents 0.40.0: before it (`hasAgentDriveFileStateConstants()`
+  false) every unreleased newest version stays `pending scan` and the service is not asked. A file card keeps the
+  state the drive service gave it (`buildAgentDriveFileOfCard()`).
 - Mounts: `DriveSpaceMountResolverService` (a host overrides it at the same path); by default one own drive per agent
   space at `spaceKey` `agentSpace:<agentSpaceId>` (`buildOwnDriveSpaceKey()`, kind `agentSpace`, owner `account:<id>`
   of the agent space), created on first use (`findOrCreateOwnDriveSpace()`, the service's unique key decides between

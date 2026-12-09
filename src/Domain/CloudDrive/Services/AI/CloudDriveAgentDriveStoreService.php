@@ -45,6 +45,7 @@ use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
@@ -63,6 +64,12 @@ use Throwable;
 class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget, AgentDriveFolderTarget
 {
     public const string STORE_NAME = 'clouddrive';
+
+    /**
+     * @var array<int, string|null> The scan status of a newest version that is not the current one, by version id, read
+     *      in one call for a listed page ({@see prefetchScanStatusesOfNewestVersions()}); emptied after the page
+     */
+    protected array $prefetchedScanStatusesByVersionId = [];
 
     public function getStoreName(): string
     {
@@ -238,9 +245,15 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         );
         $childNodes = $driveNodeListPage->driveNodes;
         $nextCursor = $driveNodeListPage->nextCursor;
-        foreach ($childNodes->getElements() as $childNode) {
-            $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $childNode, rtrim($agentDriveListing->path, '/'));
-            $agentDriveListing->agentDriveFiles->add($agentDriveFile);
+        // the scan states of the page's unreleased newest versions in one call, not one per file
+        $this->prefetchScanStatusesOfNewestVersions((int)$driveNode->driveSpaceId, $childNodes->getElements());
+        try {
+            foreach ($childNodes->getElements() as $childNode) {
+                $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $childNode, rtrim($agentDriveListing->path, '/'));
+                $agentDriveListing->agentDriveFiles->add($agentDriveFile);
+            }
+        } finally {
+            $this->prefetchedScanStatusesByVersionId = [];
         }
         $agentDriveListing->nextCursor = $nextCursor;
         $agentDriveListing->totalCount = static::buildListingTotalCount($driveNode, $includesSystemNodes, $cursor, $nextCursor, $childNodes->count());
@@ -783,13 +796,125 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveFile->childCount = $driveNode->isFolder() ? (int)$driveNode->childCount : null;
         $agentDriveFile->description = $driveNode->description;
         $agentDriveFile->tags = $driveNode->getTagList();
-        if ($driveNode->isFile() && $driveNode->latestVersionId !== null && $driveNode->currentVersionId !== $driveNode->latestVersionId) {
-            $agentDriveFile->state = 'pending scan';
-        } elseif ($driveNode->isContentUntrusted) {
-            $agentDriveFile->state = 'written by a third party';
-        }
+        $agentDriveFile->state = $this->findAgentDriveFileStateOfNode($driveNode);
         $this->applyOpenLink($agentDriveFile, $driveNode);
         return $agentDriveFile;
+    }
+
+    /**
+     * The state the agent reads for a node ({@see AgentDriveFile::$state}): a newest version that is not the current one
+     * is `pending scan`, `blocked` (refused by the type policy or above the scanner's limit) or `quarantined` (the
+     * malware scan found something) by the scan status of its blob; otherwise content of a third party is
+     * `written by a third party`; null for a plain file and a folder. With a ddd-agents before 0.40.0 (no `STATE_*`
+     * constants on {@see AgentDriveFile}) every unreleased newest version stays `pending scan` and the service is not asked.
+     */
+    protected function findAgentDriveFileStateOfNode(DriveNode $driveNode): ?string
+    {
+        $hasUnreleasedNewestVersion = static::hasUnreleasedNewestVersion($driveNode);
+        if (!static::hasAgentDriveFileStateConstants()) {
+            if ($hasUnreleasedNewestVersion) {
+                return 'pending scan';
+            }
+            return $driveNode->isContentUntrusted ? 'written by a third party' : null;
+        }
+        if ($hasUnreleasedNewestVersion) {
+            return static::mapScanStatusToAgentDriveFileState($this->findScanStatusOfNewestVersion($driveNode));
+        }
+        return $driveNode->isContentUntrusted ? AgentDriveFile::STATE_WRITTEN_BY_THIRD_PARTY : null;
+    }
+
+    /** Whether the installed ddd-agents names the drive file states as constants (`AgentDriveFile::STATE_*`, 0.40.0) */
+    protected static function hasAgentDriveFileStateConstants(): bool
+    {
+        return defined(AgentDriveFile::class . '::STATE_BLOCKED');
+    }
+
+    /** A file whose newest version is not its current one: it waits for its scan, or the scan refused it */
+    protected static function hasUnreleasedNewestVersion(DriveNode $driveNode): bool
+    {
+        return $driveNode->isFile() && $driveNode->latestVersionId !== null && $driveNode->currentVersionId !== $driveNode->latestVersionId;
+    }
+
+    /**
+     * The agent's state of a newest version that is not released, by its scan status ({@see DriveBlob::findScanStatus()}):
+     * INFECTED is quarantined, BLOCKED blocked; any other status, or none known (the lookup failed), stays
+     * `pending scan` (a failed scan is run again, a purge removes the version). Needs the constants of ddd-agents 0.40.0.
+     */
+    protected static function mapScanStatusToAgentDriveFileState(?string $scanStatus): string
+    {
+        return match ($scanStatus) {
+            DriveBlob::SCAN_STATUS_INFECTED => AgentDriveFile::STATE_QUARANTINED,
+            DriveBlob::SCAN_STATUS_BLOCKED => AgentDriveFile::STATE_BLOCKED,
+            default => AgentDriveFile::STATE_PENDING_SCAN,
+        };
+    }
+
+    /**
+     * The scan status of the node's newest version: from the page's prefetch when listed, else one D5 call; null when
+     * the service does not answer it (the caller keeps `pending scan`)
+     */
+    protected function findScanStatusOfNewestVersion(DriveNode $driveNode): ?string
+    {
+        $latestVersionId = (int)$driveNode->latestVersionId;
+        if (array_key_exists($latestVersionId, $this->prefetchedScanStatusesByVersionId)) {
+            return $this->prefetchedScanStatusesByVersionId[$latestVersionId];
+        }
+        return $this->findScanStatusesOfVersionIds((int)$driveNode->driveSpaceId, [$latestVersionId])[$latestVersionId] ?? null;
+    }
+
+    /**
+     * Reads the scan statuses of the unreleased newest versions among the nodes in one D5 call, for the listing that
+     * builds their files next; nothing without the state constants or without such a version
+     *
+     * @param DriveNode[] $driveNodes
+     */
+    protected function prefetchScanStatusesOfNewestVersions(int $driveSpaceId, array $driveNodes): void
+    {
+        $this->prefetchedScanStatusesByVersionId = [];
+        if (!static::hasAgentDriveFileStateConstants()) {
+            return;
+        }
+        $latestVersionIds = [];
+        foreach ($driveNodes as $driveNode) {
+            if (static::hasUnreleasedNewestVersion($driveNode)) {
+                $latestVersionIds[] = (int)$driveNode->latestVersionId;
+            }
+        }
+        if ($latestVersionIds === []) {
+            return;
+        }
+        $scanStatusesByVersionId = $this->findScanStatusesOfVersionIds($driveSpaceId, $latestVersionIds);
+        foreach ($latestVersionIds as $latestVersionId) {
+            $this->prefetchedScanStatusesByVersionId[$latestVersionId] = $scanStatusesByVersionId[$latestVersionId] ?? null;
+        }
+    }
+
+    /**
+     * The scan statuses of versions by id (D5, under the caller's rights); a version the service does not answer is
+     * missing, a refused or failed call answers nothing (a state line is no reason to fail a listing)
+     *
+     * @param int[] $driveFileVersionIds
+     * @return array<int, string> scan status by version id
+     */
+    protected function findScanStatusesOfVersionIds(int $driveSpaceId, array $driveFileVersionIds): array
+    {
+        try {
+            $versionStatesById = $this->getAgentDriveServiceCallsService()->findVersionStates($driveFileVersionIds, $driveSpaceId > 0 ? $driveSpaceId : null);
+        } catch (BadRequestException|ForbiddenException|NotFoundException|InternalErrorException $lookupRefusal) {
+            DDDService::instance()->getLogger()->info('[CloudDrive] the scan states of unreleased versions were not read', ['reason' => $lookupRefusal->getMessage()]);
+            return [];
+        }
+        $scanStatusesByVersionId = [];
+        foreach ($versionStatesById as $versionId => $versionState) {
+            if (!isset($versionState->blobState)) {
+                continue;
+            }
+            $driveBlob = new DriveBlob();
+            $driveBlob->state = (string)$versionState->blobState;
+            $driveBlob->stateReasonCode = isset($versionState->blobStateReasonCode) ? (string)$versionState->blobStateReasonCode : null;
+            $scanStatusesByVersionId[(int)$versionId] = $driveBlob->findScanStatus();
+        }
+        return $scanStatusesByVersionId;
     }
 
     /**

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Fix (agent): a file the scan refused is no longer shown to the agent as waiting for its scan.**
+  `CloudDriveAgentDriveStoreService::buildAgentDriveFile()` sets `AgentDriveFile::$state` from the constants of
+  ddd-agents 0.40.0: an unreleased newest version is `STATE_QUARANTINED` when the malware scan found something,
+  `STATE_BLOCKED` when the type policy or the scanner's size limit refused it, else `STATE_PENDING_SCAN`; content of a
+  third party is `STATE_WRITTEN_BY_THIRD_PARTY`. The model reads "blocked by the scan, will not be available" instead of
+  "pending scan" and stops waiting for such a file. The scan state is read from the drive service (one call per listed
+  page, one per file elsewhere, only for files with an unreleased newest version); a failed lookup keeps
+  `pending scan`. With a ddd-agents before 0.40.0 nothing changes: `pending scan` for every unreleased version, no
+  extra call.
+- **Chore:** develops against ddd-agents 0.41.0 (require-dev).
+
 ## 0.17.3
 
 - **Fix (agent): the browser's file sink names each stored file's drive reference.** `CloudDriveBrowserFileSinkService`
