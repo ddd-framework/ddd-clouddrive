@@ -7,7 +7,7 @@ skill · traps.
 Classes below `Services\AI\` register only beside ddd-agents (`CloudDriveModule::getNamespacesRequiringClasses()`);
 `…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Storage\` the
 storage facts port (ddd-agents 0.45.0), `…\ConversationFiles\` the conversation files ports
-(`CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`), `…\Browser\` the browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
+(ddd-agents 0.46.0, `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`), `…\Browser\` the browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
 the call acts for (the operator as `onBehalfOfPrincipalKey`); own drives and scratch drives are found and created by
 their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls no general client service takes are in
 `AgentDriveServiceCallsService`.
@@ -231,8 +231,8 @@ offered).
 
 ## Files of a conversation (workspace view)
 
-For ddd-agents' conversation view "what the agent does in the workspace" (`…\ConversationFiles\`, the release of ddd-agents
-after 0.44.0 that carries the ports):
+For ddd-agents' conversation view "what the agent does in the workspace" (`…\ConversationFiles\`, ddd-agents 0.46.0, the
+floor of the package since 0.18.0: Composer `conflict` `<0.46.0`):
 
 - `CloudDriveAgentConversationFilesRecorderService` implements `AgentConversationFilesRecorder`: the files one slice
   of a download stored become `DOWNLOADED` rows of source `WEB` (no diff; `sourceUrl`, `agentBackgroundJobId`,
@@ -256,6 +256,21 @@ after 0.44.0 that carries the ports):
   `files.folderCreated`, `files.saved` (commit). Target FILE or FOLDER when one item changed, counts in `files` and
   `folders`, file references of the files left in place (none for a trash); a commit's conflicts (`CONFLICT`),
   refused paths (`REFUSED`) and committed versions the drive does not release (the blob's reason code) are issues.
+- The outcome builders are public statics of `CloudDriveManagementMCPPackage` (a host subclass overrides them):
+  `buildNodesOutcome($actionKey, DriveChangedNodes $changedNodes, $externalPaths = [], $withFileReferences = true)`
+  (nodes of our drive; `DriveChangedNodes` is the set of `DriveChangedNode`, each `DriveChangedNode::of($agentDriveMount,
+  $driveNode, $nodePath)`, keyed by object so the same node changed twice counts twice; `$externalPaths` are the paths of
+  connected-drive items), `CloudDriveManagementMCPPackage::buildExternalItemOutcome()` (one item of a connected drive), `CloudDriveManagementMCPPackage::buildCommitOutcome()` (a
+  commit: status DONE, PARTIAL, FAILED or NOTHING by committed files and issues), `CloudDriveManagementMCPPackage::findOrganizeActionKey()` (which
+  `files.*` key an organize call reports: rename, move or description). Counts use
+  `CloudDriveManagementMCPPackage::OUTCOME_UNIT_FILES` and `CloudDriveManagementMCPPackage::OUTCOME_UNIT_FOLDERS`.
+  `CloudDriveManagementMCPPackage::isOutcomeReportingAvailable()` checks `ToolCallOutcome` and `reportOutcome()`; with the 0.46.0 floor it is always
+  true, it stays as a guard for a host that patches ddd-agents down.
+- What a reader of the view gets: an outcome names the workspace path, node id and node reference of what the call
+  changed in the call's own mounts (the same paths the conversation's tool answers name); whether a reader may open,
+  preview or download a file is decided only by the file states provider under the reader's rights; a file outside
+  them carries only its scan state, never node, space or reason. The recorder's source address is shortened (no query)
+  by ddd-agents when it writes the row.
 
 ## External drives for the agent
 

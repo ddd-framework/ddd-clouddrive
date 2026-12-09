@@ -65,7 +65,7 @@ class CloudDriveModule extends DDDModule
     public const string AGENT_FILE_CHANGES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AIConversationFileChangesService';
 
     /**
-     * @var string The conversation files port of ddd-agents (after 0.44.0): the drive's recorder of downloaded files
+     * @var string The conversation files port of ddd-agents (0.46.0): the drive's recorder of downloaded files
      *     and the scan states of a conversation's files register only beside it
      */
     public const string AGENT_CONVERSATION_FILES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AgentConversationFilesRecorder';

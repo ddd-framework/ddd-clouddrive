@@ -129,7 +129,8 @@ composer require mgamadeus/ddd-clouddrive
 ```
 
 Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.59.0, `symfony/http-client`; beside the agent
-`mgamadeus/ddd-agents` 0.17 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`). The drive service
+`mgamadeus/ddd-agents` 0.46.0 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`; the npm side
+keeps `@mgamadeus/ddd-agents` 0.17). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
 archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`, 0.4.0 for
 picture facts, file origins and the `origin` filter, `canEmptyTrash` and a card's `parentNodeId` / `aiImageKind` (an
@@ -683,6 +684,12 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   `rescanDriveFileVersion`, `setDriveSpaceSettings`, `showDriveFolder`, `showDriveLocation`; widgets `DriveFolder` and
   `DriveLocation`. `showDriveFolder` opens folders of connected drives too and writes the card's facts (counts, up to
   four thumbnails, more than the first page).
+- **Conversation workspace view** (ddd-agents 0.46.0): the write tools report an outcome through
+  `AgentToolCallProvenance::reportOutcome()` (`files.moved`, `files.renamed`, `files.described`, `files.trashed`,
+  `files.restored`, `files.folderCreated`, `files.saved`); `CloudDriveAgentConversationFilesRecorderService` records a
+  download's files, `CloudDriveAgentConversationFileStatesProviderService` answers their scan states under the
+  reader's drive rights (gate `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`;
+  [agent-part.md](.claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md) "Files of a conversation").
 - **Connected drives writable by place** (ddd-agents 0.36.0): a connected drive mounts read-only, with consent or
   writable by the effective FILES level of its place; create folder, rename, move and trash through the mount, and
   `copyFiles` into it, are each one outward step of the connection. An older ddd-agents keeps them read-only.

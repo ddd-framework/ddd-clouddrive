@@ -7,8 +7,8 @@ canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.15 (the file manager's 
 `navigator`, `renderOverview`,
 `renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
 viewer's `headerVariant` and `eyebrow` since 0.11) and `@mgamadeus/ddd-agents` 0.17 (`useCanvasTitleSlot()` since
-0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import; `registerComposedNodeSchemaPart()` since 0.17, the floor of this
-release, together with the Composer side).
+0.13, `useCanvasLabel()` since 0.14: the canvas imports it, an older ddd-agents breaks the `./canvas` import; `registerComposedNodeSchemaPart()` since 0.17, the npm floor; the Composer
+side needs `mgamadeus/ddd-agents` 0.46.0).
 
 ## API client
 

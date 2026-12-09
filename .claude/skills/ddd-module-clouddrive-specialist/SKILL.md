@@ -1,9 +1,9 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places (levels), search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a deleted record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, own canvas parts, unstyled chat cards, a spoofed name, how long the agent's files are kept, the agent trashed its own file, or wiring the drive for agent, browser, evals."
+description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places, search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, own canvas parts, unstyled chat cards, a spoofed name, agent file lifetimes, the agent trashed its own file, no drive outcomes in the conversation view, or wiring agent, browser, evals."
 metadata:
   author: mgamadeus
-  version: 0.17.6
+  version: 0.18.0
   framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
@@ -88,7 +88,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    builders without React; routes under a path parameter: `createCloudDriveApi({ baseApi, apiPrefixOf })` and
    `forScope(scope)` ([references/web-screen-and-places.md](references/web-screen-and-places.md),
    [references/web-exports.md](references/web-exports.md)).
-9. **With ddd-agents:** `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in
+9. **With ddd-agents** (0.46.0 or newer since 0.18.0, Composer `conflict` `<0.46.0`; update both in one step):
+   `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in
    `config/app/AI/skillPackages.php`; `app:agent:check-installation` reports `driveRenditions` (service status) and the
    mirror tables.
 
@@ -190,6 +191,15 @@ the writes and refuses them with 403 `PLACE_READ_ONLY` before any work (`Externa
   `CloudDriveStorageFactsProviderService` states the drive's places and their lifetimes for `describeStorage`, live from
   the service's settings (ddd-agents ≥ 0.45.0, gated by `CloudDriveModule::AGENT_STORAGE_FACTS_PROVIDER_CLASS`;
   [references/agent-part.md](references/agent-part.md) "Storage facts").
+- Conversation workspace view (ddd-agents 0.46.0): the Management write tools report a `ToolCallOutcome` through
+  `AgentToolCallProvenance::reportOutcome()` (`files.moved`, `files.renamed`, `files.described`, `files.trashed`,
+  `files.restored`, `files.folderCreated`, `files.saved`; builders `CloudDriveManagementMCPPackage::buildNodesOutcome()`
+  over `DriveChangedNodes` / `DriveChangedNode`, `buildCommitOutcome()`, `buildExternalItemOutcome()`);
+  `CloudDriveAgentConversationFilesRecorderService` records a download's files as `DOWNLOADED`,
+  `CloudDriveAgentConversationFileStatesProviderService` answers their scan states under the READER's rights (outside
+  them: state only, no node, space or reason; `STATE_ONLY_SYSTEM_JOB`), both gated by
+  `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS` ([references/agent-part.md](references/agent-part.md) "Files of a
+  conversation").
 - External spaces mount as `external/<space id>`, also for a call without an agent space (the space part is the seam
   `addSpaceMountsOfCall()`). The mode follows the effective FILES level of the place (ddd-agents 0.36.0): READ →
   read-only, WRITE_WITH_APPROVAL → consent, SEND_BY_RULE → writes; every write through the mount is one
