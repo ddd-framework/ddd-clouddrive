@@ -45,10 +45,10 @@ use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
-use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use Exception;
 use Throwable;
 
 /**
@@ -891,7 +891,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
 
     /**
      * The scan statuses of versions by id (D5, under the caller's rights); a version the service does not answer is
-     * missing, a refused or failed call answers nothing (a state line is no reason to fail a listing)
+     * missing, a refused or failed call (any status, the service unreachable) answers nothing (a state line is no reason
+     * to fail a listing)
      *
      * @param int[] $driveFileVersionIds
      * @return array<int, string> scan status by version id
@@ -900,7 +901,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     {
         try {
             $versionStatesById = $this->getAgentDriveServiceCallsService()->findVersionStates($driveFileVersionIds, $driveSpaceId > 0 ? $driveSpaceId : null);
-        } catch (BadRequestException|ForbiddenException|NotFoundException|InternalErrorException $lookupRefusal) {
+        } catch (Exception $lookupRefusal) {
             DDDService::instance()->getLogger()->info('[CloudDrive] the scan states of unreleased versions were not read', ['reason' => $lookupRefusal->getMessage()]);
             return [];
         }

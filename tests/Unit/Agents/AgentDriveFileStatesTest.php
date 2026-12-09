@@ -24,6 +24,9 @@ class AgentDriveFileStatesTest extends TestCase
     /** @var array<int, array{0: string, 1: string|null}> blob state and reason code by version id */
     protected array $blobStatesByVersionId = [];
 
+    /** @var int|null A status the version query answers with instead of its items (a refused or failed lookup) */
+    protected ?int $versionQueryRefusalStatus = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -34,6 +37,9 @@ class AgentDriveFileStatesTest extends TestCase
         $this->recordingDriveService = new RecordingDriveService(function (string $method, string $path, string $body): array {
             if (!str_ends_with($path, '/versions/query')) {
                 return [404, ['error' => 'unexpected ' . $path]];
+            }
+            if ($this->versionQueryRefusalStatus !== null) {
+                return [$this->versionQueryRefusalStatus, ['error' => 'refused', 'reasonCode' => 'TEST_REFUSAL']];
             }
             $items = [];
             foreach (json_decode($body, true)['driveFileVersionIds'] ?? [] as $versionId) {
@@ -88,6 +94,18 @@ class AgentDriveFileStatesTest extends TestCase
         $stateOfNodeStoreService = new StateOfNodeCloudDriveAgentDriveStoreService();
         self::assertSame(AgentDriveFile::STATE_PENDING_SCAN, $stateOfNodeStoreService->findStateOfNode(static::buildFileNode(11)));
         self::assertSame(AgentDriveFile::STATE_PENDING_SCAN, $stateOfNodeStoreService->findStateOfNode(static::buildFileNode(99)));
+    }
+
+    public function testARefusedOrFailedLookupKeepsPendingScanAndNeverFailsTheListing(): void
+    {
+        $this->blobStatesByVersionId[11] = [DriveBlob::STATE_BLOCKED, DriveBlob::STATE_REASON_CODE_SCAN_INFECTED];
+        foreach ([400, 401, 403, 404, 409, 500, 503] as $refusalStatus) {
+            $this->versionQueryRefusalStatus = $refusalStatus;
+            $stateOfNodeStoreService = new StateOfNodeCloudDriveAgentDriveStoreService();
+            $stateOfNodeStoreService->prefetchStatesOfPage(7, [static::buildFileNode(11)]);
+            self::assertSame(AgentDriveFile::STATE_PENDING_SCAN, $stateOfNodeStoreService->findStateOfNode(static::buildFileNode(11)), 'status ' . $refusalStatus);
+            self::assertSame(AgentDriveFile::STATE_PENDING_SCAN, (new StateOfNodeCloudDriveAgentDriveStoreService())->findStateOfNode(static::buildFileNode(11)), 'status ' . $refusalStatus);
+        }
     }
 
     public function testContentOfAThirdPartyIsMarkedAndAPlainFileOrFolderHasNoState(): void
