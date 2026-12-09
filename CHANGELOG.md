@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking (hosts):** the ddd-agents floor is now 0.46.0 (Composer `conflict` `<0.46.0`): the drive tools report
+  their outcomes through ddd-agents 0.46. A host updates ddd-agents in the same step.
+- **Feature (agent): the drive's part of the conversation view of the agent's work.** Needs the release of ddd-agents
+  after 0.45.0 with the conversation files ports; below it nothing registers (`…\ConversationFiles\`,
+  `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`).
+  - `CloudDriveAgentConversationFilesRecorderService` (`AgentConversationFilesRecorder`): the files of one download
+    slice become `DOWNLOADED` changes of source `WEB` with mount kind, space and node of each stored path (read as the
+    download's operator), source address, background job, file role, size, hash and type, written in one call through
+    `AIConversationFileChangesService::recordFileChangesOfOrigin()`. A file whose space or node cannot be read keeps its
+    path; it is never dropped.
+  - `CloudDriveAgentConversationFileStatesProviderService` (`AgentConversationFileStatesProvider`): the scan states of
+    a conversation's files for the signed-in reader under the reader's own drive rights (RELEASED, PENDING_SCAN,
+    BLOCKED, QUARANTINED, MISSING, with reason, node and space); one rights call and one node list per readable space
+    per page. A file outside the reader's rights is answered as not visible; with ddd-agents'
+    `AI.conversationFiles.scanStateForEveryReader` on (its default) such a file gets ONLY its scan state by a
+    state-only system read (`STATE_ONLY_SYSTEM_JOB`, entity rights restored in `finally`): no node, no space, no
+    reason, so no link, preview or download. Never throws.
+  - Before the host ran ddd-agents' additive DDL of the file changes the recorder still writes every row, without
+    source address, background job and role (ddd-agents probes the columns).
+  - The Management write tools (organize, trash, restore, create folder, commit) report an outcome (`files.<verb>`,
+    target FILE/FOLDER, counts `files`/`folders`, file references; a commit's conflicts, refusals and unreleased
+    versions as issues). The model's answer is unchanged.
+
 ## 0.17.6
 
 - feat(agents): `trashDriveFiles` trashes a FILE the conversation made itself (its delegation tree's file changes

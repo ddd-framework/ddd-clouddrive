@@ -6,6 +6,10 @@ namespace DDD\Presentation\Mcp\Client\CloudDrive;
 
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
+use DDD\Domain\AI\Entities\Conversations\Messages\Outcomes\ToolCallOutcome;
+use DDD\Domain\AI\Entities\Conversations\Messages\Outcomes\ToolCallOutcomeFileReference;
+use DDD\Domain\AI\Entities\Conversations\Messages\Outcomes\ToolCallOutcomeIssue;
+use DDD\Domain\AI\Entities\Conversations\Messages\Outcomes\ToolCallOutcomeTarget;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentLine;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentRequest;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentReservation;
@@ -26,6 +30,8 @@ use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
 use DDD\Domain\CloudDrive\Entities\AI\ConsentSteps\DriveOrganizeConsentStepTexts;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversationWidget;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveLocationConversationWidget;
+use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNode;
+use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNodes;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
@@ -33,6 +39,8 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolution;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolutions;
+use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResult;
+use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyEntry;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
@@ -151,6 +159,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $this->parseResolutions($requestDto->resolve),
             $requestDto->paths === [] && isset($callProvenance->conversation?->id) ? (string)$callProvenance->conversation->getTreeRootConversationId() : null
         );
+        if (static::isOutcomeReportingAvailable()) {
+            $callProvenance->reportOutcome(static::buildCommitOutcome($driveCommitResult));
+        }
         return DriveMcpResponseDto::withLines(explode("\n", $driveCommitResult->buildSummaryLine()));
     }
 
@@ -225,7 +236,11 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $requestDto->path);
         if ($externalPath !== null) {
             // a connected drive: the write goes through its connection, the FILES level of the place decides
-            return $this->organizeExternalItem($agentDriveStoresService, $callProvenance, $requestDto, $externalPath, $newName);
+            $driveMcpResponseDto = $this->organizeExternalItem($agentDriveStoresService, $callProvenance, $requestDto, $externalPath, $newName);
+            if (static::isOutcomeReportingAvailable()) {
+                $callProvenance->reportOutcome(static::buildExternalItemOutcome(static::findOrganizeActionKey($requestDto, $newName), $requestDto->path));
+            }
+            return $driveMcpResponseDto;
         }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
@@ -265,6 +280,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($pathNow !== $previousPath) {
             $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_RENAMED, $pathNow, $previousPath);
         }
+        if (static::isOutcomeReportingAvailable()) {
+            $callProvenance->reportOutcome(static::buildNodesOutcome(static::findOrganizeActionKey($requestDto, $newName), DriveChangedNodes::of(DriveChangedNode::of($agentDriveMount, $driveNode, $pathNow))));
+        }
         return DriveMcpResponseDto::withLines(
             ['- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $driveNode)->buildLlmLine()],
             'Organized ' . $agentDriveMount->getPathPrefix() . $previousPath . '.'
@@ -297,11 +315,14 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             throw new BadRequestException(sprintf('trashDriveFiles needs 1 to %d `paths`.', self::MAX_TRASH_PATHS));
         }
         $resultLines = [];
+        $trashedNodes = DriveChangedNodes::of();
+        $trashedExternalPaths = [];
         foreach ($paths as $path) {
             $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $path);
             if ($externalPath !== null) {
                 // a connected drive: into the provider's trash through its connection (the place's level decides)
                 $resultLines[] = $this->requireWritableExternalPath($externalPath, $path, $callProvenance)->trashItemInMount($callProvenance, $externalPath, 'trashDriveFiles');
+                $trashedExternalPaths[] = $path;
                 continue;
             }
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
@@ -327,7 +348,13 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
             }
             $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_DELETED, $pathBeforeTrash);
+            $trashedNode = DriveChangedNode::of($agentDriveMount, $driveNode, $pathBeforeTrash);
+            $trashedNodes->add($trashedNode);
             $resultLines[] = '- trashed ' . $path . ($isOwnMaterial ? ' (made in this conversation)' : '') . ' · restore with ' . $driveNode->buildReference();
+        }
+        // nothing is stored by a trash: no file references, the files stay restorable by their reference
+        if (static::isOutcomeReportingAvailable()) {
+            $callProvenance->reportOutcome(static::buildNodesOutcome('files.trashed', $trashedNodes, $trashedExternalPaths, false));
         }
         return DriveMcpResponseDto::withLines($resultLines);
     }
@@ -355,6 +382,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $ownerConsentsService ??= DDDService::instance()->getService(OwnerConsentsService::class);
         $agentDriveMounts = $agentDriveStoresService->findMountsOfCall($callProvenance);
         $resultLines = [];
+        $restoredNodes = DriveChangedNodes::of();
         foreach ($requestDto->references as $reference) {
             if (preg_match('#^drive/(\d+)$#', trim((string)$reference), $referenceMatches) !== 1) {
                 throw new BadRequestException(sprintf('"%s" is no reference drive/<id>.', $reference));
@@ -381,7 +409,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             }
             $restoredPath = $driveNodesService->buildPath($driveNode);
             $this->recordNodeChange($callProvenance, $agentDriveMount, $driveNode, CloudDriveAgentFileChangesService::CHANGE_ADDED, $restoredPath);
+            $restoredNode = DriveChangedNode::of($agentDriveMount, $driveNode, $restoredPath);
+            $restoredNodes->add($restoredNode);
             $resultLines[] = '- restored ' . $agentDriveMount->getPathPrefix() . $restoredPath;
+        }
+        if (static::isOutcomeReportingAvailable()) {
+            $callProvenance->reportOutcome(static::buildNodesOutcome('files.restored', $restoredNodes));
         }
         return DriveMcpResponseDto::withLines($resultLines);
     }
@@ -626,10 +659,14 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $requestDto->parentPath);
         if ($externalPath !== null) {
             // a connected drive: the folder is made through its connection (the place's level decides)
-            return DriveMcpResponseDto::withLines(
+            $driveMcpResponseDto = DriveMcpResponseDto::withLines(
                 [$this->requireWritableExternalPath($externalPath, $requestDto->parentPath, $callProvenance)->createFolderInMount($callProvenance, $externalPath, $folderName, 'createDriveFolder')],
                 'Created the folder.'
             );
+            if (static::isOutcomeReportingAvailable()) {
+                $callProvenance->reportOutcome(static::buildExternalItemOutcome('files.folderCreated', rtrim($requestDto->parentPath, '/') . '/' . $folderName, ToolCallOutcomeTarget::KIND_FOLDER));
+            }
+            return $driveMcpResponseDto;
         }
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->parentPath);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
@@ -650,6 +687,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $ownerConsentsService->markConsentUsed($callProvenance, $ownerConsentReservation);
         }
         $this->recordNodeChange($callProvenance, $agentDriveMount, $folderNode, CloudDriveAgentFileChangesService::CHANGE_DIRECTORY_CREATED);
+        if (static::isOutcomeReportingAvailable()) {
+            $callProvenance->reportOutcome(static::buildNodesOutcome('files.folderCreated', DriveChangedNodes::of(DriveChangedNode::of($agentDriveMount, $folderNode, $driveNodesService->buildPath($folderNode))), [], false));
+        }
         return DriveMcpResponseDto::withLines(
             ['- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $folderNode)->buildLlmLine()],
             'Created the folder.'
@@ -759,6 +799,152 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             throw new BadRequestException(sprintf('"%s" is no mounted drive space: use `own` or a mount name driveStatus lists.', $spaceArgument));
         }
         return $agentDriveMount;
+    }
+
+    /** @var string The unit of the files a drive tool changed (the conversation view counts stored files by it) */
+    public const string OUTCOME_UNIT_FILES = 'files';
+
+    /** @var string The unit of the folders a drive tool changed */
+    public const string OUTCOME_UNIT_FOLDERS = 'folders';
+
+    /**
+     * The action key of organizeDriveFiles: `files.moved` with a target folder, `files.renamed` with a new name only,
+     * `files.described` for tags or a description only
+     */
+    public static function findOrganizeActionKey(DriveFilesOrganizeRequestDto $requestDto, ?string $newName): string
+    {
+        if ($requestDto->moveTo !== null && trim($requestDto->moveTo) !== '') {
+            return 'files.moved';
+        }
+        return $newName !== null ? 'files.renamed' : 'files.described';
+    }
+
+    /**
+     * Whether ddd-agents can take a call's outcome (`ToolCallOutcome`, `AgentToolCallProvenance::reportOutcome()`): an
+     * older ddd-agents gets no outcome and the tools work as before.
+     */
+    public static function isOutcomeReportingAvailable(): bool
+    {
+        return class_exists(ToolCallOutcome::class) && method_exists(AgentToolCallProvenance::class, 'reportOutcome');
+    }
+
+    /**
+     * The outcome of a write tool over drive nodes, for the conversation view ("what the agent does in the workspace"):
+     * the action, one target when one node changed (FILE or FOLDER with its workspace path and reference), the counts
+     * in `files` and `folders` and, where the tool leaves files in place (`$withFileReferences`), the references of the
+     * files. The model's answer stays as it is.
+     *
+     * @param string $actionKey `files.<verb>`
+     * @param DriveChangedNodes $changedNodes the nodes with their mount and path in the space
+     * @param string[] $externalPaths the paths of a connected drive the call changed (counted, no reference)
+     * @param bool $withFileReferences false where nothing stays at the path (trash)
+     */
+    public static function buildNodesOutcome(string $actionKey, DriveChangedNodes $changedNodes, array $externalPaths = [], bool $withFileReferences = true): ToolCallOutcome
+    {
+        $target = null;
+        if ($changedNodes->count() === 1 && $externalPaths === []) {
+            $driveChangedNode = $changedNodes->first();
+            $agentDriveMount = $driveChangedNode->agentDriveMount;
+            $driveNode = $driveChangedNode->driveNode;
+            $nodePath = $driveChangedNode->nodePath;
+            $target = ToolCallOutcomeTarget::of(
+                $driveNode->isFolder() ? ToolCallOutcomeTarget::KIND_FOLDER : ToolCallOutcomeTarget::KIND_FILE,
+                static::buildWorkspacePathOfNode($agentDriveMount, $nodePath),
+                isset($driveNode->id) ? $driveNode->buildReference() : null
+            );
+        } elseif ($changedNodes->count() === 0 && count($externalPaths) === 1) {
+            $target = ToolCallOutcomeTarget::of(ToolCallOutcomeTarget::KIND_FILE, $externalPaths[0]);
+        }
+        $toolCallOutcome = ToolCallOutcome::of($actionKey, $changedNodes->count() === 0 && $externalPaths === [] ? ToolCallOutcome::STATUS_NOTHING : ToolCallOutcome::STATUS_DONE, $target);
+        $fileCount = count($externalPaths);
+        $folderCount = 0;
+        foreach ($changedNodes->getElements() as $driveChangedNode) {
+            $agentDriveMount = $driveChangedNode->agentDriveMount;
+            $driveNode = $driveChangedNode->driveNode;
+            $nodePath = $driveChangedNode->nodePath;
+            if ($driveNode->isFolder()) {
+                $folderCount++;
+                continue;
+            }
+            $fileCount++;
+            if ($withFileReferences) {
+                $toolCallOutcome->addFileReference(ToolCallOutcomeFileReference::of(
+                    $nodePath,
+                    null,
+                    $driveNode->sizeBytes !== null ? (int)$driveNode->sizeBytes : null,
+                    $driveNode->contentType ?? null,
+                    isset($driveNode->id) ? (int)$driveNode->id : null,
+                    $agentDriveMount->isOwnDrive || $agentDriveMount->mountName === '' ? null : $agentDriveMount->mountName
+                ));
+            }
+        }
+        if ($fileCount > 0) {
+            $toolCallOutcome->addCount(static::OUTCOME_UNIT_FILES, $fileCount);
+        }
+        if ($folderCount > 0) {
+            $toolCallOutcome->addCount(static::OUTCOME_UNIT_FOLDERS, $folderCount);
+        }
+        return $toolCallOutcome;
+    }
+
+    /** The outcome of a write in a connected drive: the action with the item's path as target, one item counted */
+    public static function buildExternalItemOutcome(string $actionKey, string $path, string $targetKind = ToolCallOutcomeTarget::KIND_FILE): ToolCallOutcome
+    {
+        return ToolCallOutcome::of($actionKey, ToolCallOutcome::STATUS_DONE, ToolCallOutcomeTarget::of($targetKind, trim($path)))
+            ->addCount($targetKind === ToolCallOutcomeTarget::KIND_FOLDER ? static::OUTCOME_UNIT_FOLDERS : static::OUTCOME_UNIT_FILES, 1);
+    }
+
+    /**
+     * The outcome of commitDriveChanges (`files.saved`): the committed files counted and referenced; every conflict
+     * (`CONFLICT`), refused path (`REFUSED`) and committed version the drive does not release (the blob's reason code,
+     * e.g. `SCAN_INFECTED`) an issue. DONE when everything was committed, PARTIAL with issues beside committed files,
+     * FAILED when only issues are left, NOTHING when there was nothing to commit.
+     */
+    public static function buildCommitOutcome(DriveCommitResult $driveCommitResult): ToolCallOutcome
+    {
+        $committedFiles = $driveCommitResult->committedFiles?->getElements() ?? [];
+        $conflictedFiles = $driveCommitResult->conflictedFiles?->getElements() ?? [];
+        $toolCallOutcome = ToolCallOutcome::of('files.saved');
+        $committedFileCount = 0;
+        $issueCount = 0;
+        foreach ($committedFiles as $committedFile) {
+            $committedFileCount++;
+            if ($committedFile->isRemoved || $committedFile->changeKind === DriveWorkingCopyEntry::CHANGE_DELETED) {
+                // a trashed file is counted, it stays at no path
+                continue;
+            }
+            $toolCallOutcome->addFileReference(ToolCallOutcomeFileReference::of(
+                $committedFile->path,
+                null,
+                $committedFile->sizeBytes,
+                $committedFile->contentType,
+                $committedFile->driveNodeId
+            ));
+            $blobStateReasonCode = $committedFile->blobStateReasonCode ?? null;
+            if ($blobStateReasonCode !== null && $blobStateReasonCode !== '' && ($committedFile->blobState ?? null) !== DriveBlob::STATE_RELEASED) {
+                $toolCallOutcome->addIssue(null, $committedFile->path, $blobStateReasonCode);
+                $issueCount++;
+            }
+        }
+        foreach ($conflictedFiles as $conflictedFile) {
+            $toolCallOutcome->addIssue(null, $conflictedFile->path, 'CONFLICT');
+            $issueCount++;
+        }
+        foreach ($driveCommitResult->refusedLines as $refusedLine) {
+            // `path: reason`: the path is the subject
+            $toolCallOutcome->addIssue(null, trim(explode(': ', (string)$refusedLine, 2)[0]), 'REFUSED', ToolCallOutcomeIssue::SEVERITY_ERROR);
+            $issueCount++;
+        }
+        if ($committedFileCount > 0) {
+            $toolCallOutcome->addCount(static::OUTCOME_UNIT_FILES, $committedFileCount);
+        }
+        $toolCallOutcome->setStatus(match (true) {
+            $committedFileCount > 0 && $issueCount > 0 => ToolCallOutcome::STATUS_PARTIAL,
+            $committedFileCount > 0 => ToolCallOutcome::STATUS_DONE,
+            $issueCount > 0 => ToolCallOutcome::STATUS_FAILED,
+            default => ToolCallOutcome::STATUS_NOTHING,
+        });
+        return $toolCallOutcome;
     }
 
     /**

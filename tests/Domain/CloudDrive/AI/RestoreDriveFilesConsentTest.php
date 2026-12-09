@@ -112,6 +112,22 @@ class RestoreDriveFilesConsentTest extends TestCase
         self::assertStringContainsString('restored drivespaces/record-77/Offers/Offer.pdf', $restoreAnswer);
     }
 
+    public function testARestoreReportsItsOutcomeAndKeepsItsAnswer(): void
+    {
+        $this->temporaryApplicationConfigDirectory = TemporaryApplicationConfigDirectory::create(['AI/drives' => ['outwardWritesNeedConsent' => false]]);
+        $callProvenance = $this->buildProvenance();
+
+        $restoreAnswer = $this->restore($this->buildAgentDriveStoresService(AgentDriveMount::MODE_READ_WRITE), new RecordingOwnerConsentsService(), $callProvenance);
+
+        self::assertSame('- restored drivespaces/record-77/Offers/Offer.pdf', $restoreAnswer, 'the model\'s answer is unchanged');
+        $toolCallOutcome = $callProvenance->reportedOutcome;
+        self::assertSame('files.restored', $toolCallOutcome?->actionKey);
+        self::assertSame('drivespaces/record-77/Offers/Offer.pdf', $toolCallOutcome?->target?->label);
+        self::assertSame('drive/' . self::TRASHED_NODE_ID, $toolCallOutcome?->target?->reference);
+        self::assertSame(1, $toolCallOutcome?->findCountOfUnit('files'));
+        self::assertSame(1, $toolCallOutcome?->fileReferences?->count());
+    }
+
     public function testAReadOnlyMountRefuses(): void
     {
         $recordingOwnerConsentsService = new RecordingOwnerConsentsService();

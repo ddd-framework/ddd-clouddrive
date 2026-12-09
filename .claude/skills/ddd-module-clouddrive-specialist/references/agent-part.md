@@ -6,7 +6,8 @@ skill · traps.
 
 Classes below `Services\AI\` register only beside ddd-agents (`CloudDriveModule::getNamespacesRequiringClasses()`);
 `…\External\` additionally needs AgentConnections, `…\FileChanges\` the file-changes recorder, `…\Storage\` the
-storage facts port (ddd-agents 0.45.0), `…\Browser\` the browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
+storage facts port (ddd-agents 0.45.0), `…\ConversationFiles\` the conversation files ports
+(`CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`), `…\Browser\` the browser's sink port. Since 0.10 every call goes to the drive service: tools run under the USER context of the account
 the call acts for (the operator as `onBehalfOfPrincipalKey`); own drives and scratch drives are found and created by
 their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls no general client service takes are in
 `AgentDriveServiceCallsService`.
@@ -227,6 +228,34 @@ reason: stated, never left out and never failing the tool. A host changes the wo
 `SYSTEM`, `OTHER_DRIVES_SYSTEM`, `DRIVE_MAINTENANCE`, `SYSTEM_FOLDER_CONTENTS` and the protected `build…()` methods).
 The skill text `CloudDrive.Management` names no lifetime; it points at `describeStorage` (only when that tool is
 offered).
+
+## Files of a conversation (workspace view)
+
+For ddd-agents' conversation view "what the agent does in the workspace" (`…\ConversationFiles\`, the release of ddd-agents
+after 0.44.0 that carries the ports):
+
+- `CloudDriveAgentConversationFilesRecorderService` implements `AgentConversationFilesRecorder`: the files one slice
+  of a download stored become `DOWNLOADED` rows of source `WEB` (no diff; `sourceUrl`, `agentBackgroundJobId`,
+  `fileRole`, size, sha256, type) in ONE write through `AIConversationFileChangesService::recordFileChangesOfOrigin()`.
+  No mount name = the own drive of the origin's agent space (`OWN_DRIVE`, never created here), a mount name = the space
+  the operator reads under it (`SHARED_DRIVE`). Space and node are read as the operator (the origin's account); a file
+  whose space or node cannot be read keeps its path only, it is never dropped.
+- `CloudDriveAgentConversationFileStatesProviderService` implements `AgentConversationFileStatesProvider`: the scan
+  states for the signed-in READER (USER context of the reader, also when row rights are lifted; no reader = nothing
+  visible). Per page: the readable spaces in one call (B2), one node list per readable space by node ids (C1), a path
+  lookup only for a reference without node id (at most 50). Newest version decides: released → `RELEASED`;
+  uploading, pending or a repeated failed scan → `PENDING_SCAN`; infected → `QUARANTINED`; type policy or scan limit →
+  `BLOCKED` (reason = `latestVersionStateReason`); trashed, gone, purging → `MISSING`; folders `RELEASED`. A space
+  outside the reader's rights: `isVisibleToReader` false, no state. Connected and scratch drives keep no state. Never
+  throws. With `$withStateOutsideReaderRights` (ddd-agents switch `AI.conversationFiles.scanStateForEveryReader`,
+  default true) the files the reader's pass left unanswered get a state-only system read
+  (`collectStatesOutsideReaderRights()`, `runAsSystem('agent-conversation-file-states')`): only the state, not visible,
+  no node, space or reason (no link, preview or download).
+- The Management write tools report an outcome through `AgentToolCallProvenance::reportOutcome()` (the model's text is
+  unchanged): `files.moved` / `files.renamed` / `files.described` (organize), `files.trashed`, `files.restored`,
+  `files.folderCreated`, `files.saved` (commit). Target FILE or FOLDER when one item changed, counts in `files` and
+  `folders`, file references of the files left in place (none for a trash); a commit's conflicts (`CONFLICT`),
+  refused paths (`REFUSED`) and committed versions the drive does not release (the blob's reason code) are issues.
 
 ## External drives for the agent
 
