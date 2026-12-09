@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.3
 
 - **Fix (agent): the browser's file sink names each stored file's drive reference.** `CloudDriveBrowserFileSinkService`
   sets `BrowserStoredFile::$reference` to `drive/<id>` (the form of the Agent.Files tools) on every file that is
