@@ -25,8 +25,9 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   anything else (waiting, a failed scan that runs again, no answer) `AgentDriveFile::STATE_PENDING_SCAN`; ddd-agents
   words the refused ones "… by the scan, will not be available" (`AgentDriveFile::buildStateText()`). Otherwise content
   of a third party is `AgentDriveFile::STATE_WRITTEN_BY_THIRD_PARTY`. `listDriveFiles()` reads the scan states of a
-  page in one call (`prefetchScanStatusesOfNewestVersions()`); a refused or failed lookup keeps `pending scan` and
-  never fails the listing. The constants come with ddd-agents 0.40.0: before it (`hasAgentDriveFileStateConstants()`
+  page in one call (`prefetchScanStatusesOfNewestVersions()`); `findFiles`, `findDriveFiles()` and the file lines after
+  a write ask once per file with an unreleased newest version (released files ask nothing); a refused or failed lookup
+  (any status, the service unreachable) keeps `pending scan` and never fails the listing. The constants come with ddd-agents 0.40.0: before it (`hasAgentDriveFileStateConstants()`
   false) every unreleased newest version stays `pending scan` and the service is not asked. A file card keeps the
   state the drive service gave it (`buildAgentDriveFileOfCard()`).
 - Mounts: `DriveSpaceMountResolverService` (a host overrides it at the same path); by default one own drive per agent
