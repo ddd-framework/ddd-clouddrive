@@ -196,6 +196,14 @@ limit, read through `DriveVersionsService::readVersionContent()` under the actin
 only) and `recordNodeChange()` (moved, renamed, trashed, restored, created). A failing record is logged and skipped;
 it never fails the tool.
 
+The same record decides what the conversation made itself (0.17.6):
+`CloudDriveAgentFileChangesService::isNodeMadeInConversationOfCall()` is true when a change of the conversation's
+delegation tree (all rows of its root conversation) names the node with a type of
+`CloudDriveAgentFileChangesService::OWN_MATERIAL_CHANGE_TYPES` (ADDED, DIRECTORY_CREATED and
+`CloudDriveAgentFileChangesService::CHANGE_DOWNLOADED`, a type the record of ddd-agents does not write yet: a browser
+download into a space is recorded as ADDED by `recordSavedFile()`). False without a conversation, without the recorder
+or for a node without an id. A restore is recorded as ADDED, so a file the conversation restored counts as its own.
+
 ## Storage facts (`describeStorage`)
 
 `CloudDriveStorageFactsProviderService` implements the port `AgentStorageFactsProvider` of ddd-agents 0.45.0 (tag
@@ -304,6 +312,15 @@ Owner consent of the write tools: `organizeDriveFiles`, `createDriveFolder`, `tr
 READ_ONLY refuses, an effective `WRITE_WITH_CONSENT` asks the owner (marked `MCPToolRequiresOwnerConfirmation`; the
 target names the path or, for a restore, `<name> (drive/<id>)` from
 `CloudDriveManagementMCPPackage::buildRestoreTargetPath()`), READ_WRITE writes.
+
+One exception (0.17.6): `trashDriveFiles` trashes a FILE the conversation made itself
+(`isNodeMadeInConversationOfCall()`, "File changes of a call") without the consent step, also in a `WRITE_WITH_CONSENT`
+space, and its answer line says `(made in this conversation)`. Its limits: a folder never counts (it may hold files of
+others), a file of others or of another conversation keeps the step, a connected drive's item goes through its
+connection as before, a READ_ONLY mount still refuses, and the file goes to the space's trash like any other
+(restorable with `restoreDriveFiles`, the trash is never emptied). Without the file-changes recorder (an older
+ddd-agents, a call without a conversation) nothing is own and every trash asks as before. The agent skill
+`CloudDrive.Management` tells the agent to remove its own intermediate material once nothing depends on it.
 `setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
 
 What the owner sees and how a step is keyed (0.15.7):
