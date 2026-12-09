@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
 - **Breaking (hosts):** the ddd-agents floor is now 0.46.0 (Composer `conflict` `<0.46.0`): the drive tools report
   their outcomes through ddd-agents 0.46. A host updates ddd-agents in the same step.
