@@ -473,6 +473,110 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         }
     }
 
+    public function testEveryReadableStoredFileNamesItsDriveReference(): void
+    {
+        $browserFileSinkService = $this->buildSinkOnFixedNodes(true);
+        $sha256 = str_repeat('a', 64);
+        $browserFileSinkService->releasedNodesBySha256[$sha256] = $browserFileSinkService->nodesByPath['web/example.com/files/clean.pdf'];
+
+        $currentStates = $browserFileSinkService->findFileStates($this->createStoredFilesOfPaths(['clean.pdf', 'waiting.pdf', 'infected.pdf', 'gone.pdf']), new BrowserFileSinkContext());
+        self::assertSame('drive/1', $currentStates->findByPath('web/example.com/files/clean.pdf')?->reference, 'stored: the form of the Agent.Files tools');
+        self::assertSame('drive/2', $currentStates->findByPath('web/example.com/files/waiting.pdf')?->reference, 'scan pending: readable once released');
+        self::assertNull($currentStates->findByPath('web/example.com/files/infected.pdf')?->reference, 'a quarantined file names no reference');
+        self::assertNull($currentStates->findByPath('web/example.com/files/gone.pdf')?->reference ?? null, 'a gone file names none');
+
+        $browserFilesToStore = new BrowserFilesToStore();
+        $browserFileToStore = $this->createFile('download', 'clean.pdf', '%PDF-1.7');
+        $browserFileToStore->sha256 = $sha256;
+        $browserFilesToStore->add($browserFileToStore);
+        $knownFile = $browserFileSinkService->findStoredFiles($browserFilesToStore, new BrowserFileSinkContext())->findBySha256($sha256);
+        self::assertSame('web/example.com/files/clean.pdf', $knownFile?->path);
+        self::assertSame(BrowserStoredFile::STATE_STORED, $knownFile?->getState());
+        self::assertSame('drive/1', $knownFile?->reference, 'content the drive holds already names its file');
+
+        $writtenNode = $this->createNode();
+        $writtenNode->id = 12;
+        $writtenFile = $this->storeInSpace($this->buildWritingSink($browserFileSinkService, $writtenNode), $this->createFile('logo', 'logo.png', (string)base64_decode(self::PNG_BYTES_BASE64)));
+        self::assertSame(BrowserStoredFile::STATE_STORED, $writtenFile->getState());
+        self::assertSame('drive/12', $writtenFile->reference, 'a written file names the node of the write');
+    }
+
+    public function testABrowserWithoutTheReferencePropertyGetsNone(): void
+    {
+        $browserFileSinkService = $this->buildSinkOnFixedNodes(false);
+        $currentStates = $browserFileSinkService->findFileStates($this->createStoredFilesOfPaths(['clean.pdf']), new BrowserFileSinkContext());
+        $cleanFile = $currentStates->findByPath('web/example.com/files/clean.pdf');
+        self::assertSame(BrowserStoredFile::STATE_STORED, $cleanFile?->getState());
+        self::assertFalse(property_exists($cleanFile, 'reference'), 'browser 0.9.x: no property is added to its stored file');
+
+        $writtenNode = $this->createNode();
+        $writtenNode->id = 12;
+        $writtenFile = $this->storeInSpace($this->buildWritingSink($browserFileSinkService, $writtenNode), $this->createFile('download', 'a.pdf', '%PDF-1.7'));
+        self::assertSame(BrowserStoredFile::STATE_STORED, $writtenFile->getState());
+        self::assertFalse(property_exists($writtenFile, 'reference'));
+    }
+
+    /** A sink on three files (1 released, 2 pending, 3 infected) whose stored files carry `reference` or not */
+    protected function buildSinkOnFixedNodes(bool $withReferenceProperty): FixedNodesCloudDriveBrowserFileSinkService
+    {
+        $browserFileSinkService = new FixedNodesCloudDriveBrowserFileSinkService();
+        $browserFileSinkService->withReferenceProperty = $withReferenceProperty;
+        $browserFileSinkService->fixedDriveSpace = (new ReflectionClass(DriveSpace::class))->newInstanceWithoutConstructor();
+        $nodeId = 1;
+        foreach (['clean.pdf' => [DriveBlob::STATE_RELEASED, null], 'waiting.pdf' => [DriveBlob::STATE_PENDING, null], 'infected.pdf' => [DriveBlob::STATE_BLOCKED, 'malware: Eicar-Test-Signature FOUND']] as $fileName => [$blobState, $stateReason]) {
+            $driveNode = $this->createNode();
+            $driveNode->id = $nodeId;
+            $driveNode->latestVersionId = $nodeId;
+            $driveBlob = $this->createBlob(5);
+            $driveBlob->state = $blobState;
+            $driveBlob->stateReason = $stateReason;
+            $browserFileSinkService->nodesByPath['web/example.com/files/' . $fileName] = $driveNode;
+            $browserFileSinkService->blobsByNodeId[$nodeId] = $driveBlob;
+            $nodeId++;
+        }
+        return $browserFileSinkService;
+    }
+
+    /** @param string[] $fileNames */
+    protected function createStoredFilesOfPaths(array $fileNames): BrowserStoredFiles
+    {
+        $browserStoredFiles = new BrowserStoredFiles();
+        foreach ($fileNames as $fileName) {
+            $browserStoredFile = new BrowserStoredFile();
+            $browserStoredFile->path = 'web/example.com/files/' . $fileName;
+            $browserStoredFiles->add($browserStoredFile);
+        }
+        return $browserStoredFiles;
+    }
+
+    /** The fixed-nodes sink whose write answers `$writtenNode` with unchanged content (no version to wait for) */
+    protected function buildWritingSink(FixedNodesCloudDriveBrowserFileSinkService $fixedNodesSinkService, DriveNode $writtenNode): FixedNodesCloudDriveBrowserFileSinkService
+    {
+        $writingSinkService = new class ($writtenNode) extends FixedNodesCloudDriveBrowserFileSinkService {
+            public function __construct(public DriveNode $writtenNode)
+            {
+            }
+
+            public function findUnscannedSystemFolderReason(string $drivePath): ?string
+            {
+                return null;
+            }
+
+            public function writeUntrustedFile(DriveSpace $driveSpace, string $drivePath, BrowserFileToStore $browserFileToStore, string $contentType, string $comment): DriveSinkWriteResult
+            {
+                $driveSinkWriteResult = new DriveSinkWriteResult();
+                $driveSinkWriteResult->driveNode = $this->writtenNode;
+                return $driveSinkWriteResult;
+            }
+
+            protected function requestPullOfWorkingCopy(DriveSpace $driveSpace, BrowserFileSinkContext $browserFileSinkContext): void
+            {
+            }
+        };
+        $writingSinkService->withReferenceProperty = $fixedNodesSinkService->withReferenceProperty;
+        return $writingSinkService;
+    }
+
     /** @param \Closure(string, string, string): array{0: int, 1: mixed} $responder */
     protected function installService(\Closure $responder): void
     {

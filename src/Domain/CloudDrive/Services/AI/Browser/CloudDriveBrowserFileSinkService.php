@@ -176,14 +176,13 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
             if (preg_match('/^[0-9a-f]{64}$/', $sha256) !== 1 || $browserStoredFiles->findBySha256($sha256) !== null) {
                 continue;
             }
-            $drivePath = $this->findPathOfReleasedContent($driveSpace, $sha256);
-            if ($drivePath === null) {
+            $releasedNode = $this->findNodeOfReleasedContent($driveSpace, $sha256);
+            if ($releasedNode === null) {
                 continue;
             }
-            $browserStoredFile = new BrowserStoredFile();
-            $browserStoredFile->path = $drivePath;
+            $browserStoredFile = $this->buildStateOfBlob($this->buildPathOfNode($releasedNode), null);
             $browserStoredFile->sha256 = $sha256;
-            $browserStoredFile->state = BrowserStoredFile::STATE_STORED;
+            $this->applyDriveReference($browserStoredFile, $releasedNode);
             $browserStoredFiles->add($browserStoredFile);
         }
     }
@@ -193,6 +192,13 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
      * the path of the newest such file); null when the space holds no such content
      */
     public function findPathOfReleasedContent(DriveSpace $driveSpace, string $sha256): ?string
+    {
+        $releasedNode = $this->findNodeOfReleasedContent($driveSpace, $sha256);
+        return $releasedNode !== null ? $this->buildPathOfNode($releasedNode) : null;
+    }
+
+    /** The newest live file of the space whose current version holds the released blob of the hash; null when none */
+    protected function findNodeOfReleasedContent(DriveSpace $driveSpace, string $sha256): ?DriveNode
     {
         $releasedBlob = $this->getAgentDriveServiceCallsService()->findReleasedBlob((int)$driveSpace->id, $sha256);
         if ($releasedBlob === null) {
@@ -204,10 +210,33 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         foreach ($fileItems as $fileItem) {
             $driveNode = $driveNodesService->findNodeDetails((int)($fileItem->id ?? 0))?->driveNode;
             if ($driveNode instanceof DriveNode && !$driveNode->isTrashed()) {
-                return ltrim($driveNodesService->buildPath($driveNode), '/');
+                return $driveNode;
             }
         }
         return null;
+    }
+
+    /** The node's path in its space, without the leading slash (the form the browser's answers name) */
+    protected function buildPathOfNode(DriveNode $driveNode): string
+    {
+        return ltrim($this->getDriveNodesService()->buildPath($driveNode), '/');
+    }
+
+    /**
+     * Names the node's drive reference (`drive/<id>`, the form of the Agent.Files tools) on a stored file that people
+     * can or soon will read (stored, scan pending): the browser's answers name it beside the path and its galleries
+     * show it. Browser versions whose stored file has no `reference` (before 0.10.0) get nothing.
+     */
+    protected function applyDriveReference(BrowserStoredFile $browserStoredFile, ?DriveNode $driveNode): BrowserStoredFile
+    {
+        if (!property_exists($browserStoredFile, 'reference') || $driveNode === null || (int)($driveNode->id ?? 0) <= 0) {
+            return $browserStoredFile;
+        }
+        if (!in_array($browserStoredFile->getState(), [BrowserStoredFile::STATE_STORED, BrowserStoredFile::STATE_SCAN_PENDING], true)) {
+            return $browserStoredFile;
+        }
+        $browserStoredFile->reference = $driveNode->buildReference();
+        return $browserStoredFile;
     }
 
     /**
@@ -263,7 +292,7 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         $browserStoredFile->contentType = $contentType;
         $browserStoredFile->sizeBytes = $browserFileToStore->getSizeBytes();
         $browserStoredFile->sha256 = $browserFileToStore->getOrComputeSha256();
-        return $browserStoredFile;
+        return $this->applyDriveReference($browserStoredFile, $sinkWriteResult->driveNode);
     }
 
     /**
@@ -297,6 +326,7 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
                 continue;
             }
             $currentState = $this->buildStateOfBlob($drivePath, $this->findLatestBlobOfNode($driveNode));
+            $this->applyDriveReference($currentState, $driveNode);
             $currentStates->add($currentState);
         }
     }

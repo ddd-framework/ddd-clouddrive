@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix (agent): the browser's file sink names each stored file's drive reference.** `CloudDriveBrowserFileSinkService`
+  sets `BrowserStoredFile::$reference` to `drive/<id>` (the form of the Agent.Files tools) on every file that is
+  `stored` or `scanPending`: after a write, for content the drive holds already (`findStoredFiles()`) and for the later
+  states (`findFileStates()`). ddd-agent-browser 0.10.0 names it beside the path in its save answers and shows the logo
+  contact sheet as an ImageGallery. Browser versions whose stored file has no `reference` (0.9.x) get nothing and work
+  as before (`property_exists` guard). Pixel sizes are not the sink's: the browser takes them from the renderer.
 - **Docs (web):** the text manifest's key is the entry's `key`; `text` is only the English value. An export that builds the key from `text` creates a wrong key (`%count% folders__other`).
 
 ## 0.17.2

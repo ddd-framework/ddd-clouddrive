@@ -74,10 +74,20 @@ malware-scanned on ingest like any download: the service scans a system folder b
 | `quarantined` | BLOCKED by a finding: nobody can read it |
 | `failed` | another refusal of the drive (type policy, quota, FAILED, PURGING) with its reason |
 
+## Drive reference (`BrowserStoredFile::$reference`)
+
+Every stored file that is `stored` or `scanPending` names its node as `drive/<id>` (`DriveNode::buildReference()`, the
+form the Agent.Files tools take), set by `applyDriveReference()` in all three port methods; `locked`, `quarantined`,
+`failed` and refused files name none. ddd-agent-browser 0.10.0 names it beside the path in its answers (`drive/812
+(web/example.com/logo.png)`) and shows the logo contact sheet as an ImageGallery only when it is set. A browser whose
+`BrowserStoredFile` has no `reference` (0.9.x) gets nothing (`property_exists` guard). Pixel sizes of pictures are not
+asked of the sink: the browser takes them from the renderer's capture.
+
 ## Port methods
 
 - `findStoredFiles(BrowserFilesToStore, BrowserFileSinkContext): BrowserStoredFiles` — files whose hash the space
-  already holds released (`findPathOfReleasedContent()`): the browser skips fetching them (dedupe without download).
+  already holds released (`findNodeOfReleasedContent()`; `findPathOfReleasedContent()` names its path): the browser
+  skips fetching them (dedupe without download).
 - `storeFile(BrowserFileToStore, BrowserFileSinkContext): BrowserStoredFile`.
 - `findFileStates(BrowserStoredFiles, BrowserFileSinkContext): BrowserStoredFiles` — the later state of files that
   were `scanPending` (a job's file list, `getWebDownload`).
