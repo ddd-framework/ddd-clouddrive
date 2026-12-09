@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Docs (web):** the text manifest's key is the entry's `key`; `text` is only the English value. An export that builds the key from `text` creates a wrong key (`%count% folders__other`).
+
 ## 0.17.2
 
 Host steps:

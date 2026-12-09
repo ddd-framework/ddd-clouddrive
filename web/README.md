@@ -393,7 +393,9 @@ picks the form. The chat card `DriveFolder` asks these ICU keys only outside a c
 `one` / `other` (in the manifest as `…__one`, `…__other`; a test holds that every word of the card is a key). A
 host's export takes an entry's `text` as the English value: the `other` entries carry the English plural
 (`%count% files`, `%count% folders`) from `i18n/english-texts.json` (key => English text), while their keys stay the
-singular source text.
+singular source text. **The key is the entry's `key`; `text` is only the English value.** An export that builds the
+key from `text` (or from `text` plus `context`) creates a wrong key such as `%count% folders__other`, which no call
+asks for.
 
 The manifest is built from `src/` by `scripts/build-i18n-manifest.mjs` (`pnpm i18n:manifest`; `pnpm i18n:check`
 fails on a stale manifest, a key without a hint, a hint without a key, and a text call it cannot read: a template
