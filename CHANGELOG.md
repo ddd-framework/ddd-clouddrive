@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.1
 
 - **Feature (agent): own material in listings.** `listFiles` and `findFiles` mark a file `written by a third party`
   that the conversation itself downloaded or added (the record of its file changes) as its own:
