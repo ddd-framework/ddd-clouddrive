@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - fix(agent): a `copyFiles` copy into the own drive reaches the sandbox in the same turn. The copy was written with
   the working copy key of the call's sandbox, and the drive's change feed leaves out what a working copy wrote itself
