@@ -118,6 +118,15 @@ of the agent space's own drive (`findOwnDriveScopeKeysOfAgentSpace()`) and the o
 account (`buildOwnDriveScopeKey()` of the provider). A host whose own drives are reached through other grants
 overrides `buildOwnDriveScopeKeys()` (both spaces follow) or the seam.
 
+Trash in an eval run: `trashDriveFiles` trashes files of the case's scratch drive only. A call counts as the
+agent's eval run when `CloudDriveAgentDriveStoreService::findScratchDriveSpaceOfCall()` finds the space
+`evalScratch:<workspaceKey>` of the call's workspace key (the eval marker ddd-agents sets on the conversation's run
+settings); a path in any other drive (a mount the case keeps writable with `writableMounts`, a connected drive, a
+`drive/<id>` of another space) refuses the whole call before anything is trashed (`ForbiddenException`, text
+`CloudDriveManagementMCPPackage::buildEvalTrashRefusal()`; the rule `isTrashAllowedInEvalRun()`). A call of the eval
+harness itself (`AgentToolCallProvenance::$isEvalHarnessCall`: setup, capture, restore) is no agent run and keeps the
+mount's rules, as does every call outside an evaluation. Up to 1.0.1 a writable mount of the case took the trash too.
+
 ## `findFiles` in the drive
 
 `CloudDriveAgentDriveFileFinderService` (port `AgentDriveFileFinder`) answers `findFiles` for our spaces through the

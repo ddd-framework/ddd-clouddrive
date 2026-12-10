@@ -50,7 +50,8 @@ refused with the reason: tell the owner, do not try another way. In the own driv
 this conversation made without asking (the answer says "made in this conversation"), for anything else only on
 the owner's request, never emptying the trash; `restoreDriveFiles` brings files back. A file still waiting for its
 scan is moved, renamed, tagged and described like any other (only its content waits). A read-only mount refuses, by
-path and by `drive/<id>` alike (in an evaluation every space but the own drive is read-only); a
+path and by `drive/<id>` alike (in an evaluation every space but the own drive is read-only, and `trashDriveFiles`
+trashes in the own drive only); a
 space people outside the staff see asks the owner first: say which space and who will see the files. Change only what
 the owner named, once; report what the result says.
 

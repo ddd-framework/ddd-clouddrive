@@ -301,7 +301,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * writable connected drive into the provider's trash, through its connection). A file this conversation made itself
      * (added or downloaded, by the record of its file changes) is the agent's own material: trashed without the
      * owner's consent, also in a space that asks first, and named as such. Everything else only when the owner asked
-     * for it; never empties the trash. In the own drive use rm in the shell and commit.
+     * for it; never empties the trash. In the own drive use rm in the shell and commit. In an evaluation only files of
+     * the own (scratch) drive are trashed; a path in another drive refuses the call before anything is trashed.
      *
      * @example {"paths": ["drivespaces/library/Brand/Entwurf.svg"]}
      */
@@ -321,20 +322,38 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($paths === [] || count($paths) > self::MAX_TRASH_PATHS) {
             throw new BadRequestException(sprintf('trashDriveFiles needs 1 to %d `paths`.', self::MAX_TRASH_PATHS));
         }
-        $resultLines = [];
-        $trashedNodes = DriveChangedNodes::of();
-        $trashedExternalPaths = [];
-        foreach ($paths as $path) {
+        // every path is resolved, and checked against an evaluation's scratch drive, before the first one is trashed: an
+        // unknown path or one in another drive of an evaluation leaves the whole call undone instead of half of it
+        $scratchDriveSpace = static::isEvalHarnessCall($callProvenance) ? null : $cloudDriveAgentDriveStoreService->findScratchDriveSpaceOfCall($callProvenance);
+        $externalPathsByIndex = [];
+        $mountedNodesByIndex = [];
+        foreach ($paths as $pathIndex => $path) {
             $externalPath = $this->findExternalPathOfArgument($agentDriveStoresService, $callProvenance, $path);
             if ($externalPath !== null) {
-                // a connected drive: into the provider's trash through its connection (the place's level decides)
-                $resultLines[] = $this->requireWritableExternalPath($externalPath, $path, $callProvenance)->trashItemInMount($callProvenance, $externalPath, 'trashDriveFiles');
-                $trashedExternalPaths[] = $path;
+                if ($scratchDriveSpace !== null) {
+                    throw new ForbiddenException(static::buildEvalTrashRefusal($path, $externalPath->agentDriveMount));
+                }
+                $externalPathsByIndex[$pathIndex] = $externalPath;
                 continue;
             }
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
-        $agentDriveMount = $driveMountedNode->agentDriveMount;
-        $driveNode = $driveMountedNode->driveNode;
+            if (!static::isTrashAllowedInEvalRun($scratchDriveSpace, $driveMountedNode->agentDriveMount)) {
+                throw new ForbiddenException(static::buildEvalTrashRefusal($path, $driveMountedNode->agentDriveMount));
+            }
+            $mountedNodesByIndex[$pathIndex] = $driveMountedNode;
+        }
+        $resultLines = [];
+        $trashedNodes = DriveChangedNodes::of();
+        $trashedExternalPaths = [];
+        foreach ($paths as $pathIndex => $path) {
+            if (isset($externalPathsByIndex[$pathIndex])) {
+                // a connected drive: into the provider's trash through its connection (the place's level decides)
+                $resultLines[] = $this->requireWritableExternalPath($externalPathsByIndex[$pathIndex], $path, $callProvenance)->trashItemInMount($callProvenance, $externalPathsByIndex[$pathIndex], 'trashDriveFiles');
+                $trashedExternalPaths[] = $path;
+                continue;
+            }
+            $agentDriveMount = $mountedNodesByIndex[$pathIndex]->agentDriveMount;
+            $driveNode = $mountedNodesByIndex[$pathIndex]->driveNode;
             $isOwnMaterial = $this->isOwnMaterialOfConversation($callProvenance, $driveNode);
             if ($isOwnMaterial && $agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
                 throw new ForbiddenException($this->buildReadOnlyRefusal($agentDriveMount, $callProvenance));
@@ -1330,6 +1349,47 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $refusal .= ' This run uses a scratch drive (an evaluation): shared spaces are read-only and only the own drive takes writes. Copy the file into the own drive with copyFiles and work there.';
         }
         return $refusal;
+    }
+
+    /**
+     * Whether `trashDriveFiles` may trash in a mount during an agent's evaluation run: only in the case's scratch drive
+     * (`evalScratch:<workspaceKey>`, the own drive of the run), never in another drive, also not in one the case keeps
+     * writable with `writableMounts`. Outside an evaluation (`$scratchDriveSpace` null) the mount's mode decides as
+     * before.
+     *
+     * @param DriveSpace|null $scratchDriveSpace the scratch drive of the call
+     *     ({@see CloudDriveAgentDriveStoreService::findScratchDriveSpaceOfCall()}); null outside an evaluation
+     * @param AgentDriveMount|null $agentDriveMount the mount the path lies in
+     */
+    public static function isTrashAllowedInEvalRun(?DriveSpace $scratchDriveSpace, ?AgentDriveMount $agentDriveMount): bool
+    {
+        if ($scratchDriveSpace === null) {
+            return true;
+        }
+        return $agentDriveMount !== null
+            && $agentDriveMount->storeName === CloudDriveAgentDriveStoreService::STORE_NAME
+            && (string)$agentDriveMount->spaceKey === (string)$scratchDriveSpace->id;
+    }
+
+    /** The refusal of `trashDriveFiles` for a path outside the scratch drive in an evaluation run ({@see isTrashAllowedInEvalRun()}) */
+    public static function buildEvalTrashRefusal(string $path, ?AgentDriveMount $agentDriveMount): string
+    {
+        $mountName = $agentDriveMount !== null ? rtrim($agentDriveMount->getPathPrefix(), '/') : '';
+        return sprintf(
+            '"%s"%s is not in the scratch drive of this evaluation: in an evaluation trashDriveFiles trashes files of the own (scratch) drive only. Nothing was trashed.',
+            $path,
+            $mountName !== '' ? ' (' . $mountName . ')' : ''
+        );
+    }
+
+    /**
+     * Whether the call is one the eval harness makes itself (a case's setup, capture, restore and after steps;
+     * `AgentToolCallProvenance::$isEvalHarnessCall`, ddd-agents): the harness is no agent, the agent's evaluation rules
+     * do not apply to it
+     */
+    protected static function isEvalHarnessCall(AgentToolCallProvenance $callProvenance): bool
+    {
+        return property_exists($callProvenance, 'isEvalHarnessCall') && $callProvenance->isEvalHarnessCall;
     }
 
     /** The working copy of the own drive for the call's sandbox (the resolver's key, else the newest one); null without own drive */

@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace DDD\Tests\CloudDrive\Integration\Agents;
 
 use DDD\Domain\AI\Services\Conversations\Agent\OwnerConsentsService;
+use DDD\Domain\AI\Entities\Evals\AgentEvalScope;
+use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFile;
+use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFiles;
+use DDD\Domain\AI\Interfaces\AIConversationProgressReporterInterface;
 use DDD\Domain\AI\Services\Conversations\AIConversationMessagesService;
 use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
+use DDD\Domain\CloudDrive\Services\AI\Eval\CloudDriveEvalWorkspaceParticipantService;
+use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
@@ -202,6 +208,49 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
         });
         self::assertMatchesRegularExpression('/v1 · .* · current/', $fileDto->toLlmMarkdown());
         self::assertStringNotContainsString('pending scan', $fileDto->toLlmMarkdown());
+    }
+
+    public function testInAnEvalRunTrashReachesTheScratchDriveOnly(): void
+    {
+        $workspaceKey = 'eval-' . bin2hex(random_bytes(5));
+        $scratchFiles = new AgentEvalScratchFiles();
+        $scratchFile = new AgentEvalScratchFile();
+        $scratchFile->path = 'notes/draft.md';
+        $scratchFile->content = '# Draft';
+        $scratchFiles->add($scratchFile);
+        $progressReporter = new class () implements AIConversationProgressReporterInterface {
+            public function reportProgress(string $progressLine): void
+            {
+            }
+        };
+        /** @var Account $ownerAccount */
+        $ownerAccount = (new \ReflectionClass(Account::class))->newInstanceWithoutConstructor();
+        $ownerAccount->id = $this->accountId;
+        $participant = new CloudDriveEvalWorkspaceParticipantService();
+        $participant->prepareWorkspaceOfCase(AgentEvalScope::forAgentSpace(null, $ownerAccount), $workspaceKey, $scratchFiles, $progressReporter);
+        $evalProvenance = $this->buildProvenance();
+        $evalProvenance->isDirectCallWithoutAgent = false;
+        $evalProvenance->workspaceKey = $workspaceKey;
+        try {
+            $this->asAgent(function () use ($evalProvenance): void {
+                $teamTrashDto = new DriveFilesTrashRequestDto();
+                $teamTrashDto->paths = ['notes/draft.md', 'drivespaces/team/Reports/old.txt'];
+                try {
+                    $this->package->trashDriveFiles($teamTrashDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $evalProvenance);
+                    self::fail('An evaluation trashed a file of another drive.');
+                } catch (ForbiddenException $refusal) {
+                    self::assertStringContainsString('not in the scratch drive of this evaluation', $refusal->getMessage());
+                }
+                self::assertNotNull(static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($this->findMountOfSpace($this->findMounts(), $this->teamSpace), 'Reports/old.txt')), 'nothing of the call was trashed');
+
+                $scratchTrashDto = new DriveFilesTrashRequestDto();
+                $scratchTrashDto->paths = ['notes/draft.md'];
+                $trashDto = $this->package->trashDriveFiles($scratchTrashDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $evalProvenance);
+                self::assertStringContainsString('trashed notes/draft.md', $trashDto->toLlmMarkdown());
+            });
+        } finally {
+            $participant->cleanUpWorkspaceOfCase($workspaceKey, $progressReporter);
+        }
     }
 
     protected function findLibraryMountPrefix(): string

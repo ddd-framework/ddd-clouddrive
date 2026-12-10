@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(agent): in an agent's evaluation run `trashDriveFiles` trashes files of the case's scratch drive only. The run
+  is known by the scratch drive `evalScratch:<workspaceKey>` of the call's workspace key
+  (`CloudDriveAgentDriveStoreService::findScratchDriveSpaceOfCall()`); a path in any other drive (a mount the case keeps
+  writable with `writableMounts`, a connected drive, a `drive/<id>` of another space) refuses the whole call with
+  "… is not in the scratch drive of this evaluation … Nothing was trashed." before anything is trashed
+  (`CloudDriveManagementMCPPackage::isTrashAllowedInEvalRun()`, `buildEvalTrashRefusal()`). Up to 1.0.1 a writable
+  mount of the case took the trash too. Calls of the eval harness itself (`isEvalHarnessCall`) and every run outside an
+  evaluation are unchanged. Every path of a `trashDriveFiles` call is now resolved (and checked against the scratch
+  drive) before the first trash, so an unknown path or one outside the scratch drive no longer leaves the paths before
+  it trashed. An eval case that trashed in a `writableMounts`
+  space: trash in the scratch drive, or let the harness's after steps clean up.
 - docs(agent): a file waiting for its malware scan is renamed and moved like any other. Neither `organizeDriveFiles`
   nor the drive service's move route refuses it: the move changes the node only, the version and its blob keep their
   state, no content is read, and the scan's result applies to the file under its new name and place. The tool's
