@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 - fix(web): the optional peer range of `@mgamadeus/ddd-agents` admits the 1.x line (`>=0.17.0 <2`); with ddd-agents 1.x installed, npm refused the old `<1` range. Host steps: none.
 
