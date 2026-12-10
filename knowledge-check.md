@@ -1,88 +1,63 @@
-# Knowledge check 0.18.0
+# Knowledge check 1.0.0
 
-Version: 0.18.0
-Since: v0.17.6
+Version: 1.0.0
+Since: v0.18.0
 
 ## Changelog entries
 
-- **Breaking (hosts): the ddd-agents floor is now 0.46.0** (Composer `conflict` `<0.46.0`). — SKILL.md › install step 9
-  (floor and "update both in one step", added in this pass); README › requirements (was still "ddd-agents 0.17",
-  corrected in this pass); references/agent-part.md › "Files of a conversation" (floor since 0.18.0); composer.json
-  `suggest` names `^0.46.0, the floor`. The npm side keeps `@mgamadeus/ddd-agents` 0.17
-  (references/web-screen-and-places.md no longer says the npm floor equals the Composer side).
-- **Feature (agent): the drive's part of the conversation view of the agent's work.** — references/agent-part.md ›
-  "Files of a conversation (workspace view)": the gate `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`, the recorder,
-  the scan-state provider, the outcomes; SKILL.md › agent part bullet "Conversation workspace view" (added in this
-  pass); README › "Agent part" bullet (added in this pass).
-  - `CloudDriveAgentConversationFilesRecorderService` (DOWNLOADED rows of source WEB, one write, a file whose space or
-    node cannot be read keeps its path) — agent-part.md, SKILL.md, README.
-  - `CloudDriveAgentConversationFileStatesProviderService` (reader's rights; state-only system read
-    `STATE_ONLY_SYSTEM_JOB` with `AI.conversationFiles.scanStateForEveryReader`; never throws) — agent-part.md,
-    SKILL.md.
-  - Rows before ddd-agents' additive DDL (columns probed by ddd-agents) — ddd-agents' own knowledge; the changelog
-    entry names it, the drive writes through `recordFileChangesOfOrigin()` unchanged.
-  - Management write tools report outcomes (`files.moved`, `files.renamed`, `files.described`, `files.trashed`,
-    `files.restored`, `files.folderCreated`, `files.saved`; counts `files` / `folders`; commit issues `CONFLICT`,
-    `REFUSED`, the blob's reason code) — agent-part.md (builders added in this pass), SKILL.md.
+- **Renamed env variables** (`CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_PRIVATE_KEY`,
+  `CLOUDDRIVE_RUNNER_URL`, `CLOUDDRIVE_SERVER_CLIENT_CERT_FILE`, `CLOUDDRIVE_SERVER_CLIENT_KEY_FILE`; unchanged
+  `CLOUDDRIVE_CONTEXT_KEY_ID`) — SKILL.md › Host duties step 2 (and the rename tool, added in this pass) and the
+  troubleshooting rows (401, `ROUTE_NOT_FOUND`, runner URL, gateway, `x-accel` nginx); README › Installation step 2
+  (variable table), "Content URLs", sandbox wiring; `config/app/CloudDrive/settings.php` header comment;
+  `docs/client-scope-ledger.md`; `references/scan-and-malware-scanners.md` (the service's names);
+  `renames.json` (six `envVar` entries, validated by `ddd-renames validate`: 9 renames, 0 problems).
+- **Env only, the config keys are gone** (`url`, `credential`, `contextKeyId`, `contextSigningKey`, `runnerBaseUrl`,
+  `clientCertificatePath`, `clientKeyPath`; `DriveServiceClient::getSetting()`, `DriveServiceClient::setSettings()`) —
+  README › Installation step 2 ("read from the environment only, never from the config file",
+  `DriveServiceClient::ENVIRONMENT_VARIABLES`); SKILL.md step 2; settings.php comment; the `SERVICE_NOT_CONFIGURED`
+  troubleshooting row added in this pass names a value left in the config file.
+- **Settings only, the env overrides are gone** (`service.hostId`, `service.extraHeaders`, `content.deliveryMode`,
+  `content.accelInternalPrefix`; the two delivery env constants of `DriveContentStreamsService` and two entries of
+  `ENVIRONMENT_VARIABLES` removed) — README › Installation step 2 "Settings"; SKILL.md step 2 "Settings" and the 401 /
+  gateway rows; client-scope-ledger ("settings only since 1.0.0"). No knowledge names the removed constants.
+- **Added `CloudDrive.settings.service.extraHeaderEnvironmentVariables`** — README step 2; SKILL.md step 2 and the
+  gateway row; settings.php (key with an example); `SERVICE_NOT_CONFIGURED` row (added in this pass).
+- **Tests** (no `LAZYLOAD_DEFAULT_REPO_TYPE`, harness with the service's 1.0 names and `APP_STAGE=test`) — internal;
+  `tests/Integration/Support/DriveTestServer.php` docblock and the server's `docs/operations.md` (stages of the
+  suites). No skill change needed.
 
 ## New symbols
 
-- `DriveChangedNode`, `DriveChangedNodes` — agent-part.md "Files of a conversation", SKILL.md.
-- `CloudDriveManagementMCPPackage::buildNodesOutcome()`, `CloudDriveManagementMCPPackage::buildExternalItemOutcome()`,
-  `CloudDriveManagementMCPPackage::buildCommitOutcome()`, `CloudDriveManagementMCPPackage::findOrganizeActionKey()`,
-  `CloudDriveManagementMCPPackage::isOutcomeReportingAvailable()` — agent-part.md (SKILL.md names the first one).
-- `CloudDriveManagementMCPPackage::OUTCOME_UNIT_FILES`, `CloudDriveManagementMCPPackage::OUTCOME_UNIT_FOLDERS` —
-  agent-part.md.
-- `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS`, `CloudDriveAgentConversationFilesRecorderService`,
-  `CloudDriveAgentConversationFileStatesProviderService` (incl. `STATE_ONLY_SYSTEM_JOB`) — named by the feature commit
-  in agent-part.md; SKILL.md and README added in this pass.
+None: no public symbol is new since v0.18.0 (`extraHeaderEnvironmentVariables` is a config key).
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Done by a session that did not build the change, over `git diff v0.17.6..HEAD` and `## Unreleased`.
+Done by a session that did not build the change, over `git diff v0.18.0..HEAD` and `## Unreleased`.
 
-- **Developer skill:** the feature commit added "Files of a conversation" to references/agent-part.md but named the
-  ports as "the release of ddd-agents after 0.44.0" and left SKILL.md without the feature. This pass sets the floor
-  (0.46.0) there and in the module constant's docblock, adds the outcome builders, `DriveChangedNodes` /
-  `DriveChangedNode`, the unit constants and what a reader of the view gets; SKILL.md gets the agent part bullet and
-  the floor in install step 9; README the agent part bullet. `metadata.version` 0.18.0.
-- **Skill description:** trigger "no drive outcomes in the conversation view" added; room made by "agent file
-  lifetimes", "erasing a record's drive", "connected drives as places" (levels stay in the body), "wiring agent,
-  browser, evals". 1,021 characters, no `#`. No new skill.
-- **Stale floors removed:** README "ddd-agents 0.17" (Composer requirement) → 0.46.0; web-screen-and-places.md
-  "the floor of this release, together with the Composer side" → npm 0.17, Composer 0.46.0; "after 0.44.0" in
-  agent-part.md and `CloudDriveModule::AGENT_CONVERSATION_FILES_CLASS` → 0.46.0. Remaining "0.16"/"0.17" mentions are
-  card or npm versions of this package, not ddd-agents floors.
-- **ddd-standards / untrusted input:** no token, link, secret, setting or env variable added. The recorder's source
-  address is shortened without query by ddd-agents (`ToolCallOutcomeText::shortenAddress()` when it writes the row).
-  The state provider reads as the READER (no reader = nothing visible); the state-only system read lifts entity rights
-  only inside `try`/`finally` and returns `AgentConversationFileState::of($key, $state, false)` (no node, space,
-  reason). Outcomes carry the workspace path, node id and node reference of the call's own mounts (the same paths the
-  tool answers already name); opening a file stays with the state provider under the reader's rights.
-- **Trigger questions** (fresh-session choice: `ddd-module-clouddrive-specialist`, routed to references/agent-part.md
-  "Files of a conversation"):
-  - "The conversation view shows the browser download but no scan state for the file saved into our shared space,
-    and a colleague without access sees `pending`. Where does the drive answer that, and what may the colleague see?"
-    (the state provider under the reader's rights; outside them state only)
-  - "Which outcome does `organizeDriveFiles` report for a rename, and how do I change it in a host?"
-    (`files.renamed` via `findOrganizeActionKey()`; override `buildNodesOutcome()` in a subclass)
-
-## Review findings
-
-Non-blocking (for the builder):
-
-- `CloudDriveAgentConversationFileStatesProviderService`: the docblock "The states of the references into
-  `$agentConversationFileStates` (runs as the reader)" sits above `STATE_ONLY_SYSTEM_JOB`, two docblocks in a row;
-  it belongs to `collectFileStates()`.
-- `isOutcomeReportingAvailable()` is always true under the new floor; harmless guard.
-- The changelog says the ports came "after 0.45.0", the skill now says 0.46.0; consistent with the floor.
-
-No blocking finding.
-
-## Checks
-
-- `vendor/bin/phpunit`: 662 tests OK (76 skipped, server-backed and version-bound).
-- `web/`: not touched.
-- `vendor/bin/ddd-knowledge-check release --since v0.17.6 --dir .` (composer.json version set to 0.18.0 for the run,
-  restored after): 12 new symbols (8 of them members of classes the tag had), 12 named, 887 symbols and 22 links
-  checked, 0 findings, OK.
+- **Verification:** no old name is read anywhere (PHP, config, tests, web, docs; the one README mention is the
+  "before 1.0.0" hint of the runner URL). The env readers are `DriveServiceClient::getSetting()` (one variable per
+  name, an empty value = not set, no fallback) and `buildHttpClientOptions()` (the variable a header names); no reader
+  chains two names, no `Config::getSetting()` with a legacy env variable. `renames.json` covers all six renames; the
+  four env → setting moves cannot be an `envVar` rename (the target is a config key) and are host step 3 of the
+  CHANGELOG. Unit suite 664 tests green; with the service's integration database and the server worktree
+  (`DDD_CLOUDDRIVE_SERVER_TEST_DB=1`) also the 75 integration tests green (against the unreleased Core
+  branch the service needs `PLATFORM_DB_PRODUCTION_HOSTS` / `_PORTS` set, which the harness does not pass on; a
+  released Core does not ask); web: typecheck and tests green.
+- **Skills new or updated, their `description` triggers:** `ddd-module-clouddrive-specialist` — trigger
+  "a drive call answers 4xx or SERVICE_NOT_CONFIGURED" added; room made by "own canvas parts" (canvas stays a named
+  capability), "as places" and a shorter "client of the drive server". 1,014 characters, quoted, no `#`.
+  `metadata.version` 1.0.0. Step 2 names the rename map and `vendor/bin/ddd-renames`. No new skill.
+- **References and READMEs updated:** README variable table fixed (the `APP_SECURITY_JWT_SIGNING_KEY` row had three
+  cells in a two-column table after the rename); SKILL.md troubleshooting row `SERVICE_NOT_CONFIGURED`.
+- **Stale knowledge removed:** none left; the feature commit had rewritten the README table, SKILL.md step 2 and
+  troubleshooting, the settings file, the ledger and the scanner reference. Searched the env-cut branches of
+  ddd-agents, ddd-agent-sandbox, ddd-agent-browser and ddd-design-studio for the client's and the service's old names:
+  none.
+- **ddd-standards:** secrets and platform values from env only, every setting from config; a secret header value
+  comes from an env variable the config names (no secret in a config file). No own token or link format.
+- **Trigger questions:**
+  - "After moving our host to ddd-clouddrive 1.0 every drive call fails with SERVICE_NOT_CONFIGURED naming
+    CLOUDDRIVE_SERVER_URL — what changed?" → `ddd-module-clouddrive-specialist` (troubleshooting row, step 2).
+  - "Our gateway in front of the drive service needs a secret token header; where do I configure it?" →
+    `ddd-module-clouddrive-specialist` (step 2, `service.extraHeaderEnvironmentVariables`).

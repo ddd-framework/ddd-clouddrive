@@ -1,9 +1,9 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs mgamadeus/ddd-clouddrive, client of ddd-clouddrive-server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives as places, search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, own canvas parts, unstyled chat cards, a spoofed name, agent file lifetimes, the agent trashed its own file, no drive outcomes in the conversation view, or wiring agent, browser, evals."
+description: "Installs mgamadeus/ddd-clouddrive, client of the drive server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives, search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx or SERVICE_NOT_CONFIGURED, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, unstyled chat cards, a spoofed name, agent file lifetimes, the agent trashed its own file, no drive outcomes in the conversation view, or wiring agent, browser, evals."
 metadata:
   author: mgamadeus
-  version: 0.18.0
+  version: 1.0.0
   framework: mgamadeus/ddd-clouddrive >= 0.10.0
 ---
 
@@ -60,7 +60,8 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    `local_pk`). **Settings** (`CloudDrive.settings`, never env): `service.hostId`, `service.extraHeaders` (headers for
    a gateway in front of the service; values never logged), `service.extraHeaderEnvironmentVariables` (header name →
    the env variable of a secret header value), `content.deliveryMode` (`stream` | `x-accel`),
-   `content.accelInternalPrefix` (the service API calls the block `CloudDrive.content`).
+   `content.accelInternalPrefix` (the service API calls the block `CloudDrive.content`). Names of 1.0.0, no old
+   name is read beside them: `renames.json` (kind `envVar`) and `vendor/bin/ddd-renames` rewrite an application.
 3. **Rights:** the default `DriveCallContextProviderService` (an administrator of every resource,
    `Account::isAdminWithAccessToAllResources()` — SUPERADMIN or ADMIN, not a tenant's own admin role: READ, WRITE,
    MANAGE everywhere; other accounts their own drive `agentDrive:account:<id>`; a host whose own admins carry another
@@ -236,6 +237,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 
 | Symptom | Check / read |
 |---|---|
+| a drive call fails with `SERVICE_NOT_CONFIGURED` naming a variable | that env variable is unset or empty (an empty value counts as not set), still under its name before 1.0.0, or only in `config/app/CloudDrive/settings.php` (`url`, `credential`, `contextSigningKey`, … are no longer read there); a named `service.extraHeaderEnvironmentVariables` variable without a value fails the same way |
 | every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_API_KEY`, `service.hostId` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
 | a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |
 | an admin sees only its own drive (from 0.12.2) | the default provider opens every drive only to `Account::isAdminWithAccessToAllResources()` (SUPERADMIN, ADMIN); a tenant's own admin role (an agency's, a partner's) gets its own drive. A host whose administrators carry another role overrides `isAdminAccount()` at the same path |
