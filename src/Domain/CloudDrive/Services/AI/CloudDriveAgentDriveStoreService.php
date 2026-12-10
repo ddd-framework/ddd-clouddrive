@@ -6,7 +6,6 @@ namespace DDD\Domain\CloudDrive\Services\AI;
 
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveSpaceMount;
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
-use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\AI\Entities\AgentSpaces\AgentSpace;
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
@@ -401,10 +400,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     (string)$sourceNode->name,
                     'copied from ' . $sourcePath->getWorkspacePath(),
                     $previousVersionId,
-                    static::buildCopyWriteFields(
-                        (bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared(),
-                        $targetMount->isOwnDrive ? $this->findOwnWorkingCopyOfCall($callProvenance, $targetSpace)?->workingCopyKey : null
-                    ),
+                    static::buildCopyWriteFields((bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared()),
                     (int)$targetFolderNode->id
                 );
                 $savedNode = $driveNodeWriteAnswer->driveNode;
@@ -438,7 +434,30 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         }
         // the copies this call made are recorded above: their lines read as own material, as listFiles shows them later
         $this->markOwnMaterialOfCall($callProvenance, $agentDriveSaveResult->savedFiles);
+        if ($targetMount->isOwnDrive && $agentDriveSaveResult->savedFiles->count() > 0) {
+            $this->requestPullOfOwnWorkingCopyOfCall($callProvenance, $targetSpace);
+        }
         return $agentDriveSaveResult;
+    }
+
+    /**
+     * Marks the working copy of the call's sandbox (its key, else the own drive's newest) for a pull
+     * ({@see DriveWorkingCopiesService::requestPull()}), so the shell sees the files this call wrote into the own drive
+     * in the same turn. Creates no working copy; a failure is logged, never fails the copy (the next turn pulls).
+     */
+    protected function requestPullOfOwnWorkingCopyOfCall(AgentToolCallProvenance $callProvenance, DriveSpace $ownDriveSpace): void
+    {
+        $driveWorkingCopiesService = $this->getDriveWorkingCopiesService();
+        try {
+            $workingCopyKey = $this->getDriveSpaceMountResolverService()->findWorkingCopyKeyOfCall($callProvenance);
+            $driveWorkingCopy = $workingCopyKey !== null ? $driveWorkingCopiesService->findWorkingCopy($ownDriveSpace, $workingCopyKey) : null;
+            $driveWorkingCopy ??= $driveWorkingCopiesService->findNewestWorkingCopy($ownDriveSpace);
+            if ($driveWorkingCopy instanceof DriveWorkingCopy) {
+                $driveWorkingCopiesService->requestPull($driveWorkingCopy);
+            }
+        } catch (Throwable $throwable) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] pull mark after a copy not set', ['driveSpaceId' => $ownDriveSpace->id ?? null, 'reason' => $throwable->getMessage()]);
+        }
     }
 
     /**
@@ -1120,18 +1139,19 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /**
-     * The write fields of a copy (F7 `fileWrite`): origin COPY, third-party content kept as such, the working copy of
-     * the own drive that wrote it (its sandbox does not pull its own write back)
+     * The write fields of a copy (F7 `fileWrite`): origin COPY, third-party content kept as such. No working copy key:
+     * the drive's change feed leaves out what a working copy wrote itself (its runner holds those files already), and
+     * the sandbox never held a copy the drive wrote, so the copy must reach it through the feed
+     * ({@see requestPullOfOwnWorkingCopyOfCall()}).
      *
      * @return array<string, mixed>
      */
-    public static function buildCopyWriteFields(bool $isContentUntrusted, ?string $workingCopyKey): array
+    public static function buildCopyWriteFields(bool $isContentUntrusted): array
     {
-        return DriveServiceClient::removeNullValues([
+        return [
             'origin' => DriveNode::ORIGIN_COPY,
             'isContentUntrusted' => $isContentUntrusted,
-            'workingCopyKey' => $workingCopyKey,
-        ]);
+        ];
     }
 
     /**

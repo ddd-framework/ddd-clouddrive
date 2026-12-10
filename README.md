@@ -249,6 +249,12 @@ through the client (absolute at either base, or a path) resolves to the service 
 `ObjectStorageUploadedParts` (sent sorted by part number). No exception,
 issue-log entry or outbox error carries a URL or a query (`DriveServiceClient::removeUrlsFromMessage()`).
 
+The change feed of a working copy (`DriveWorkingCopiesService::findChangesSince()`) leaves out what that working copy
+wrote itself: its runner holds those files already. A write the drive makes for the agent outside the sandbox (the
+browser file sink, an import, a `copyFiles` copy) therefore carries no working copy key, and marks the sandbox's working
+copy for a pull (`requestPull()`), so the shell sees the file in the same turn
+(`CloudDriveAgentDriveStoreService::requestPullOfOwnWorkingCopyOfCall()`).
+
 ### Host requirements
 
 - **Body limits** — every upload request carries one part: keep the service's part size below nginx's

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- fix(agent): a `copyFiles` copy into the own drive reaches the sandbox in the same turn. The copy was written with
+  the working copy key of the call's sandbox, and the drive's change feed leaves out what a working copy wrote itself
+  (its runner holds those files), so the sandbox never got the copy (`drive get`: `no drive file at this path`) until
+  a new claim; nor was its working copy marked for a pull. A copy now carries no working copy key
+  (`CloudDriveAgentDriveStoreService::buildCopyWriteFields()` lost its second parameter: a caller passing one is
+  unaffected, a subclass that overrides it drops it), and after the copies the call's working copy is marked for a pull
+  (`CloudDriveAgentDriveStoreService::requestPullOfOwnWorkingCopyOfCall()`). A web download of the browser sink needs
+  ddd-agent-sandbox's pull fix of the same day (the content released during the pull went out without its sha256).
+
 ## 1.0.0
 
 **BREAKING: major release 1.0.0.** Every environment variable of the drive client has a new name, and no setting is

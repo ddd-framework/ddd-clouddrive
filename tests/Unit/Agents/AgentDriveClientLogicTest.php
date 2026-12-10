@@ -129,8 +129,9 @@ class AgentDriveClientLogicTest extends TestCase
 
     public function testACopyIsWrittenAsACopyAndKeepsThirdPartyContentUntrusted(): void
     {
-        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => true, 'workingCopyKey' => 'ws-1'], CloudDriveAgentDriveStoreService::buildCopyWriteFields(true, 'ws-1'));
-        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false], CloudDriveAgentDriveStoreService::buildCopyWriteFields(false, null));
+        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => true], CloudDriveAgentDriveStoreService::buildCopyWriteFields(true));
+        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false], CloudDriveAgentDriveStoreService::buildCopyWriteFields(false));
+        self::assertArrayNotHasKey('workingCopyKey', CloudDriveAgentDriveStoreService::buildCopyWriteFields(true), 'a copy is no write of the sandbox: its working copy must see it in the change feed');
     }
 
     public function testTheListingCountNeverIncludesHiddenSystemFolders(): void

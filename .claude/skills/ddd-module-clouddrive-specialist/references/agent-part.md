@@ -182,7 +182,14 @@ never content.
 `importFilesOfOtherSources()` (protected, override point of `CloudDriveAgentDriveStoreService`) builds the import:
 `hasOwnerConsent` = the mount's effective write mode is `WRITE_WITH_CONSENT` (the tool already asked), `isOwnDrive` = the mount is the
 agent space's own drive, `workingCopyKey` = the sandbox's own working copy of the call (marked for a pull, so the
-script sees the files at its next call). A refused import becomes refused lines of the tool's answer.
+script sees the files at its next call; the key only picks the working copy, the write carries none). A refused import
+becomes refused lines of the tool's answer.
+
+A Drive→Drive copy into the own drive (`saveDriveFiles()`, F7) is written without a working copy key
+(`CloudDriveAgentDriveStoreService::buildCopyWriteFields()`): the change feed of a working copy leaves out its own
+writes, and the sandbox never held a copy the drive wrote. After the copies the call's working copy (its key, else the
+own drive's newest; none is created) is marked for a pull (`requestPullOfOwnWorkingCopyOfCall()`), so `drive get` and
+the shell see the copy in the same turn.
 
 `CloudDriveAgentDriveSavePrecheckService` (port `AgentDriveSavePrecheck`): before `copyFiles` asks the owner for a
 consent mount, `DriveImportsService::findImportRefusals()` runs (write right, facts, flow rule; no byte read), so a

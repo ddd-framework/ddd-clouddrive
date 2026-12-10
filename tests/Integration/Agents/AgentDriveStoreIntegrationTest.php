@@ -117,6 +117,37 @@ class AgentDriveStoreIntegrationTest extends AgentDriveServerTestCase
         self::assertSame([], $againResult->refusedLines);
     }
 
+    /**
+     * A copy into the own drive during a turn reaches the sandbox of the call in the same turn: the working copy of the
+     * call's key is marked for a pull, and its change feed lists the copy. The feed leaves out what a working copy wrote
+     * itself (its runner holds those files), so a copy written under the sandbox's key never reached it.
+     */
+    public function testACopyIntoTheOwnDriveIsInTheFeedOfTheCallsWorkingCopyAndMarksItForAPull(): void
+    {
+        $librarySpace = $this->createLibrary(['Brand/logo.txt' => 'logo']);
+        $agentDriveMounts = $this->findMounts();
+        $libraryMount = $this->findMountOfSpace($agentDriveMounts, $librarySpace);
+        $ownDriveMount = $this->findOwnDriveMount($agentDriveMounts);
+        $ownDriveSpace = $this->asSystem(fn(): ?DriveSpace => static::getMountResolver()->findOwnDriveSpace($this->agentSpace));
+        $callProvenance = $this->buildProvenance();
+        $callProvenance->workspaceKey = 'space-' . (int)$this->agentSpace->id;
+        $store = static::getStore();
+
+        $this->asAgent(function () use ($store, $callProvenance, $libraryMount, $ownDriveMount, $ownDriveSpace): void {
+            $driveWorkingCopiesService = static::getDriveWorkingCopiesService();
+            $driveWorkingCopy = $driveWorkingCopiesService->findOrCreateWorkingCopy($ownDriveSpace, (string)$callProvenance->workspaceKey);
+            $driveWorkingCopiesService->consumePullRequest($driveWorkingCopy);
+
+            $saveResult = $store->saveDriveFiles($callProvenance, [static::buildPath($libraryMount, 'Brand/logo.txt')], $ownDriveMount, 'out/logos');
+
+            self::assertSame([], $saveResult->refusedLines);
+            self::assertTrue($driveWorkingCopiesService->isPullRequested($driveWorkingCopy), 'the sandbox pulls at its next call of this turn');
+            $copiedFile = $driveWorkingCopiesService->findChangesSince($driveWorkingCopy)->changedFiles->findByPath('out/logos/logo.txt');
+            self::assertNotNull($copiedFile, 'the copy is in the feed of the working copy');
+            self::assertNotNull($copiedFile->versionId);
+        });
+    }
+
     public function testAFileWrittenFromBytesIsFoundAsACard(): void
     {
         $ownDriveMount = $this->findOwnDriveMount($this->findMounts());

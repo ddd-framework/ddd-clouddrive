@@ -19,6 +19,7 @@ use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
+use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Tests\CloudDrive\Integration\Support\DriveServerTestCase;
 use ReflectionClass;
@@ -251,5 +252,12 @@ abstract class AgentDriveServerTestCase extends DriveServerTestCase
         /** @var DriveVersionsService $driveVersionsService */
         $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
         return $driveVersionsService;
+    }
+
+    public static function getDriveWorkingCopiesService(): DriveWorkingCopiesService
+    {
+        /** @var DriveWorkingCopiesService $driveWorkingCopiesService */
+        $driveWorkingCopiesService = DDDService::instance()->getService(DriveWorkingCopiesService::class);
+        return $driveWorkingCopiesService;
     }
 }
