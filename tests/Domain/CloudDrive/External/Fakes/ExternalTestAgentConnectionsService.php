@@ -9,6 +9,7 @@ use DDD\Domain\AI\Entities\Connections\AgentConnectionPermissions;
 use DDD\Domain\AI\Entities\Connections\AgentConnectionReleases;
 use DDD\Domain\AI\Entities\Connections\AgentConnections;
 use DDD\Domain\AI\Services\Connections\Adapters\OAuthAgentConnectionAdapter;
+use DDD\Domain\AI\Services\Connections\AgentConnectionPermissionsSchemaService;
 use DDD\Domain\AI\Services\Connections\AgentConnectionReach;
 use DDD\Domain\AI\Services\Connections\AgentConnectionsService;
 
@@ -35,6 +36,12 @@ class ExternalTestAgentConnectionsService extends AgentConnectionsService
     public function __construct()
     {
         $this->permissions = new AgentConnectionPermissions();
+    }
+
+    /** No database: the permissions management's columns count as missing, connections behave as before its DDL */
+    protected function getPermissionsSchemaService(): AgentConnectionPermissionsSchemaService
+    {
+        return new ExternalTestPermissionsSchemaService();
     }
 
     public function findUsableConnectionsOfAccount(int $accountId, AgentConnectionReach $agentConnectionReach): AgentConnections
