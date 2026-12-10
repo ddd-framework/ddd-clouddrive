@@ -400,7 +400,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     (string)$sourceNode->name,
                     'copied from ' . $sourcePath->getWorkspacePath(),
                     $previousVersionId,
-                    static::buildCopyWriteFields((bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared()),
+                    static::buildCopyWriteFields((bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared(), null),
                     (int)$targetFolderNode->id
                 );
                 $savedNode = $driveNodeWriteAnswer->driveNode;
@@ -1144,9 +1144,13 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
      * the sandbox never held a copy the drive wrote, so the copy must reach it through the feed
      * ({@see requestPullOfOwnWorkingCopyOfCall()}).
      *
+     * @param bool $isContentUntrusted whether the copy keeps the source's third-party marking
+     * @param string|null $workingCopyKey @deprecated ignored: a copy never carries a working copy key (pass null). Kept
+     *     with the signature of 1.0.0, so callers and overrides keep working (an optional parameter would break an
+     *     override that declares it required); removed in the next major version
      * @return array<string, mixed>
      */
-    public static function buildCopyWriteFields(bool $isContentUntrusted): array
+    public static function buildCopyWriteFields(bool $isContentUntrusted, ?string $workingCopyKey): array
     {
         return [
             'origin' => DriveNode::ORIGIN_COPY,

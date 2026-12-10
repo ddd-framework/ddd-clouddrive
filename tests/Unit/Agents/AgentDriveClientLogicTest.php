@@ -129,9 +129,28 @@ class AgentDriveClientLogicTest extends TestCase
 
     public function testACopyIsWrittenAsACopyAndKeepsThirdPartyContentUntrusted(): void
     {
-        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => true], CloudDriveAgentDriveStoreService::buildCopyWriteFields(true));
-        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false], CloudDriveAgentDriveStoreService::buildCopyWriteFields(false));
-        self::assertArrayNotHasKey('workingCopyKey', CloudDriveAgentDriveStoreService::buildCopyWriteFields(true), 'a copy is no write of the sandbox: its working copy must see it in the change feed');
+        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => true], CloudDriveAgentDriveStoreService::buildCopyWriteFields(true, null));
+        self::assertSame(['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false], CloudDriveAgentDriveStoreService::buildCopyWriteFields(false, null));
+        self::assertArrayNotHasKey('workingCopyKey', CloudDriveAgentDriveStoreService::buildCopyWriteFields(true, 'ws-1'), 'a copy is no write of the sandbox: its working copy must see it in the change feed, a key passed is ignored');
+    }
+
+    /**
+     * The 1.0.0 signature stays: an override with the working copy key as a required second parameter still loads and
+     * reaches the parent, which ignores the key (deprecated)
+     */
+    public function testAnOverrideOfTheCopyWriteFieldsWithTheOneZeroZeroSignatureStillWorks(): void
+    {
+        $storeWithOverride = new class extends CloudDriveAgentDriveStoreService {
+            public static function buildCopyWriteFields(bool $isContentUntrusted, ?string $workingCopyKey): array
+            {
+                return parent::buildCopyWriteFields($isContentUntrusted, $workingCopyKey) + ['hostField' => 'kept'];
+            }
+        };
+
+        self::assertSame(
+            ['origin' => DriveNode::ORIGIN_COPY, 'isContentUntrusted' => false, 'hostField' => 'kept'],
+            $storeWithOverride::buildCopyWriteFields(false, 'ws-1')
+        );
     }
 
     public function testTheListingCountNeverIncludesHiddenSystemFolders(): void
