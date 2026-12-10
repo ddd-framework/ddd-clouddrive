@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Feature (agent): own material in listings.** `listFiles` and `findFiles` mark a file `written by a third party`
+  that the conversation itself downloaded or added (the record of its file changes) as its own:
+  `your web download of this conversation (content from the web)` for a web download, else `yours, made in this
+  conversation (content written by a third party)` (`CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()`, the
+  record read once per page via `CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()`).
+  Uses the ddd-agents constants where they exist (0.50.x), the same texts before.
+
 ## 0.18.0
 
 - **Breaking (hosts):** the ddd-agents floor is now 0.46.0 (Composer `conflict` `<0.46.0`): the drive tools report

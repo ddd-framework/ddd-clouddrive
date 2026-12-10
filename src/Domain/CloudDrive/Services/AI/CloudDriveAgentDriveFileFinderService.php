@@ -155,6 +155,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
+        $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
         $agentDriveFindResult->continuation = $nextContinuation;
         return $agentDriveFindResult;
     }

@@ -89,18 +89,36 @@ class CloudDriveAgentFileChangesService extends Service
      */
     public function isNodeMadeInConversationOfCall(AgentToolCallProvenance $callProvenance, DriveNode $driveNode): bool
     {
-        $aiConversationFileChangesService = $this->findRecorderOfCall($callProvenance);
-        if ($aiConversationFileChangesService === null || !$callProvenance->conversation instanceof AIConversation || !isset($driveNode->id)) {
+        if (!isset($driveNode->id)) {
             return false;
         }
-        foreach ($aiConversationFileChangesService->findOfConversationTree($callProvenance->conversation)->getElements() as $aiConversationFileChange) {
-            if (($aiConversationFileChange->driveNodeId ?? null) === (int)$driveNode->id
-                && in_array($aiConversationFileChange->changeType ?? null, static::OWN_MATERIAL_CHANGE_TYPES, true)
-            ) {
-                return true;
-            }
+        return array_key_exists((int)$driveNode->id, $this->findOwnMaterialSourcesOfConversationOfCall($callProvenance));
+    }
+
+    /**
+     * The nodes the conversation of the call (its whole delegation tree) made itself, read from the record of its file
+     * changes in ONE query ({@see OWN_MATERIAL_CHANGE_TYPES}): node id → the source of the first such change (`WEB` for
+     * a web download, {@see AIConversationFileChange::SOURCE_WEB}). Empty without a conversation or without the record.
+     *
+     * @return array<int, string|null>
+     */
+    public function findOwnMaterialSourcesOfConversationOfCall(AgentToolCallProvenance $callProvenance): array
+    {
+        $aiConversationFileChangesService = $this->findRecorderOfCall($callProvenance);
+        if ($aiConversationFileChangesService === null || !$callProvenance->conversation instanceof AIConversation) {
+            return [];
         }
-        return false;
+        $sourcesByNodeId = [];
+        foreach ($aiConversationFileChangesService->findOfConversationTree($callProvenance->conversation)->getElements() as $aiConversationFileChange) {
+            $driveNodeId = $aiConversationFileChange->driveNodeId ?? null;
+            if ($driveNodeId === null || array_key_exists((int)$driveNodeId, $sourcesByNodeId)
+                || !in_array($aiConversationFileChange->changeType ?? null, static::OWN_MATERIAL_CHANGE_TYPES, true)
+            ) {
+                continue;
+            }
+            $sourcesByNodeId[(int)$driveNodeId] = $aiConversationFileChange->source ?? null;
+        }
+        return $sourcesByNodeId;
     }
 
     /**
