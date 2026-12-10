@@ -215,6 +215,10 @@ ddd-agents constants where they exist, else `CloudDriveAgentDriveStoreService::O
 (`CloudDriveAgentDriveStoreService::findNodeIdOfReference()`); the record is read once per page, only when the page
 holds content of a third party (`CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()`:
 node id → source of the change that made it).
+Only the state text changes: the content stays untrusted (`DriveNode::$isContentUntrusted` is untouched, both own
+labels say where the content came from), and a file the record of the calling conversation's tree (its root
+conversation) does not name keeps `written by a third party`, also a file another conversation downloaded.
+`isNodeMadeInConversationOfCall()` reads the same map, so the trash rule and the label agree.
 
 ## Storage facts (`describeStorage`)
 

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * The agent's own material among listed files: a file `written by a third party` that the conversation downloaded
  * (source WEB) or added itself says both who fetched it and that its content came from outside. The agent had read its
- * own web downloads as foreign and left them behind on "clean up your intermediate files" (sponsor scenario S12).
+ * own web downloads as foreign and left them behind on "clean up your intermediate files".
  */
 class AgentDriveOwnMaterialStatesTest extends TestCase
 {
@@ -67,7 +67,7 @@ class AgentDriveOwnMaterialStatesTest extends TestCase
         foreach ($statesByNodeId as $nodeId => $state) {
             $agentDriveFile = new AgentDriveFile();
             $agentDriveFile->reference = 'drive/' . $nodeId;
-            $agentDriveFile->path = '.agent/web/bebike.lu/file-' . $nodeId . '.png';
+            $agentDriveFile->path = '.agent/web/example.org/file-' . $nodeId . '.png';
             $agentDriveFile->name = 'file-' . $nodeId . '.png';
             $agentDriveFile->state = $state;
             $agentDriveFiles->add($agentDriveFile);
