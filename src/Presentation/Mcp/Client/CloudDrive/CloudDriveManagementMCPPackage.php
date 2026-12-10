@@ -301,8 +301,9 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * writable connected drive into the provider's trash, through its connection). A file this conversation made itself
      * (added or downloaded, by the record of its file changes) is the agent's own material: trashed without the
      * owner's consent, also in a space that asks first, and named as such. Everything else only when the owner asked
-     * for it; never empties the trash. In the own drive use rm in the shell and commit. In an evaluation only files of
-     * the own (scratch) drive are trashed; a path in another drive refuses the call before anything is trashed.
+     * for it; never empties the trash. In the own drive use rm in the shell and commit. Every path is checked first: an
+     * unknown path or one in a read-only mount refuses the call before anything is trashed. In an evaluation only files
+     * of the own (scratch) drive are trashed; a path in another drive refuses the call before anything is trashed.
      *
      * @example {"paths": ["drivespaces/library/Brand/Entwurf.svg"]}
      */
@@ -322,9 +323,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($paths === [] || count($paths) > self::MAX_TRASH_PATHS) {
             throw new BadRequestException(sprintf('trashDriveFiles needs 1 to %d `paths`.', self::MAX_TRASH_PATHS));
         }
-        // every path is resolved, and checked against an evaluation's scratch drive, before the first one is trashed: an
-        // unknown path or one in another drive of an evaluation leaves the whole call undone instead of half of it
+        // every path is resolved, and checked against an evaluation's scratch drive and a read-only mount, before the first
+        // one is trashed: an unknown path, one in another drive of an evaluation or one in a read-only mount leaves the
+        // whole call undone instead of half of it. The owner's consent is asked per path in the trash pass below (a
+        // reservation is taken only for the write that follows it)
         $scratchDriveSpace = static::isEvalHarnessCall($callProvenance) ? null : $cloudDriveAgentDriveStoreService->findScratchDriveSpaceOfCall($callProvenance);
+        $externalStoresByIndex = [];
         $externalPathsByIndex = [];
         $mountedNodesByIndex = [];
         foreach ($paths as $pathIndex => $path) {
@@ -333,12 +337,17 @@ class CloudDriveManagementMCPPackage extends MCPPackage
                 if ($scratchDriveSpace !== null) {
                     throw new ForbiddenException(static::buildEvalTrashRefusal($path, $externalPath->agentDriveMount));
                 }
+                $externalStoresByIndex[$pathIndex] = $this->requireWritableExternalPath($externalPath, $path, $callProvenance);
                 $externalPathsByIndex[$pathIndex] = $externalPath;
                 continue;
             }
             $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $path);
             if (!static::isTrashAllowedInEvalRun($scratchDriveSpace, $driveMountedNode->agentDriveMount)) {
                 throw new ForbiddenException(static::buildEvalTrashRefusal($path, $driveMountedNode->agentDriveMount));
+            }
+            // a read-only mount refuses own material and files of others alike
+            if ($driveMountedNode->agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
+                throw new ForbiddenException($this->buildReadOnlyRefusal($driveMountedNode->agentDriveMount, $callProvenance));
             }
             $mountedNodesByIndex[$pathIndex] = $driveMountedNode;
         }
@@ -348,16 +357,13 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         foreach ($paths as $pathIndex => $path) {
             if (isset($externalPathsByIndex[$pathIndex])) {
                 // a connected drive: into the provider's trash through its connection (the place's level decides)
-                $resultLines[] = $this->requireWritableExternalPath($externalPathsByIndex[$pathIndex], $path, $callProvenance)->trashItemInMount($callProvenance, $externalPathsByIndex[$pathIndex], 'trashDriveFiles');
+                $resultLines[] = $externalStoresByIndex[$pathIndex]->trashItemInMount($callProvenance, $externalPathsByIndex[$pathIndex], 'trashDriveFiles');
                 $trashedExternalPaths[] = $path;
                 continue;
             }
             $agentDriveMount = $mountedNodesByIndex[$pathIndex]->agentDriveMount;
             $driveNode = $mountedNodesByIndex[$pathIndex]->driveNode;
             $isOwnMaterial = $this->isOwnMaterialOfConversation($callProvenance, $driveNode);
-            if ($isOwnMaterial && $agentDriveMount->getEffectiveWriteMode() === AgentDriveMount::MODE_READ_ONLY) {
-                throw new ForbiddenException($this->buildReadOnlyRefusal($agentDriveMount, $callProvenance));
-            }
             // the conversation's own material asks nobody; anything else passes the mount's write gate
             $ownerConsentReservation = $isOwnMaterial ? null : $this->requireWriteAllowed(
                 $agentDriveMount,

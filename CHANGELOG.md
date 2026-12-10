@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- fix(agent): `trashDriveFiles` refuses a path in a read-only mount (ours or a connected drive's) in its first pass too,
+  with the unknown paths: a call whose later path lies in a read-only mount trashes nothing (up to 1.0.1 the paths
+  before it were trashed already). The owner's consent is still asked path by path right before each trash. No host
+  change.
 - fix(agent): in an agent's evaluation run `trashDriveFiles` trashes files of the case's scratch drive only. The run
   is known by the scratch drive `evalScratch:<workspaceKey>` of the call's workspace key
   (`CloudDriveAgentDriveStoreService::findScratchDriveSpaceOfCall()`); a path in any other drive (a mount the case keeps

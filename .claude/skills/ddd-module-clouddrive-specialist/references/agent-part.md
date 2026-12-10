@@ -399,6 +399,13 @@ ddd-agents, a call without a conversation) nothing is own and every trash asks a
 `CloudDrive.Management` tells the agent to remove its own intermediate material once nothing depends on it.
 `setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
 
+`trashDriveFiles` checks every path of a call before the first trash (1.0.2): an unknown path (`NotFoundException`), a
+path in a read-only mount (ours or a connected drive's) and, in an eval run, a path outside the scratch drive refuse
+the whole call, and the paths before it stay where they are. The owner's consent is not part of that first pass: it is
+asked path by path right before each trash (a reservation is taken only for the write that follows it), so a call
+whose second path waits for the owner has trashed its first one already, and the answer of the refusal is the consent
+step. Up to 1.0.1 every refusal came in the middle of the call.
+
 A file whose newest version still waits for its malware scan is organized like any other: `organizeDriveFiles` (and
 the drive service's move route C10) changes the node only (name, folder, tags, description); the version and its blob
 keep their state, nothing reads the content, and the scan's release or block applies to the file under its new name
