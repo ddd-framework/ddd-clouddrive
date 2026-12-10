@@ -13,6 +13,7 @@ use DDD\Domain\AI\Entities\Conversations\Messages\Outcomes\ToolCallOutcomeTarget
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentLine;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentRequest;
 use DDD\Domain\AI\Entities\Conversations\Agent\Decisions\OwnerConsent\OwnerConsentReservation;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFiles;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
@@ -186,7 +187,12 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
         $agentDriveMount = $driveMountedNode->agentDriveMount;
         $driveNode = $driveMountedNode->driveNode;
-        $fileLines = ['- ' . $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $driveNode)->buildLlmLine()];
+        $agentDriveFile = $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $driveNode);
+        $agentDriveFiles = new AgentDriveFiles();
+        $agentDriveFiles->add($agentDriveFile);
+        // the conversation's own download or copy reads as its own material, as in listFiles and findFiles
+        $cloudDriveAgentDriveStoreService->markOwnMaterialOfCall($callProvenance, $agentDriveFiles);
+        $fileLines = ['- ' . $agentDriveFile->buildLlmLine()];
         if ($driveNode->copiedFromNodeId !== null) {
             $fileLines[] = 'copied from drive/' . $driveNode->copiedFromNodeId . ' (no sync afterwards)';
         }
