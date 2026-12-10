@@ -90,6 +90,37 @@ class WorkingCopiesIntegrationTest extends DriveCoreIntegrationTestCase
         });
     }
 
+    /**
+     * The pull after an acknowledged pull still finds what others wrote: the feed's cursor is the space's sequence
+     * (I4), not a change event id. Event ids count over every space; with another space written first, a cursor set to
+     * an id ran ahead of the space's sequence and the feed left out every later change of the space.
+     */
+    public function testAChangeAfterAnAcknowledgedPullIsFoundWhileOtherSpacesChange(): void
+    {
+        $neighbourSpace = $this->createSpace('neighbour');
+        $this->writeFiles($neighbourSpace, ['a.txt' => static::uniqueContent('a'), 'b.txt' => static::uniqueContent('b'), 'c.txt' => static::uniqueContent('c')], 'neighbour-writer');
+        $driveSpace = $this->createSpace();
+        $driveWorkingCopy = $this->asWriterOf($driveSpace, fn() => static::getDriveWorkingCopiesService()->findOrCreateWorkingCopy($driveSpace, 'runner'));
+        $this->writeFiles($driveSpace, ['inbox/first.txt' => static::uniqueContent('first')], 'other-writer');
+        $this->asWriterOf($driveSpace, function () use ($driveSpace, $driveWorkingCopy): void {
+            $driveWorkingCopiesService = static::getDriveWorkingCopiesService();
+            $driveWorkingCopyChanges = $driveWorkingCopiesService->findChangesSince($driveWorkingCopy);
+            $this->assertNotNull($driveWorkingCopyChanges->changedFiles->findByPath('inbox/first.txt'));
+            $this->assertSame(static::getDriveChangesService()->findNewestChangeId((int)$driveSpace->id), $driveWorkingCopyChanges->toCursor, 'the cursor is the space\'s sequence');
+            $driveWorkingCopiesService->acknowledgeChanges($driveWorkingCopy, $driveWorkingCopyChanges->toCursor);
+        });
+        $this->writeFiles($driveSpace, ['.agent/web/example.org/logo.png' => static::uniqueContent('logo')], 'browser-sink');
+        $this->asWriterOf($driveSpace, function () use ($driveWorkingCopy): void {
+            $driveWorkingCopiesService = static::getDriveWorkingCopiesService();
+            $currentWorkingCopy = $driveWorkingCopiesService->find((int)$driveWorkingCopy->id, false);
+            $this->assertInstanceOf(DriveWorkingCopy::class, $currentWorkingCopy);
+            $this->assertNotNull(
+                $driveWorkingCopiesService->findChangesSince($currentWorkingCopy)->changedFiles->findByPath('.agent/web/example.org/logo.png'),
+                'a file written after the acknowledged pull reaches the next pull'
+            );
+        });
+    }
+
     public function testAPullIsRequestedReadAndConsumedOnce(): void
     {
         $driveSpace = $this->createSpace();

@@ -11,6 +11,7 @@ use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedChange;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveStagedChanges;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyFile;
+use DDD\Domain\CloudDrive\Services\DriveChangesService;
 use DDD\Domain\CloudDrive\Services\DriveMaintenanceService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
@@ -115,6 +116,13 @@ abstract class DriveCoreIntegrationTestCase extends DriveServerTestCase
     public static function uniqueContent(string $label): string
     {
         return $label . ' ' . bin2hex(random_bytes(16)) . "\n";
+    }
+
+    public static function getDriveChangesService(): DriveChangesService
+    {
+        /** @var DriveChangesService $driveChangesService */
+        $driveChangesService = DDDService::instance()->getService(DriveChangesService::class);
+        return $driveChangesService;
     }
 
     public static function getDriveWorkingCopiesService(): DriveWorkingCopiesService

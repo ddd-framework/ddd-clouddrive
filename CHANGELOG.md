@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- test(working copies): an integration test against the real drive service writes into another space first, pulls and
+  acknowledges a working copy, writes again and expects the next pull to find the file with the cursor at the space's
+  sequence (`WorkingCopiesIntegrationTest`). It fails on a drive service up to 1.0.1, whose feed answered a change event
+  id as the cursor; the fix is ddd-clouddrive-server's. Client code unchanged.
+
 ## 1.0.1
 
 - fix(agent): a `copyFiles` copy into the own drive reaches the sandbox in the same turn. The copy was written with
