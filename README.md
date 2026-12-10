@@ -130,7 +130,7 @@ composer require mgamadeus/ddd-clouddrive
 
 Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 4.0, `symfony/http-client`; beside the agent
 `mgamadeus/ddd-agents` 0.46.0 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`; the npm side
-keeps `@mgamadeus/ddd-agents` 0.17). The drive service
+takes `@mgamadeus/ddd-agents` 0.17 or newer up to 1.x, an optional peer `>=0.17.0 <2`). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
 archive routes E5–E7 and K18, the copy G6), 0.3.2 for `DriveSpacesService::findSpacesByScopeKeys()`, 0.4.0 for
 picture facts, file origins and the `origin` filter, `canEmptyTrash` and a card's `parentNodeId` / `aiImageKind` (an
