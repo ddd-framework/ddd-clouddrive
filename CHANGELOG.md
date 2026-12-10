@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- fix(web): the optional peer range of `@mgamadeus/ddd-agents` admits the 1.x line (`>=0.17.0 <2`); with ddd-agents 1.x installed, npm refused the old `<1` range. Host steps: none.
+
 ## 1.0.2
 
 - fix(storage-facts): when the drive service does not answer its settings, the place `describeStorage` shows says
