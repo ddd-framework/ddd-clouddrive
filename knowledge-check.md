@@ -1,58 +1,41 @@
-# Knowledge check 0.18.1
+# Knowledge check 0.18.2
 
-Version: 0.18.1
-Since: v0.18.0
+Version: 0.18.2
+Since: v0.18.1
 
 ## Changelog entries
 
-- **Feature (agent): own material in listings.** `listFiles` and `findFiles` mark a file `written by a third party` that the conversation itself downloaded or added (the record of its file changes) as its own: `your web download of this conversation (content from the web)` for a web download, else `yours, made in this conversation (content written by a third party)` (`CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()`, the record read once per page via `CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()`). Uses the ddd-agents constants where they exist (0.50.x), the same texts before. — `ddd-module-clouddrive-specialist` › references/agent-part.md, "File changes of a call" (the paragraph "The listings say it, too"; this pass: content stays untrusted, only the calling tree, the trash rule reads the same map).
+- fix(agent): own material reads the same in every tool. `getDriveFile` and the result of `copyFiles` (a copy into a space of this store, `CloudDriveAgentDriveStoreService::saveDriveFiles()`) now mark the conversation's own download or copy like `listFiles` and `findFiles` (`CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()`). Before, `getDriveFile` said `written by a third party` for the agent's own web download, and a copy said `written by a third party` in its own result but `yours, made in this conversation …` in the next listing. — `ddd-module-clouddrive-specialist` › references/agent-part.md, "File changes of a call" (the paragraph "The listings say it, too", now naming `getDriveFile` and `copyFiles`).
 
 ## New symbols
 
-| Symbol | Declared in | Knowledge |
-|---|---|---|
-| `CloudDriveAgentDriveStoreService::OWN_THIRD_PARTY_CONTENT_STATE` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::OWN_WEB_DOWNLOAD_STATE` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::WEB_CHANGE_SOURCE` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::WRITTEN_BY_THIRD_PARTY_STATE` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::buildOwnMaterialState()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::findNodeIdOfReference()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()` | src/Domain/CloudDrive/Services/AI/FileChanges/CloudDriveAgentFileChangesService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
+None: no public symbol is new since v0.18.1.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
+Done by a session that did not build the change, over `git diff v0.18.1` and the `## Unreleased` entry.
+
 - Skills new or updated, their `description` triggers: no new skill, no description change; `ddd-module-clouddrive-specialist`
-  already routes the agent part (the drive store of ddd-agents, file states, own material).
-- References updated in this pass: agent-part.md (the relabel changes only the state text, never
-  `DriveNode::$isContentUntrusted`; only the calling conversation's tree counts; `isNodeMadeInConversationOfCall()`
-  shares the map with the listing).
-- Stale knowledge removed: none found; `isNodeMadeInConversationOfCall()` keeps its documented meaning (the first own
-  change per node, same change types). The ddd-agents reference names the clouddrive side; both agree on the texts.
+  already routes the agent part (own material, file states).
+- References and READMEs updated: agent-part.md (with the change). Nothing else: the ddd-agents reference
+  (agent-files-and-connected-drives.md, the state table) says "a store that knows the conversation's own material
+  replaces `written by a third party`" without naming tools, and still holds.
+- Stale knowledge removed: none found; no text said `getDriveFile` or a copy shows `written by a third party` for own
+  material.
 - `ddd-standards` / untrusted input: no token, link, secret, env variable or setting; no new sink.
 - Trigger questions:
-  - "The agent's `listFiles` shows `your web download of this conversation (content from the web)` on a file in
-    `.agent/web/`; where does that come from and may it delete the file?" → `ddd-module-clouddrive-specialist`
-    (agent-part.md, "File changes of a call").
-  - "Does listing a big folder now hit the file-change record once per file?" → `ddd-module-clouddrive-specialist`
-    (agent-part.md: once per page, only with content of a third party on it).
+  - "`getDriveFile` on the agent's own web download says `written by a third party` but `listFiles` says `your web
+    download of this conversation`; which is right?" → `ddd-module-clouddrive-specialist` (agent-part.md, "File
+    changes of a call").
+  - "Does `copyFiles` show the copy it just made as the conversation's own?" → same.
 
 ## Review findings
 
-- (a) holds: `markOwnMaterialOfCall()` touches only `AgentDriveFile::$state` of files whose state is exactly
-  `written by a third party` (src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveStoreService.php:831); both new
-  texts keep "content from the web" / "content written by a third party". The content read
-  (`readDriveFileContent()`) and the copy path (`isContentUntrusted` carried at :405) do not read the state.
-- (b) holds: the map comes from `AIConversationFileChangesService::findOfConversationTree()`, one query filtered by
-  `rootConversationId` of the call's conversation; a node another tree made is not in it and keeps its label (test
-  `drive/24301`). Within one tree a delegated conversation's file counts as own, as the trash rule already did.
-- (c) holds: one record read per page (`markOwnMaterialOfCall()` once per `listDriveFiles()` return path, :246 / :271,
-  and once per `findFiles` page in CloudDriveAgentDriveFileFinderService.php:158), skipped when no listed file of a
-  `drive/<id>` reference carries the third-party state (tests: `recordReadCount` 1 and 0). The read loads every file
-  change of the tree (no limit); fine at today's sizes, worth a filter by node ids if trees grow large.
-- (e) holds: the `## Unreleased` entry names the labels, the two methods and the fallback before ddd-agents 0.50; no
-  host action, the floor (`conflict <0.46.0`) is unchanged.
-- Public repository: the new test used a real third-party domain and an internal scenario id; replaced by
-  `example.org` in this pass.
-- Note (not blocking): `findOwnMaterialSourcesOfConversationOfCall()` returns `array<int, string|null>` (a flat id →
-  source map of scalars, not a struct or object map).
+- (d) The untrusted-content signal is intact: `markOwnMaterialOfCall()` only replaces the state text
+  `written by a third party` of a file the calling conversation made; both own states name the outside content and are
+  in ddd-agents' `AgentDriveFile::STATES_WITH_THIRD_PARTY_CONTENT`; `DriveNode::$isContentUntrusted` and the copy's
+  `isContentUntrusted` write field (`buildCopyWriteFields()`) are unchanged. Folders and other states are skipped.
+- Cost: `getDriveFile` reads the conversation's file-change record once for one file, only when that file is
+  `written by a third party`; `copyFiles` once per call over its saved files.
+- (e) No object list on the public surface: `getDriveFile` wraps its one file in the set `AgentDriveFiles`.
+- No test covers the two new call sites (the marking itself is covered since 0.18.1).
