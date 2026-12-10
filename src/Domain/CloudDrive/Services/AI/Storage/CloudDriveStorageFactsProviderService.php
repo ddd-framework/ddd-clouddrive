@@ -44,6 +44,21 @@ class CloudDriveStorageFactsProviderService extends Service implements AgentStor
         '.agent' => 'the agent\'s own material the owner need not see (saved web pages, downloads)',
     ];
 
+    /**
+     * The reason a settings read failed, as `describeStorage` may show it: the HTTP status the drive service answered
+     * (`HTTP 503`), else the exception's class name. Never the exception's message: `describeStorage` is a trusted tool
+     * result (ddd-agents 1.1.2 no longer screens it), and a message may carry text of the service's answer.
+     */
+    protected static function buildSettingsFailureReason(Throwable $throwable): string
+    {
+        $serviceStatus = property_exists($throwable, 'serviceStatus') ? $throwable->serviceStatus : null;
+        if (is_int($serviceStatus) && $serviceStatus > 0) {
+            return 'HTTP ' . $serviceStatus;
+        }
+        $classNameParts = explode('\\', $throwable::class);
+        return (string)end($classNameParts);
+    }
+
     public function findStoragePlaces(?AgentToolCallProvenance $callProvenance): AgentStoragePlaces
     {
         $agentStoragePlaces = new AgentStoragePlaces();
@@ -53,7 +68,7 @@ class CloudDriveStorageFactsProviderService extends Service implements AgentStor
             // stated, never hidden: the owner reads that the numbers are unknown right now
             $unknownPlace = $this->buildPlace(static::SYSTEM, 'own drive', 'every file of the own drive', '');
             $unknownPlace->drivePathPrefix = '';
-            $unknownPlace->lifetime = 'unknown right now (the drive service did not answer its settings: ' . mb_substr($throwable->getMessage(), 0, 200) . ')';
+            $unknownPlace->lifetime = 'unknown right now (the drive service did not answer its settings: ' . static::buildSettingsFailureReason($throwable) . ')';
             $agentStoragePlaces->add($unknownPlace);
             return $agentStoragePlaces;
         }

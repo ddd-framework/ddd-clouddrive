@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- fix(storage-facts): when the drive service does not answer its settings, the place `describeStorage` shows says
+  "unknown right now (the drive service did not answer its settings: HTTP 503)", with the HTTP status or else the
+  exception's class name, no longer the exception's message (up to 200 characters). ddd-agents from 1.1.2 trusts that
+  tool result and no longer screens it, so no text of the service reaches the model there
+  (`CloudDriveStorageFactsProviderService::buildSettingsFailureReason()`, protected). No host change.
 - fix(agent): `trashDriveFiles` refuses a path in a read-only mount (ours or a connected drive's) in its first pass too,
   with the unknown paths: a call whose later path lies in a read-only mount trashes nothing (up to 1.0.1 the paths
   before it were trashed already). The owner's consent is still asked path by path right before each trash. No host

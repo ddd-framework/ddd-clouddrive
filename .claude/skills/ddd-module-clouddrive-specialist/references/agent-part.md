@@ -256,7 +256,9 @@ ddd-agents the class is neither a service nor loaded. Everything is read LIVE fr
   switched on.
 
 A drive service that does not answer its settings gives one place whose lifetime says "unknown right now" with the
-reason: stated, never left out and never failing the tool. A host changes the wording by a subclass (the constants
+reason: stated, never left out and never failing the tool. The reason is the HTTP status the service answered
+(`HTTP 503`) or the exception's class name, never its message (`buildSettingsFailureReason()`, 1.0.2): ddd-agents
+from 1.1.2 trusts the `describeStorage` result and no longer screens it, and a message may carry the service's text. A host changes the wording by a subclass (the constants
 `SYSTEM`, `OTHER_DRIVES_SYSTEM`, `DRIVE_MAINTENANCE`, `SYSTEM_FOLDER_CONTENTS` and the protected `build…()` methods).
 The skill text `CloudDrive.Management` names no lifetime; it points at `describeStorage` (only when that tool is
 offered).
