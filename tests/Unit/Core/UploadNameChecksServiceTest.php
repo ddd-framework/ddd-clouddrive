@@ -37,7 +37,6 @@ class UploadNameChecksServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $_ENV['LAZYLOAD_DEFAULT_REPO_TYPE'] ??= 'DB';
         $this->childrenByName = [
             'Notes.md' => $this->buildNode(31, DriveNode::NODE_TYPE_FILE, 'Notes.md', 701),
             'Reports' => $this->buildNode(32, DriveNode::NODE_TYPE_FOLDER, 'Reports', null),

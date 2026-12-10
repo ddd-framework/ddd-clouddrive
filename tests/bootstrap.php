@@ -34,10 +34,8 @@ foreach (array_keys($_ENV + $_SERVER + getenv()) as $environmentVariableName) {
         putenv((string)$environmentVariableName);
     }
 }
-// entities read the default repository type from the environment, which the package's suite does not set
-if (!getenv('LAZYLOAD_DEFAULT_REPO_TYPE')) {
-    DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::setDafaultRepoType(DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::DB);
-}
+// entities ask for the default repository type (the setting `Base.LazyLoad.defaultRepoType`, read before a config root exists)
+DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::setDafaultRepoType(DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo::DB);
 
 // the browser's file sink port (ddd-agent-browser ≥ 0.2.0): stand-ins when the package is not installed
 if (!interface_exists('DDD\\Domain\\AI\\Services\\Browser\\BrowserFileSink')) {

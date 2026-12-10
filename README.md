@@ -128,7 +128,7 @@ keys and credentials, workers, monitoring, commands) and its skill `ddd-module-c
 composer require mgamadeus/ddd-clouddrive
 ```
 
-Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 3.59.0, `symfony/http-client`; beside the agent
+Needs PHP 8.3 with `ext-sodium`, `mgamadeus/ddd` 4.0, `symfony/http-client`; beside the agent
 `mgamadeus/ddd-agents` 0.46.0 and `mgamadeus/ddd-agent-browser` 0.7 (`conflict` in `composer.json`; the npm side
 keeps `@mgamadeus/ddd-agents` 0.17). The drive service
 must be `mgamadeus/ddd-clouddrive-server` 0.2.0 or newer (the list parameters with C18, the family counts C19, the
@@ -139,25 +139,27 @@ collation.
 
 1. **The drive service runs** (package `mgamadeus/ddd-clouddrive-server`, deployed on its own). It hands the host a
    credential, registers the host's context public key under its key id and knows the host's id.
-2. **Environment** (each overrides its key; the credential and the signing key belong in the environment only;
+2. **Environment** (secrets and platform values, read from the environment only, never from the config file;
    formats in the server's operations sheet › Keys and credentials):
 
-   | Variable | Key | Value |
-   |---|---|---|
-   | `CLOUDDRIVE_SERVER_BASE_URL` | `CloudDrive.settings.service.url` | the service's internal address, e.g. `http://clouddrive-server.<namespace>.svc.cluster.local:8080` |
-   | `CLOUDDRIVE_SERVER_CREDENTIAL` | `service.credential` | the host's credential, base64url, 43 characters (the host's nginx reads the same variable in `x-accel` mode) |
-   | `CLOUDDRIVE_HOST_ID` | `service.hostId` | the host deployment's id, the `iss` of every context, e.g. `myapp` |
-   | `CLOUDDRIVE_CONTEXT_KEY_ID` | `service.contextKeyId` | the `kid`, `[A-Za-z0-9._-]{1,64}` |
-   | `CLOUDDRIVE_CONTEXT_SIGNING_KEY` | `service.contextSigningKey` | the Ed25519 seed: 32 raw bytes in standard base64 (44 characters), no PEM |
-   | `CLOUDDRIVE_RUNNER_BASE_URL` | `service.runnerBaseUrl` | the base URL the sandbox runner reaches the service at (staged uploads, restore grants); default `url` |
-   | `CLOUDDRIVE_SERVER_EXTRA_HEADERS` | `service.extraHeaders` | headers on every call for a gateway in front of the service, a JSON object `{"Name":"value"}`; values are never logged |
-   | `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY` | `service.clientCertificatePath` / `clientKeyPath` | PEM paths of a client certificate for such a gateway (`local_cert` / `local_pk`) |
-   | `CLOUDDRIVE_DELIVERY_MODE` | `CloudDrive.settings.content.deliveryMode` | `stream` (default) or `x-accel` |
-   | `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` | `content.accelInternalPrefix` | the internal nginx location for `x-accel`, default `/internal/drive` |
-   | `JWT_HASH_KEY` | — | Core's JWT base key (already set for logins); the host's content URLs are JWTs signed with a key derived from it per purpose (`clouddrive.content`, `clouddrive.external`, `clouddrive.archive`). At least 16 characters and a secret (an HMAC secret or the private key, never a public key or certificate: Core refuses one), no fallback to `APP_SECRET`: without it minting or reading a content URL fails. Every pod that mints or serves content URLs needs the same value; rotating it invalidates open content URLs with the logins |
+   | Variable | Value |
+   |---|---|
+   | `CLOUDDRIVE_SERVER_URL` | the service's internal address, e.g. `http://clouddrive-server.<namespace>.svc.cluster.local:8080` |
+   | `CLOUDDRIVE_SERVER_API_KEY` | the host's credential, base64url, 43 characters (the host's nginx reads the same variable in `x-accel` mode) |
+   | `CLOUDDRIVE_CONTEXT_KEY_ID` | the `kid` of the context key, `[A-Za-z0-9._-]{1,64}` (replaced together with the key) |
+   | `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` | the Ed25519 seed: 32 raw bytes in standard base64 (44 characters), no PEM; the service holds the public key in `CLOUDDRIVE_CONTEXT_PUBLIC_KEYS` |
+   | `CLOUDDRIVE_RUNNER_URL` | optional: the URL the sandbox runner reaches the service at (staged uploads, restore grants); default the service URL |
+   | `CLOUDDRIVE_SERVER_CLIENT_CERT_FILE` / `CLOUDDRIVE_SERVER_CLIENT_KEY_FILE` | optional: PEM paths of a client certificate for a gateway in front of the service (`local_cert` / `local_pk`) |
+   | `APP_SECURITY_JWT_SIGNING_KEY` | — | Core's JWT base key (already set for logins); the host's content URLs are JWTs signed with a key derived from it per purpose (`clouddrive.content`, `clouddrive.external`, `clouddrive.archive`). At least 16 characters and a secret (an HMAC secret or the private key, never a public key or certificate: Core refuses one), no fallback to `APP_SECRET`: without it minting or reading a content URL fails. Every pod that mints or serves content URLs needs the same value; rotating it invalidates open content URLs with the logins |
 
-   `DriveServiceClient::ENVIRONMENT_VARIABLES` maps the `service` keys. The service API names the `content` block
-   `CloudDrive.content`; in this package it lives in `CloudDrive.settings.content`.
+   `DriveServiceClient::ENVIRONMENT_VARIABLES` names the variables. **Settings** (`config/app/CloudDrive/settings.php`,
+   never read from the environment): `service.hostId` (the host deployment's id, the `iss` of every context, e.g.
+   `myapp`), timeouts and retries, `service.extraHeaders` (headers on every call for a gateway in front of the service,
+   name → value; values are never logged), `service.extraHeaderEnvironmentVariables` (name → the environment variable
+   that holds a secret header value, e.g. a gateway token), `content.deliveryMode` (`stream`, the default, or
+   `x-accel`) and `content.accelInternalPrefix` (the internal nginx location for `x-accel`, default `/internal/drive`).
+   The service API names the `content` block `CloudDrive.content`; in this package it lives in
+   `CloudDrive.settings.content`.
 3. **Settings** (`config/app/CloudDrive/settings.php`; the host's file replaces the module's, copy the keys you keep):
    `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30 (idle and
    connect timeout of one call), `maxDurationSeconds` 0 (total time of one call, 0 = unlimited), `maxAttempts`
@@ -206,12 +208,12 @@ their purpose.
 
 **Downloads.** A grant, file card or list item carries the host's content URL
 (`<contentUrlPrefix>/<jwt>`, `DriveContentTokensService`, lifetime `transfer.tokenLifetimeSeconds`, a purpose JWT of
-Core's `JWTPayload` with a key derived from `JWT_HASH_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`). It needs no cookie
+Core's `JWTPayload` with a key derived from `APP_SECURITY_JWT_SIGNING_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`). It needs no cookie
 or `Authorization`, so it works in `<img>`, `<video>` and links. On **every** request, every range request included,
 `DriveContentStreamsService::createContentStreamResponse()` reads the token, builds the token account's current call
 context and asks the service for a fresh 60-second delivery (a right withdrawn since the URL was made refuses the next
 fetch). A correctly signed but expired token answers 403 `TOKEN_EXPIRED`, anything else (forged, altered, of another
-purpose, minted with another `JWT_HASH_KEY` or before 0.14.0) 403 `TOKEN_INVALID`; then `createDeliveryResponse()`:
+purpose, minted with another `APP_SECURITY_JWT_SIGNING_KEY` or before 0.14.0) 403 `TOKEN_INVALID`; then `createDeliveryResponse()`:
 
 | `deliveryMode` | What the host does |
 |---|---|
@@ -239,7 +241,7 @@ host reads the state first): read the blob, do not send the bytes again.
 
 **Working copies.** The service answers byte paths; the client makes them absolute with
 `DriveServiceClient::buildRunnerUrl()` for staged uploads and restore grants, at `service.runnerBaseUrl`
-(`CLOUDDRIVE_RUNNER_BASE_URL`; default the service URL). The sandbox runner calls them through its transfer proxy,
+(`CLOUDDRIVE_RUNNER_URL`; default the service URL). The sandbox runner calls them through its transfer proxy,
 which sets the host's credential; the runner sends only its working-copy token in `X-Drive-Token`. A URL sent back
 through the client (absolute at either base, or a path) resolves to the service path again
 (`DriveServiceClient::resolveServicePath()`), so a base URL with a path is put before it once.
@@ -761,11 +763,11 @@ DDD_CLOUDDRIVE_SERVER_TEST_DB=1 php -d memory_limit=2G vendor/bin/phpunit tests/
    `storageKey` does no harm: the 0.9 column allows NULL.
 6. **Config:** keep only the client keys in `config/app/CloudDrive/settings.php` (above); `spaceKinds.php` and
    `typePolicies.php` move to the service. The content URL key must be set (no `APP_SECRET` fallback): since 0.14.0
-   `JWT_HASH_KEY`, before `CLOUDDRIVE_CONTENT_TOKEN_SECRET`.
+   `APP_SECURITY_JWT_SIGNING_KEY`, before `CLOUDDRIVE_CONTENT_TOKEN_SECRET`.
 7. **Frontend:** `@mgamadeus/ddd-clouddrive` of the same version (answers carry principal keys, `DriveSpace` gains
    `spaceKey`, `ownerPrincipalKey`, `changeSeq`; upload and download paths unchanged).
 8. **Beside the agent packages:** ddd-agent-sandbox in its release for ddd-clouddrive 0.10 (its own upgrade steps:
-   runner image, the transfer proxy pointed at the drive service, `CLOUDDRIVE_RUNNER_BASE_URL` where the runner
+   runner image, the transfer proxy pointed at the drive service, `CLOUDDRIVE_RUNNER_URL` (`CLOUDDRIVE_RUNNER_BASE_URL` before 1.0.0) where the runner
    reaches the service at another address); ddd-agent-browser's downloads write as the job's operator, whose rights
    the service checks.
 

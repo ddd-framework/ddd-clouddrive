@@ -16,7 +16,7 @@ use DDD\Infrastructure\Services\Service;
 
 /**
  * The host's own content tokens: the token in the host's content URL (`<contentUrlPrefix>/<jwt>`), a purpose token of
- * Core's {@see JWTPayload} — HS256 with a key derived per purpose from the host's `JWT_HASH_KEY`, one purpose per kind
+ * Core's {@see JWTPayload} — HS256 with a key derived per purpose from the host's `APP_SECURITY_JWT_SIGNING_KEY`, one purpose per kind
  * ({@see self::PURPOSE_CONTENT}, {@see self::PURPOSE_EXTERNAL}, {@see self::PURPOSE_ARCHIVE}), so a token of one kind
  * never reads as another and never as a login token. The key is the host's alone: never the drive service's token
  * secret. A token names a node, a version (0 = the current released one), a purpose, the account and audience that
@@ -45,11 +45,11 @@ class DriveContentTokensService extends Service
     /** @var bool Whether {@see self::setSecret()} replaced the base key of this process */
     protected bool $isSecretSet = false;
 
-    /** @var string|null `JWT_HASH_KEY` of the environment before {@see self::setSecret()} */
+    /** @var string|null `APP_SECURITY_JWT_SIGNING_KEY` of the environment before {@see self::setSecret()} */
     protected ?string $hashKeyBeforeSetSecret = null;
 
     /**
-     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
+     * @throws InternalErrorException without an `APP_SECURITY_JWT_SIGNING_KEY` of at least 16 characters
      */
     public function createToken(DriveContentToken $driveContentToken): string
     {
@@ -197,10 +197,10 @@ class DriveContentTokensService extends Service
     }
 
     /**
-     * Test hook: replaces the base key of THIS PROCESS (`JWT_HASH_KEY` in `$_ENV`, which signs every JWT of the
+     * Test hook: replaces the base key of THIS PROCESS (`APP_SECURITY_JWT_SIGNING_KEY` in `$_ENV`, which signs every JWT of the
      * process, login tokens included); null puts the key of the environment back.
      *
-     * @deprecated since 0.14.0: content tokens derive their key from `JWT_HASH_KEY` ({@see JWTPayload}); set that in
+     * @deprecated since 0.14.0: content tokens derive their key from `APP_SECURITY_JWT_SIGNING_KEY` ({@see JWTPayload}); set that in
      *     the environment. Kept for tests.
      */
     public function setSecret(?string $secret): void
@@ -229,7 +229,7 @@ class DriveContentTokensService extends Service
      * @param string $purpose One of the PURPOSE_* constants
      * @param int $expiresAt Unix seconds
      * @param array<string, int|string|bool|null> $claims The token's own short claims
-     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
+     * @throws InternalErrorException without an `APP_SECURITY_JWT_SIGNING_KEY` of at least 16 characters
      */
     protected function signPayload(string $purpose, int $expiresAt, array $claims): string
     {
@@ -239,7 +239,7 @@ class DriveContentTokensService extends Service
     /**
      * @return array<string, mixed>|null the claims of a token of $purpose with a valid signature, expired or not, with
      *     the expiry under `e`; null for anything else
-     * @throws InternalErrorException without a `JWT_HASH_KEY` of at least 16 characters
+     * @throws InternalErrorException without an `APP_SECURITY_JWT_SIGNING_KEY` of at least 16 characters
      */
     protected function verifyAndDecode(string $purpose, string $token): ?array
     {

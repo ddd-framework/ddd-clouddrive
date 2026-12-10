@@ -36,9 +36,10 @@ use Throwable;
  * answer for the host's download path, {@see self::sendBytes()} streams an upload to a byte route with the token of
  * the reservation (`X-Drive-Token`). These three are the only places the host moves bytes to or from the service.
  *
- * Configuration: `CloudDrive.settings` › `service` (URL, credential, host id, signing key, timeouts, retries, the
- * runner's base URL, extra headers and a client certificate for a gateway in front of the service), each value
- * overridable by the environment variable named in {@see self::ENVIRONMENT_VARIABLES}.
+ * Configuration: the secrets and platform values (URL, API key, context key id and private key, the runner's URL, a
+ * client certificate for a gateway in front of the service) come from the environment variables named in
+ * {@see self::ENVIRONMENT_VARIABLES} only; the settings (host id, timeouts, retries, extra headers) from
+ * `CloudDrive.settings` › `service` only. {@see self::setSettings()} replaces both (tests, a second service).
  *
  * URLs: the service answers paths relative to itself; {@see self::buildRunnerUrl()} puts `runnerBaseUrl` (default: the
  * service URL) before the paths handed to the sandbox runner; a URL sent back (absolute of either base, or a path) is
@@ -64,17 +65,18 @@ class DriveServiceClient extends Service
     /** @var string Pass as operation key: the client makes one, stable across the retries of this call */
     public const string OPERATION_KEY_AUTO = '*';
 
-    /** @var string[] Setting of `CloudDrive.settings.service` → environment variable that overrides it */
+    /**
+     * @var string[] Value of {@see self::getSetting()} → the environment variable it is read from (a secret or a
+     *     platform value: never read from the config file)
+     */
     public const array ENVIRONMENT_VARIABLES = [
-        'url' => 'CLOUDDRIVE_SERVER_BASE_URL',
-        'credential' => 'CLOUDDRIVE_SERVER_CREDENTIAL',
-        'hostId' => 'CLOUDDRIVE_HOST_ID',
+        'url' => 'CLOUDDRIVE_SERVER_URL',
+        'credential' => 'CLOUDDRIVE_SERVER_API_KEY',
         'contextKeyId' => 'CLOUDDRIVE_CONTEXT_KEY_ID',
-        'contextSigningKey' => 'CLOUDDRIVE_CONTEXT_SIGNING_KEY',
-        'runnerBaseUrl' => 'CLOUDDRIVE_RUNNER_BASE_URL',
-        'extraHeaders' => 'CLOUDDRIVE_SERVER_EXTRA_HEADERS',
-        'clientCertificatePath' => 'CLOUDDRIVE_SERVER_CLIENT_CERT',
-        'clientKeyPath' => 'CLOUDDRIVE_SERVER_CLIENT_KEY',
+        'contextSigningKey' => 'CLOUDDRIVE_CONTEXT_PRIVATE_KEY',
+        'runnerBaseUrl' => 'CLOUDDRIVE_RUNNER_URL',
+        'clientCertificatePath' => 'CLOUDDRIVE_SERVER_CLIENT_CERT_FILE',
+        'clientKeyPath' => 'CLOUDDRIVE_SERVER_CLIENT_KEY_FILE',
     ];
 
     /** @var string The service's own namespace of derived entities; its `objectType` values name the client's classes here */
@@ -90,6 +92,9 @@ class DriveServiceClient extends Service
 
     /** @var array<string, mixed>|null */
     protected ?array $settings = null;
+
+    /** @var bool True while {@see self::$settings} came from {@see self::setSettings()}: the environment is not read */
+    protected bool $settingsAreReplaced = false;
 
     /**
      * One JSON call. `$path` is below `/api/drive` (or a full `/api/drive/…`, `/drive-content/…` path); `$query`
@@ -487,7 +492,7 @@ class DriveServiceClient extends Service
 
     /**
      * The absolute URL of a path the service answered, for the sandbox runner (staged uploads of I8/I14, a restore
-     * grant): `runnerBaseUrl` (env `CLOUDDRIVE_RUNNER_BASE_URL`; default the service URL) before the path. The runner
+     * grant): `runnerBaseUrl` (env `CLOUDDRIVE_RUNNER_URL`; default the service URL) before the path. The runner
      * calls it with the credential and the working-copy token; sent back through this client it resolves to the
      * service path again. An absolute URL or null stays as it is.
      */
@@ -604,7 +609,7 @@ class DriveServiceClient extends Service
     {
         $baseUrl = rtrim((string)$this->getSetting('url', ''), '/');
         if ($baseUrl === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (CloudDrive.settings.service.url / CLOUDDRIVE_SERVER_BASE_URL).', 'SERVICE_NOT_CONFIGURED');
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (' . self::ENVIRONMENT_VARIABLES['url'] . ').', 'SERVICE_NOT_CONFIGURED');
         }
         foreach ($query as $name => $value) {
             if ($value === null) {
@@ -621,30 +626,39 @@ class DriveServiceClient extends Service
     {
         $credential = (string)$this->getSetting('credential', '');
         if ($credential === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service credential is not configured (CLOUDDRIVE_SERVER_CREDENTIAL).', 'SERVICE_NOT_CONFIGURED');
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service API key is not configured (' . self::ENVIRONMENT_VARIABLES['credential'] . ').', 'SERVICE_NOT_CONFIGURED');
         }
         return $credential;
     }
 
+    /**
+     * A value of the drive service: a name of {@see self::ENVIRONMENT_VARIABLES} from its environment variable only
+     * (an empty one counts as not set), every other name from `CloudDrive.settings.service`; after
+     * {@see self::setSettings()} every name from the replaced settings.
+     */
     public function getSetting(string $name, mixed $defaultValue = null): mixed
     {
         if ($this->settings === null) {
             $moduleSettings = Config::get('CloudDrive.settings');
             $this->settings = is_array($moduleSettings) && is_array($moduleSettings['service'] ?? null) ? $moduleSettings['service'] : [];
         }
-        if (isset(self::ENVIRONMENT_VARIABLES[$name])) {
+        if (!$this->settingsAreReplaced && isset(self::ENVIRONMENT_VARIABLES[$name])) {
             $environmentValue = Config::getEnv(self::ENVIRONMENT_VARIABLES[$name]);
-            if ($environmentValue !== null && $environmentValue !== false && $environmentValue !== '') {
-                return $environmentValue;
-            }
+            return $environmentValue !== null && $environmentValue !== false && $environmentValue !== '' ? $environmentValue : $defaultValue;
         }
         return $this->settings[$name] ?? $defaultValue;
     }
 
-    /** @param array<string, mixed> $settings replaces `CloudDrive.settings.service` (tests, a second service) */
+    /**
+     * Replaces `CloudDrive.settings.service` AND the environment variables (tests, a second service): every name, the
+     * URL and the API key included, is read from `$settings`.
+     *
+     * @param array<string, mixed> $settings
+     */
     public function setSettings(array $settings): void
     {
         $this->settings = $settings;
+        $this->settingsAreReplaced = true;
         $this->driveCallContextSigner = null;
     }
 
@@ -654,8 +668,9 @@ class DriveServiceClient extends Service
     }
 
     /**
-     * The default options of the HTTP client: `extraHeaders` (a JSON object in `CLOUDDRIVE_SERVER_EXTRA_HEADERS`, or an
-     * array in the config file) on every call, a client certificate (`clientCertificatePath`/`clientKeyPath` →
+     * The default options of the HTTP client: `extraHeaders` (header name → value, or a JSON object of them) and
+     * `extraHeaderEnvironmentVariables` (header name → the environment variable that holds its value, for a secret
+     * such as a gateway token) on every call, a client certificate (`clientCertificatePath`/`clientKeyPath` →
      * `local_cert`/`local_pk`) for a gateway that asks for one. Header values are never logged or put in a message.
      *
      * @return array<string, mixed>
@@ -668,13 +683,26 @@ class DriveServiceClient extends Service
         if (is_string($extraHeaders) && trim($extraHeaders) !== '') {
             $extraHeaders = json_decode($extraHeaders, true);
             if (!is_array($extraHeaders)) {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CLOUDDRIVE_SERVER_EXTRA_HEADERS) are no JSON object.', 'SERVICE_NOT_CONFIGURED');
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) are no JSON object.', 'SERVICE_NOT_CONFIGURED');
             }
         }
         if (is_array($extraHeaders) && $extraHeaders !== []) {
             foreach ($extraHeaders as $headerName => $headerValue) {
                 if (!is_string($headerName) || !is_scalar($headerValue)) {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CLOUDDRIVE_SERVER_EXTRA_HEADERS) must map header names to strings.', 'SERVICE_NOT_CONFIGURED');
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) must map header names to strings.', 'SERVICE_NOT_CONFIGURED');
+                }
+                $httpClientOptions['headers'][$headerName] = (string)$headerValue;
+            }
+        }
+        $extraHeaderEnvironmentVariables = $this->getSetting('extraHeaderEnvironmentVariables');
+        if (is_array($extraHeaderEnvironmentVariables)) {
+            foreach ($extraHeaderEnvironmentVariables as $headerName => $environmentVariableName) {
+                if (!is_string($headerName) || !is_string($environmentVariableName) || $environmentVariableName === '') {
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaderEnvironmentVariables) must map header names to environment variable names.', 'SERVICE_NOT_CONFIGURED');
+                }
+                $headerValue = Config::getEnv($environmentVariableName);
+                if ($headerValue === null || $headerValue === false || $headerValue === '') {
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra header ' . $headerName . ' of the drive service client has no value: set ' . $environmentVariableName . '.', 'SERVICE_NOT_CONFIGURED');
                 }
                 $httpClientOptions['headers'][$headerName] = (string)$headerValue;
             }
@@ -700,7 +728,7 @@ class DriveServiceClient extends Service
         if ($this->driveCallContextSigner === null) {
             $signingKey = (string)$this->getSetting('contextSigningKey', '');
             if ($signingKey === '') {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context signing key is not configured (CLOUDDRIVE_CONTEXT_SIGNING_KEY).', 'SERVICE_NOT_CONFIGURED');
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context private key is not configured (' . self::ENVIRONMENT_VARIABLES['contextSigningKey'] . ').', 'SERVICE_NOT_CONFIGURED');
             }
             $this->driveCallContextSigner = DriveCallContextSigner::fromEncodedKey(
                 (string)$this->getSetting('hostId', ''),

@@ -7,7 +7,6 @@ namespace DDD\Tests\CloudDrive\Integration\Presentation\Support;
 use DDD\DDDBundle;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Entities\StaticRegistry;
-use DDD\Infrastructure\Libs\Config;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
@@ -46,10 +45,8 @@ abstract class PresentationDriveTestCase extends DriveServerTestCase
         foreach (self::PACKAGE_SERVICE_CLASSES as $serviceClass) {
             StaticRegistry::$frameworkToAppClassNames[$serviceClass] = $serviceClass;
         }
-        // entities read the default repository type from the environment, which the package's suite does not set
-        if (!Config::getEnv('LAZYLOAD_DEFAULT_REPO_TYPE')) {
-            LazyLoadRepo::setDafaultRepoType(LazyLoadRepo::DB);
-        }
+        // entities ask for the default repository type (the setting `Base.LazyLoad.defaultRepoType`)
+        LazyLoadRepo::setDafaultRepoType(LazyLoadRepo::DB);
         // the package knows no account table: names are "Account <id>"
         static::replaceService(DriveActorNamesService::class, new class extends DriveActorNamesService {
             public function findAccountDisplayNames(array $accountIds): array

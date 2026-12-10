@@ -26,13 +26,6 @@ abstract class DriveCoreIntegrationTestCase extends DriveServerTestCase
 {
     public const string WRITER_PRINCIPAL_KEY = 'account:9001';
 
-    protected function setUp(): void
-    {
-        // entities built from the answers read their lazy-load attributes, which ask for the default repo type
-        $_ENV['LAZYLOAD_DEFAULT_REPO_TYPE'] ??= 'DB';
-        parent::setUp();
-    }
-
     /** A fresh INTERNAL space (K1 as SYSTEM) whose one scope key is `scope:<spaceKey>` */
     protected function createSpace(string $prefix = 'core'): DriveSpace
     {

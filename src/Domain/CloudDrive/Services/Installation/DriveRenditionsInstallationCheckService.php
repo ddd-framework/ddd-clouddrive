@@ -54,7 +54,7 @@ class DriveRenditionsInstallationCheckService extends Service implements AgentIn
                 AgentInstallationFinding::SEVERITY_BLOCKING,
                 static::SERVICE_FINDING_SUBJECT,
                 'The drive service does not answer its status (L1): ' . mb_substr($statusFailure->getMessage(), 0, 300),
-                'Set CLOUDDRIVE_SERVER_BASE_URL, CLOUDDRIVE_SERVER_CREDENTIAL, CLOUDDRIVE_HOST_ID and the context signing key, and check that the service runs.'
+                'Set CLOUDDRIVE_SERVER_URL, CLOUDDRIVE_SERVER_API_KEY, CLOUDDRIVE_CONTEXT_KEY_ID, CLOUDDRIVE_CONTEXT_PRIVATE_KEY and CloudDrive.settings.service.hostId, and check that the service runs.'
             );
             return $agentInstallationFindings;
         }

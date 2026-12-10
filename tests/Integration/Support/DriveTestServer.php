@@ -87,28 +87,23 @@ class DriveTestServer
             'DDD_CLOUDDRIVE_SERVER_PATH' => $this->serverPath,
             'APP_ENV' => 'test',
             'APP_DEBUG' => '0',
+            // the server's stage files of the suites (its app/config/app/@stages/test): ingest and transfers in the
+            // request, no malware scanner, a filesystem store, Doctrine proxies in memory
+            'APP_STAGE' => 'test',
             'APP_SECRET' => 'client-test-app-secret-not-a-secret',
-            'DB_DEFAULT_CONNECTION_DRIVER' => 'pdo_pgsql',
-            'DB_DEFAULT_CONNECTION_HOST' => '127.0.0.1',
-            'DB_DEFAULT_CONNECTION_HOST_PORT' => $postgresPort,
-            'DB_DEFAULT_CONNECTION_DB_NAME' => $this->getDatabaseName(),
-            'DB_DEFAULT_CONNECTION_USER' => 'postgres',
-            'DB_DEFAULT_CONNECTION_PASSWORD' => self::DATABASE_PASSWORD,
-            'DB_DEFAULT_CONNECTION_DB_SERVER_VERSION' => '18.0',
-            'DB_DEFAULT_DIRECT_HOST' => '127.0.0.1',
-            'DB_DEFAULT_DIRECT_PORT' => $postgresPort,
-            'DB_DEFAULT_DOCTRINE_PROXY_GENERATION_MODE' => 'AUTOGENERATE_EVAL',
-            'DATABASE_TABLE_PREFIX' => '',
-            'LAZYLOAD_DEFAULT_REPO_TYPE' => 'DB',
-            'CLOUDDRIVE_SERVER_CREDENTIALS' => self::HOST_ID . ':NORMAL:' . hash('sha256', $this->credential)
+            'PLATFORM_DB_DEFAULT_HOST' => '127.0.0.1',
+            'PLATFORM_DB_DEFAULT_PORT' => $postgresPort,
+            'PLATFORM_DB_DEFAULT_DATABASE' => $this->getDatabaseName(),
+            'PLATFORM_DB_DEFAULT_USER' => 'postgres',
+            'PLATFORM_DB_DEFAULT_PASSWORD' => self::DATABASE_PASSWORD,
+            'PLATFORM_DB_DEFAULT_SERVER_VERSION' => '18.0',
+            'PLATFORM_DB_DEFAULT_DIRECT_HOST' => '127.0.0.1',
+            'PLATFORM_DB_DEFAULT_DIRECT_PORT' => $postgresPort,
+            'CLOUDDRIVE_SERVER_API_KEYS' => self::HOST_ID . ':NORMAL:' . hash('sha256', $this->credential)
                 . ',' . self::HOST_ID . ':READ_ONLY:' . hash('sha256', $this->readOnlyCredential),
-            'CLOUDDRIVE_SERVER_CONTEXT_KEYS' => self::HOST_ID . ':' . self::KEY_ID . ':' . $publicKeyBase64,
-            'CLOUDDRIVE_SERVER_TOKEN_SECRET' => base64_encode(random_bytes(32)),
-            'OBJECT_STORAGE_CLOUDDRIVE_DRIVER' => 'filesystem',
-            'OBJECT_STORAGE_CLOUDDRIVE_PATH' => $this->storePath,
-            'CLOUDDRIVE_ASYNC_INGEST' => '0',
-            'CLOUDDRIVE_ASYNC_TRANSFER' => '0',
-            'CLOUDDRIVE_MALWARE_SCANNER' => 'none',
+            'CLOUDDRIVE_CONTEXT_PUBLIC_KEYS' => self::HOST_ID . ':' . self::KEY_ID . ':' . $publicKeyBase64,
+            'CLOUDDRIVE_SERVER_TOKEN_SIGNING_KEYS' => base64_encode(random_bytes(32)),
+            'PLATFORM_STORAGE_CLOUDDRIVE_DIR' => $this->storePath,
         ];
     }
 

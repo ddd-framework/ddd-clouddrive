@@ -28,7 +28,6 @@ abstract class DriveClientServicesTestCase extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $_ENV['LAZYLOAD_DEFAULT_REPO_TYPE'] ??= 'DB';
         $this->requests = [];
         $this->responseQueue = [];
         $driveServiceClient = static::getDriveServiceClient();

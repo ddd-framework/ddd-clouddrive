@@ -334,7 +334,7 @@ class DriveServiceClientTest extends TestCase
         $this->assertSame('https://rc.test/drive-svc/drive-content/x', $driveServiceClient->buildServiceUrl('/drive-content/x'));
         $driveServiceClient->sendBytes('POST', $runnerUrl, '{}', 'wc-token');
         $this->assertSame('https://rc.test/drive-svc/drive-content/workingCopies/blobs/5/complete', $this->requests[0]['url'], 'the host itself calls the service base');
-        $this->assertSame('CLOUDDRIVE_RUNNER_BASE_URL', DriveServiceClient::ENVIRONMENT_VARIABLES['runnerBaseUrl']);
+        $this->assertSame('CLOUDDRIVE_RUNNER_URL', DriveServiceClient::ENVIRONMENT_VARIABLES['runnerBaseUrl']);
     }
 
     public function testTheHttpClientCarriesExtraHeadersAndTheClientCertificate(): void
@@ -357,9 +357,60 @@ class DriveServiceClientTest extends TestCase
             $this->assertSame('SERVICE_NOT_CONFIGURED', $exception->reasonCode);
             $this->assertStringNotContainsString('SECRET-VALUE', $exception->getMessage(), 'header values are never logged');
         }
-        $this->assertSame('CLOUDDRIVE_SERVER_EXTRA_HEADERS', DriveServiceClient::ENVIRONMENT_VARIABLES['extraHeaders']);
-        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_CERT', DriveServiceClient::ENVIRONMENT_VARIABLES['clientCertificatePath']);
-        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_KEY', DriveServiceClient::ENVIRONMENT_VARIABLES['clientKeyPath']);
+        $this->assertArrayNotHasKey('extraHeaders', DriveServiceClient::ENVIRONMENT_VARIABLES, 'a setting, never read from the environment');
+        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_CERT_FILE', DriveServiceClient::ENVIRONMENT_VARIABLES['clientCertificatePath']);
+        $this->assertSame('CLOUDDRIVE_SERVER_CLIENT_KEY_FILE', DriveServiceClient::ENVIRONMENT_VARIABLES['clientKeyPath']);
+    }
+
+    public function testASecretHeaderValueComesFromTheEnvironmentVariableItsSettingNames(): void
+    {
+        $driveServiceClient = new DriveServiceClient();
+        $_ENV['TEST_DRIVE_GATEWAY_TOKEN'] = 'gateway-secret';
+        try {
+            $driveServiceClient->setSettings(['extraHeaders' => ['X-Tenant' => 'example'], 'extraHeaderEnvironmentVariables' => ['X-Gateway-Token' => 'TEST_DRIVE_GATEWAY_TOKEN']]);
+            $this->assertSame(['headers' => ['X-Tenant' => 'example', 'X-Gateway-Token' => 'gateway-secret']], $driveServiceClient->buildHttpClientOptions());
+            unset($_ENV['TEST_DRIVE_GATEWAY_TOKEN']);
+            try {
+                $driveServiceClient->buildHttpClientOptions();
+                $this->fail('A header without its value was sent.');
+            } catch (DriveServiceUnavailableException $exception) {
+                $this->assertSame('SERVICE_NOT_CONFIGURED', $exception->reasonCode);
+                $this->assertStringContainsString('TEST_DRIVE_GATEWAY_TOKEN', $exception->getMessage());
+            }
+        } finally {
+            unset($_ENV['TEST_DRIVE_GATEWAY_TOKEN']);
+        }
+    }
+
+    public function testSecretsAndPlatformValuesAreReadFromTheEnvironmentOnly(): void
+    {
+        $this->assertSame([
+            'url' => 'CLOUDDRIVE_SERVER_URL',
+            'credential' => 'CLOUDDRIVE_SERVER_API_KEY',
+            'contextKeyId' => 'CLOUDDRIVE_CONTEXT_KEY_ID',
+            'contextSigningKey' => 'CLOUDDRIVE_CONTEXT_PRIVATE_KEY',
+            'runnerBaseUrl' => 'CLOUDDRIVE_RUNNER_URL',
+            'clientCertificatePath' => 'CLOUDDRIVE_SERVER_CLIENT_CERT_FILE',
+            'clientKeyPath' => 'CLOUDDRIVE_SERVER_CLIENT_KEY_FILE',
+        ], DriveServiceClient::ENVIRONMENT_VARIABLES);
+        $driveServiceClient = new class extends DriveServiceClient {
+            /** @param array<string, mixed> $configuredSettings stands in for `CloudDrive.settings.service` */
+            public function useConfiguredSettings(array $configuredSettings): void
+            {
+                $this->settings = $configuredSettings;
+                $this->settingsAreReplaced = false;
+            }
+        };
+        $driveServiceClient->useConfiguredSettings(['url' => 'http://from-the-config-file.test', 'hostId' => 'example-host']);
+        $_ENV['CLOUDDRIVE_SERVER_URL'] = 'http://drive.internal:8080';
+        try {
+            $this->assertSame('http://drive.internal:8080', $driveServiceClient->getSetting('url'));
+            $this->assertSame('example-host', $driveServiceClient->getSetting('hostId'), 'a setting comes from the config file');
+            $_ENV['CLOUDDRIVE_SERVER_URL'] = '';
+            $this->assertNull($driveServiceClient->getSetting('url'), 'an empty variable is no value, and the config file is never read for it');
+        } finally {
+            unset($_ENV['CLOUDDRIVE_SERVER_URL']);
+        }
     }
 
     public function testTheCurrentContextIsSystemWhenTheRightsAreOffAndInsideRunAsSystem(): void

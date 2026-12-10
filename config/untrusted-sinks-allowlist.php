@@ -8,5 +8,5 @@ declare(strict_types=1);
  * downloads go through UntrustedContentHeaders.
  */
 return [
-    ['file' => 'src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php', 'sink' => 'http-client', 'reason' => 'the client of the configured drive service (CloudDrive.settings.service.url, CLOUDDRIVE_SERVER_BASE_URL) with the host credential; paths are the contract\'s routes, never a URL from outside'],
+    ['file' => 'src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php', 'sink' => 'http-client', 'reason' => 'the client of the configured drive service (CLOUDDRIVE_SERVER_URL) with the host credential; paths are the contract\'s routes, never a URL from outside'],
 ];

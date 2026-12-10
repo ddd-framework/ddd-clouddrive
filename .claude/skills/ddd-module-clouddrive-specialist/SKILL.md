@@ -47,18 +47,20 @@ type policies, space kinds, retention, the object store, the drive's tables and 
 
 ## Host duties (installation in short)
 
-1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 3.59.0). The drive service
+1. `composer require mgamadeus/ddd-clouddrive` (PHP 8.3, `ext-sodium`, mgamadeus/ddd 4.0). The drive service
    runs and knows the host (credential, host id, context public key).
-2. **Environment:** `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL` (base64url, 43 characters),
-   `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID` (`[A-Za-z0-9._-]{1,64}`), `CLOUDDRIVE_CONTEXT_SIGNING_KEY` (Ed25519
-   seed, 32 bytes standard base64, 44 characters), `CLOUDDRIVE_DELIVERY_MODE` (`stream` | `x-accel`),
-   `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX`, `JWT_HASH_KEY` (Core's JWT base key, at least 16 characters, a secret and never a public key, the same on
-   every pod; the host's content URLs are purpose JWTs `clouddrive.content` / `clouddrive.external` / `clouddrive.archive` keyed from it; no
-   `APP_SECRET` fallback). Optional: `CLOUDDRIVE_RUNNER_BASE_URL` (the sandbox runner's base URL of the service, default the
-   service URL; `DriveServiceClient::buildRunnerUrl()`), `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object of headers for a
-   gateway in front of the service; values never logged), `CLOUDDRIVE_SERVER_CLIENT_CERT` / `CLOUDDRIVE_SERVER_CLIENT_KEY`
-   (client certificate, `local_cert` / `local_pk`). They override `CloudDrive.settings.service.*` and
-   `CloudDrive.settings.content.*` (the service API calls the latter `CloudDrive.content`).
+2. **Environment** (secrets and platform values only, never read from config): `CLOUDDRIVE_SERVER_URL`,
+   `CLOUDDRIVE_SERVER_API_KEY` (base64url, 43 characters), `CLOUDDRIVE_CONTEXT_KEY_ID` (`[A-Za-z0-9._-]{1,64}`),
+   `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` (Ed25519 seed, 32 bytes standard base64, 44 characters),
+   `APP_SECURITY_JWT_SIGNING_KEY` (Core's JWT base key, at least 16 characters, a secret and never a public key, the
+   same on every pod; the host's content URLs are purpose JWTs `clouddrive.content` / `clouddrive.external` /
+   `clouddrive.archive` keyed from it; no `APP_SECRET` fallback). Optional: `CLOUDDRIVE_RUNNER_URL` (the sandbox
+   runner's URL of the service, default the service URL; `DriveServiceClient::buildRunnerUrl()`),
+   `CLOUDDRIVE_SERVER_CLIENT_CERT_FILE` / `CLOUDDRIVE_SERVER_CLIENT_KEY_FILE` (client certificate, `local_cert` /
+   `local_pk`). **Settings** (`CloudDrive.settings`, never env): `service.hostId`, `service.extraHeaders` (headers for
+   a gateway in front of the service; values never logged), `service.extraHeaderEnvironmentVariables` (header name →
+   the env variable of a secret header value), `content.deliveryMode` (`stream` | `x-accel`),
+   `content.accelInternalPrefix` (the service API calls the block `CloudDrive.content`).
 3. **Rights:** the default `DriveCallContextProviderService` (an administrator of every resource,
    `Account::isAdminWithAccessToAllResources()` — SUPERADMIN or ADMIN, not a tenant's own admin role: READ, WRITE,
    MANAGE everywhere; other accounts their own drive `agentDrive:account:<id>`; a host whose own admins carry another
@@ -234,7 +236,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 
 | Symptom | Check / read |
 |---|---|
-| every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
+| every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_API_KEY`, `service.hostId` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
 | a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |
 | an admin sees only its own drive (from 0.12.2) | the default provider opens every drive only to `Account::isAdminWithAccessToAllResources()` (SUPERADMIN, ADMIN); a tenant's own admin role (an agency's, a partner's) gets its own drive. A host whose administrators carry another role overrides `isAdminAccount()` at the same path |
 | an eval case's `listFiles` answers "Drive space … not found" / `findFiles` finds nothing (eval owner without unrestricted rights) | the scratch drive's scope keys vs the owner's grants: since 0.12.3 it gets the own drive's keys and the owner's own-drive key (`CloudDriveEvalWorkspaceParticipantService::buildScratchSpaceScopeKeys()`); a host with other grants overrides it or `buildOwnDriveScopeKeys()`: [agent-part.md](references/agent-part.md) |
@@ -244,11 +246,11 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a write into a shared space still asks the owner although `AI.drives.outwardWritesNeedConsent` is false | clouddrive before 0.15.5 mounted shared spaces as explicit `WRITE_WITH_CONSENT`; ddd-agents before 0.27.2 has no setting; a host that grants `WRITE_WITH_CONSENT` itself keeps it; a reference mount of `findMountsOfReference()` is not decided by the registry (consent) |
 | a writer may not empty the trash or purge (403, no "Empty") | emptying needs MANAGE, or WRITE with the grant `canEmptyTrash` from the host's provider (and clouddrive-server 0.4.0) |
 | 403 `SYSTEM_ONLY` | a SYSTEM route called in USER mode: wrap it in `runAsSystem()` where the host decides |
-| content URLs fail with an error naming `JWT_HASH_KEY` | Core's JWT base key is missing, shorter than 16 characters or a public key / certificate (a host that only verifies RS256 logins); set a secret (no `APP_SECRET` fallback) |
-| the content URL answers 403 `TOKEN_INVALID` for every file | `JWT_HASH_KEY` differs between the pods that mint and serve it, or the URL was minted before 0.14.0 (old token format) |
+| content URLs fail with an error naming `APP_SECURITY_JWT_SIGNING_KEY` | Core's JWT base key is missing, shorter than 16 characters or a public key / certificate (a host that only verifies RS256 logins); set a secret (no `APP_SECRET` fallback) |
+| the content URL answers 403 `TOKEN_INVALID` for every file | `APP_SECURITY_JWT_SIGNING_KEY` differs between the pods that mint and serve it, or the URL was minted before 0.14.0 (old token format) |
 | an `x-accel` download arrives as `image/png; charset=UTF-8` | the host's answer lost `Content-Type: application/octet-stream` (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`, e.g. in an override of `createDeliveryResponse()`); nginx keeps the charset of the kernel's `text/html` default |
 | a download works but seeking a video fails | `x-accel`: the nginx location does not pass `Range`; `stream`: buffering on the content route |
-| 401 at the service in `x-accel` mode | the nginx location does not set `Authorization` from `CLOUDDRIVE_SERVER_CREDENTIAL` |
+| 401 at the service in `x-accel` mode | the nginx location does not set `Authorization` from `CLOUDDRIVE_SERVER_API_KEY` |
 | two `Cache-Control` lines in the browser | the host's `X-Accel-Redirect` answer carries its own header |
 | a file has no content / stays in its scan / is BLOCKED | the service's scan: server skill, [scan pointer](references/scan-and-malware-scanners.md) |
 | the agent reads a file as `pending scan` for good and keeps waiting, though the scan blocked or quarantined it | clouddrive before 0.17.4 or ddd-agents before 0.40.0 (no `AgentDriveFile::STATE_*`): every unreleased newest version is `pending scan`; from 0.17.4 a blob BLOCKED by type policy or scan limit is `blocked`, a malware finding `quarantined` ("… by the scan, will not be available"); a scan-state lookup that failed keeps `pending scan` and logs "[CloudDrive] the scan states of unreleased versions were not read": [agent-part.md](references/agent-part.md) |
@@ -258,11 +260,11 @@ Details: [references/agent-part.md](references/agent-part.md).
 | purged files stay linked in the host | `app:clouddrive:feed:consume` not running; `DriveNodeLifecycleListener` registered? A listener failing 5 times: issue log ("passed over") |
 | the feed consumer ends with failure (a cron) or its worker waits, "halted (CURSOR_FROM_OTHER_EPOCH)" | the service's epoch `<system identifier>.<timeline>.<restore generation>` changed (a restore in place with its command app:drive:feed:new-epoch, a failover, a point-in-time recovery, another cluster, an import): README › Restore drill, then `app:clouddrive:feed:reset-cursor --consumer=host --to-start`; a worker reads on within `--haltedSleepSeconds` (`DriveFeedConsume::DEFAULT_HALTED_SLEEP_SECONDS`, 60), no restart |
 | an import or copy into a drive ends with 400 "Request contains invalid data: importSourceName: The value you selected is not a valid choice." (or `importProvider`) | the drive service runs a client older than 0.10.1, which checked the import origin against its own file sources; update the service. Since 0.10.1 the origin is checked by its form (`DriveFileVersion::IMPORT_NAME_PATTERN`) and every 400 names its refused fields (`DriveServiceClient::summarizeValidationErrors()`, at most `MAX_VALIDATION_ERRORS_IN_MESSAGE`): [copy-origin.md](references/copy-origin.md) |
-| `DriveServiceProtocolException` `ROUTE_NOT_FOUND` / `METHOD_NOT_ALLOWED` | host and service of different releases (compare `serviceRelease`, `X-App-Release`) or a wrong `CLOUDDRIVE_SERVER_BASE_URL`; not a missing node |
+| `DriveServiceProtocolException` `ROUTE_NOT_FOUND` / `METHOD_NOT_ALLOWED` | host and service of different releases (compare `serviceRelease`, `X-App-Release`) or a wrong `CLOUDDRIVE_SERVER_URL`; not a missing node |
 | 409 `FOLDER_TRASHED` / `BLOB_PURGED` / `NODE_LOCKED_BY_TRANSFER` / `UPLOAD_COMPLETED` | `DriveServiceConflictException::REASON_*`: target folder in the trash; reserve the upload again; wait for the transfer's finalize; the upload was already completed (read the blob, do not PUT again) |
 | the feed stays at one cursor and throws each run | an event fails (`failingEventCursor`, `failedAttempts` on the cursor row); after 5 attempts it is passed over |
-| staged uploads or restore URLs carry the service base path twice / the runner cannot reach them | `runnerBaseUrl` (`CLOUDDRIVE_RUNNER_BASE_URL`); URLs sent back resolve through `resolveServicePath()` |
-| a gateway in front of the service answers 401/403 | `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (JSON object) or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT`/`_KEY`) |
+| staged uploads or restore URLs carry the service base path twice / the runner cannot reach them | `runnerBaseUrl` (`CLOUDDRIVE_RUNNER_URL`); URLs sent back resolve through `resolveServicePath()` |
+| a gateway in front of the service answers 401/403 | `service.extraHeaders` / `service.extraHeaderEnvironmentVariables` or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT_FILE`/`_KEY_FILE`) |
 | a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
 | the agent's write into a connected drive answers "read-only" (or a file line says `external, read-only`) | the mount follows the FILES level of its place: ddd-agents before 0.36.0 or its `filesLevel` column missing (`ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()` false) keeps every connected drive read-only; else the place or the connection reads only (the drives drawer's "Files here"). A person's own writes in the screen follow the connection's level, lowered only by a place set to READ (ddd-agents 0.38.0, row `PLACE_READ_ONLY` below): [agent-part.md](references/agent-part.md) |
 | a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |

@@ -118,7 +118,7 @@ The scanner, SVG sanitiser and ClamAV self test: **server** for drive files; a h
 
 **client ready, caller at host** (changes in ddd-agent-sandbox, not made here): own drive K1/K2 through the mount
 resolver (names kept); working copies I1–I15 (`DriveWorkingCopiesService`, method names kept, staged upload and
-restore URLs absolute on `service.runnerBaseUrl`, default `CLOUDDRIVE_SERVER_BASE_URL`); `findSpaceByScratchKey` → K2; `spaceKind` query → K5;
+restore URLs absolute on `service.runnerBaseUrl`, default `CLOUDDRIVE_SERVER_URL`); `findSpaceByScratchKey` → K2; `spaceKind` query → K5;
 `createSpace` → K1; blob state polling and abortMultipartUpload → D5 / I16; `runAsOperator` builds a USER context and
 `runAsSystem` inside it now goes out SYSTEM. Runner (Go): unchanged byte calls to I16/I17/I19 with credential and
 token. Not verified with the real sandbox runner.
@@ -170,8 +170,8 @@ ready, caller at host**.
 |---|---|
 | storage, ingest, scanner, renditions, system folders, excluded names, transfer keys | server (the client reads kinds, system folders and excluded names from L2) |
 | `transfer.tokenLifetimeSeconds`, `transfer.contentUrlPrefix`, `adminLinkTemplate`, `personalFolders`, `maxImportBytes` | done (client) |
-| `CloudDrive.content.deliveryMode`, `accelInternalPrefix` | done as `CloudDrive.settings.content.*` (the service API names the block `CloudDrive.content`), env `CLOUDDRIVE_DELIVERY_MODE`, `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` |
+| `CloudDrive.content.deliveryMode`, `accelInternalPrefix` | done as `CloudDrive.settings.content.*` (the service API names the block `CloudDrive.content`); settings only since 1.0.0 |
 | `spaceKinds.php`, `typePolicies.php` | server (labels from L2) |
-| `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | replaced in 0.14.0: purpose JWTs keyed from `JWT_HASH_KEY` (Core `JWTPayload`), no fallback |
-| service credential, signing key, service URL | done: `CLOUDDRIVE_SERVER_BASE_URL`, `CLOUDDRIVE_SERVER_CREDENTIAL`, `CLOUDDRIVE_HOST_ID`, `CLOUDDRIVE_CONTEXT_KEY_ID`, `CLOUDDRIVE_CONTEXT_SIGNING_KEY` |
+| `CLOUDDRIVE_CONTENT_TOKEN_SECRET` | replaced in 0.14.0: purpose JWTs keyed from `APP_SECURITY_JWT_SIGNING_KEY` (Core `JWTPayload`), no fallback |
+| service credential, signing key, service URL | done: `CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_KEY_ID`, `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` (names of 1.0.0), setting `service.hostId` |
 | `services.yaml` aliases, `messenger.yaml`, `workers.yaml` | caller at host / server |

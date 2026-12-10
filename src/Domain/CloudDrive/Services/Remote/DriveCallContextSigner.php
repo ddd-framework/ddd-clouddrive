@@ -85,7 +85,7 @@ class DriveCallContextSigner
         return $signingInput . '.' . static::encodeBase64Url(sodium_crypto_sign_detached($signingInput, $this->secretKey));
     }
 
-    /** The public key that belongs to the secret key (for the service's `CLOUDDRIVE_SERVER_CONTEXT_KEYS`) */
+    /** The public key that belongs to the secret key (for the service's `CLOUDDRIVE_CONTEXT_PUBLIC_KEYS`) */
     public function getPublicKey(): string
     {
         return sodium_crypto_sign_publickey_from_secretkey($this->secretKey);

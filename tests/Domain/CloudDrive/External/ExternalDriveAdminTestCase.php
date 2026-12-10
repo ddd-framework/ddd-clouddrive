@@ -123,7 +123,7 @@ abstract class ExternalDriveAdminTestCase extends TestCase
     /** @var object[] the container's instances before the test */
     protected array $containerInstancesBefore = [];
 
-    /** @var mixed `JWT_HASH_KEY` before the test (the base key of the content tokens) */
+    /** @var mixed `APP_SECURITY_JWT_SIGNING_KEY` before the test (the base key of the content tokens) */
     protected mixed $jwtHashKeyBefore = null;
 
     /** @var array<string, mixed> the config values before the test */

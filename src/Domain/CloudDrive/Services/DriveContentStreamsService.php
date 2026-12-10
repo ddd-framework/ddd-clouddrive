@@ -281,25 +281,17 @@ class DriveContentStreamsService extends Service
     /** @var string The type of the host's `x-accel` answer: no `text/` type, no charset (nginx would keep it) */
     public const string ACCEL_CONTENT_TYPE = 'application/octet-stream';
 
-    /** @var string Overrides `CloudDrive.settings.content.deliveryMode` */
-    public const string DELIVERY_MODE_ENVIRONMENT_VARIABLE = 'CLOUDDRIVE_DELIVERY_MODE';
-
-    /** @var string Overrides `CloudDrive.settings.content.accelInternalPrefix` */
-    public const string ACCEL_INTERNAL_PREFIX_ENVIRONMENT_VARIABLE = 'CLOUDDRIVE_ACCEL_INTERNAL_PREFIX';
-
-    /** `CloudDrive.settings.content.deliveryMode` or `CLOUDDRIVE_DELIVERY_MODE`: `stream` (default) or `x-accel` */
+    /** `CloudDrive.settings.content.deliveryMode`: `stream` (default) or `x-accel` */
     public function getDeliveryMode(): string
     {
-        $environmentValue = $this->contentSettings === null ? Config::getEnv(self::DELIVERY_MODE_ENVIRONMENT_VARIABLE) : null;
-        $deliveryMode = strtolower(trim((string)(is_string($environmentValue) && $environmentValue !== '' ? $environmentValue : ($this->getContentSettings()['deliveryMode'] ?? self::DELIVERY_MODE_STREAM))));
+        $deliveryMode = strtolower(trim((string)($this->getContentSettings()['deliveryMode'] ?? self::DELIVERY_MODE_STREAM)));
         return $deliveryMode !== '' ? $deliveryMode : self::DELIVERY_MODE_STREAM;
     }
 
-    /** `CloudDrive.settings.content.accelInternalPrefix` or `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` without a trailing slash (default `/internal/drive`) */
+    /** `CloudDrive.settings.content.accelInternalPrefix` without a trailing slash (default `/internal/drive`) */
     public function getAccelInternalPrefix(): string
     {
-        $environmentValue = $this->contentSettings === null ? Config::getEnv(self::ACCEL_INTERNAL_PREFIX_ENVIRONMENT_VARIABLE) : null;
-        $accelInternalPrefix = trim((string)(is_string($environmentValue) && $environmentValue !== '' ? $environmentValue : ($this->getContentSettings()['accelInternalPrefix'] ?? '')));
+        $accelInternalPrefix = trim((string)($this->getContentSettings()['accelInternalPrefix'] ?? ''));
         return $accelInternalPrefix !== '' ? rtrim($accelInternalPrefix, '/') : self::DEFAULT_ACCEL_INTERNAL_PREFIX;
     }
 

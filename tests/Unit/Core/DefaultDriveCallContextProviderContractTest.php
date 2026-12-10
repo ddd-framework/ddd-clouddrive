@@ -21,13 +21,6 @@ class DefaultDriveCallContextProviderContractTest extends DriveCallContextProvid
     public const int OTHER_ACCOUNT_ID = 7002;
     public const int ADMIN_ACCOUNT_ID = 7003;
 
-    public static function setUpBeforeClass(): void
-    {
-        parent::setUpBeforeClass();
-        // an in-memory Account reads its lazy-load attributes, which ask for the default repo type
-        $_ENV['LAZYLOAD_DEFAULT_REPO_TYPE'] ??= 'DB';
-    }
-
     protected function findSpaceScopeKeys(): array
     {
         return [DriveCallContextProviderService::OWN_DRIVE_SCOPE_KEY_PREFIX . self::OWNER_ACCOUNT_ID];

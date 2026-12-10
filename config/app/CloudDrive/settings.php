@@ -9,20 +9,19 @@ declare(strict_types=1);
  * {@see \DDD\Domain\CloudDrive\Services\DriveServiceSettingsService}).
  */
 return [
-    // the drive service: every value is overridden by its environment variable
-    // (DriveServiceClient::ENVIRONMENT_VARIABLES); the credential and the signing key belong in the environment only
+    // the drive service. Its secrets and platform values come from the environment only, never from this file
+    // (DriveServiceClient::ENVIRONMENT_VARIABLES): CLOUDDRIVE_SERVER_URL (the service's internal address, e.g.
+    // http://clouddrive-server.<namespace>.svc:8080), CLOUDDRIVE_SERVER_API_KEY (the host's service credential,
+    // base64url, 43 characters, sent as `Authorization: Bearer`), CLOUDDRIVE_CONTEXT_KEY_ID (the `kid` of the context
+    // key, `[A-Za-z0-9._-]{1,64}`, rotated with it), CLOUDDRIVE_CONTEXT_PRIVATE_KEY (the Ed25519 seed that signs call
+    // contexts: 32 raw bytes in standard base64, 44 characters, no PEM; libsodium crypto_sign_seed_keypair; a 64-byte
+    // secret key is accepted too), CLOUDDRIVE_RUNNER_URL (the URL the sandbox runner reaches the service at, put before
+    // the paths of staged uploads and restore grants; unset = the service URL; URLs sent back are resolved to the
+    // service again), CLOUDDRIVE_SERVER_CLIENT_CERT_FILE / CLOUDDRIVE_SERVER_CLIENT_KEY_FILE (PEM file paths of a client
+    // certificate for a gateway that asks for one, handed to the HTTP client as local_cert / local_pk).
     'service' => [
-        // the service's internal address, e.g. http://clouddrive-server.<namespace>.svc:8080 (CLOUDDRIVE_SERVER_BASE_URL)
-        'url' => null,
-        // the host's service credential (base64url, 43 characters), sent as `Authorization: Bearer` (CLOUDDRIVE_SERVER_CREDENTIAL)
-        'credential' => null,
-        // the host deployment's id, the `iss` of every call context, e.g. `my-app` (CLOUDDRIVE_HOST_ID)
+        // the host deployment's id, the `iss` of every call context, e.g. `my-app`
         'hostId' => null,
-        // the `kid` of the context signing key, `[A-Za-z0-9._-]{1,64}` (CLOUDDRIVE_CONTEXT_KEY_ID)
-        'contextKeyId' => null,
-        // the Ed25519 seed that signs call contexts: 32 raw bytes in standard base64 (44 characters), no PEM;
-        // libsodium crypto_sign_seed_keypair (CLOUDDRIVE_CONTEXT_SIGNING_KEY; a 64-byte secret key is accepted too)
-        'contextSigningKey' => null,
         // one call's timeout; a call with an operation key, a GET and a PUT of bytes are retried up to maxAttempts
         'timeoutSeconds' => 30,
         'maxAttempts' => 3,
@@ -30,21 +29,16 @@ return [
         'retryBaseDelayMilliseconds' => 200,
         // lifetime of a call context (at most 60 s, a limit of the service)
         'contextLifetimeSeconds' => 30,
-        // the base URL the sandbox runner reaches the service at, put before the paths of staged uploads and restore
-        // grants (CLOUDDRIVE_RUNNER_BASE_URL); null = `url`. URLs sent back are resolved to the service again.
-        'runnerBaseUrl' => null,
-        // headers on every call to the service, for a gateway in front of it: a JSON object of name → value in
-        // CLOUDDRIVE_SERVER_EXTRA_HEADERS, or an array here. Values are never logged.
+        // headers on every call to the service, for a gateway in front of it: name → value (never a secret here).
+        // Values are never logged.
         'extraHeaders' => null,
-        // a client certificate for a gateway that asks for one: PEM file paths (CLOUDDRIVE_SERVER_CLIENT_CERT,
-        // CLOUDDRIVE_SERVER_CLIENT_KEY), handed to the HTTP client as local_cert / local_pk
-        'clientCertificatePath' => null,
-        'clientKeyPath' => null,
+        // headers whose value is a secret: name → the environment variable that holds it, e.g.
+        // ['X-Gateway-Token' => 'PLATFORM_GATEWAY_TOKEN']; a named variable that is unset or empty fails the call
+        'extraHeaderEnvironmentVariables' => null,
     ],
     // how a download reaches the browser (the service API names the key `CloudDrive.content`): `stream` =
     // the host's PHP streams the service's bytes (the default), `x-accel` = the host answers `X-Accel-Redirect` to
     // `accelInternalPrefix`, an internal nginx location that proxies to the service's `/drive-content/` with the credential
-    // each value overridden by CLOUDDRIVE_DELIVERY_MODE / CLOUDDRIVE_ACCEL_INTERNAL_PREFIX
     'content' => [
         'deliveryMode' => 'stream',
         'accelInternalPrefix' => '/internal/drive',
@@ -71,8 +65,7 @@ return [
     // facts; null = Core's FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS (50 megapixels). A plain byte copy is not capped
     'maxImportSourcePixels' => null,
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
-    // provider first); the drive's own spaces use the service's limits (`archives` of its settings,
-    // CLOUDDRIVE_ARCHIVE_MAX_FILES / CLOUDDRIVE_ARCHIVE_MAX_BYTES), which apply on top
+    // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top
     'archives' => [
         'externalMaxFiles' => 500,
         'externalMaxBytes' => 2 * 1024 * 1024 * 1024,

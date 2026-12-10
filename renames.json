@@ -20,6 +20,43 @@
             "kind": "class",
             "old": "DDD\\Presentation\\Mcp\\Client\\CloudDrive\\CloudDriveMCPPackage",
             "new": "DDD\\Presentation\\Mcp\\Client\\CloudDrive\\CloudDriveManagementMCPPackage"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_SERVER_BASE_URL",
+            "new": "CLOUDDRIVE_SERVER_URL"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_SERVER_CREDENTIAL",
+            "new": "CLOUDDRIVE_SERVER_API_KEY",
+            "note": "also the variable the host's nginx reads for its x-accel location"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_CONTEXT_SIGNING_KEY",
+            "new": "CLOUDDRIVE_CONTEXT_PRIVATE_KEY"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_RUNNER_BASE_URL",
+            "new": "CLOUDDRIVE_RUNNER_URL"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_SERVER_CLIENT_CERT",
+            "new": "CLOUDDRIVE_SERVER_CLIENT_CERT_FILE"
+        },
+        {
+            "version": "1.0.0",
+            "kind": "envVar",
+            "old": "CLOUDDRIVE_SERVER_CLIENT_KEY",
+            "new": "CLOUDDRIVE_SERVER_CLIENT_KEY_FILE"
         }
     ]
 }

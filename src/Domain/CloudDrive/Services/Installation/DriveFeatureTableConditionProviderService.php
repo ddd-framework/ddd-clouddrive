@@ -20,7 +20,7 @@ use DDD\Infrastructure\Services\Service;
  * The tables the drive client keeps in the host for `app:agent:check-installation` of ddd-agents (>= 0.5.0). Since
  * 0.10.0 the drive's own tables live in the drive service (contract E3a: no host creates them); what stays in the host
  * are the mirror tables of external drives (E9), required only while the drive is enabled — its service
- * is configured (`CloudDrive.settings.service.url` / `CLOUDDRIVE_SERVER_BASE_URL`) — and AgentConnections of ddd-agents
+ * is configured (`CLOUDDRIVE_SERVER_URL`) — and AgentConnections of ddd-agents
  * is switched on. Registered only beside ddd-agents 0.5.0 or later (`CloudDriveModule::getNamespacesRequiringClasses()`).
  */
 class DriveFeatureTableConditionProviderService extends Service implements AgentFeatureTableConditionProvider

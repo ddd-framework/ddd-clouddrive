@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased
+
+**BREAKING: major release 1.0.0.** Every environment variable of the drive client has a new name, and no setting is
+read from the environment any more. Old names are not read beside the new ones: no alias, no fallback. Requires
+`mgamadeus/ddd` 4.0 (its own env renames: Core's CHANGELOG) and the drive service `mgamadeus/ddd-clouddrive-server`
+1.0 (its side of the same keys is renamed too). The renames ship in `renames.json` (kind `envVar`);
+`vendor/bin/ddd-renames` finds and rewrites them in an application.
+
+- **Renamed env variables** (secrets and platform values, read from the environment only):
+
+  | Old | New |
+  |---|---|
+  | `CLOUDDRIVE_SERVER_BASE_URL` | `CLOUDDRIVE_SERVER_URL` |
+  | `CLOUDDRIVE_SERVER_CREDENTIAL` | `CLOUDDRIVE_SERVER_API_KEY` (also the variable the host's nginx reads in `x-accel` mode) |
+  | `CLOUDDRIVE_CONTEXT_SIGNING_KEY` | `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` |
+  | `CLOUDDRIVE_RUNNER_BASE_URL` | `CLOUDDRIVE_RUNNER_URL` |
+  | `CLOUDDRIVE_SERVER_CLIENT_CERT` | `CLOUDDRIVE_SERVER_CLIENT_CERT_FILE` |
+  | `CLOUDDRIVE_SERVER_CLIENT_KEY` | `CLOUDDRIVE_SERVER_CLIENT_KEY_FILE` |
+
+  Unchanged: `CLOUDDRIVE_CONTEXT_KEY_ID` (the `kid` is replaced together with the private key, so it stays an env key
+  beside it).
+- **Env only, the config keys are gone:** `CloudDrive.settings.service` `url`, `credential`, `contextKeyId`,
+  `contextSigningKey`, `runnerBaseUrl`, `clientCertificatePath`, `clientKeyPath` are no longer read from the config
+  file; `DriveServiceClient::getSetting()` reads them from `DriveServiceClient::ENVIRONMENT_VARIABLES` only (an empty
+  variable counts as not set). `DriveServiceClient::setSettings()` still replaces everything, these names included
+  (tests, a second service).
+- **Settings only, the env overrides are gone:** `CLOUDDRIVE_HOST_ID` (now `CloudDrive.settings.service.hostId` only),
+  `CLOUDDRIVE_SERVER_EXTRA_HEADERS` (`service.extraHeaders` only), `CLOUDDRIVE_DELIVERY_MODE`
+  (`content.deliveryMode`), `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` (`content.accelInternalPrefix`). Removed with them:
+  `DriveContentStreamsService::DELIVERY_MODE_ENVIRONMENT_VARIABLE` and `::ACCEL_INTERNAL_PREFIX_ENVIRONMENT_VARIABLE`,
+  and the entries `hostId` and `extraHeaders` of `DriveServiceClient::ENVIRONMENT_VARIABLES`.
+- **Added (`CloudDrive.settings.service.extraHeaderEnvironmentVariables`):** header name → the environment variable that
+  holds its value, for a secret header such as a gateway token (a config file never holds a secret). A named variable
+  that is unset or empty fails the call with `SERVICE_NOT_CONFIGURED`.
+- **Tests:** the suite no longer sets `LAZYLOAD_DEFAULT_REPO_TYPE` (Core 4 defaults to `DB`); the integration harness
+  starts the drive service with its 1.0 env names and `APP_STAGE=test` (the service's stage files of the suites).
+
+Host steps:
+
+1. **Rename the env variables** in `.env`, `.env.local`, CI and container values and the secret manager entries after
+   the table (`vendor/bin/ddd-renames` lists the hits in the repository, `--apply` writes them; the cluster and the
+   secret manager by hand). The host's nginx location of `x-accel` mode reads `CLOUDDRIVE_SERVER_API_KEY` now.
+2. **Move the secrets and platform values out of `config/app/CloudDrive/settings.php`:** a committed `url`,
+   `credential`, `contextKeyId`, `contextSigningKey`, `runnerBaseUrl`, `clientCertificatePath` or `clientKeyPath` is
+   no longer read; set `CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_KEY_ID`,
+   `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` (and `CLOUDDRIVE_RUNNER_URL`, the client certificate files where used) instead.
+3. **Move the settings that lived only in the environment into config:** `CLOUDDRIVE_HOST_ID` →
+   `service.hostId`, `CLOUDDRIVE_SERVER_EXTRA_HEADERS` → `service.extraHeaders` (a secret header value →
+   `service.extraHeaderEnvironmentVariables`), `CLOUDDRIVE_DELIVERY_MODE` / `CLOUDDRIVE_ACCEL_INTERNAL_PREFIX` →
+   `content.deliveryMode` / `content.accelInternalPrefix` (a stage file for a value per stage), then delete the env
+   lines.
+4. **Update the drive service to 1.0 in the same step** (its env names: its CHANGELOG): the key pair and the API key
+   keep their values, only the names change.
+5. **Leave no renamed key empty:** an empty value counts as not set; the first drive call answers
+   `SERVICE_NOT_CONFIGURED` naming the missing variable.
+
 ## 0.18.0
 
 - **Breaking (hosts):** the ddd-agents floor is now 0.46.0 (Composer `conflict` `<0.46.0`): the drive tools report
