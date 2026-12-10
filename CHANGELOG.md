@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.2
 
 - fix(agent): own material reads the same in every tool. `getDriveFile` and the result of `copyFiles` (a copy into a
   space of this store, `CloudDriveAgentDriveStoreService::saveDriveFiles()`) now mark the conversation's own download or
