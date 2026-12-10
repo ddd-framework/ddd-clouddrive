@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
 
 - fix(storage-facts): when the drive service does not answer its settings, the place `describeStorage` shows says
   "unknown right now (the drive service did not answer its settings: HTTP 503)", with the HTTP status or else the
