@@ -205,6 +205,21 @@ delegation tree (all rows of its root conversation) names the node with a type o
 download into a space is recorded as ADDED by `recordSavedFile()`). False without a conversation, without the recorder
 or for a node without an id. A restore is recorded as ADDED, so a file the conversation restored counts as its own.
 
+The listings say it, too: `CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()` runs over every page of
+`listFiles` and `findFiles` and turns `written by a third party` (`CloudDriveAgentDriveStoreService::WRITTEN_BY_THIRD_PARTY_STATE`)
+into the own state of a file the conversation made: `your web download of this conversation (content from the web)`
+for a change of source `WEB` (`CloudDriveAgentDriveStoreService::WEB_CHANGE_SOURCE`), else `yours, made in this
+conversation (content written by a third party)` (`CloudDriveAgentDriveStoreService::buildOwnMaterialState()`: the
+ddd-agents constants where they exist, else `CloudDriveAgentDriveStoreService::OWN_WEB_DOWNLOAD_STATE` /
+`CloudDriveAgentDriveStoreService::OWN_THIRD_PARTY_CONTENT_STATE`). Only `drive/<id>` references name a node
+(`CloudDriveAgentDriveStoreService::findNodeIdOfReference()`); the record is read once per page, only when the page
+holds content of a third party (`CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()`:
+node id → source of the change that made it).
+Only the state text changes: the content stays untrusted (`DriveNode::$isContentUntrusted` is untouched, both own
+labels say where the content came from), and a file the record of the calling conversation's tree (its root
+conversation) does not name keeps `written by a third party`, also a file another conversation downloaded.
+`isNodeMadeInConversationOfCall()` reads the same map, so the trash rule and the label agree.
+
 ## Storage facts (`describeStorage`)
 
 `CloudDriveStorageFactsProviderService` implements the port `AgentStorageFactsProvider` of ddd-agents 0.45.0 (tag

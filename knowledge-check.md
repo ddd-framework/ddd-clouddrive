@@ -61,3 +61,7 @@ Done by a session that did not build the change, over `git diff v0.18.0..HEAD` a
     CLOUDDRIVE_SERVER_URL — what changed?" → `ddd-module-clouddrive-specialist` (troubleshooting row, step 2).
   - "Our gateway in front of the drive service needs a secret token header; where do I configure it?" →
     `ddd-module-clouddrive-specialist` (step 2, `service.extraHeaderEnvironmentVariables`).
+
+## Merge of main
+
+`main`'s releases up to v0.18.1 were merged into this branch; its knowledge pass is in its own release commit. The merged code was checked for the env names this release renames or removes.

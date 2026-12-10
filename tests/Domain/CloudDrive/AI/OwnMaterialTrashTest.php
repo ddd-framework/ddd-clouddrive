@@ -90,10 +90,11 @@ class OwnMaterialTrashTest extends TestCase
         /** @var RecordedFileChangesAgentFileChangesService $fileChangesService */
         $fileChangesService = (new ReflectionClass(RecordedFileChangesAgentFileChangesService::class))->newInstanceWithoutConstructor();
         $fileChangesService->recordedFileChanges = AIConversationFileChanges::newInstance();
-        foreach ([[self::OWN_NODE_ID, CloudDriveAgentFileChangesService::CHANGE_DOWNLOADED], [self::FOREIGN_NODE_ID, AIConversationFileChange::CHANGE_MODIFIED]] as [$driveNodeId, $changeType]) {
+        foreach ([[self::OWN_NODE_ID, CloudDriveAgentFileChangesService::CHANGE_DOWNLOADED, 'WEB'], [self::FOREIGN_NODE_ID, AIConversationFileChange::CHANGE_MODIFIED, 'CLOUDDRIVE'], [self::OWN_NODE_ID, AIConversationFileChange::CHANGE_MODIFIED, 'SANDBOX']] as [$driveNodeId, $changeType, $source]) {
             $fileChange = AIConversationFileChange::newInstance();
             $fileChange->driveNodeId = $driveNodeId;
             $fileChange->changeType = $changeType;
+            $fileChange->source = $source;
             $fileChangesService->recordedFileChanges->add($fileChange);
         }
         $callProvenance = AgentToolCallProvenance::forEvalHarness(AgentSpace::newInstance(), AIConversation::newInstance());
@@ -101,7 +102,12 @@ class OwnMaterialTrashTest extends TestCase
         self::assertTrue($fileChangesService->isNodeMadeInConversationOfCall($callProvenance, $this->buildNode(self::OWN_NODE_ID, 'logo-candidates.png')));
         self::assertFalse($fileChangesService->isNodeMadeInConversationOfCall($callProvenance, $this->buildNode(self::FOREIGN_NODE_ID, 'Logo.svg')), 'changed, not made: not own');
         self::assertFalse($fileChangesService->isNodeMadeInConversationOfCall(AgentToolCallProvenance::forEvalHarness(AgentSpace::newInstance()), $this->buildNode(self::OWN_NODE_ID, 'logo-candidates.png')), 'no conversation: nothing is own');
-        self::assertSame(CloudDriveAgentFileChangesService::CHANGE_DOWNLOADED, CloudDriveAgentFileChangesService::CHANGE_DOWNLOADED);
+        self::assertSame(
+            [self::OWN_NODE_ID => 'WEB'],
+            $fileChangesService->findOwnMaterialSourcesOfConversationOfCall($callProvenance),
+            'one read: node id → the source of the change that made it (a later change keeps it)'
+        );
+        self::assertSame([], $fileChangesService->findOwnMaterialSourcesOfConversationOfCall(AgentToolCallProvenance::forEvalHarness(AgentSpace::newInstance())));
     }
 
     protected function trash(string $path, string $grantedMode): string

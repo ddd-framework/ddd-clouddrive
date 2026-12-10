@@ -63,6 +63,18 @@ use Throwable;
  */
 class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget, AgentDriveFolderTarget
 {
+    /** @var string The state of content of a third party ({@see AgentDriveFile::STATE_WRITTEN_BY_THIRD_PARTY}, also before 0.40.0) */
+    public const string WRITTEN_BY_THIRD_PARTY_STATE = 'written by a third party';
+
+    /** @var string The own web download's state where the agents package names none ({@see markOwnMaterialOfCall()}) */
+    public const string OWN_WEB_DOWNLOAD_STATE = 'your web download of this conversation (content from the web)';
+
+    /** @var string Other own material with content of a third party, where the agents package names no state */
+    public const string OWN_THIRD_PARTY_CONTENT_STATE = 'yours, made in this conversation (content written by a third party)';
+
+    /** @var string The source of a recorded web download ({@see \DDD\Domain\AI\Entities\Conversations\FileChanges\AIConversationFileChange::SOURCE_WEB}) */
+    public const string WEB_CHANGE_SOURCE = 'WEB';
+
     public const string STORE_NAME = 'clouddrive';
 
     /**
@@ -231,6 +243,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if (!$driveNode->isFolder()) {
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveNode);
             $agentDriveListing->agentDriveFiles->add($agentDriveFile);
+            $this->markOwnMaterialOfCall($callProvenance, $agentDriveListing->agentDriveFiles);
             return $agentDriveListing;
         }
         // C1: one page of the folder with the service's cursor; system folders only inside one the agent lists by name
@@ -255,6 +268,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         } finally {
             $this->prefetchedScanStatusesByVersionId = [];
         }
+        $this->markOwnMaterialOfCall($callProvenance, $agentDriveListing->agentDriveFiles);
         $agentDriveListing->nextCursor = $nextCursor;
         $agentDriveListing->totalCount = static::buildListingTotalCount($driveNode, $includesSystemNodes, $cursor, $nextCursor, $childNodes->count());
         return $agentDriveListing;
@@ -799,6 +813,73 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveFile->state = $this->findAgentDriveFileStateOfNode($driveNode);
         $this->applyOpenLink($agentDriveFile, $driveNode);
         return $agentDriveFile;
+    }
+
+    /**
+     * Marks the agent's OWN material among listed files: a file `written by a third party` that the conversation of the
+     * call downloaded or added itself reads `your web download of this conversation (content from the web)` (a web
+     * download) or `yours, made in this conversation (content written by a third party)`, so the agent sees both who
+     * fetched it and that its content stays untrusted. Without such a file nothing is read; the record of the
+     * conversation's file changes is read once for the whole page
+     * ({@see CloudDriveAgentFileChangesService::findOwnMaterialSourcesOfConversationOfCall()}).
+     */
+    public function markOwnMaterialOfCall(AgentToolCallProvenance $callProvenance, AgentDriveFiles $agentDriveFiles): void
+    {
+        $thirdPartyFilesByNodeId = [];
+        foreach ($agentDriveFiles->getElements() as $agentDriveFile) {
+            $driveNodeId = static::findNodeIdOfReference($agentDriveFile->reference);
+            if ($agentDriveFile->isFolder || $agentDriveFile->state !== static::WRITTEN_BY_THIRD_PARTY_STATE || $driveNodeId === null) {
+                continue;
+            }
+            $thirdPartyFilesByNodeId[$driveNodeId][] = $agentDriveFile;
+        }
+        if ($thirdPartyFilesByNodeId === []) {
+            return;
+        }
+        $ownMaterialSourcesByNodeId = $this->findOwnMaterialSourcesOfCall($callProvenance);
+        foreach ($thirdPartyFilesByNodeId as $driveNodeId => $agentDriveFilesOfNode) {
+            if (!array_key_exists($driveNodeId, $ownMaterialSourcesByNodeId)) {
+                continue;
+            }
+            $ownMaterialState = static::buildOwnMaterialState($ownMaterialSourcesByNodeId[$driveNodeId]);
+            foreach ($agentDriveFilesOfNode as $agentDriveFile) {
+                $agentDriveFile->state = $ownMaterialState;
+            }
+        }
+    }
+
+    /**
+     * The nodes the conversation of the call made itself, node id → source of the change; empty where the installed
+     * agents package keeps no record of file changes.
+     *
+     * @return array<int, string|null>
+     */
+    protected function findOwnMaterialSourcesOfCall(AgentToolCallProvenance $callProvenance): array
+    {
+        if (!CloudDriveAgentFileChangesService::isAvailable()) {
+            return [];
+        }
+        /** @var CloudDriveAgentFileChangesService $cloudDriveAgentFileChangesService */
+        $cloudDriveAgentFileChangesService = DDDService::instance()->getService(CloudDriveAgentFileChangesService::class);
+        return $cloudDriveAgentFileChangesService->findOwnMaterialSourcesOfConversationOfCall($callProvenance);
+    }
+
+    /**
+     * The state of a file the conversation made whose content came from a third party: a web download (source `WEB`) or
+     * other own material; the agents package's constant where it names one (ddd-agents 0.50.0), else the same text.
+     */
+    public static function buildOwnMaterialState(?string $changeSource): string
+    {
+        if ($changeSource === static::WEB_CHANGE_SOURCE) {
+            return defined(AgentDriveFile::class . '::STATE_OWN_WEB_DOWNLOAD') ? (string)constant(AgentDriveFile::class . '::STATE_OWN_WEB_DOWNLOAD') : static::OWN_WEB_DOWNLOAD_STATE;
+        }
+        return defined(AgentDriveFile::class . '::STATE_OWN_THIRD_PARTY_CONTENT') ? (string)constant(AgentDriveFile::class . '::STATE_OWN_THIRD_PARTY_CONTENT') : static::OWN_THIRD_PARTY_CONTENT_STATE;
+    }
+
+    /** The node id of an own-store reference (`drive/812`: 812); null for any other reference */
+    public static function findNodeIdOfReference(string $reference): ?int
+    {
+        return preg_match('#^drive/(\d+)$#', $reference, $referenceMatch) === 1 ? (int)$referenceMatch[1] : null;
     }
 
     /**
