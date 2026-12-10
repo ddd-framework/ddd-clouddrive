@@ -56,6 +56,14 @@ Host steps:
 5. **Leave no renamed key empty:** an empty value counts as not set; the first drive call answers
    `SERVICE_NOT_CONFIGURED` naming the missing variable.
 
+## 0.18.2
+
+- fix(agent): own material reads the same in every tool. `getDriveFile` and the result of `copyFiles` (a copy into a
+  space of this store, `CloudDriveAgentDriveStoreService::saveDriveFiles()`) now mark the conversation's own download or
+  copy like `listFiles` and `findFiles` (`CloudDriveAgentDriveStoreService::markOwnMaterialOfCall()`). Before,
+  `getDriveFile` said `written by a third party` for the agent's own web download, and a copy said `written by a third
+  party` in its own result but `yours, made in this conversation …` in the next listing.
+
 ## 0.18.1
 
 - **Feature (agent): own material in listings.** `listFiles` and `findFiles` mark a file `written by a third party`

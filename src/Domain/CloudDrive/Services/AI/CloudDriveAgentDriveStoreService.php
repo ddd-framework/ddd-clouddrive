@@ -436,6 +436,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         if ($importedFileReferences->count() > 0) {
             $this->importFilesOfOtherSources($callProvenance, $importedFileReferences, $targetMount, $targetSpace, $targetFolderPath, $agentDriveSaveResult);
         }
+        // the copies this call made are recorded above: their lines read as own material, as listFiles shows them later
+        $this->markOwnMaterialOfCall($callProvenance, $agentDriveSaveResult->savedFiles);
         return $agentDriveSaveResult;
     }
 

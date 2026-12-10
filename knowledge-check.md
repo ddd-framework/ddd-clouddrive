@@ -65,3 +65,7 @@ Done by a session that did not build the change, over `git diff v0.18.0..HEAD` a
 ## Merge of main
 
 `main`'s releases up to v0.18.1 were merged into this branch; its knowledge pass is in its own release commit. The merged code was checked for the env names this release renames or removes.
+
+## Merged from main
+
+The 1.0.0 line contains the releases of main up to v0.18.2 (merged into env-cut; their own knowledge passes are in their release commits).
