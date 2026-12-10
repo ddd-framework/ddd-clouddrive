@@ -48,7 +48,8 @@ refused with the reason: tell the owner, do not try another way. In the own driv
 **Mounted spaces.** `copyFiles` copies files into a space (or from the library into the own drive) on the server.
 `organizeDriveFiles` moves, renames, tags and describes; `createDriveFolder` makes a folder; `trashDriveFiles` for a file
 this conversation made without asking (the answer says "made in this conversation"), for anything else only on
-the owner's request, never emptying the trash; `restoreDriveFiles` brings files back. A read-only mount refuses, by
+the owner's request, never emptying the trash; `restoreDriveFiles` brings files back. A file still waiting for its
+scan is moved, renamed, tagged and described like any other (only its content waits). A read-only mount refuses, by
 path and by `drive/<id>` alike (in an evaluation every space but the own drive is read-only); a
 space people outside the staff see asks the owner first: say which space and who will see the files. Change only what
 the owner named, once; report what the result says.

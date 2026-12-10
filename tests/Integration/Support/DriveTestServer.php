@@ -121,11 +121,50 @@ class DriveTestServer
         }
     }
 
+    /**
+     * A connection to the server's test database, for a state no route of the suite's server reaches (its ingest runs
+     * in the request without a scanner: a version waiting for its scan exists only when a test puts it back)
+     */
+    public function openDatabaseConnection(): \PDO
+    {
+        $postgresPort = (string)(getenv('DDD_CLOUDDRIVE_SERVER_TEST_PG_PORT') ?: '5436');
+        return new \PDO('pgsql:host=127.0.0.1;port=' . $postgresPort . ';dbname=' . $this->getDatabaseName(), 'postgres', self::DATABASE_PASSWORD, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
+    }
+
+    /**
+     * Puts the newest version of a file back into the wait for its scan, as an asynchronous ingest leaves it: its blob
+     * PENDING, the file without a released version
+     */
+    public function putNewestVersionBackIntoScan(int $driveNodeId): void
+    {
+        $pdo = $this->openDatabaseConnection();
+        $pdo->prepare('UPDATE "DriveBlobs" SET "state" = \'PENDING\' WHERE "id" = (SELECT "version"."driveBlobId" FROM "DriveFileVersions" "version" JOIN "DriveNodes" "node" ON "node"."latestVersionId" = "version"."id" WHERE "node"."id" = ?)')
+            ->execute([$driveNodeId]);
+        $pdo->prepare('UPDATE "DriveNodes" SET "currentVersionId" = NULL WHERE "id" = ?')->execute([$driveNodeId]);
+    }
+
+    /** Releases the newest version of a file as a clean scan does: its blob RELEASED, the version current */
+    public function releaseNewestVersion(int $driveNodeId): void
+    {
+        $pdo = $this->openDatabaseConnection();
+        $pdo->prepare('UPDATE "DriveBlobs" SET "state" = \'RELEASED\' WHERE "id" = (SELECT "version"."driveBlobId" FROM "DriveFileVersions" "version" JOIN "DriveNodes" "node" ON "node"."latestVersionId" = "version"."id" WHERE "node"."id" = ?)')
+            ->execute([$driveNodeId]);
+        $pdo->prepare('UPDATE "DriveNodes" SET "currentVersionId" = "latestVersionId" WHERE "id" = ?')->execute([$driveNodeId]);
+    }
+
+    /** The state of the blob of a file's newest version and the version's id (`<state>@<version id>`) */
+    public function findNewestVersionState(int $driveNodeId): string
+    {
+        $statement = $this->openDatabaseConnection()->prepare('SELECT "blob"."state", "version"."id" FROM "DriveNodes" "node" JOIN "DriveFileVersions" "version" ON "version"."id" = "node"."latestVersionId" JOIN "DriveBlobs" "blob" ON "blob"."id" = "version"."driveBlobId" WHERE "node"."id" = ?');
+        $statement->execute([$driveNodeId]);
+        $row = $statement->fetch(\PDO::FETCH_NUM);
+        return $row !== false ? $row[0] . '@' . $row[1] : '';
+    }
+
     /** Empties every table of the client test database once per process (the schema stays) */
     protected function truncateTables(): void
     {
-        $postgresPort = (string)(getenv('DDD_CLOUDDRIVE_SERVER_TEST_PG_PORT') ?: '5436');
-        $pdo = new \PDO('pgsql:host=127.0.0.1;port=' . $postgresPort . ';dbname=' . $this->getDatabaseName(), 'postgres', self::DATABASE_PASSWORD);
+        $pdo = $this->openDatabaseConnection();
         $tableNames = $pdo->query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")->fetchAll(\PDO::FETCH_COLUMN);
         if ($tableNames !== []) {
             $pdo->exec('TRUNCATE TABLE ' . implode(', ', array_map(static fn(string $tableName): string => '"' . $tableName . '"', $tableNames)) . ' RESTART IDENTITY CASCADE');

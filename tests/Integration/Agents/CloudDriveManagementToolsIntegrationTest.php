@@ -171,6 +171,39 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
         });
     }
 
+    public function testAFileWaitingForItsScanIsRenamedAndMovedAndTheScanStillDecidesIt(): void
+    {
+        $this->writeFiles($this->teamSpace, ['Inbox/scan.pdf' => '%PDF-1.4 waiting']);
+        $teamMount = $this->findMountOfSpace($this->findMounts(), $this->teamSpace);
+        $driveNodeId = (int)$this->asAgent(fn() => static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($teamMount, 'Inbox/scan.pdf'))?->id);
+        self::assertGreaterThan(0, $driveNodeId);
+        $this->driveTestServer->putNewestVersionBackIntoScan($driveNodeId);
+        $versionStateBefore = $this->driveTestServer->findNewestVersionState($driveNodeId);
+        self::assertStringStartsWith('PENDING@', $versionStateBefore);
+
+        $organizeDto = $this->asAgent(function (): object {
+            $organizeRequestDto = new DriveFilesOrganizeRequestDto();
+            $organizeRequestDto->path = 'drivespaces/team/Inbox/scan.pdf';
+            $organizeRequestDto->moveTo = 'drivespaces/team/Reports';
+            $organizeRequestDto->rename = 'scan-2026.pdf';
+            return $this->package->organizeDriveFiles($organizeRequestDto, $this->agentDriveStoresService, $this->getService(DriveNodesService::class), $this->ownerConsentsService, static::getStore(), $this->buildProvenance());
+        });
+
+        // only the node moved: the version and its blob are the same and still wait for the scan
+        self::assertStringContainsString('drivespaces/team/Reports/scan-2026.pdf', $organizeDto->toLlmMarkdown());
+        self::assertStringContainsString('pending scan', $organizeDto->toLlmMarkdown());
+        self::assertSame($versionStateBefore, $this->driveTestServer->findNewestVersionState($driveNodeId));
+        // the scan's release applies to the file under its new name and place
+        $this->driveTestServer->releaseNewestVersion($driveNodeId);
+        $fileDto = $this->asAgent(function (): object {
+            $fileRequestDto = new DriveFileGetRequestDto();
+            $fileRequestDto->path = 'drivespaces/team/Reports/scan-2026.pdf';
+            return $this->package->getDriveFile($fileRequestDto, $this->agentDriveStoresService, $this->getService(DriveVersionsService::class), static::getStore(), $this->buildProvenance());
+        });
+        self::assertMatchesRegularExpression('/v1 · .* · current/', $fileDto->toLlmMarkdown());
+        self::assertStringNotContainsString('pending scan', $fileDto->toLlmMarkdown());
+    }
+
     protected function findLibraryMountPrefix(): string
     {
         foreach ($this->findMounts()->getElements() as $agentDriveMount) {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- docs(agent): a file waiting for its malware scan is renamed and moved like any other. Neither `organizeDriveFiles`
+  nor the drive service's move route refuses it: the move changes the node only, the version and its blob keep their
+  state, no content is read, and the scan's result applies to the file under its new name and place. The tool's
+  description and the skill `CloudDrive.Management` say so; an integration test against the drive service covers it.
 - test(working copies): an integration test against the real drive service writes into another space first, pulls and
   acknowledges a working copy, writes again and expects the next pull to find the file with the cursor at the space's
   sequence (`WorkingCopiesIntegrationTest`). It fails on a drive service up to 1.0.1, whose feed answered a change event

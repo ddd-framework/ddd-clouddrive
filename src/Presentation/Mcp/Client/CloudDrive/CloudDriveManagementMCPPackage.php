@@ -216,7 +216,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * AND move one file, give `rename` and `moveTo` in ONE call (one step); a second call for the same file and the same
      * kind of change replaces the first while the owner has not answered it. A writable connected drive
      * (`drivespaces/<name>/…`, `external/<id>`) takes one rename or one move into a folder of the same drive per call,
-     * through its connection; no tags or description there.
+     * through its connection; no tags or description there. A file still waiting for its malware scan is organized like
+     * any other: only its content waits, and the scan's result applies to it under its new name and place.
      *
      * @example {"path": "drivespaces/library/Brand/Logo alt.svg", "moveTo": "drivespaces/library/Brand/Archiv"}
      * @example {"path": "drive/812", "moveTo": "drivespaces/library/Brand/Archiv", "rename": "Logo 2025.svg"}

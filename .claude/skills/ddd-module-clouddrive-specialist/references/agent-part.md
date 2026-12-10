@@ -390,6 +390,13 @@ ddd-agents, a call without a conversation) nothing is own and every trash asks a
 `CloudDrive.Management` tells the agent to remove its own intermediate material once nothing depends on it.
 `setDriveSpaceSettings` always asks (a settings change, not a file write: the outward-write setting does not apply).
 
+A file whose newest version still waits for its malware scan is organized like any other: `organizeDriveFiles` (and
+the drive service's move route C10) changes the node only (name, folder, tags, description); the version and its blob
+keep their state, nothing reads the content, and the scan's release or block applies to the file under its new name
+and place. Neither the client nor the service refuses it (checked against the service in
+`CloudDriveManagementToolsIntegrationTest::testAFileWaitingForItsScanIsRenamedAndMovedAndTheScanStillDecidesIt()`).
+A move into or out of a system folder decides the scan of the blob anew (the service's system-folder rules).
+
 What the owner sees and how a step is keyed (0.15.7):
 
 | | `organizeDriveFiles` | `trashDriveFiles` | `restoreDriveFiles` |
