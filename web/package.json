@@ -84,7 +84,7 @@
   },
   "devDependencies": {
     "@mgamadeus/ddd-admin-ui": "^0.15.0",
-    "@mgamadeus/ddd-agents": "^0.17.0",
+    "@mgamadeus/ddd-agents": "^1.1.4",
     "@mgamadeus/ddd-web": "^0.13.0",
     "@reduxjs/toolkit": "^2.13.0",
     "@types/node": "^24.0.0",
