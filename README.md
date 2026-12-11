@@ -493,7 +493,7 @@ the two apart with rights off). An unknown agent space key answers `unreadable()
 ## Change feed and outbox
 
 **Feed** (`DriveFeedConsumerService`, command `app:clouddrive:feed:consume`, options `--consumer`, `--pageSize` (at most
-5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer, a cache lock (`LOCK_SECONDS`, 300 s) refreshed after every page,
+5000), `--maxPages`, `--loopSeconds`, `--sleepSeconds`, `--haltedSleepSeconds`; one run per consumer and database scope, a cache lock (`LOCK_SECONDS`, 300 s; the active scope hashed into its key, nothing without one) refreshed after every page,
 a lost lock stops the run; on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes its page, reads no further one, releases its
 lock with its own token and exits with `128 + signal`, so the next pod's run takes over at once instead of after the
 TTL; pauses of a worker are capped at half the TTL): reads the service's change
@@ -543,7 +543,8 @@ validator's sentences in the message (`DriveServiceClient::summarizeValidationEr
 `MAX_VALIDATION_ERRORS_IN_MESSAGE` fields, never the received values).
 
 **Outbox** (`DriveOutboxService`, command `app:clouddrive:outbox:send`, options `--limit`, `--loopSeconds`,
-`--sleepSeconds`; one sender at a time, its lock (`LOCK_SECONDS`, 120 s: longer than one entry's attempts) refreshed
+`--sleepSeconds`; one sender at a time per database scope (the lock `DriveOutboxSend::LOCK_KEY` carries the active scope of
+`mgamadeus/ddd` hashed, nothing without one), its lock (`LOCK_SECONDS`, 120 s: longer than one entry's attempts) refreshed
 after every entry; on SIGTERM, SIGQUIT, SIGINT or SIGHUP it finishes its entry, sends no further one and releases its lock with
 its own token; a sender killed without a signal blocks the next one for at most 120 s; `timeoutSeconds` is an idle
 timeout, so an entry answered slowly can outlive the lock unless `maxDurationSeconds` bounds it, and the next sender

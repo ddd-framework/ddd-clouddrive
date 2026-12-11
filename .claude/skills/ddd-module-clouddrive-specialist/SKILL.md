@@ -73,11 +73,11 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    AgentConnections), schema diff; **two crons** every minute: `app:clouddrive:outbox:send`,
    `app:clouddrive:feed:consume` (or `--loopSeconds` workers; both refresh their lock per page / entry and release it on SIGTERM / SIGQUIT / SIGINT / SIGHUP
    after the current page / entry, `StopsOnShutdownSignalTrait`: a rollout hands over at once). No drive
+   worker, transport or cron in the host. `app:clouddrive:feed:reset-cursor` is the operator's way out of a halt.
    The locks (`DriveOutboxSend::LOCK_KEY`, `DriveFeedConsume::LOCK_KEY_PREFIX` + consumer), the completion lock of an
    external upload and the cached root path / ancestors carry the active database scope of `mgamadeus/ddd`
    (`EntityManagerFactory::getActiveScopeCacheKeyPrefix()`, hashed; nothing without a scope): one sender and one
    consumer per tenant database, never a cache clear between tenants.
-   worker, transport or cron in the host. `app:clouddrive:feed:reset-cursor` is the operator's way out of a halt.
 5. **Routes:** admin controller with `CloudDriveControllerTrait` (`#[Route('/common/cloudDrive')]`, access hook
    `throwForbiddenUnlessCloudDriveAccessAllowed()`, `getDriveAudience()` INTERNAL; a partner controller with SHARED);
    the public content controller with `CloudDriveContentControllerTrait` (`#[Route('/drive/content')]`, no
