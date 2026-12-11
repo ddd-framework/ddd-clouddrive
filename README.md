@@ -550,10 +550,11 @@ timeout, so an entry answered slowly can outlive the lock unless `maxDurationSec
 then sends it once more with the same operation key, which the service replays): what the host must tell the service after a change of its own is written as a
 `DriveOutboxEntry` (table `DriveOutboxEntries`) in the host's transaction, with its operation key fixed at enqueue,
 and sent with that same key until the service took it (a repeated call is replayed by the service, never done twice).
-Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS` on no answer, 5xx, 429, 408, 425, 409 `OPERATION_IN_PROGRESS`
-and an unknown route or method (a release skew); every other 4xx (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
-`DriveOutboxService::isPermanentClientErrorStatus()`: 401, 403 without
-the gateway's refusal, 404, 411, 413, 415, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`);
+Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS` on no answer, 5xx, 429, 408, 425, 409 `OPERATION_IN_PROGRESS`,
+401 (the host's credential or context key: a configuration fix or a key rotation ends it) and an unknown route or
+method (a release skew); every other 4xx (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
+`DriveOutboxService::isPermanentClientErrorStatus()`: 400, 403 without
+the gateway's refusal, 404, 410, 411, 413, 415, 422, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`);
 a given-up entry is reported to the issue log. Entries of the same path keep their
 order: one waits while an older entry of its path is pending (`heldBackCount`), so an `UNLINKED` never overtakes a
 `LINKED` that waits for its retry. `lastError` carries no URL or query. Users: `enqueueSpaceErase()` (revoke of

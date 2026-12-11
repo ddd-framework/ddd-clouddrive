@@ -477,15 +477,20 @@ class DriveServiceClient extends Service
 
     /**
      * The wait before attempt `$attempt + 1`: the answer's `Retry-After` in seconds (a fraction allowed), else
-     * `retryBaseDelayMilliseconds` doubled per attempt; at most {@see self::MAX_RETRY_DELAY_MILLISECONDS}
+     * `retryBaseDelayMilliseconds` doubled per attempt; at most {@see self::MAX_RETRY_DELAY_MILLISECONDS}, also for a
+     * huge or infinite `Retry-After`; a negative one waits 0
      */
     public function computeRetryDelayMilliseconds(int $attempt, ?string $retryAfter): int
     {
         $retryAfter = $retryAfter !== null ? trim($retryAfter) : null;
         $delayMilliseconds = $retryAfter !== null && is_numeric($retryAfter)
-            ? (int)((float)$retryAfter * 1000)
-            : (int)$this->getSetting('retryBaseDelayMilliseconds', 200) * (2 ** max(0, $attempt - 1));
-        return max(0, min(static::MAX_RETRY_DELAY_MILLISECONDS, $delayMilliseconds));
+            ? (float)$retryAfter * 1000
+            : (float)$this->getSetting('retryBaseDelayMilliseconds', 200) * (2 ** max(0, $attempt - 1));
+        // capped as a float: a huge or infinite value (`1e400`) must not wrap around in the cast to int and retry at once
+        if (is_nan($delayMilliseconds)) {
+            return static::MAX_RETRY_DELAY_MILLISECONDS;
+        }
+        return (int)max(0.0, min((float)static::MAX_RETRY_DELAY_MILLISECONDS, $delayMilliseconds));
     }
 
     /**

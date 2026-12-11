@@ -130,8 +130,9 @@ drives, queries over all spaces, purge without trash, erase a space, the status.
 - **Retries:** a direct call is retried on 429 / 408 (the service's web gateway), 502–504 and 409
   `OPERATION_IN_PROGRESS` only when it may be sent again (GET, HEAD, operation key, a PUT of a body in memory; never a
   streamed body), honouring `Retry-After` up to 10 s (`DriveServiceClient::RETRYABLE_STATUS_CODES`). The outbox
-  backs off on those and gives up at once on every other 4xx (`DriveOutboxService::isPermanentClientErrorStatus()`:
-  401, 403, 411, 413, 415, …), reported to the issue log.
+  backs off on those, on 425 and on 401 (a credential fix ends it, for up to 24 h) and gives up at once on every other
+  4xx (`DriveOutboxService::isPermanentClientErrorStatus()`: 400, 403, 404, 411, 413, 415, 422, …), reported to the
+  issue log. From 1.0.4 a 410, 411, 415 or 422 no longer waits 24 h.
 - **No listener failure is swallowed.** Transfer re-links run in one host transaction: a throw means no H4, the
   transfer stays PREPARED. Feed events and purge listeners run in savepoints; a failing event is retried and after 5
   attempts reported to the issue log and passed over.
@@ -278,7 +279,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 | a gateway in front of the service answers 401/403 | `service.extraHeaders` / `service.extraHeaderEnvironmentVariables` or the client certificate (`CLOUDDRIVE_SERVER_CLIENT_CERT_FILE`/`_KEY_FILE`) |
 | a connected drive stays after a revoke / host events missing | `app:clouddrive:outbox:send` not running; given-up entries are in the issue log |
 | calls fail with `DriveServiceUnavailableException` 429 or 408 | the service's web gateway (1.1.0) refused them: over the caller's limit or no free slot (429), a body slower than 64 KiB/s (408). Reads and calls with an operation key were already retried (`service.maxAttempts`); a POST without operation key and a streamed upload are not: retry in the caller, or lower the parallelism |
-| outbox entries given up at once with 401, 411 or 415 | a 4xx no retry changes: the credential (401) or a request the gateway refuses (411 chunked, 415 form body); fix it, then enqueue again |
+| outbox entries given up at once with 411, 415 or 422 | a 4xx no retry changes: a request the gateway or the service refuses (411 chunked, 415 form body); fix it, then enqueue again. A 401 (credential, context key) is backed off for up to 24 h, then given up |
 | the agent's write into a connected drive answers "read-only" (or a file line says `external, read-only`) | the mount follows the FILES level of its place: ddd-agents before 0.36.0 or its `filesLevel` column missing (`ExternalDriveAgentStoreService::arePlaceFilesLevelsAvailable()` false) keeps every connected drive read-only; else the place or the connection reads only (the drives drawer's "Files here"). A person's own writes in the screen follow the connection's level, lowered only by a place set to READ (ddd-agents 0.38.0, row `PLACE_READ_ONLY` below): [agent-part.md](references/agent-part.md) |
 | a connected drive answers 403 with `reasonCode` | [external-drives-and-search.md](references/external-drives-and-search.md) |
 | a write into a connected drive answers 403 `PLACE_READ_ONLY`, the screen shows the place read only although the connection allows writes | the owner set the place (or a place above or around the folder) to READ: intended from ddd-agents 0.38.0, for the owner too; change the level of the place in the connection's drive settings. With ddd-agents before 0.38.0 the screen offers the write and ddd-agents does not refuse it: [external-drives-and-search.md](references/external-drives-and-search.md) |

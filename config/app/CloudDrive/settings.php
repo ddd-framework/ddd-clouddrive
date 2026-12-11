@@ -22,7 +22,7 @@ return [
     'service' => [
         // the host deployment's id, the `iss` of every call context, e.g. `my-app`
         'hostId' => null,
-        // one call's timeout; a call with an operation key, a GET and a PUT of bytes are retried up to maxAttempts
+        // one call's timeout; a call with an operation key, a GET and a PUT of bytes in memory are retried up to maxAttempts (never a streamed body)
         'timeoutSeconds' => 30,
         'maxAttempts' => 3,
         // the first retry waits this long, every further one twice as long (a `Retry-After` of the service wins)

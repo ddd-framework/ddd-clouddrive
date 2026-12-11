@@ -184,7 +184,7 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
 
     public function testAGatewayRefusalWaitsForItsRetry(): void
     {
-        foreach ([429, 408, 425, 500, 502, 503, 504] as $index => $statusCode) {
+        foreach ([429, 408, 425, 401, 500, 502, 503, 504] as $index => $statusCode) {
             $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(200 + $index);
             $this->queueStatus($statusCode, 'REFUSED');
             $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
@@ -201,7 +201,7 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
 
     public function testAPermanentClientErrorIsGivenUpAtOnceAndReported(): void
     {
-        foreach ([401, 403, 404, 411, 413, 415, 422] as $index => $statusCode) {
+        foreach ([403, 404, 411, 413, 415, 422] as $index => $statusCode) {
             $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(300 + $index);
             $this->queueStatus($statusCode, 'REFUSED');
             $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
@@ -210,8 +210,9 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
             self::assertSame(DriveOutboxEntry::STATE_GAVE_UP, $driveOutboxEntry->state);
             self::assertSame(1, $driveOutboxEntry->attempts);
         }
-        self::assertCount(7, $this->driveOutboxService->reportedEntries, 'every given-up entry is reported (the issue log)');
-        self::assertFalse(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(401, 'credential', null)));
+        self::assertCount(6, $this->driveOutboxService->reportedEntries, 'every given-up entry is reported (the issue log)');
+        self::assertTrue(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(401, 'credential', null)), 'a credential fix or key rotation ends a 401: the entry waits for it');
+        self::assertFalse(DriveOutboxService::isPermanentClientErrorStatus(401));
         self::assertFalse(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(415, 'form body', null)));
         self::assertTrue(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(0, 'unreachable', 'SERVICE_UNREACHABLE')));
         self::assertTrue(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(429, 'no free slot', 'TOO_MANY_REQUESTS')));

@@ -11,9 +11,17 @@
   A 403 with the gateway's `X-Drive-Refusal: 429` / `503` counts as that status (`DriveServiceClient::HEADER_REFUSAL`,
   `findEffectiveStatusCode()`); the server's nginx maps it, so a caller sees it only past that nginx.
 - fix(outbox): a 4xx that no retry changes gives the entry up at once and reports it to the issue log: every 4xx other
-  than 408, 409 `OPERATION_IN_PROGRESS`, 425 and 429 (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
-  `isPermanentClientErrorStatus()`). Up to 1.0.3, 401, 411, 415 (and other 4xx without an exception of their own) were
-  retried for 24 hours. Unknown routes and methods (a release skew) are still retried. Host steps: none.
+  than 401, 408, 409 `OPERATION_IN_PROGRESS`, 425 and 429 (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
+  `isPermanentClientErrorStatus()`). **Behaviour change:** up to 1.0.3 a 410, 411, 415, 422 (every 4xx the client
+  raises as `DriveServiceUnavailableException`, i.e. without an exception of its own) was retried for 24 hours; from
+  1.0.4 such an entry is `GAVE_UP` on its first attempt and logged at once. 400, 403, 404 and a 409 of another reason
+  gave up at once already. Still backed off for up to 24 hours: no answer, 5xx, 429, 408, 425, 409
+  `OPERATION_IN_PROGRESS`, an unknown route or method (a release skew), and 401 (the host's credential or context key
+  refused: a configuration fix or a finished key rotation ends it, so a revoke's erase is not lost). Host steps: none;
+  a host that watched for entries failing over 24 h sees a permanent 4xx in the issue log right away.
+- fix(client): a huge or infinite `Retry-After` (`1e400`, twenty digits) waits the 10 s cap; up to the candidate it
+  wrapped around in the cast to int and the retry was sent at once
+  (`DriveServiceClient::computeRetryDelayMilliseconds()`).
 
 ## 1.0.3
 

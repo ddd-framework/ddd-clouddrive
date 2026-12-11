@@ -205,6 +205,11 @@ class DriveServiceClientTest extends TestCase
         $this->assertSame(0, $driveServiceClient->computeRetryDelayMilliseconds(1, '-3'));
         $this->assertSame(200, $driveServiceClient->computeRetryDelayMilliseconds(1, null));
         $this->assertSame(400, $driveServiceClient->computeRetryDelayMilliseconds(2, 'Wed, 21 Oct 2015 07:28:00 GMT'), 'a date falls back to the backoff');
+        foreach (['1e400', '99999999999999999999', '9223372036854775', '1e30'] as $hugeRetryAfter) {
+            $this->assertSame(DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS, $driveServiceClient->computeRetryDelayMilliseconds(1, $hugeRetryAfter), $hugeRetryAfter . ' waits the cap, never wraps to 0');
+        }
+        $this->assertSame(0, $driveServiceClient->computeRetryDelayMilliseconds(1, '-1e400'));
+        $this->assertSame(DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS, $driveServiceClient->computeRetryDelayMilliseconds(80, null), 'a long backoff is capped too');
     }
 
     public function testRefusalsBecomeTheClientsExceptions(): void
