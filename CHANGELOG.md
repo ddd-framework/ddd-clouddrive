@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.4
 
 - fix(client): direct calls retry the refusals of the drive server's web gateway (1.1.0): 429 (over a limit, no free
   slot) and 408 (a body too slow), like 502/503/504, with `service.maxAttempts` and `Retry-After` in seconds (at most
