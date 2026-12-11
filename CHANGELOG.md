@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.6
 
 - **fix(cache):** the client's cache keys and locks of database data carry the active database scope
   (`EntityManagerFactory::getActiveScopeCacheKeyPrefix()`, 16 hex characters of its hash): the cached root path and
