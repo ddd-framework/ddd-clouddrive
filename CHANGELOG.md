@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Compatibility:** works beside `mgamadeus/ddd-agents` 2.0 (Composer dev range `^1.0 || ^2.0`, npm peer range of
+  `@mgamadeus/ddd-agents` `>=0.17.0 <3`); the drive uses nothing 2.0 removed. No host step.
+
 ## 1.0.6
 
 - **fix(cache):** the client's cache keys and locks of database data carry the active database scope
