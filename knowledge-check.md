@@ -1,6 +1,6 @@
-# Knowledge check 1.0.4
+# Knowledge check 1.0.5
 
-Version: 1.0.4
+Version: 1.0.5
 Since: v1.0.3
 
 ## Changelog entries

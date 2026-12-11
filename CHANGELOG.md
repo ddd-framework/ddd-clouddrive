@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- chore: re-release of 1.0.4 without changes. The tag push of v1.0.4 did not start the release workflow, so 1.0.4 is on Packagist only, not on npm.
+
 ## 1.0.4
 
 - fix(client): direct calls retry the refusals of the drive server's web gateway (1.1.0): 429 (over a limit, no free
