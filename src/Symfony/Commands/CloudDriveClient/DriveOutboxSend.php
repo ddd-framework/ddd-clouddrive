@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Symfony\Commands\CloudDriveClient;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\CloudDrive\Services\Outbox\DriveOutboxService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Services\DDDService;
@@ -121,10 +122,28 @@ class DriveOutboxSend extends Command implements SignalableCommandInterface
         return !method_exists($lockCache, 'canHoldLocks') || $lockCache->canHoldLocks();
     }
 
+    /** The sender's lock key: {@see self::LOCK_KEY}, per database scope (one sender per tenant database) */
+    protected function getSenderLockKey(): string
+    {
+        $scopeKeyPart = static::buildScopeKeyPart();
+        return $scopeKeyPart === '' ? static::LOCK_KEY : static::LOCK_KEY . '_' . rtrim($scopeKeyPart, '_');
+    }
+
+    /**
+     * The active database scope in a cache key: `''` without a scope (keys unchanged), else 16 hex characters of the
+     * scope ({@see EntityManagerFactory::getActiveScopeCacheKeyPrefix()}, hashed: it holds `@` and `|`) and `_`.
+     * Tenants are separated by the key, never by clearing the cache.
+     */
+    protected static function buildScopeKeyPart(): string
+    {
+        $activeScopeCacheKeyPrefix = EntityManagerFactory::getActiveScopeCacheKeyPrefix();
+        return $activeScopeCacheKeyPrefix === '' ? '' : substr(sha1($activeScopeCacheKeyPrefix), 0, 16) . '_';
+    }
+
     /** One sender at a time: the cache lock {@see self::LOCK_KEY}; null = another sender holds it */
     protected function acquireSenderLock(): ?string
     {
-        return $this->getLockCache()->acquireLock(static::LOCK_KEY, static::LOCK_SECONDS);
+        return $this->getLockCache()->acquireLock($this->getSenderLockKey(), static::LOCK_SECONDS);
     }
 
     /** Releases the sender's lock with its own token (a lock another sender took meanwhile stays), once */
@@ -133,7 +152,7 @@ class DriveOutboxSend extends Command implements SignalableCommandInterface
         if ($this->lockToken !== null) {
             $lockToken = $this->lockToken;
             $this->lockToken = null;
-            $this->getLockCache()->releaseLock(static::LOCK_KEY, $lockToken);
+            $this->getLockCache()->releaseLock($this->getSenderLockKey(), $lockToken);
         }
     }
 
@@ -157,6 +176,6 @@ class DriveOutboxSend extends Command implements SignalableCommandInterface
     /** Refreshes the sender's lock (after every entry): false = the lock is lost, the run stops */
     protected function refreshLock(): bool
     {
-        return $this->lockToken !== null && $this->getLockCache()->refreshLock(static::LOCK_KEY, $this->lockToken, static::LOCK_SECONDS);
+        return $this->lockToken !== null && $this->getLockCache()->refreshLock($this->getSenderLockKey(), $this->lockToken, static::LOCK_SECONDS);
     }
 }

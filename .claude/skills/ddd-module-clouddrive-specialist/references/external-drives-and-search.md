@@ -61,7 +61,7 @@ The file manager follows it, so the screen never offers what the gate refuses:
   (`ExternalDriveAgentStoreService::findPlaceFilesLevelOfSpace()`, the roots only), else a place set to READ on the
   path of the folder or item — the item, its folders in the mirror up to the space's root, and the folders above that
   root at the provider (`ExternalDriveAdminService::findAncestorIdsOfRoot()`, cached `ROOT_PATH_CACHE_SECONDS` under
-  `ExternalDriveAdminService::ROOT_ANCESTORS_CACHE_KEY_PREFIX`) —
+  `ExternalDriveAdminService::ROOT_ANCESTORS_CACHE_KEY_PREFIX`, per database scope) —
   read then as the gate reads it (`AgentConnectionDrivePlaceLevelsService::findPlaceFilesLevelOfItem()`, the strictest
   place with its row and name). The candidates are `ExternalDriveAgentStoreService::findReadOnlyPlaceItemIdsOfSpace()`
   (active roots set to READ or to a value no level knows; a rule root by what it stands for; the rule itself is

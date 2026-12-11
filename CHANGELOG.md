@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **fix(cache):** the client's cache keys and locks of database data carry the active database scope
+  (`EntityManagerFactory::getActiveScopeCacheKeyPrefix()`, 16 hex characters of its hash): the cached root path and
+  root ancestors of an external drive, the completion lock of an external upload, the `clouddrive_outbox_send` lock and
+  the `clouddrive_feed_consume_<consumer>` locks. A process that switches tenant databases never reads another
+  tenant's cached path, and one tenant's sender or consumer no longer blocks another's. Without an active scope every
+  key is byte-identical to before. Requires `mgamadeus/ddd` ^4.1.0. No host step.
+
 ## 1.0.5
 
 - chore: re-release of 1.0.4 without changes. The tag push of v1.0.4 did not start the release workflow, so 1.0.4 is on Packagist only, not on npm.

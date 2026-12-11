@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI\External;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\CloudDrive\Entities\Archives\DriveArchive;
 use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveBlobEntries;
 use DDD\Domain\CloudDrive\Entities\Archives\DriveArchiveBlobEntry;
@@ -863,16 +864,33 @@ class ExternalDriveAdminService extends Service
         return null;
     }
 
+    /** The cache key of a root's path or ancestors: per database scope, space and root */
+    protected function buildRootCacheKey(string $cacheKeyPrefix, int $driveSpaceId, string $rootItemId): string
+    {
+        return $cacheKeyPrefix . static::buildScopeKeyPart() . $driveSpaceId . '_' . sha1($rootItemId);
+    }
+
+    /**
+     * The active database scope in a cache key: `''` without a scope (keys unchanged), else 16 hex characters of the
+     * scope ({@see EntityManagerFactory::getActiveScopeCacheKeyPrefix()}, hashed: it holds `@` and `|`) and `_`.
+     * Tenants are separated by the key, never by clearing the cache.
+     */
+    protected static function buildScopeKeyPart(): string
+    {
+        $activeScopeCacheKeyPrefix = EntityManagerFactory::getActiveScopeCacheKeyPrefix();
+        return $activeScopeCacheKeyPrefix === '' ? '' : substr(sha1($activeScopeCacheKeyPrefix), 0, 16) . '_';
+    }
+
     /** The cached path above a root: null = not cached, '' = cached as "none" */
     protected function findCachedRootPath(int $driveSpaceId, string $rootItemId): ?string
     {
-        $cachedRootPath = Cache::instance()->get(static::ROOT_PATH_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId));
+        $cachedRootPath = Cache::instance()->get($this->buildRootCacheKey(static::ROOT_PATH_CACHE_KEY_PREFIX, $driveSpaceId, $rootItemId));
         return is_string($cachedRootPath) ? $cachedRootPath : null;
     }
 
     protected function storeCachedRootPath(int $driveSpaceId, string $rootItemId, string $rootPath): void
     {
-        Cache::instance()->set(static::ROOT_PATH_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId), $rootPath, static::ROOT_PATH_CACHE_SECONDS);
+        Cache::instance()->set($this->buildRootCacheKey(static::ROOT_PATH_CACHE_KEY_PREFIX, $driveSpaceId, $rootItemId), $rootPath, static::ROOT_PATH_CACHE_SECONDS);
     }
 
     /**
@@ -2484,6 +2502,12 @@ class ExternalDriveAdminService extends Service
         }
     }
 
+    /** The lock key of an upload's completion: per database scope and blob */
+    protected function buildCompletionLockKey(int $driveBlobId): string
+    {
+        return static::COMPLETION_LOCK_KEY_PREFIX . static::buildScopeKeyPart() . $driveBlobId;
+    }
+
     /**
      * @return string|null the token of the lock; null while another request holds it; {@see NO_COMPLETION_LOCK} where
      *     no cache locks across hosts (the completion then runs unguarded; a repeated one is still recognised by the
@@ -2492,7 +2516,7 @@ class ExternalDriveAdminService extends Service
     protected function acquireCompletionLock(int $driveBlobId): ?string
     {
         try {
-            return Cache::instance(Cache::CACHE_GROUP_REDIS)->acquireLock(static::COMPLETION_LOCK_KEY_PREFIX . $driveBlobId, static::COMPLETION_LOCK_SECONDS);
+            return Cache::instance(Cache::CACHE_GROUP_REDIS)->acquireLock($this->buildCompletionLockKey($driveBlobId), static::COMPLETION_LOCK_SECONDS);
         } catch (Throwable $cacheException) {
             DDDService::instance()->getLogger()->info('[CloudDrive] external upload completed without a lock', ['exception' => $cacheException->getMessage()]);
             return static::NO_COMPLETION_LOCK;
@@ -2505,7 +2529,7 @@ class ExternalDriveAdminService extends Service
             return;
         }
         // false = the lock ran out and belongs to nobody or to another request by now: nothing of ours to release
-        Cache::instance(Cache::CACHE_GROUP_REDIS)->releaseLock(static::COMPLETION_LOCK_KEY_PREFIX . $driveBlobId, $lockToken);
+        Cache::instance(Cache::CACHE_GROUP_REDIS)->releaseLock($this->buildCompletionLockKey($driveBlobId), $lockToken);
     }
 
     /**
@@ -3028,14 +3052,14 @@ class ExternalDriveAdminService extends Service
     /** @return string[]|null the cached folders above a root ({@see findAncestorIdsOfRoot()}); null when none are cached */
     protected function findCachedRootAncestorIds(int $driveSpaceId, string $rootItemId): ?array
     {
-        $cachedAncestorIds = Cache::instance()->get(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId));
+        $cachedAncestorIds = Cache::instance()->get($this->buildRootCacheKey(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX, $driveSpaceId, $rootItemId));
         return is_array($cachedAncestorIds) ? array_values(array_filter($cachedAncestorIds, 'is_string')) : null;
     }
 
     /** @param string[] $ancestorIds */
     protected function storeCachedRootAncestorIds(int $driveSpaceId, string $rootItemId, array $ancestorIds): void
     {
-        Cache::instance()->set(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX . $driveSpaceId . '_' . sha1($rootItemId), $ancestorIds, static::ROOT_PATH_CACHE_SECONDS);
+        Cache::instance()->set($this->buildRootCacheKey(static::ROOT_ANCESTORS_CACHE_KEY_PREFIX, $driveSpaceId, $rootItemId), $ancestorIds, static::ROOT_PATH_CACHE_SECONDS);
     }
 
     /**

@@ -15,7 +15,7 @@
     "require": {
         "php": ">=8.3",
         "ext-sodium": "*",
-        "mgamadeus/ddd": "^4.0",
+        "mgamadeus/ddd": "^4.1.0",
         "symfony/http-client": "7.4.*"
     },
     "require-dev": {

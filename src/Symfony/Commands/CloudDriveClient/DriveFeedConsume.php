@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Symfony\Commands\CloudDriveClient;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Services\DDDService;
@@ -62,7 +63,7 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
     {
         $symfonyStyle = new SymfonyStyle($input, $output);
         $consumerName = (string)$input->getOption('consumer');
-        $this->lockKey = static::LOCK_KEY_PREFIX . $consumerName;
+        $this->lockKey = static::buildConsumerLockKey($consumerName);
         if (!$this->canHoldConsumerLock()) {
             $symfonyStyle->error(static::buildLockUnavailableMessage());
             return Command::FAILURE;
@@ -166,6 +167,23 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
     public static function buildLockUnavailableMessage(): string
     {
         return 'The cache cannot hold locks in this process (no cache group "' . Cache::CACHE_GROUP_REDIS . '" configured, and APCu is off on the CLI: apc.enable_cli=0); configure the Redis group so that one run at a time is guaranteed.';
+    }
+
+    /** The lock key of a consumer: per database scope (its cursor row lives in the tenant's database) and name */
+    protected static function buildConsumerLockKey(string $consumerName): string
+    {
+        return static::LOCK_KEY_PREFIX . static::buildScopeKeyPart() . $consumerName;
+    }
+
+    /**
+     * The active database scope in a cache key: `''` without a scope (keys unchanged), else 16 hex characters of the
+     * scope ({@see EntityManagerFactory::getActiveScopeCacheKeyPrefix()}, hashed: it holds `@` and `|`) and `_`.
+     * Tenants are separated by the key, never by clearing the cache.
+     */
+    protected static function buildScopeKeyPart(): string
+    {
+        $activeScopeCacheKeyPrefix = EntityManagerFactory::getActiveScopeCacheKeyPrefix();
+        return $activeScopeCacheKeyPrefix === '' ? '' : substr(sha1($activeScopeCacheKeyPrefix), 0, 16) . '_';
     }
 
     /** One run per consumer: the cache lock of {@see $lockKey}; null = another run holds it */
