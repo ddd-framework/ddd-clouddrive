@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- fix(client): direct calls retry the refusals of the drive server's web gateway (1.1.0): 429 (over a limit, no free
+  slot) and 408 (a body too slow), like 502/503/504, with `service.maxAttempts` and `Retry-After` in seconds (at most
+  10 s, `DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS`); `DriveServiceClient::RETRYABLE_STATUS_CODES`. Only calls
+  that may be sent again: GET, HEAD, a call with an operation key, a PUT of a body in memory. A streamed body (a
+  resource or an iterable) is never sent again, also not on 502–504 when the call carries an operation key. The
+  browser file sink sends a part again on 429 and 408 too (`CloudDriveBrowserFileSinkService::RETRYABLE_GATEWAY_STATUSES`).
+  A 403 with the gateway's `X-Drive-Refusal: 429` / `503` counts as that status (`DriveServiceClient::HEADER_REFUSAL`,
+  `findEffectiveStatusCode()`); the server's nginx maps it, so a caller sees it only past that nginx.
+- fix(outbox): a 4xx that no retry changes gives the entry up at once and reports it to the issue log: every 4xx other
+  than 408, 409 `OPERATION_IN_PROGRESS`, 425 and 429 (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
+  `isPermanentClientErrorStatus()`). Up to 1.0.3, 401, 411, 415 (and other 4xx without an exception of their own) were
+  retried for 24 hours. Unknown routes and methods (a release skew) are still retried. Host steps: none.
+
 ## 1.0.3
 
 - fix(web): the optional peer range of `@mgamadeus/ddd-agents` admits the 1.x line (`>=0.17.0 <2`); with ddd-agents 1.x installed, npm refused the old `<1` range. Host steps: none.

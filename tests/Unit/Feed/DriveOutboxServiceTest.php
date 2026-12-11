@@ -182,6 +182,45 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
         self::assertFalse(DriveOutboxService::isRetryable(DriveServiceBadRequestException::fromServiceAnswer(400, 'bad', null)));
     }
 
+    public function testAGatewayRefusalWaitsForItsRetry(): void
+    {
+        foreach ([429, 408, 425, 500, 502, 503, 504] as $index => $statusCode) {
+            $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(200 + $index);
+            $this->queueStatus($statusCode, 'REFUSED');
+            $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
+            self::assertSame(1, $driveOutboxSendResult->retryCount, $statusCode . ' is tried again');
+            self::assertSame(DriveOutboxEntry::STATE_PENDING, $driveOutboxEntry->state);
+            self::assertSame($this->driveOutboxService->testTimestamp + 15, $driveOutboxEntry->nextAttemptAt?->getTimestamp());
+        }
+        $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(299);
+        $this->responseQueue[] = new MockResponse('', ['http_code' => 403, 'response_headers' => [DriveServiceClient::HEADER_REFUSAL => '429']]);
+        self::assertSame(1, $this->driveOutboxService->sendDueEntries()->retryCount, '403 with the gateway refusal is its 429');
+        self::assertSame(DriveOutboxEntry::STATE_PENDING, $driveOutboxEntry->state);
+        self::assertSame([], $this->driveOutboxService->reportedEntries);
+    }
+
+    public function testAPermanentClientErrorIsGivenUpAtOnceAndReported(): void
+    {
+        foreach ([401, 403, 404, 411, 413, 415, 422] as $index => $statusCode) {
+            $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(300 + $index);
+            $this->queueStatus($statusCode, 'REFUSED');
+            $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
+            self::assertSame(1, $driveOutboxSendResult->gaveUpCount, $statusCode . ' is given up at once');
+            self::assertSame(0, $driveOutboxSendResult->retryCount);
+            self::assertSame(DriveOutboxEntry::STATE_GAVE_UP, $driveOutboxEntry->state);
+            self::assertSame(1, $driveOutboxEntry->attempts);
+        }
+        self::assertCount(7, $this->driveOutboxService->reportedEntries, 'every given-up entry is reported (the issue log)');
+        self::assertFalse(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(401, 'credential', null)));
+        self::assertFalse(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(415, 'form body', null)));
+        self::assertTrue(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(0, 'unreachable', 'SERVICE_UNREACHABLE')));
+        self::assertTrue(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(429, 'no free slot', 'TOO_MANY_REQUESTS')));
+        self::assertTrue(DriveOutboxService::isRetryable(DriveServiceConflictException::fromServiceAnswer(409, 'running', 'OPERATION_IN_PROGRESS')));
+        self::assertTrue(DriveOutboxService::isPermanentClientErrorStatus(411));
+        self::assertFalse(DriveOutboxService::isPermanentClientErrorStatus(429));
+        self::assertFalse(DriveOutboxService::isPermanentClientErrorStatus(503));
+    }
+
     public function testAnEntryWaitsWhileAnOlderEntryOfTheSameResourceIsUnsent(): void
     {
         $linkedEntry = $this->driveOutboxService->enqueueHostEvent(7, 'LINKED', null, DriveCallContext::forSystem('test'));

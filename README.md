@@ -16,7 +16,17 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   (`Authorization: Bearer`) and a call context signed for exactly this call (`X-Drive-Context`, an EdDSA JWS with the
   call binding `cb`; a header line from 6 KiB is registered first and sent as `X-Drive-Context-Id`). Mutating calls
   carry `X-Drive-Operation-Key`, stable across the retries of one logical call (`newOperationKey()`,
-  `OPERATION_KEY_AUTO`). Retries on 502, 503, 504 and on 409 `OPERATION_IN_PROGRESS`. Refusals come back as
+  `OPERATION_KEY_AUTO`). Retries (`maxAttempts`, waiting `Retry-After` in seconds or the doubled
+  `retryBaseDelayMilliseconds`, `DriveServiceClient::computeRetryDelayMilliseconds()`, at most
+  `DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS`, 10 s) on `DriveServiceClient::RETRYABLE_STATUS_CODES` — 429 and 408
+  of the service's web gateway (a rate or admission refusal, a body too slow), 502, 503, 504 — and on 409
+  `OPERATION_IN_PROGRESS`, only for a call that may be sent again: GET, HEAD, a call with an operation key, a PUT of a
+  body in memory; never a streamed body (a resource or an iterable is read once: a streamed upload fails at its first
+  refusal, the browser file sink rewinds its stream and sends the part again on 429, 408, 5xx and no answer,
+  `CloudDriveBrowserFileSinkService::RETRYABLE_GATEWAY_STATUSES`). Every
+  other 4xx (401, 403, 411, 413, 415, …) is never retried. A 403 carrying the gateway's `X-Drive-Refusal: 429` / `503`
+  (`DriveServiceClient::HEADER_REFUSAL`, mapped by the service's nginx; seen only past it) counts as that status
+  (`DriveServiceClient::findEffectiveStatusCode()`). Refusals come back as
   `DriveServiceBadRequestException`, `DriveServiceForbiddenException`, `DriveServiceNotFoundException`,
   `DriveServiceConflictException`, `DriveServiceUnavailableException`, each with `reasonCode`
   (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`. Their error answer shows
@@ -540,8 +550,11 @@ timeout, so an entry answered slowly can outlive the lock unless `maxDurationSec
 then sends it once more with the same operation key, which the service replays): what the host must tell the service after a change of its own is written as a
 `DriveOutboxEntry` (table `DriveOutboxEntries`) in the host's transaction, with its operation key fixed at enqueue,
 and sent with that same key until the service took it (a repeated call is replayed by the service, never done twice).
-Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS`; a 4xx that a retry cannot change, or 24 hours
-(`GIVE_UP_AFTER_SECONDS`), gives the entry up and reports it to the issue log. Entries of the same path keep their
+Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS` on no answer, 5xx, 429, 408, 425, 409 `OPERATION_IN_PROGRESS`
+and an unknown route or method (a release skew); every other 4xx (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
+`DriveOutboxService::isPermanentClientErrorStatus()`: 401, 403 without
+the gateway's refusal, 404, 411, 413, 415, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`);
+a given-up entry is reported to the issue log. Entries of the same path keep their
 order: one waits while an older entry of its path is pending (`heldBackCount`), so an `UNLINKED` never overtakes a
 `LINKED` that waits for its retry. `lastError` carries no URL or query. Users: `enqueueSpaceErase()` (revoke of
 a connected drive), `enqueueHostEvent()`, `enqueueScopeKeys()`, `enqueueTransferFinalize()`.

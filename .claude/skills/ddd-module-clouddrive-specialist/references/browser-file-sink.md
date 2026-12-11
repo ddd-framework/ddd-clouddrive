@@ -54,7 +54,7 @@ malware-scanned on ingest like any download: the service scans a system folder b
   inline; nothing runs them.
 - The bytes go to the drive service like an upload (reserve, the bytes to its byte routes, complete with origin
   AGENT — an agent run saved it, whatever account it acts for; a failed send gives the upload up at once), a file on disk is sent from disk,
-  in parts when the reservation opened a multipart upload (part size `DriveBlobsService::findPartSizeBytes()`; up to `PART_MEMORY_BYTES` of a part are buffered in memory, the rest in a temporary file; retries `PART_RETRY_DELAYS_SECONDS`); equal bytes
+  in parts when the reservation opened a multipart upload (part size `DriveBlobsService::findPartSizeBytes()`; up to `PART_MEMORY_BYTES` of a part are buffered in memory, the rest in a temporary file; retries `PART_RETRY_DELAYS_SECONDS` on no answer, 5xx and the gateway's `RETRYABLE_GATEWAY_STATUSES` 429 / 408, the stream rewound; any other 4xx ends the write); equal bytes
   share the blob the space holds.
 - The ingest runs as a **bulk ingest** (`isBulk: true`): the service ingests it on its bulk transport
   ([ingest-and-bulk-transport.md](ingest-and-bulk-transport.md)), so a person's uploads do not wait behind it.

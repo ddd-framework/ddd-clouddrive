@@ -130,6 +130,9 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     /** @var int[] The pauses before an upload part is sent again; one more failure than pauses ends the write */
     public const array PART_RETRY_DELAYS_SECONDS = [2, 5, 15];
 
+    /** @var int[] The 4xx of the service's web gateway a part is sent again on (429, 408); the stream is rewound */
+    public const array RETRYABLE_GATEWAY_STATUSES = [408, 429];
+
     /** @var int Characters of the version comment that names the source */
     public const int MAX_COMMENT_CHARACTERS = 500;
 
@@ -763,11 +766,15 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         }
     }
 
-    /** Whether a failed send may succeed when sent again: not when the service refused the bytes or the token (4xx) */
+    /**
+     * Whether a failed send may succeed when sent again: no answer, a 5xx, or a refusal of the service's web gateway
+     * before it read the body (429 over a limit or no free slot, 408 a body too slow); not when the service refused the
+     * bytes or the token (every other 4xx)
+     */
     public static function isRetryableSendFailure(Throwable $throwable): bool
     {
         $serviceStatus = property_exists($throwable, 'serviceStatus') ? (int)($throwable->serviceStatus ?? 0) : 0;
-        return $serviceStatus === 0 || $serviceStatus >= 500;
+        return $serviceStatus === 0 || $serviceStatus >= 500 || in_array($serviceStatus, static::RETRYABLE_GATEWAY_STATUSES, true);
     }
 
     /**

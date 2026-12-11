@@ -30,8 +30,8 @@ use Throwable;
  * it with that SAME key until the service took it — a call that arrived before is replayed by the service
  * (`X-Drive-Operation-Replayed`), never done twice. A failure waits with an exponential backoff
  * ({@see calculateRetryDelaySeconds()}); after {@see GIVE_UP_AFTER_SECONDS} (24 h, the contract's limit; the service
- * keeps an operation 7 days) or on a refusal that a retry cannot change (a 4xx) the entry is given up and reported to
- * the host's issue log.
+ * keeps an operation 7 days) or at once on a refusal that a retry cannot change (a 4xx other than 408, 409
+ * `OPERATION_IN_PROGRESS`, 425 and 429, {@see isRetryable()}) the entry is given up and reported to the host's issue log.
  *
  * Users: revoke of a connected drive (K8, {@see enqueueSpaceErase()}), host events written inside a host transaction
  * (C15, {@see enqueueHostEvent()}), scope keys after an anchor moved (K3, {@see enqueueScopeKeys()}), the finalize of
@@ -66,6 +66,12 @@ class DriveOutboxService extends EntitiesService
 
     /** @var string Reason codes of a 409 that a later attempt may get past */
     public const array RETRYABLE_CONFLICT_REASONS = ['OPERATION_IN_PROGRESS'];
+
+    /**
+     * @var int[] The 4xx a later attempt may get past (a body too slow, a conflict of a running operation, too early, a
+     *     rate or admission refusal); every other 4xx (401, 403, 411, 413, 415, …) gives the entry up at once
+     */
+    public const array RETRYABLE_CLIENT_ERROR_STATUSES = [408, 409, 425, 429];
 
     /**
      * Writes one call into the outbox (call it inside the host transaction of the change it belongs to). The context
@@ -226,19 +232,32 @@ class DriveOutboxService extends EntitiesService
     }
 
     /**
-     * A failure a later attempt may get past: the service unreachable or unavailable (5xx), an unknown route or method
-     * (host and service of different releases during a rollout), an operation of the same key still running. Every other answer (400, 403, 404, a key mismatch) stays the same however often it is sent.
+     * A failure a later attempt may get past: the service unreachable or unavailable (5xx), a refusal of its web gateway
+     * (429, 408), an unknown route or method (host and service of different releases during a rollout), an operation of
+     * the same key still running. Every other answer stays the same however often it is sent: a 4xx outside
+     * {@see self::RETRYABLE_CLIENT_ERROR_STATUSES} (400, 401, 403, 404, 411, 413, 415, …), a 409 of another reason (a key
+     * mismatch).
      */
     public static function isRetryable(Throwable $throwable): bool
     {
-        if ($throwable instanceof DriveServiceUnavailableException || $throwable instanceof DriveServiceProtocolException) {
+        if ($throwable instanceof DriveServiceProtocolException) {
             // a protocol refusal (unknown route, 405) is a release skew between host and service: a rollout ends it
             return true;
         }
         if ($throwable instanceof DriveServiceConflictException) {
             return in_array($throwable->reasonCode, static::RETRYABLE_CONFLICT_REASONS, true);
         }
+        if ($throwable instanceof DriveServiceUnavailableException) {
+            // 0 (no answer) and 5xx; a 401, 411 or 415 comes as this exception too but never changes by itself
+            return !static::isPermanentClientErrorStatus((int)($throwable->serviceStatus ?? 0));
+        }
         return !$throwable instanceof Exception;
+    }
+
+    /** Whether a status is a 4xx that no later attempt changes (every 4xx outside {@see self::RETRYABLE_CLIENT_ERROR_STATUSES}) */
+    public static function isPermanentClientErrorStatus(int $statusCode): bool
+    {
+        return $statusCode >= 400 && $statusCode < 500 && !in_array($statusCode, static::RETRYABLE_CLIENT_ERROR_STATUSES, true);
     }
 
     /** The call context of an entry, rebuilt from the claims stored at enqueue */

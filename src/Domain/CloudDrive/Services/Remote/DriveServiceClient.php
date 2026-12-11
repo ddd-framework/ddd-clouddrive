@@ -55,6 +55,8 @@ class DriveServiceClient extends Service
     public const string HEADER_REPLAYED = 'X-Drive-Operation-Replayed';
     public const string HEADER_TOKEN = 'X-Drive-Token';
     public const string HEADER_RELEASE = 'X-App-Release';
+    /** @var string The refusal of the web gateway's admission (`429`, `503`) beside a 403; nginx maps it to that status */
+    public const string HEADER_REFUSAL = 'X-Drive-Refusal';
 
     public const string API_PREFIX = '/api/drive';
     public const string CONTENT_PREFIX = '/drive-content';
@@ -64,6 +66,16 @@ class DriveServiceClient extends Service
 
     /** @var string Pass as operation key: the client makes one, stable across the retries of this call */
     public const string OPERATION_KEY_AUTO = '*';
+
+    /**
+     * @var int[] Statuses a retryable call (GET, HEAD, a call with an operation key, a PUT of a body in memory) is sent
+     *     again on: the web gateway refused it before reading the body (429 over a limit or no free slot, 408 a body
+     *     too slow) or the service is unavailable (502, 503, 504). None of them changed anything on the service.
+     */
+    public const array RETRYABLE_STATUS_CODES = [408, 429, 502, 503, 504];
+
+    /** @var int The longest wait before a retry, also for a longer `Retry-After` */
+    public const int MAX_RETRY_DELAY_MILLISECONDS = 10000;
 
     /**
      * @var string[] Value of {@see self::getSetting()} → the environment variable it is read from (a secret or a
@@ -210,7 +222,9 @@ class DriveServiceClient extends Service
         if ($withContext) {
             $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
         }
-        $isRetryable = $operationKey !== null || in_array($method, ['GET', 'HEAD'], true) || (is_string($content) && $method === 'PUT');
+        // a streamed body (a resource, an iterable) is read once: it is never sent again
+        $isBodyRepeatable = $content === null || is_string($content);
+        $isRetryable = $isBodyRepeatable && ($operationKey !== null || in_array($method, ['GET', 'HEAD'], true) || $method === 'PUT');
         $maxAttempts = $isRetryable ? max(1, (int)$this->getSetting('maxAttempts', 3)) : 1;
         $lastThrowable = null;
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
@@ -246,7 +260,8 @@ class DriveServiceClient extends Service
             }
             $errorBody = $this->decodeErrorBody($response);
             $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
-            $isTransient = in_array($statusCode, [502, 503, 504], true) || ($statusCode === 409 && $reasonCode === 'OPERATION_IN_PROGRESS');
+            $statusCode = static::findEffectiveStatusCode($statusCode, $response->getHeaders(false));
+            $isTransient = in_array($statusCode, static::RETRYABLE_STATUS_CODES, true) || ($statusCode === 409 && $reasonCode === 'OPERATION_IN_PROGRESS');
             if ($isTransient && $attempt < $maxAttempts) {
                 $this->waitBeforeRetry($attempt, $response->getHeaders(false)['retry-after'][0] ?? null);
                 continue;
@@ -439,12 +454,38 @@ class DriveServiceClient extends Service
         return is_string($serviceRelease) && preg_match('/^[A-Za-z0-9._+-]{1,64}$/', $serviceRelease) === 1 ? $serviceRelease : null;
     }
 
+    /**
+     * The status the client treats an answer as: a 403 carrying the gateway's refusal (`X-Drive-Refusal: 429` or
+     * `503`) is that status. nginx maps the refusal before the answer leaves the service, so a caller sees it only
+     * when it reaches the service past that nginx; every other status stays.
+     *
+     * @param array<string, string[]> $responseHeaders lower-case names
+     */
+    public static function findEffectiveStatusCode(int $statusCode, array $responseHeaders): int
+    {
+        if ($statusCode !== 403) {
+            return $statusCode;
+        }
+        $refusal = trim((string)($responseHeaders[strtolower(self::HEADER_REFUSAL)][0] ?? ''));
+        return in_array($refusal, ['429', '503'], true) ? (int)$refusal : $statusCode;
+    }
+
     protected function waitBeforeRetry(int $attempt, ?string $retryAfter): void
     {
+        usleep($this->computeRetryDelayMilliseconds($attempt, $retryAfter) * 1000);
+    }
+
+    /**
+     * The wait before attempt `$attempt + 1`: the answer's `Retry-After` in seconds (a fraction allowed), else
+     * `retryBaseDelayMilliseconds` doubled per attempt; at most {@see self::MAX_RETRY_DELAY_MILLISECONDS}
+     */
+    public function computeRetryDelayMilliseconds(int $attempt, ?string $retryAfter): int
+    {
+        $retryAfter = $retryAfter !== null ? trim($retryAfter) : null;
         $delayMilliseconds = $retryAfter !== null && is_numeric($retryAfter)
             ? (int)((float)$retryAfter * 1000)
-            : (int)$this->getSetting('retryBaseDelayMilliseconds', 200) * (2 ** ($attempt - 1));
-        usleep(max(0, min(10_000, $delayMilliseconds)) * 1000);
+            : (int)$this->getSetting('retryBaseDelayMilliseconds', 200) * (2 ** max(0, $attempt - 1));
+        return max(0, min(static::MAX_RETRY_DELAY_MILLISECONDS, $delayMilliseconds));
     }
 
     /**

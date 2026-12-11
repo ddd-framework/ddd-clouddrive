@@ -405,6 +405,11 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         self::assertTrue(CloudDriveBrowserFileSinkService::isRetryableSendFailure(new \RuntimeException('connection reset')));
         self::assertTrue(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceUnavailableException::fromServiceAnswer(503, 'busy', null)));
         self::assertFalse(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceBadRequestException::fromServiceAnswer(400, 'bad', 'CONTENT_MD5_MISMATCH')));
+        self::assertTrue(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceUnavailableException::fromServiceAnswer(429, 'no free slot', 'TOO_MANY_REQUESTS')));
+        self::assertTrue(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceUnavailableException::fromServiceAnswer(408, 'body too slow', 'BODY_TOO_SLOW')));
+        foreach ([401, 411, 413, 415] as $statusCode) {
+            self::assertFalse(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceUnavailableException::fromServiceAnswer($statusCode, 'refused', null)), $statusCode . ' is not sent again');
+        }
     }
 
     public function testTheBlobFactsOfAVersionStateBecomeTheFilesState(): void

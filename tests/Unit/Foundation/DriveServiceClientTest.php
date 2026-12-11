@@ -106,6 +106,107 @@ class DriveServiceClientTest extends TestCase
         $this->assertCount(1, $this->requests);
     }
 
+    public function testAGatewayRefusalIsRetriedOnAReadAndOnACallWithAnOperationKey(): void
+    {
+        foreach ([429, 408, 502, 503, 504] as $statusCode) {
+            $driveServiceClient = $this->buildClient(
+                new MockResponse('{"error":"refused","reasonCode":"TOO_MANY_REQUESTS"}', ['http_code' => $statusCode, 'response_headers' => ['Retry-After' => '0']]),
+                new MockResponse('{"ok":true}', ['http_code' => 200])
+            );
+            $this->assertTrue($driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'))->get('ok'));
+            $this->assertCount(2, $this->requests, $statusCode . ' on a GET is sent again');
+        }
+
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"no free slot","reasonCode":"TOO_MANY_REQUESTS"}', ['http_code' => 429]),
+            new MockResponse('{"error":"body too slow","reasonCode":"BODY_TOO_SLOW"}', ['http_code' => 408]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        $this->assertTrue($driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.txt'], 'op-7', DriveCallContext::forSystem('test'))->get('ok'));
+        $this->assertCount(3, $this->requests);
+        $this->assertSame(['op-7'], array_values(array_unique(array_map(static fn(array $request): string => $request['headers']['x-drive-operation-key'], $this->requests))));
+        $this->assertSame(['{"name":"a.txt"}'], array_values(array_unique(array_column($this->requests, 'body'))), 'the same body on every attempt');
+
+        $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => 429]), new MockResponse('{"etag":"\\"abc\\""}', ['http_code' => 200]));
+        $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/parts/2', 'hello', 'upload-token');
+        $this->assertCount(2, $this->requests, 'a PUT of a body in memory is sent again');
+        $this->assertSame('hello', $this->requests[1]['body']);
+    }
+
+    public function testAGatewayRefusalIsNotRetriedWithoutAnOperationKeyOrForAStreamedBody(): void
+    {
+        foreach ([429, 408] as $statusCode) {
+            $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
+            try {
+                $driveServiceClient->requestJson('POST', '/cards', [], ['references' => []], null, DriveCallContext::forSystem('test'));
+                $this->fail($statusCode . ' of a POST without operation key was passed over.');
+            } catch (DriveServiceUnavailableException $exception) {
+                $this->assertSame($statusCode, $exception->serviceStatus);
+            }
+            $this->assertCount(1, $this->requests, $statusCode . ' of a POST without operation key is not sent again');
+
+            $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
+            $contentStream = fopen('php://temp', 'r+');
+            fwrite($contentStream, 'hello');
+            rewind($contentStream);
+            try {
+                $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/content', $contentStream, 'upload-token', 5);
+                $this->fail($statusCode . ' of a streamed upload was passed over.');
+            } catch (DriveServiceUnavailableException $exception) {
+                $this->assertSame($statusCode, $exception->serviceStatus);
+            } finally {
+                fclose($contentStream);
+            }
+            $this->assertCount(1, $this->requests, 'a streamed body is read once: ' . $statusCode . ' is not sent again');
+        }
+    }
+
+    public function testAPermanentClientErrorIsNotRetriedEvenOnARead(): void
+    {
+        foreach ([401 => DriveServiceUnavailableException::class, 403 => DriveServiceForbiddenException::class, 411 => DriveServiceUnavailableException::class, 413 => DriveServiceBadRequestException::class, 415 => DriveServiceUnavailableException::class] as $statusCode => $exceptionClass) {
+            $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
+            try {
+                $driveServiceClient->requestJson('GET', '/spaces/12', [], null, 'op-8', DriveCallContext::forSystem('test'));
+                $this->fail($statusCode . ' was passed over.');
+            } catch (\Exception $exception) {
+                $this->assertInstanceOf($exceptionClass, $exception);
+                $this->assertSame($statusCode, $exception->serviceStatus);
+            }
+            $this->assertCount(1, $this->requests, $statusCode . ' does not change by itself');
+        }
+    }
+
+    public function testAForbiddenAnswerCarryingTheGatewayRefusalIsThatRefusal(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('', ['http_code' => 403, 'response_headers' => [DriveServiceClient::HEADER_REFUSAL => '429']]),
+            new MockResponse('', ['http_code' => 403, 'response_headers' => [DriveServiceClient::HEADER_REFUSAL => '503']]),
+            new MockResponse('', ['http_code' => 403, 'response_headers' => [DriveServiceClient::HEADER_REFUSAL => '429']])
+        );
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('The refusal was passed over.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame(429, $exception->serviceStatus);
+        }
+        $this->assertCount(3, $this->requests, 'a refusal of the admission is retried like its status');
+        $this->assertSame(403, DriveServiceClient::findEffectiveStatusCode(403, ['x-drive-refusal' => ['OTHER']]));
+        $this->assertSame(403, DriveServiceClient::findEffectiveStatusCode(403, []));
+        $this->assertSame(404, DriveServiceClient::findEffectiveStatusCode(404, ['x-drive-refusal' => ['429']]));
+    }
+
+    public function testTheWaitBeforeARetryHonoursRetryAfterUpToItsCap(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'retryBaseDelayMilliseconds' => 200]);
+        $this->assertSame(2000, $driveServiceClient->computeRetryDelayMilliseconds(1, '2'));
+        $this->assertSame(500, $driveServiceClient->computeRetryDelayMilliseconds(1, ' 0.5 '));
+        $this->assertSame(DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS, $driveServiceClient->computeRetryDelayMilliseconds(1, '120'), 'capped');
+        $this->assertSame(0, $driveServiceClient->computeRetryDelayMilliseconds(1, '-3'));
+        $this->assertSame(200, $driveServiceClient->computeRetryDelayMilliseconds(1, null));
+        $this->assertSame(400, $driveServiceClient->computeRetryDelayMilliseconds(2, 'Wed, 21 Oct 2015 07:28:00 GMT'), 'a date falls back to the backoff');
+    }
+
     public function testRefusalsBecomeTheClientsExceptions(): void
     {
         $driveServiceClient = $this->buildClient(
