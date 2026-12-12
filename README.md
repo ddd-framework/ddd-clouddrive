@@ -779,6 +779,11 @@ Classes below `Services\AI\`, `Entities\AI\` and `Presentation\Mcp\Client\CloudD
   write on top of the newest version they read (`CloudDriveAgentDriveStoreService::findStaleBaseRefusal()`).
 - **Browser file sink** (with ddd-agent-browser): `CloudDriveBrowserFileSinkService` writes as the operator through the
   service's upload routes (bulk ingest, untrusted); SYSTEM only on an eval scratch drive.
+- **Agent file sink** (with ddd-agents ≥ 2.7.0, the `AgentFileSink` port): `CloudDriveAgentFileSinkService` keeps the
+  files the agent's tools make (the image tools' pictures) in the own drive of the call's agent space, in the visible
+  folder the file names, under a free name (never overwriting), origin AGENT, scanned, with description and tags; as
+  the operator, SYSTEM only on an eval scratch drive. Older ddd-agents: not registered
+  ([agent-file-sink.md](.claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md)).
 - **Evals:** every case gets a throwaway own drive `evalScratch:<workspaceKey>` seeded from its `scratchFiles`
   (`CloudDriveEvalWorkspaceParticipantService`, SYSTEM); further mounts are read-only during the case, except those
   the case names in `writableMounts` (ddd-agents ≥ 0.21.2; mount name or space key, `*` as wildcard; seam
