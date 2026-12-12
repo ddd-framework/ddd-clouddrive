@@ -4,6 +4,8 @@
 
 - **Compatibility:** works beside `mgamadeus/ddd-agents` 2.0 (Composer dev range `^1.0 || ^2.0`, npm peer range of
   `@mgamadeus/ddd-agents` `>=0.17.0 <3`); the drive uses nothing 2.0 removed. No host step.
+- **docs:** README and skill `ddd-module-clouddrive-specialist` (installation step 8) name the npm range of
+  `@mgamadeus/ddd-agents` 0.17 up to 2.x. No host step.
 
 ## 1.0.6
 

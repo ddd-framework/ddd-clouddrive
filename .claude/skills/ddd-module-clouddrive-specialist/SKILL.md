@@ -87,7 +87,7 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    to the service's `/drive-content/`, sets the credential, redacts the token in its log.
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
 8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.15, for `./canvas`
-   `@mgamadeus/ddd-agents` 0.17 up to 1.x): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
+   `@mgamadeus/ddd-agents` 0.17 up to 2.x): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
    `./canvas` `registerCloudDriveCanvases()` (or only some parts: `kinds`, `widgets`, `storeOpener`, the `register…`
    functions one by one; the host's own registrations first, they are kept), `./styles.css` (the chat card's
    styles, no Tailwind), `./agents` `createCloudDriveCardsSource` (`buildCardOpenLink`, `texts`,
