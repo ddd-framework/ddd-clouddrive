@@ -159,10 +159,9 @@ What the client handles:
   a credential of kind `TRANSFER`, the one made for the sandbox broker's transfer role (it reaches only the working-copy
   byte routes). A configuration error of the host, not a right the caller lacks: `DriveServiceUnavailableException`
   with `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL` (500 on the host's routes, never sent again); the
-  message names the variable. Put the host's own credential there; the `TRANSFER` one belongs into the broker's tenant
+  message names the variable; outbox entries wait for the fix as on a 401 (an erase is never given up for it). Put
+  the host's own credential there; the `TRANSFER` one belongs into the broker's tenant
   file only.
-- **Service tokens stay opaque:** delivery, upload and working-copy tokens carry the tenant (`tn`); the client passes
-  them as it gets them and never reads them.
 - **Scan verdicts are the outcome only:** a multi-tenant service answers `stateReasonCode` (`SCAN_INFECTED`,
   `SCAN_TOO_LARGE`, `SCAN_FAILED`, …) and the scan status, never the scanner's finding (signature name) or its words:
   `stateReason`, `DriveNodeListItem::$latestVersionStateReason` and `DriveFileVersionListItem::$scanDetail` may be
@@ -604,7 +603,7 @@ Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS` on no answer, 5xx, 429, 4
 401 (the host's credential or context key: a configuration fix or a key rotation ends it) and an unknown route or
 method (a release skew); every other 4xx (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
 `DriveOutboxService::isPermanentClientErrorStatus()`: 400, 403 without
-the gateway's refusal, 404, 410, 411, 413, 415, 422, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`);
+the gateway's refusal or `TRANSFER_CREDENTIAL`, 404, 410, 411, 413, 415, 422, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`); a 403 `TRANSFER_CREDENTIAL` waits like a 401 (a configuration fix ends it);
 a given-up entry is reported to the issue log. A 503 `TENANT_UNAVAILABLE` ends the run after that entry (one call per run
 while the tenant is out). Entries of the same path keep their
 order: one waits while an older entry of its path is pending (`heldBackCount`), so an `UNLINKED` never overtakes a

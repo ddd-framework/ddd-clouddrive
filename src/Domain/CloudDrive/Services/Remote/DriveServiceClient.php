@@ -328,12 +328,6 @@ class DriveServiceClient extends Service
     }
 
     /**
-     * The client's exception of a refusal. A 404 is a node's "not found" only when the service answered it as a JSON
-     * object other than its route sentence; an unknown route, a 404 without the service's JSON (a gateway) and
-     * a 405 are {@see DriveServiceProtocolException}. The service's release (`X-App-Release`) goes into the exception
-     * and its message.
-     */
-    /**
      * The client's exception of an error answer ({@see self::buildException()}); a 503 `TENANT_UNAVAILABLE` carries the
      * answer's `Retry-After` as {@see DriveTenantUnavailableException::$retryAfterSeconds}.
      */
@@ -346,6 +340,12 @@ class DriveServiceClient extends Service
         return $exception;
     }
 
+    /**
+     * The client's exception of a refusal. A 404 is a node's "not found" only when the service answered it as a JSON
+     * object other than its route sentence; an unknown route, a 404 without the service's JSON (a gateway) and
+     * a 405 are {@see DriveServiceProtocolException}. The service's release (`X-App-Release`) goes into the exception
+     * and its message.
+     */
     protected function buildException(int $statusCode, stdClass $errorBody, ?string $reasonCode, ?string $serviceRelease = null): Exception
     {
         $hasServiceError = isset($errorBody->error) && is_string($errorBody->error) && $errorBody->error !== '';
