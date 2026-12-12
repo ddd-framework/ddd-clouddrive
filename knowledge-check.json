@@ -9,6 +9,8 @@
         {"pattern": "FileManager", "reason": "a component of the peer package @mgamadeus/ddd-admin-ui (its files entry)"},
         {"pattern": "AdminUiProvider", "reason": "the provider component of the peer package @mgamadeus/ddd-admin-ui"},
         {"pattern": "FileListFailure", "reason": "a type of the peer package @mgamadeus/ddd-admin-ui (its files entry): the list state of a failed read"},
-        {"pattern": "AgentsLink", "reason": "the link component of the peer package @mgamadeus/ddd-agents (its provider entry), used by the DriveLocation widget"}
+        {"pattern": "AgentsLink", "reason": "the link component of the peer package @mgamadeus/ddd-agents (its provider entry), used by the DriveLocation widget"},
+        {"pattern": "AgentFileSink", "reason": "the file sink port of mgamadeus/ddd-agents (a dev dependency; the sink registers only beside it), implemented by CloudDriveAgentFileSinkService"},
+        {"pattern": "AgentFileSinkContext", "reason": "the call context of ddd-agents' AgentFileSink port (mgamadeus/ddd-agents, a dev dependency)"}
     ]
 }
