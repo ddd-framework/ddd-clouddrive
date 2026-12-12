@@ -70,6 +70,9 @@ class CloudDriveModule extends DDDModule
      */
     public const string AGENT_CONVERSATION_FILES_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\FileChanges\\AgentConversationFilesRecorder';
 
+    /** @var string The file sink port of ddd-agents (files the agent's tools make, e.g. images): the drive's sink registers only beside it */
+    public const string AGENT_FILE_SINK_CLASS = 'DDD\\Domain\\AI\\Services\\Files\\AgentFileSink';
+
     /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
     public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
 
@@ -113,6 +116,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileChanges\\' => self::AGENT_FILE_CHANGES_CLASS,
             // a class below ConversationFiles\\ needs the conversation files port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\ConversationFiles\\' => self::AGENT_CONVERSATION_FILES_CLASS,
+            // a class below FileSink\\ needs the file sink port of ddd-agents (all matching prefixes apply)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\' => self::AGENT_FILE_SINK_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
             // external drives (spaces of a drive connection) need AgentConnections of ddd-agents (all matching prefixes apply)

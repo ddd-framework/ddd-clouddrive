@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **feat: the drive's sink of files the agent's tools make** (`CloudDriveAgentFileSinkService`, ddd-agents'
+  `AgentFileSink`, registered only beside that port: `CloudDriveModule::AGENT_FILE_SINK_CLASS`). The file lands in the
+  own drive of the call's agent space (an eval case's scratch drive) in the visible folder it names, under a free name,
+  origin AGENT, the drive's scan waited for up to `scanWaitSeconds`, description and tags set; hidden folders and `..`
+  are refused. USER as the operator, SYSTEM `system:agent-file-sink` for a scratch drive. First user: ddd-agents' image
+  tools (`Agent.ImageGeneration`, needs the ddd-agents release with the `AgentFileSink` port); with an older ddd-agents
+  the sink is not registered and nothing changes.
+- Host steps: none for the drive; the image tools' own steps (skill binding, right `useImageGeneration`, folder
+  setting `AI.agentImageGeneration.folderName`, default `AI images`) are in ddd-agents' changelog.
+- Not yet supported: the AI mark of a picture that carries a provider's C2PA manifest (the ingest reads XMP, not C2PA:
+  `aiImageKind` stays null for OpenAI's PNGs; tags and description mark them), recording these writes as the
+  conversation's file changes.
+- docs: knowledge check exception for `AgentsLink` (a component of `@mgamadeus/ddd-agents`).
+
 ## 2.0.0
 
 - **fix(client)!: `DriveServiceUnavailableException` is a 503, not a 500.** It now extends Core's

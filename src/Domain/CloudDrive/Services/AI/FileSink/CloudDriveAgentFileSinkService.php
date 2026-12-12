@@ -1,0 +1,382 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Domain\CloudDrive\Services\AI\FileSink;
+
+use DDD\Domain\AI\Entities\AgentSpaces\AgentSpace;
+use DDD\Domain\AI\Entities\Files\AgentFileSinkContext;
+use DDD\Domain\AI\Entities\Files\AgentFileToStore;
+use DDD\Domain\AI\Entities\Files\AgentStoredFile;
+use DDD\Domain\AI\Services\AgentSpaces\AgentSpacesService;
+use DDD\Domain\AI\Services\Files\AgentFileSink;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
+use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\Common\Entities\Accounts\Account;
+use DDD\Domain\Common\Services\AccountsService;
+use DDD\Infrastructure\Exceptions\BadRequestException;
+use DDD\Infrastructure\Exceptions\ForbiddenException;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Services\AuthService;
+use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Services\Service;
+use stdClass;
+use Throwable;
+
+/**
+ * The drive's sink of the files the agent's tools MAKE (ddd-agents' {@see AgentFileSink}; first user: the image
+ * tools): the file lands in the own drive of the call's agent space (the scratch drive of an eval case's workspace) in
+ * the folder it names, a VISIBLE and permanent folder (no system folder, no expiry), under a free name (`name (2).png`).
+ *
+ * Modelled on the browser's sink (`CloudDriveBrowserFileSinkService`): F1 reserve (content the space holds released
+ * already is not sent again), F3 one PUT of the bytes (a tool's file is in memory), F5 complete with origin AGENT and
+ * the file's untrusted flag, the drive's scan waited for inside the complete up to the file's `scanWaitSeconds`; then
+ * the description and the tags (C11). A failed send gives the upload up (F8). The AI mark is the file's bytes' own
+ * (XMP the drive reads at the ingest, `DriveNode::$aiImageKind`); a picture that carries a provider's C2PA manifest
+ * keeps it and is marked by its tags and description.
+ *
+ * Rights: USER as the context's operator (the host provider's context of that account; never as nobody); the scratch
+ * drive of an eval case runs SYSTEM `system:agent-file-sink`. A file the drive refuses (type policy, quota, largest
+ * file, a conflict) is a refused answer; a drive that fails throws.
+ */
+class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
+{
+    /** @var string The system job of the scratch drive's calls */
+    public const string SYSTEM_JOB = 'agent-file-sink';
+
+    /** @var string One folder segment: letters, digits, space, dot, dash, underscore; no leading dot (visible folders only) */
+    public const string FOLDER_SEGMENT_PATTERN = '/^(?=.{1,120}$)[\p{L}\p{N}_-](?:[\p{L}\p{N} ._-]*[\p{L}\p{N}_-])?$/u';
+
+    /** @var string A file name: letters, digits, space, dot, dash, underscore, round brackets; no leading dot */
+    public const string FILE_NAME_PATTERN = '/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]{0,159}$/u';
+
+    /** @var int Characters of the version comment */
+    public const int MAX_COMMENT_CHARACTERS = 500;
+
+    /** @var int Characters of the description */
+    public const int MAX_DESCRIPTION_CHARACTERS = 2000;
+
+    public function storeFile(AgentFileToStore $agentFileToStore, AgentFileSinkContext $agentFileSinkContext): AgentStoredFile
+    {
+        if ((int)($agentFileSinkContext->agentSpaceId ?? 0) <= 0 && trim((string)($agentFileSinkContext->workspaceKey ?? '')) === '') {
+            return AgentStoredFile::refused('this conversation has no agent space, so there is no drive to keep the file in');
+        }
+        $folderPath = trim($agentFileToStore->folderPath, '/');
+        if (!$this->isSafeFolder($folderPath)) {
+            return AgentStoredFile::refused(sprintf('the folder "%s" is no plain visible folder of the drive', $folderPath));
+        }
+        if ($agentFileToStore->bytes === '') {
+            return AgentStoredFile::refused('the file is empty');
+        }
+        $driveSpace = $this->findDriveSpaceOfContext($agentFileSinkContext);
+        if ($driveSpace === null) {
+            return AgentStoredFile::refused('the agent space has no drive to keep the file in');
+        }
+        return $this->runInSinkContext($agentFileSinkContext, $this->storeFileInSpace(...), $driveSpace, $folderPath, $agentFileToStore);
+    }
+
+    /**
+     * Writes the file under the sink's context: a free name in the folder, the upload, the description and tags
+     *
+     * @throws InternalErrorException
+     */
+    protected function storeFileInSpace(DriveSpace $driveSpace, string $folderPath, AgentFileToStore $agentFileToStore): AgentStoredFile
+    {
+        $driveNodesService = $this->getDriveNodesService();
+        $folderNode = $driveNodesService->findNodeByPath($driveSpace, $folderPath);
+        $folderNode = $folderNode instanceof DriveNode && !$folderNode->isTrashed() ? $folderNode : null;
+        $fileName = $driveNodesService->findFreeName($folderNode, $this->buildSafeFileName($agentFileToStore->fileName));
+        try {
+            $writtenNode = $this->writeFile($driveSpace, $folderPath, $fileName, $agentFileToStore);
+        } catch (BadRequestException|ForbiddenException $driveRefusal) {
+            return AgentStoredFile::refused('the drive refused the file: ' . mb_substr($driveRefusal->getMessage(), 0, 300));
+        }
+        if (!$writtenNode instanceof DriveNode) {
+            return AgentStoredFile::refused('the drive kept another version of ' . $folderPath . '/' . $fileName);
+        }
+        $this->applyMetadata($writtenNode, $agentFileToStore);
+        $agentStoredFile = $this->buildStateOfBlob($this->findLatestBlobOfNode($writtenNode));
+        $agentStoredFile->path = $folderPath . '/' . $fileName;
+        if ($agentStoredFile->isWritten()) {
+            $agentStoredFile->reference = $writtenNode->buildReference();
+            $agentStoredFile->contentType = $agentFileToStore->contentType;
+            $agentStoredFile->sizeBytes = $agentFileToStore->getSizeBytes();
+        }
+        return $agentStoredFile;
+    }
+
+    /**
+     * F1 reserve, F3 the bytes (unless the space holds them released already), F5 complete into the folder (created
+     * when missing) with origin AGENT, the scan waited for up to the file's `scanWaitSeconds`; the written node, null on
+     * a conflict
+     *
+     * @throws BadRequestException
+     * @throws ForbiddenException
+     * @throws InternalErrorException
+     */
+    public function writeFile(DriveSpace $driveSpace, string $folderPath, string $fileName, AgentFileToStore $agentFileToStore): ?DriveNode
+    {
+        $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
+        $reservation = $agentDriveServiceCallsService->reserveUpload((int)$driveSpace->id, [
+            'sizeBytes' => $agentFileToStore->getSizeBytes(),
+            'contentType' => $agentFileToStore->contentType,
+            'sha256' => hash('sha256', $agentFileToStore->bytes),
+            'fileName' => $fileName,
+        ]);
+        $driveBlobId = (int)($reservation->driveBlobId ?? 0);
+        if ($driveBlobId <= 0) {
+            throw new InternalErrorException(sprintf('The drive reserved no upload for %s/%s.', $folderPath, $fileName));
+        }
+        if (!($reservation->isContentKnown ?? false)) {
+            $this->sendContent($reservation, $agentFileToStore);
+        }
+        $driveNodeWriteAnswer = $agentDriveServiceCallsService->completeUpload(
+            $driveBlobId,
+            $folderPath,
+            $fileName,
+            $agentFileToStore->comment !== null ? mb_substr($agentFileToStore->comment, 0, static::MAX_COMMENT_CHARACTERS) : null,
+            null,
+            ['origin' => DriveNode::ORIGIN_AGENT, 'isContentUntrusted' => $agentFileToStore->isContentUntrusted],
+            $agentFileToStore->scanWaitSeconds > 0 ? $agentFileToStore->scanWaitSeconds : null
+        );
+        return $driveNodeWriteAnswer->isConflict ? null : $driveNodeWriteAnswer->driveNode;
+    }
+
+    /**
+     * F3: the bytes in one PUT; a failed send gives the upload up (F8) and goes on to the caller
+     *
+     * @throws Throwable
+     */
+    protected function sendContent(stdClass $reservation, AgentFileToStore $agentFileToStore): void
+    {
+        $contentStream = fopen('php://temp', 'w+b');
+        if ($contentStream === false) {
+            throw new InternalErrorException('No temporary stream for an upload.');
+        }
+        fwrite($contentStream, $agentFileToStore->bytes);
+        rewind($contentStream);
+        try {
+            $partCount = (int)($reservation->partCount ?? 0);
+            if ($partCount > 1) {
+                throw new InternalErrorException(sprintf('The drive asked for %d parts; a tool file is sent in one.', $partCount));
+            }
+            $this->getAgentDriveServiceCallsService()->sendUploadBytes($reservation, $contentStream, $agentFileToStore->getSizeBytes(), $partCount === 1 && isset($reservation->partUploadUrlPrefix) ? 1 : null);
+        } catch (Throwable $sendFailure) {
+            $this->cancelFailedUpload((int)($reservation->driveBlobId ?? 0), $sendFailure);
+            throw $sendFailure;
+        } finally {
+            fclose($contentStream);
+        }
+    }
+
+    /** F8 for a failed send; a cancel that fails too is logged beside the send's failure, which the caller gets */
+    protected function cancelFailedUpload(int $driveBlobId, Throwable $sendFailure): void
+    {
+        if ($driveBlobId <= 0) {
+            return;
+        }
+        try {
+            $this->getAgentDriveServiceCallsService()->cancelUpload($driveBlobId);
+        } catch (Throwable $cancelFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] agent file sink: a failed upload could not be cancelled (the service sweeps it later)', [
+                'driveBlobId' => $driveBlobId,
+                'sendFailure' => mb_substr($sendFailure->getMessage(), 0, 300),
+                'cancelFailure' => mb_substr($cancelFailure->getMessage(), 0, 300),
+            ]);
+        }
+    }
+
+    /** The file's tags (beside the node's own) and description (C11) */
+    protected function applyMetadata(DriveNode $driveNode, AgentFileToStore $agentFileToStore): void
+    {
+        $tags = array_values(array_unique(array_merge($driveNode->getTagList(), array_map(static fn(string $tag): string => strtolower(trim($tag)), $agentFileToStore->tags))));
+        $tags = array_values(array_filter($tags, static fn(string $tag): bool => $tag !== ''));
+        $description = $agentFileToStore->description !== null ? mb_substr($agentFileToStore->description, 0, static::MAX_DESCRIPTION_CHARACTERS) : null;
+        if ($tags === $driveNode->getTagList() && $description === null) {
+            return;
+        }
+        $this->getDriveNodesService()->updateMetadata($driveNode, $tags, $description);
+    }
+
+    /** The blob facts of the node's newest version (D5); null when it has none */
+    public function findLatestBlobOfNode(DriveNode $driveNode): ?DriveBlob
+    {
+        if ($driveNode->latestVersionId === null) {
+            return null;
+        }
+        $versionState = $this->getAgentDriveServiceCallsService()->findVersionStates([(int)$driveNode->latestVersionId], (int)$driveNode->driveSpaceId)[(int)$driveNode->latestVersionId] ?? null;
+        if (!$versionState instanceof stdClass) {
+            return null;
+        }
+        // built here, not by the browser sink's helper: that class needs ddd-agent-browser, this sink does not
+        $driveBlob = new DriveBlob();
+        $driveBlob->id = (int)($versionState->driveFileVersion->driveBlobId ?? 0);
+        $driveBlob->state = isset($versionState->blobState) ? (string)$versionState->blobState : null;
+        $driveBlob->stateReasonCode = isset($versionState->blobStateReasonCode) ? (string)$versionState->blobStateReasonCode : null;
+        $driveBlob->sizeBytes = isset($versionState->driveFileVersion->sizeBytes) ? (int)$versionState->driveFileVersion->sizeBytes : null;
+        return $driveBlob;
+    }
+
+    /** The sink's state of a written file from its blob (released: stored; a malware finding: quarantined; blocked or failed: refused; else in its scan) */
+    public function buildStateOfBlob(?DriveBlob $driveBlob): AgentStoredFile
+    {
+        $blobState = $driveBlob?->state ?? DriveBlob::STATE_RELEASED;
+        if ($blobState === DriveBlob::STATE_BLOCKED) {
+            return $driveBlob->findScanStatus() === DriveBlob::SCAN_STATUS_INFECTED
+                ? AgentStoredFile::refused('quarantined: the malware scan found malware; nobody can read the file', AgentStoredFile::STATE_QUARANTINED)
+                : AgentStoredFile::refused('the drive blocked the file: ' . mb_substr($driveBlob->findReadableStateReason() ?? 'blocked', 0, 300));
+        }
+        if (in_array($blobState, [DriveBlob::STATE_FAILED, DriveBlob::STATE_PURGING], true)) {
+            return AgentStoredFile::refused('the drive could not keep the file: ' . mb_substr($driveBlob?->findReadableStateReason() ?? 'failed', 0, 300));
+        }
+        $agentStoredFile = new AgentStoredFile();
+        $agentStoredFile->state = $blobState === DriveBlob::STATE_RELEASED ? AgentStoredFile::STATE_STORED : AgentStoredFile::STATE_SCAN_PENDING;
+        return $agentStoredFile;
+    }
+
+    /** Whether the folder is plain visible segments (no leading dot, no `.`/`..`, no empty segment) */
+    public function isSafeFolder(string $folderPath): bool
+    {
+        if ($folderPath === '' || mb_strlen($folderPath) > 512) {
+            return false;
+        }
+        foreach (explode('/', $folderPath) as $segment) {
+            if (preg_match(static::FOLDER_SEGMENT_PATTERN, $segment) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The name made safe: characters outside the pattern become a dash, no leading dot, at most 160 characters */
+    public function buildSafeFileName(string $fileName): string
+    {
+        $fileName = trim($fileName);
+        if (preg_match(static::FILE_NAME_PATTERN, $fileName) === 1) {
+            return $fileName;
+        }
+        $safeFileName = trim(preg_replace('/[^\p{L}\p{N} ._()-]+/u', '-', ltrim($fileName, '.')) ?? '', ' .-');
+        return $safeFileName !== '' ? mb_substr($safeFileName, 0, 160) : 'file';
+    }
+
+    /** The scratch drive of an eval case's workspace, else the own drive of the agent space (found or created) */
+    public function findDriveSpaceOfContext(AgentFileSinkContext $agentFileSinkContext): ?DriveSpace
+    {
+        $scratchDriveSpace = $this->findScratchDriveSpaceOfContext($agentFileSinkContext);
+        $agentSpaceId = (int)($agentFileSinkContext->agentSpaceId ?? 0);
+        if ($scratchDriveSpace !== null || $agentSpaceId <= 0) {
+            return $scratchDriveSpace;
+        }
+        // the agent space is read as the job's record (a worker may run without row rights)
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            /** @var AgentSpacesService $agentSpacesService */
+            $agentSpacesService = DDDService::instance()->getService(AgentSpacesService::class);
+            $agentSpace = $agentSpacesService->find($agentSpaceId, false);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        if (!$agentSpace instanceof AgentSpace) {
+            return null;
+        }
+        /** @var DriveSpaceMountResolverService $driveSpaceMountResolverService */
+        $driveSpaceMountResolverService = DDDService::instance()->getService(DriveSpaceMountResolverService::class);
+        return $driveSpaceMountResolverService->findOrCreateOwnDriveSpace($agentSpace);
+    }
+
+    /** The scratch drive of the context's eval workspace; null outside an eval case */
+    public function findScratchDriveSpaceOfContext(AgentFileSinkContext $agentFileSinkContext): ?DriveSpace
+    {
+        $workspaceKey = trim((string)($agentFileSinkContext->workspaceKey ?? ''));
+        if ($workspaceKey === '') {
+            return null;
+        }
+        return $this->getAgentDriveServiceCallsService()->findSpaceByKey(DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey), static::SYSTEM_JOB);
+    }
+
+    /**
+     * Runs `$callback` in the sink's context: SYSTEM for an eval case's scratch drive, else USER as the operator
+     *
+     * @template T
+     * @param callable(mixed ...): T $callback
+     * @return T
+     */
+    public function runInSinkContext(AgentFileSinkContext $agentFileSinkContext, callable $callback, mixed ...$arguments): mixed
+    {
+        $driveCallContextsService = $this->getDriveCallContextsService();
+        if ($this->findScratchDriveSpaceOfContext($agentFileSinkContext) !== null) {
+            return $driveCallContextsService->runWithContext(DriveCallContext::forSystem(static::SYSTEM_JOB), $callback, ...$arguments);
+        }
+        return $driveCallContextsService->runWithContext($this->buildOperatorContext($agentFileSinkContext), $callback, ...$arguments);
+    }
+
+    /**
+     * The USER context of the operator, as the host's call context provider builds it; an operator that does not
+     * resolve is refused (the sink never writes as nobody)
+     *
+     * @throws ForbiddenException
+     */
+    public function buildOperatorContext(AgentFileSinkContext $agentFileSinkContext): DriveCallContext
+    {
+        $operatorAccount = $this->findOperatorAccount((int)($agentFileSinkContext->accountId ?? 0));
+        if (!$operatorAccount instanceof Account) {
+            throw new ForbiddenException(sprintf('The operator of this call (account %d) does not exist; the file was not kept.', (int)($agentFileSinkContext->accountId ?? 0)));
+        }
+        $driveCallContextsService = $this->getDriveCallContextsService();
+        $driveCallContext = $driveCallContextsService->getDriveCallContextProvider()->buildCallContext($operatorAccount);
+        $driveCallContext->mode = DriveCallContext::MODE_USER;
+        $authAccount = AuthService::instance()->getAccount();
+        if ($authAccount !== null && isset($authAccount->id) && (int)$authAccount->id === (int)$operatorAccount->id) {
+            $driveCallContext->onBehalfOfPrincipalKey ??= $driveCallContextsService->findOnBehalfOfPrincipalKey();
+        }
+        return $driveCallContext;
+    }
+
+    /** The operator's account: the signed-in one when it is the operator, else read as the job's record */
+    protected function findOperatorAccount(int $accountId): ?Account
+    {
+        if ($accountId <= 0) {
+            return null;
+        }
+        $authAccount = AuthService::instance()->getAccount();
+        if ($authAccount !== null && isset($authAccount->id) && (int)$authAccount->id === $accountId) {
+            return $authAccount;
+        }
+        DDDService::instance()->deactivateEntityRightsRestrictions();
+        try {
+            /** @var AccountsService $accountsService */
+            $accountsService = DDDService::instance()->getService(AccountsService::class);
+            $operatorAccount = $accountsService->find($accountId, false);
+        } finally {
+            DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
+        }
+        return $operatorAccount instanceof Account ? $operatorAccount : null;
+    }
+
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
+    {
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
+    }
+
+    protected function getDriveCallContextsService(): DriveCallContextsService
+    {
+        /** @var DriveCallContextsService $driveCallContextsService */
+        $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
+        return $driveCallContextsService;
+    }
+
+    protected function getDriveNodesService(): DriveNodesService
+    {
+        /** @var DriveNodesService $driveNodesService */
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        return $driveNodesService;
+    }
+}
