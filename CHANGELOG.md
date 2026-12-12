@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 - **feat: the drive's sink of files the agent's tools make** (`CloudDriveAgentFileSinkService`, ddd-agents'
   `AgentFileSink`, registered only beside that port: `CloudDriveModule::AGENT_FILE_SINK_CLASS`). The file lands in the
