@@ -1,75 +1,82 @@
-# Knowledge check 1.1.0
+# Knowledge check 2.0.0
 
-Version: 1.1.0
-Since: v1.0.7
+Version: 2.0.0
+Since: v1.1.0
 
 ## Changelog entries
 
-- **feat(client): multi-tenant drive service** (clouddrive-server 3.0; no host step, no new setting) — README "A
-  multi-tenant drive service" (new); skill `ddd-module-clouddrive-specialist` section "A multi-tenant drive service"
-  (new) and description trigger `TENANT_UNAVAILABLE` / `TRANSFER_CREDENTIAL`.
-- **503 `TENANT_UNAVAILABLE` → `DriveTenantUnavailableException`** (`retryAfterSeconds`, 503 on the host's routes,
-  never retried inside the call, outbox ends its run, feed cron fails / worker waits) — README "A multi-tenant drive
-  service" first bullet, "Change feed" (halt paragraph), "Outbox" (backoff paragraph); skill troubleshooting row
-  `DriveTenantUnavailableException`.
-- **`DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED` / `REASON_SERVICE_UNREACHABLE`** name existing
-  codes — README "A multi-tenant drive service" first bullet; skill row `SERVICE_NOT_CONFIGURED` (unchanged meaning).
-- **Context registration (A1) keeps `Retry-After` of its 503 `TENANT_UNAVAILABLE`, reads a gateway refusal behind a
-  403** — README "A multi-tenant drive service" first bullet (last sentence).
-- **403 `TRANSFER_CREDENTIAL` → `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL`** (500, message names
-  `CLOUDDRIVE_SERVER_API_KEY`) — README second bullet; skill section and troubleshooting row "every drive call fails
-  with … `TRANSFER_CREDENTIAL`".
-- **Outcome-only scan verdicts** (`DriveBlob::findReadableStateReason()`, `DriveBlob::buildReadableStateReason()`,
-  `DriveBlob::STATE_REASON_TEXTS_BY_CODE`, `CloudDriveBrowserFileSinkService::describeFindingOfBlob()`) — README fourth
-  bullet; `references/scan-and-malware-scanners.md`; skill troubleshooting row "names no finding"; npm type comment on
-  `DriveFileVersionListItem.scanDetail`.
-- **fix(outbox): a 403 `TRANSFER_CREDENTIAL` is retried like a 401** — README "Outbox" (backoff paragraph) and "A
-  multi-tenant drive service" second bullet; skill troubleshooting row `TRANSFER_CREDENTIAL`.
-- **Queued rescan reads as PENDING** (`DriveBlob::findStateOfRescanAnswer()`) — README "Rescans are queued";
-  `references/scan-and-malware-scanners.md`; skill troubleshooting row `rescanDriveFileVersion`.
+- **fix(client)!: `DriveServiceUnavailableException` is a 503, not a 500** (extends Core's `ServiceUnavailableException`
+  instead of `InternalErrorException`; `mgamadeus/ddd` `^4.3.1`) — README "Calling the drive service" (new paragraph
+  after the exception list); skill `ddd-module-clouddrive-specialist` section "A multi-tenant drive service" (403
+  `TRANSFER_CREDENTIAL` now 503 without `Retry-After`) and troubleshooting row `SERVICE_NOT_CONFIGURED` (new); skill
+  description trigger "a drive call answers 4xx/503, SERVICE_NOT_CONFIGURED".
+- **Every unavailable case answers 503; `Retry-After` passed on from a service's 429 / 503**
+  (`DriveServiceUnavailableException::$retryAfterSeconds`, moved up from `DriveTenantUnavailableException`) — README
+  "Calling the drive service", "A multi-tenant drive service" (`TENANT_UNAVAILABLE` and `TRANSFER_CREDENTIAL` bullets);
+  skill row `SERVICE_NOT_CONFIGURED`. Core side: skill `ddd-endpoint-specialist` "Exception Classes" (`Retry-After`
+  of a `ServiceUnavailableException`).
+- **A missing configuration logged once per process and message at WARNING, marked as logged**
+  (`DriveServiceUnavailableException::isServiceNotConfigured()`, protected `DriveServiceClient::buildServiceNotConfiguredException()`)
+  — README "Calling the drive service"; skill troubleshooting row "the admin drive routes answer 503 with reason
+  `SERVICE_NOT_CONFIGURED`".
+- **Host step: catch `DriveServiceUnavailableException` / `ServiceUnavailableException`, not `InternalErrorException`;
+  a host's own "not configured" check in `throwForbiddenUnlessCloudDriveAccessAllowed()` can go** — CHANGELOG entry
+  (host step), README "Calling the drive service" ("A host's access hook needs no own 'not configured' check"), skill
+  row `SERVICE_NOT_CONFIGURED` ("catch it or `ServiceUnavailableException`, not `InternalErrorException`").
+- **docs(web): lucide-react `>=1.57.0 <2` for the `FolderUser` icon** — `web/README.md` entry table (peer
+  `lucide-react` ≥ 1.57.0), `web/package.json` peer range; skill troubleshooting row `"FolderUser" is not exported by
+  lucide-react` (unchanged, already present).
 
 ## New symbols
 
-14 since v1.0.7, all named by the knowledge (`ddd-knowledge-check report`): `DriveTenantUnavailableException`;
-`DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL`, `::REASON_SERVICE_NOT_CONFIGURED`,
-`::REASON_SERVICE_UNREACHABLE`; `DriveServiceClient::isRetriedWithinTheCall()`, `::isTenantUnavailableAnswer()`,
-`::isTransferCredentialAnswer()`, `::parseRetryAfterSeconds()`; `DriveOutboxSendResult::$isTenantUnavailable`;
-`DriveBlob::findReadableStateReason()`, `::buildReadableStateReason()`, `::findStateOfRescanAnswer()`,
-`::STATE_REASON_TEXTS_BY_CODE`; `CloudDriveBrowserFileSinkService::describeFindingOfBlob()`. No npm export added (one
-doc comment in `web/src/types.ts`).
+| Symbol | Declared in | Knowledge |
+|---|---|---|
+| `DriveServiceUnavailableException::isServiceNotConfigured()` | src/Domain/CloudDrive/Exceptions/DriveServiceUnavailableException.php | README.md |
+
+`DriveServiceUnavailableException::$retryAfterSeconds` moved up from the subclass (README, CHANGELOG). No npm export
+added.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Checked by a session that did not build the change, over `git diff v1.0.7..HEAD`, `## Unreleased`, README, the skill
-and its scan reference.
+Checked by a session that did not build the change, over `git diff v1.1.0..HEAD`, `## Unreleased`, README,
+`web/README.md` and the skill.
 
-- **Code against docs (checked):** `DriveServiceClient::buildException()` maps 403 `TRANSFER_CREDENTIAL` before the
-  generic 403 and 503 `TENANT_UNAVAILABLE` before the default; `buildExceptionOfAnswer()` sets `retryAfterSeconds`
-  (whole seconds, capped at a day); the retry loop and the A1 registration both go through it. Outbox: stop after the
-  first `TENANT_UNAVAILABLE`, delay `max(backoff, min(RETRY_MAX_SECONDS, Retry-After))`. Docs match.
-- **Fixed:** README listed "tokens stay opaque" twice in the multi-tenant section (one bullet removed); the docblock of
-  `DriveServiceClient::buildException()` sat above the new `buildExceptionOfAnswer()` (moved back; no code change).
-- **Skill description:** added `TRANSFER_CREDENTIAL` beside `TENANT_UNAVAILABLE`; to stay under 1,024 characters
-  (1,016) "version trash" left the capability list (the body's Pieces table still names it).
-- **Version fields of the release:** `composer.json`, `web/package.json`, `web/i18n-keys.json`, SKILL.md
+- **Code against docs (checked):** `DriveServiceUnavailableException extends ServiceUnavailableException` (status 503 by
+  `$defaultCode`); the public `$retryAfterSeconds` redeclares Core's protected property, so Core's
+  `getResponseHeaders()` sends it as `Retry-After`. `DriveServiceClient::buildExceptionOfAnswer()` sets it only for a
+  429 or 503 answer; the not-configured and `TRANSFER_CREDENTIAL` paths set none. All six not-configured throws go
+  through `buildServiceNotConfiguredException()` (WARNING once per message per process, `IssuesLogService::markLogged()`
+  every time, a failing issues log swallowed). `DriveTenantUnavailableException` lost its own `$defaultCode` and
+  property, inherits both. Docs match. Unit suite green (704 tests).
+- **Callers in the module family:** no `catch (InternalErrorException …)` around a drive call in this package; the
+  sandbox's store listing is adjusted in its own release (catches `ServiceUnavailableException` too). The upload
+  queue of the screen retries any status ≥ 500, so a 503 behaves as the 500 did.
+- **Skill description:** "a drive call answers 4xx" → "4xx/503" (a host that sees 503 finds the skill);
+  "search and trash" → "search, trash" to stay at 1,019 characters (limit 1,024, no unquoted `#`).
+- **ddd-standards:** no own token, HMAC format or secret; no new setting or env variable; errors go through
+  `IssuesLogService` (the standard). The process-wide static `$loggedNotConfiguredMessages` is a log-once cache of
+  fixed sentences, harmless across database scopes.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (multi-tenant section,
+  new troubleshooting row, description trigger). No new skill.
+- References and READMEs updated: README.md ("Calling the drive service", "A multi-tenant drive service"),
+  CHANGELOG.md.
+- Stale knowledge removed: "500 on the host's routes" for `TRANSFER_CREDENTIAL` replaced in README and skill; no
+  other text names `DriveServiceUnavailableException` as a 500 or an `InternalErrorException`. Nothing renamed or
+  removed.
+- Version fields of the release: `composer.json`, `web/package.json`, `web/i18n-keys.json`, SKILL.md
   `metadata.version`.
-- **ddd-standards:** no own token or HMAC format (service tokens passed through unread, host content URLs stay purpose
-  JWTs); no new setting or env variable; the credential stays the secret `CLOUDDRIVE_SERVER_API_KEY`.
-- **Outbox and `TRANSFER_CREDENTIAL` (found in this pass, fixed):** the outbox treated the 403 as a permanent 4xx
-  and gave up its due entries (connected-drive erases included) at once, while a 401 of the same kind of configuration
-  error waits. Now `DriveOutboxService::isRetryable()` retries it like a 401 (test
-  `testATransferCredentialAnswerWaitsLikeA401AndKeepsTheErase`); CHANGELOG `fix(outbox)`, README "Outbox" and "A
-  multi-tenant drive service", skill row `TRANSFER_CREDENTIAL`.
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (new section, four
-  troubleshooting rows, description); `references/scan-and-malware-scanners.md`. No new skill.
-- References and READMEs updated: README.md, CHANGELOG.md, `web/src/types.ts` (doc comment).
-- Stale knowledge removed: nothing renamed or removed; `scanDetail` / `stateReason` no longer described as always
-  filled.
-- Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "Our host's drive calls fail with `TENANT_UNAVAILABLE` since we moved to the shared drive service; the outbox
-    stops after one entry. Do we need to fix something?" → `ddd-module-clouddrive-specialist` (troubleshooting row
-    `DriveTenantUnavailableException`), README "A multi-tenant drive service".
-  - "Every drive call throws `DriveServiceUnavailableException` with reason `TRANSFER_CREDENTIAL`. What is wrong?" →
-    `ddd-module-clouddrive-specialist` (troubleshooting row `TRANSFER_CREDENTIAL`).
-  - "A blocked file shows only 'malware found by the scan' and no signature name. How do we show the reason?" →
-    `ddd-module-clouddrive-specialist` (row "names no finding", `references/scan-and-malware-scanners.md`).
+- Trigger questions (1 per change, a fresh session picks the right skill):
+  - "Since the drive update our drive routes answer 503 instead of 500 and our `catch (InternalErrorException)` around
+    drive calls no longer fires. What do we catch now?" → `ddd-module-clouddrive-specialist` (row
+    `SERVICE_NOT_CONFIGURED`), README "Calling the drive service".
+  - "The drive service is overloaded and answers 429 with Retry-After; does our host route pass the delay on to the
+    browser?" → `ddd-module-clouddrive-specialist` (row `SERVICE_NOT_CONFIGURED`, `Retry-After`), Core
+    `ddd-endpoint-specialist` "Exception Classes".
+  - "Our dev environment has no CLOUDDRIVE_SERVER_URL and the issues log fills with CRITICAL drive errors on every
+    request. How do we stop that?" → `ddd-module-clouddrive-specialist` (row `SERVICE_NOT_CONFIGURED`: one WARNING per
+    process since 2.0.0).
+  - "Our access hook throws its own 'drive not configured' error before the drive routes run; do we still need it?" →
+    `ddd-module-clouddrive-specialist` / README "Calling the drive service" (the routes answer 503
+    `SERVICE_NOT_CONFIGURED` themselves).
+  - "The host build fails with `\"FolderUser\" is not exported by lucide-react` after updating the drive screen." →
+    `ddd-module-clouddrive-specialist` (row `FolderUser`), `web/README.md`.
