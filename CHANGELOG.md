@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - **feat(client): multi-tenant drive service** (`mgamadeus/ddd-clouddrive-server` 3.0); works against single-tenant
   servers 2.x unchanged; no new setting or env variable. No host step.
