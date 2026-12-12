@@ -23,6 +23,9 @@
   - A queued rescan reads as PENDING (`DriveBlob::findStateOfRescanAnswer()`); `rescanDriveFileVersion` says the result
     comes later.
 
+- **fix(outbox):** a 403 `TRANSFER_CREDENTIAL` is retried like a 401 (`DriveOutboxService::isRetryable()`): an entry
+  (a connected drive's erase included) waits for the host's credential fix instead of being given up at once.
+
 ## 1.0.7
 
 - **Compatibility:** works beside `mgamadeus/ddd-agents` 2.0 (Composer dev range `^1.0 || ^2.0`, npm peer range of

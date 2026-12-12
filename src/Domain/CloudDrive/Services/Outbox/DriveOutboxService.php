@@ -250,7 +250,7 @@ class DriveOutboxService extends EntitiesService
     /**
      * A failure a later attempt may get past: the service unreachable or unavailable (5xx), a refusal of its web gateway
      * (429, 408), the host's credential refused (401: a configuration fix or a key rotation ends it, so a revoke's erase
-     * is not lost to it), an unknown route or method (host and service of different releases during a rollout), an
+     * is not lost to it; the same for a 403 `TRANSFER_CREDENTIAL`, the host given the broker's credential), an unknown route or method (host and service of different releases during a rollout), an
      * operation of the same key still running. Every other answer stays the same however often it is sent: a 4xx outside
      * {@see self::RETRYABLE_CLIENT_ERROR_STATUSES} (400, 403, 404, 411, 413, 415, …), a 409 of another reason (a key
      * mismatch).
@@ -265,6 +265,10 @@ class DriveOutboxService extends EntitiesService
             return in_array($throwable->reasonCode, static::RETRYABLE_CONFLICT_REASONS, true);
         }
         if ($throwable instanceof DriveServiceUnavailableException) {
+            if (DriveServiceClient::isTransferCredentialAnswer((int)($throwable->serviceStatus ?? 0), $throwable->reasonCode)) {
+                // a configuration error of the host like a 401: fixing the credential ends it, the entry (an erase) waits
+                return true;
+            }
             // 0 (no answer), 5xx, 401, 408, 425, 429; a 411 or 415 comes as this exception too but never changes by itself
             return !static::isPermanentClientErrorStatus((int)($throwable->serviceStatus ?? 0));
         }

@@ -223,6 +223,25 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
         self::assertSame(DriveOutboxEntry::STATE_SENT, $secondEntry->state);
     }
 
+    public function testATransferCredentialAnswerWaitsLikeA401AndKeepsTheErase(): void
+    {
+        $driveOutboxEntry = $this->driveOutboxService->enqueueSpaceErase(501);
+        $this->queueStatus(403, DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL);
+
+        $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
+
+        self::assertSame(0, $driveOutboxSendResult->gaveUpCount, 'the host holds a TRANSFER credential: a configuration fix ends it, the erase is not lost');
+        self::assertSame(1, $driveOutboxSendResult->retryCount);
+        self::assertSame(DriveOutboxEntry::STATE_PENDING, $driveOutboxEntry->state);
+        self::assertSame($this->driveOutboxService->testTimestamp + 15, $driveOutboxEntry->nextAttemptAt?->getTimestamp());
+        self::assertSame([], $this->driveOutboxService->reportedEntries);
+
+        $this->driveOutboxService->testTimestamp += 15;
+        $this->queueJson('{"driveSpaceId":501}');
+        self::assertSame(1, $this->driveOutboxService->sendDueEntries()->sentCount, 'sent once the host has its own credential');
+        self::assertFalse(DriveOutboxService::isRetryable(DriveServiceUnavailableException::fromServiceAnswer(403, 'read-only', 'READ_ONLY_CREDENTIAL')), 'another 403 stays permanent');
+    }
+
     public function testAPermanentClientErrorIsGivenUpAtOnceAndReported(): void
     {
         foreach ([403, 404, 411, 413, 415, 422] as $index => $statusCode) {
