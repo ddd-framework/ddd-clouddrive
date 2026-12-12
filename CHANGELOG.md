@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - **fix(client)!: `DriveServiceUnavailableException` is a 503, not a 500.** It now extends Core's
   `ServiceUnavailableException` (was `InternalErrorException`); requires `mgamadeus/ddd` `^4.3.1`. Class name,
