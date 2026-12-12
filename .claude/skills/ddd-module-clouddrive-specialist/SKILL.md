@@ -1,6 +1,6 @@
 ---
 name: ddd-module-clouddrive-specialist
-description: "Installs mgamadeus/ddd-clouddrive, client of the drive server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives, search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx or SERVICE_NOT_CONFIGURED, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, a writer empties trash, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, unstyled chat cards, a spoofed name, agent file lifetimes, the agent trashed its own file, no drive outcomes in the conversation view, or wiring agent, browser, evals."
+description: "Installs mgamadeus/ddd-clouddrive, client of the drive server: DriveServiceClient, CLOUDDRIVE_* env, call contexts, bytes via the host, imports, picture facts, personalFolders, anchored and offered spaces, ZIP, copy to, connected drives, search and trash across spaces, version trash, feed, outbox, npm screen, chat folder card, canvas, agent part. Use when adding the drive to a host, granting partner access, a drive call answers 4xx, SERVICE_NOT_CONFIGURED or TENANT_UNAVAILABLE, a download fails, a space shows a raw title, a rename throws ServiceNotFoundException, an upload asks on a taken name, an uploader shows account:<id>, the feed halts after a restore, a file stays BLOCKED, erasing a record's drive, the agent names an unmounted space or cannot write a connected drive, a write answers PLACE_READ_ONLY, saving into Google Drive, unstyled chat cards, a spoofed name, agent file lifetimes, the agent trashed its own file, no drive outcomes in the conversation view, or wiring agent, browser, evals."
 metadata:
   author: mgamadeus
   version: 1.0.7
@@ -99,6 +99,14 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    `'CloudDrive.Management' => [CloudDriveManagementMCPPackage::class, 'agent.files']` in
    `config/app/AI/skillPackages.php`; `app:agent:check-installation` reports `driveRenditions` (service status) and the
    mirror tables.
+
+## A multi-tenant drive service
+
+From clouddrive-server 3.0 one service can serve several hosts (tenants); the credential selects the tenant. No host
+step, no new setting; single-tenant services 2.x keep working. The client handles 503 `TENANT_UNAVAILABLE`
+(`DriveTenantUnavailableException`, never retried inside the call, outbox and feed wait), outcome-only scan verdicts
+(`DriveBlob::findReadableStateReason()`) and queued rescans (`DriveBlob::findStateOfRescanAnswer()`); service tokens
+(with the tenant claim `tn`) stay opaque. README "A multi-tenant drive service".
 
 ## Call contexts: SYSTEM vs USER
 
@@ -249,6 +257,9 @@ Details: [references/agent-part.md](references/agent-part.md).
 
 | Symptom | Check / read |
 |---|---|
+| a drive call fails with `DriveTenantUnavailableException` (503 `TENANT_UNAVAILABLE`), the outbox stops after one entry, the feed cron fails naming it | a multi-tenant drive service (clouddrive-server 3.0) has this host's tenant out for a while (database unreachable, breaker open, secrets changing): nothing to fix in the host; not retried inside the call, the outbox and a feed worker wait (`Retry-After`) and go on by themselves. Not `SERVICE_NOT_CONFIGURED` (the host's own configuration). Persisting: the service's operators (tenant entry, secrets): README "A multi-tenant drive service" |
+| a refused or blocked file names no finding, only "malware found by the scan" / `SCAN_INFECTED`; `scanDetail` empty | intended with a multi-tenant drive service: the outcome only, the finding stays in the platform's log; read `DriveBlob::findReadableStateReason()`, never parse the reason text |
+| `rescanDriveFileVersion` says the scan was queued, not its result | a multi-tenant drive service scans in its queue (`DriveBlob::findStateOfRescanAnswer()`: PENDING); the version is released or blocked when the job ran |
 | a drive call fails with `SERVICE_NOT_CONFIGURED` naming a variable | that env variable is unset or empty (an empty value counts as not set), still under its name before 1.0.0, or only in `config/app/CloudDrive/settings.php` (`url`, `credential`, `contextSigningKey`, … are no longer read there); a named `service.extraHeaderEnvironmentVariables` variable without a value fails the same way |
 | every drive call 401 | credential or context key: `CLOUDDRIVE_SERVER_API_KEY`, `service.hostId` equal to the credential's host, `CLOUDDRIVE_CONTEXT_KEY_ID` registered at the service, the seed's format; reasons `CONTEXT_*` / `CREDENTIAL_*`: server skill |
 | a space or file is invisible (404) | the context: the provider's grants vs the space's scope keys; the audience (SHARED) |

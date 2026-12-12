@@ -62,7 +62,10 @@ class DriveNodeListItem extends ValueObject
     /** @var string|null The newest version's state when it is not the current one: UPLOADING, PENDING, FAILED, INFECTED, BLOCKED, PURGING */
     public ?string $latestVersionScanStatus = null;
 
-    /** @var string|null Why the newest version is not current (the scan's finding, the type policy's refusal), when known */
+    /**
+     * @var string|null Why the newest version is not current (the scan's finding, the type policy's refusal), when
+     *     known; a multi-tenant drive service names no finding of the scan (the outcome is {@see $latestVersionScanStatus})
+     */
     public ?string $latestVersionStateReason = null;
 
     /**

@@ -540,6 +540,7 @@ export interface DriveFileVersionListItem {
   onBehalfOfName?: string | null;
   createdAt?: string | null;
   scanStatus?: DriveScanStatus | null;
+  /** The scanner's finding or why the scan could not run; absent from a multi-tenant drive service (only the outcome in `scanStatus`). */
   scanDetail?: string | null;
   isCurrent: boolean;
   isLatest: boolean;

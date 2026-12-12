@@ -24,6 +24,9 @@ class DriveOutboxSendResult extends ValueObject
     /** @var int Due calls not sent this run because an older call of the same path is still pending (their order holds) */
     public int $heldBackCount = 0;
 
+    /** @var bool The run stopped because the service answered 503 `TENANT_UNAVAILABLE`: this host's tenant is out there for a while */
+    public bool $isTenantUnavailable = false;
+
     /** @var bool The run stopped because its lock could not be refreshed (another run may hold it now) */
     public bool $isLockLost = false;
 

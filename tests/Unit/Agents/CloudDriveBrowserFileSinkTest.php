@@ -17,6 +17,7 @@ use DDD\Domain\CloudDrive\Entities\Settings\DriveSystemFolderSettings;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Services\AI\Browser\CloudDriveBrowserFileSinkService;
 use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\Common\Entities\Accounts\Account;
@@ -410,6 +411,7 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         foreach ([401, 411, 413, 415] as $statusCode) {
             self::assertFalse(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveServiceUnavailableException::fromServiceAnswer($statusCode, 'refused', null)), $statusCode . ' is not sent again');
         }
+        self::assertFalse(CloudDriveBrowserFileSinkService::isRetryableSendFailure(DriveTenantUnavailableException::fromServiceAnswer(503, 'tenant out', DriveTenantUnavailableException::REASON_TENANT_UNAVAILABLE)), 'a tenant kept out is not sent again within the part retries');
     }
 
     public function testTheBlobFactsOfAVersionStateBecomeTheFilesState(): void
@@ -422,7 +424,7 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         self::assertSame(41, $infectedBlob->id);
         $quarantinedFile = (new CloudDriveBrowserFileSinkService())->buildStateOfBlob('a.pdf', $infectedBlob);
         self::assertSame(BrowserStoredFile::STATE_QUARANTINED, $quarantinedFile->getState());
-        self::assertStringContainsString('scan infected', (string)$quarantinedFile->refusalReason, 'the reason code stands in for the reason text D5 does not carry');
+        self::assertSame('quarantined: the malware scan found malware; nobody can read the file', (string)$quarantinedFile->refusalReason, 'the outcome stands in for the finding D5 (and a multi-tenant service) does not carry');
 
         $versionState->blobStateReasonCode = DriveBlob::STATE_REASON_CODE_SCAN_TOO_LARGE;
         $lockedFile = (new CloudDriveBrowserFileSinkService())->buildStateOfBlob('large.dat', CloudDriveBrowserFileSinkService::buildBlobOfVersionState($versionState));

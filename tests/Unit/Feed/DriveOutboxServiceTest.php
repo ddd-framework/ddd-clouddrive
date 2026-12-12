@@ -199,6 +199,30 @@ class DriveOutboxServiceTest extends DriveClientServicesTestCase
         self::assertSame([], $this->driveOutboxService->reportedEntries);
     }
 
+    public function testATenantUnavailableAnswerEndsTheRunAndWaitsAsTheServiceAsks(): void
+    {
+        $firstEntry = $this->driveOutboxService->enqueueSpaceErase(401);
+        $secondEntry = $this->driveOutboxService->enqueueSpaceErase(402);
+        $this->responseQueue[] = new MockResponse(
+            (string)json_encode(['error' => 'The tenant is not available right now.', 'reasonCode' => 'TENANT_UNAVAILABLE']),
+            ['http_code' => 503, 'response_headers' => ['Content-Type' => 'application/json', 'Retry-After' => '120']]
+        );
+
+        $driveOutboxSendResult = $this->driveOutboxService->sendDueEntries();
+
+        self::assertTrue($driveOutboxSendResult->isTenantUnavailable);
+        self::assertSame(1, $driveOutboxSendResult->retryCount);
+        self::assertCount(1, $this->requests, 'one call per run while the tenant is out, never a burst over every due entry');
+        self::assertSame(DriveOutboxEntry::STATE_PENDING, $firstEntry->state);
+        self::assertSame($this->driveOutboxService->testTimestamp + 120, $firstEntry->nextAttemptAt?->getTimestamp(), 'the longer of backoff and Retry-After');
+        self::assertSame(0, $secondEntry->attempts, 'the other entries stay due, untouched');
+        self::assertSame([], $this->driveOutboxService->reportedEntries, 'never given up for it inside the 24 h');
+
+        $this->queueJson('{"driveSpaceId":402}');
+        self::assertSame(1, $this->driveOutboxService->sendDueEntries()->sentCount, 'the next run goes on with the entries that are due');
+        self::assertSame(DriveOutboxEntry::STATE_SENT, $secondEntry->state);
+    }
+
     public function testAPermanentClientErrorIsGivenUpAtOnceAndReported(): void
     {
         foreach ([403, 404, 411, 413, 415, 422] as $index => $statusCode) {

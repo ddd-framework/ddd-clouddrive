@@ -132,6 +132,43 @@ keys and credentials, workers, monitoring, commands) and its skill `ddd-module-c
 - The change-feed consumer and the outbox with their tables and commands.
 - The agent part (store, mounts, tools, widgets, browser sink, eval scratch drives).
 
+### A multi-tenant drive service
+
+The drive service (from `mgamadeus/ddd-clouddrive-server` 3.0) can serve several hosts, each a tenant with its own
+database and bucket; the service credential selects the tenant. **No host step and no new setting:** the same
+environment (`CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, the context key) points at the shared service with
+the credential the platform issued for the tenant; the client works against a single-tenant service 2.x unchanged.
+What the client handles:
+
+- **503 `TENANT_UNAVAILABLE`** (the tenant's database unreachable, its breaker open, its secrets changing): the
+  exception `DriveTenantUnavailableException` (a subclass of `DriveServiceUnavailableException`, so every catch of
+  that class still catches it; `reasonCode` `TENANT_UNAVAILABLE`, `retryAfterSeconds` from `Retry-After`, the host's
+  own routes answer it as 503, not 500). Transient, but never sent again inside the call
+  (`DriveServiceClient::isRetriedWithinTheCall()`, `DriveServiceClient::isTenantUnavailableAnswer()`,
+  `DriveServiceClient::parseRetryAfterSeconds()`): the service keeps the tenant out for
+  at least half a minute and probes it itself. The outbox ends its run after the first such answer (that entry waits
+  for its backoff or `Retry-After`, the longer; `DriveOutboxSendResult::$isTenantUnavailable`; a worker pauses at
+  least `RETRY_BASE_SECONDS`); the feed consumer reads nothing, a cron run ends with failure naming
+  `TENANT_UNAVAILABLE`, a worker says so once and waits (`DriveFeedConsume::computeTenantUnavailablePauseSeconds()`,
+  at least `MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS`). Not the same as `SERVICE_NOT_CONFIGURED`
+  (`DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED`: this host's configuration is missing, nothing was
+  sent; `DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE` = no answer) nor a 503 of the web gateway without that reason (another pod takes the retry at once: retried as before).
+- **Scan verdicts are the outcome only:** a multi-tenant service answers `stateReasonCode` (`SCAN_INFECTED`,
+  `SCAN_TOO_LARGE`, `SCAN_FAILED`, …) and the scan status, never the scanner's finding (signature name) or its words:
+  `stateReason`, `DriveNodeListItem::$latestVersionStateReason` and `DriveFileVersionListItem::$scanDetail` may be
+  empty. People read `DriveBlob::findReadableStateReason()` / `DriveBlob::buildReadableStateReason()` (the reason text where a single-tenant service still sends
+  one, else `DriveBlob::STATE_REASON_TEXTS_BY_CODE`; the browser sink's quarantine line
+  `CloudDriveBrowserFileSinkService::describeFindingOfBlob()` says "malware"); code reads the code only.
+- **Rescans are queued:** D3 answers once the scan is queued as an ingest job; a PENDING answer (or `isQueued` true
+  beside a state the job has not changed yet) is PENDING for the caller (`DriveBlob::findStateOfRescanAnswer()`), so
+  `rescanDriveFileVersion` says the scan runs again and the result comes later, never "failed again". The ingest of a
+  connected drive's upload waits at most `scanWaitSeconds`; a scan still queued then refuses the upload as "did not end
+  within the wait" (upload again).
+- **Tokens stay opaque:** delivery, upload and working-copy tokens the service mints (per tenant, with its claim `tn`)
+  are passed through unread; the host's own content URLs are its purpose JWTs as before. The sandbox's transfer
+  proxy reaches the working-copy routes with a credential of kind `TRANSFER` of the same tenant (broker tenant file,
+  `drive.credentialFile`), never with the host's credential.
+
 ## Install
 
 ```bash
@@ -517,7 +554,9 @@ database; the body names the current `epoch`) or a page of another epoch halts t
 CRITICAL (stored and current epoch, the service's release), `haltReasonCode` on its row, nothing read; cursor and epoch
 are never reused or moved silently. A single run (a cron) ends with failure. A worker (`--loopSeconds`) stays up: it
 says so once, looks again every `--haltedSleepSeconds` (60) and reads on as soon as `app:clouddrive:feed:reset-cursor`
-cleared the halt — a process manager sees no exit and no crash loop.
+cleared the halt — a process manager sees no exit and no crash loop. A multi-tenant service's 503 `TENANT_UNAVAILABLE`
+is handled alike without a halt: a cron run fails naming it, a worker waits and reads on
+([A multi-tenant drive service](#a-multi-tenant-drive-service)).
 
 ### Restore drill
 
@@ -556,7 +595,8 @@ Backoff `RETRY_BASE_SECONDS` up to `RETRY_MAX_SECONDS` on no answer, 5xx, 429, 4
 method (a release skew); every other 4xx (`DriveOutboxService::RETRYABLE_CLIENT_ERROR_STATUSES`,
 `DriveOutboxService::isPermanentClientErrorStatus()`: 400, 403 without
 the gateway's refusal, 404, 410, 411, 413, 415, 422, …) gives the entry up at once, as do 24 hours (`GIVE_UP_AFTER_SECONDS`);
-a given-up entry is reported to the issue log. Entries of the same path keep their
+a given-up entry is reported to the issue log. A 503 `TENANT_UNAVAILABLE` ends the run after that entry (one call per run
+while the tenant is out). Entries of the same path keep their
 order: one waits while an older entry of its path is pending (`heldBackCount`), so an `UNLINKED` never overtakes a
 `LINKED` that waits for its retry. `lastError` carries no URL or query. Users: `enqueueSpaceErase()` (revoke of
 a connected drive), `enqueueHostEvent()`, `enqueueScopeKeys()`, `enqueueTransferFinalize()`.

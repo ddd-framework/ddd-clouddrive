@@ -96,7 +96,10 @@ class DriveFileVersionListItem extends ValueObject
     /** @var string|null {@see \DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob::SCAN_STATUSES} */
     public ?string $scanStatus = null;
 
-    /** @var string|null The scanner's finding (a signature name) or why the scan could not run */
+    /**
+     * @var string|null The scanner's finding (a signature name) or why the scan could not run; a multi-tenant drive
+     *     service sends no finding (only the outcome in {@see $scanStatus}), so a reader never relies on it
+     */
     public ?string $scanDetail = null;
 
     public bool $isCurrent = false;

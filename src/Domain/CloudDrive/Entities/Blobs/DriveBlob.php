@@ -95,6 +95,21 @@ class DriveBlob extends Entity
         self::STATE_REASON_CODE_CONTENT_MISMATCH, self::STATE_REASON_CODE_SCAN_TIME_LIMIT,
     ];
 
+    /**
+     * @var string[] The readable reason of each state reason code, for an answer without a reason text: a multi-tenant
+     *     drive service sends only the scan's outcome (the code), never the scanner's finding or its own words
+     */
+    public const array STATE_REASON_TEXTS_BY_CODE = [
+        self::STATE_REASON_CODE_SCAN_INFECTED => 'malware found by the scan',
+        self::STATE_REASON_CODE_SCAN_TOO_LARGE => 'too large for the malware scan',
+        self::STATE_REASON_CODE_SCAN_NO_LOCAL_ROOM => 'not scanned yet (no local room for the scan)',
+        self::STATE_REASON_CODE_SCAN_FAILED => 'the malware scan could not run',
+        self::STATE_REASON_CODE_SCAN_TIME_LIMIT => 'the malware scan ran past its time limit',
+        self::STATE_REASON_CODE_TYPE_POLICY => 'refused by the type policy of the space',
+        self::STATE_REASON_CODE_STORE_OBJECT_MISSING => 'the stored object is missing',
+        self::STATE_REASON_CODE_CONTENT_MISMATCH => 'the stored bytes do not match their SHA-256',
+    ];
+
     /** The start of the state reason of a blob the type policy refused */
     public const string STATE_REASON_TYPE_POLICY_PREFIX = 'type policy: ';
 
@@ -213,6 +228,46 @@ class DriveBlob extends Entity
             return false;
         }
         return $ingestDispatchedAt->getTimestamp() >= $nowTimestamp - max(1, $lostMessageHours) * 3600;
+    }
+
+    /**
+     * Why the blob is in its state, for people: the service's reason text where the answer carried one (a single-tenant
+     * service names the scanner's finding there), else the text of its reason code ({@see STATE_REASON_TEXTS_BY_CODE};
+     * an unknown code in lower case), else null. Code never reads the text: a multi-tenant service sends only the
+     * outcome, and the wording may change.
+     */
+    public function findReadableStateReason(): ?string
+    {
+        return static::buildReadableStateReason($this->stateReason ?? null, $this->stateReasonCode ?? null);
+    }
+
+    /** {@see findReadableStateReason()} of a reason text and a reason code as an answer carries them */
+    public static function buildReadableStateReason(?string $stateReason, ?string $stateReasonCode): ?string
+    {
+        $stateReason = trim((string)$stateReason);
+        if ($stateReason !== '') {
+            return $stateReason;
+        }
+        $stateReasonCode = trim((string)$stateReasonCode);
+        if ($stateReasonCode === '') {
+            return null;
+        }
+        return static::STATE_REASON_TEXTS_BY_CODE[$stateReasonCode] ?? strtolower(str_replace('_', ' ', $stateReasonCode));
+    }
+
+    /**
+     * The blob state a rescan (D3) answered. A single-tenant drive service scans inside the call and answers the state
+     * after the scan; a multi-tenant one queues the scan as an ingest job and answers the state when it queued it
+     * (PENDING, or `isQueued` true beside a state the job has not changed yet): such an answer is PENDING here, so a
+     * caller never reads a queued rescan as one that failed again.
+     */
+    public static function findStateOfRescanAnswer(?string $state, mixed $isQueued = null): string
+    {
+        $state = (string)$state;
+        if ($isQueued === true && !in_array($state, [self::STATE_RELEASED, self::STATE_BLOCKED, self::STATE_PURGING], true)) {
+            return self::STATE_PENDING;
+        }
+        return $state;
     }
 
     public function isReadableByPeople(): bool

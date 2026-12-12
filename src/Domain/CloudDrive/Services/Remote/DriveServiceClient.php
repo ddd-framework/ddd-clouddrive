@@ -12,6 +12,7 @@ use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Infrastructure\Exceptions\Exception;
@@ -70,7 +71,9 @@ class DriveServiceClient extends Service
     /**
      * @var int[] Statuses a retryable call (GET, HEAD, a call with an operation key, a PUT of a body in memory) is sent
      *     again on: the web gateway refused it before reading the body (429 over a limit or no free slot, 408 a body
-     *     too slow) or the service is unavailable (502, 503, 504). None of them changed anything on the service.
+     *     too slow) or the service is unavailable (502, 503, 504). None of them changed anything on the service. A 503
+     *     `TENANT_UNAVAILABLE` of a multi-tenant service is the exception: never sent again inside the call
+     *     ({@see self::isRetriedWithinTheCall()}).
      */
     public const array RETRYABLE_STATUS_CODES = [408, 429, 502, 503, 504];
 
@@ -253,7 +256,7 @@ class DriveServiceClient extends Service
                     continue;
                 }
                 // the transport's message names the URL (a token in its query): only the cleaned text, nothing chained
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, sprintf('The drive service is not reachable (%s %s): %s', $method, strtok($servicePath, '?'), static::removeUrlsFromMessage($transportException->getMessage())), 'SERVICE_UNREACHABLE');
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, sprintf('The drive service is not reachable (%s %s): %s', $method, strtok($servicePath, '?'), static::removeUrlsFromMessage($transportException->getMessage())), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
             }
             if ($statusCode < 300 || ($passStatuses !== null && in_array($statusCode, $passStatuses, true))) {
                 return $response;
@@ -261,14 +264,18 @@ class DriveServiceClient extends Service
             $errorBody = $this->decodeErrorBody($response);
             $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
             $statusCode = static::findEffectiveStatusCode($statusCode, $response->getHeaders(false));
-            $isTransient = in_array($statusCode, static::RETRYABLE_STATUS_CODES, true) || ($statusCode === 409 && $reasonCode === 'OPERATION_IN_PROGRESS');
-            if ($isTransient && $attempt < $maxAttempts) {
-                $this->waitBeforeRetry($attempt, $response->getHeaders(false)['retry-after'][0] ?? null);
+            $retryAfter = $response->getHeaders(false)['retry-after'][0] ?? null;
+            if ($this->isRetriedWithinTheCall($statusCode, $reasonCode) && $attempt < $maxAttempts) {
+                $this->waitBeforeRetry($attempt, $retryAfter);
                 continue;
             }
-            throw $this->buildException($statusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
+            $exception = $this->buildException($statusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
+            if ($exception instanceof DriveTenantUnavailableException) {
+                $exception->retryAfterSeconds = static::parseRetryAfterSeconds($retryAfter);
+            }
+            throw $exception;
         }
-        throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service did not answer: ' . static::removeUrlsFromMessage($lastThrowable?->getMessage() ?? 'no attempt'), 'SERVICE_UNREACHABLE');
+        throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service did not answer: ' . static::removeUrlsFromMessage($lastThrowable?->getMessage() ?? 'no attempt'), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
     }
 
     /** @return array<string, string> `X-Drive-Context`, or `X-Drive-Context-Id` after registering a large context (A1) */
@@ -360,6 +367,12 @@ class DriveServiceClient extends Service
             $statusCode === 403 => DriveServiceForbiddenException::fromServiceAnswer($statusCode, $message, $reasonCode),
             $statusCode === 404 => DriveServiceNotFoundException::fromServiceAnswer($statusCode, $message, $reasonCode),
             $statusCode === 409 => DriveServiceConflictException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            static::isTenantUnavailableAnswer($statusCode, $reasonCode) => DriveTenantUnavailableException::fromServiceAnswer(
+                $statusCode,
+                $hasServiceError ? $message : 'The drive service has the tenant of this host out of service for now (TENANT_UNAVAILABLE); try again later.'
+                    . ($serviceRelease !== null ? ' [drive service release ' . $serviceRelease . ']' : ''),
+                $reasonCode
+            ),
             default => DriveServiceUnavailableException::fromServiceAnswer($statusCode, $message, $reasonCode),
         };
         $exception->serviceRelease = $serviceRelease;
@@ -468,6 +481,40 @@ class DriveServiceClient extends Service
         }
         $refusal = trim((string)($responseHeaders[strtolower(self::HEADER_REFUSAL)][0] ?? ''));
         return in_array($refusal, ['429', '503'], true) ? (int)$refusal : $statusCode;
+    }
+
+    /**
+     * Whether a refusal is sent again inside the same call (when the call may be sent again at all): a status of
+     * {@see self::RETRYABLE_STATUS_CODES} or a 409 `OPERATION_IN_PROGRESS`, but never a 503 `TENANT_UNAVAILABLE` — a
+     * multi-tenant service keeps the tenant out for at least half a minute and probes it itself, so repeating the call
+     * within seconds only adds load ({@see DriveTenantUnavailableException})
+     */
+    public function isRetriedWithinTheCall(int $statusCode, ?string $reasonCode): bool
+    {
+        if (static::isTenantUnavailableAnswer($statusCode, $reasonCode)) {
+            return false;
+        }
+        return in_array($statusCode, static::RETRYABLE_STATUS_CODES, true) || ($statusCode === 409 && $reasonCode === DriveServiceConflictException::REASON_OPERATION_IN_PROGRESS);
+    }
+
+    /** A multi-tenant service's refusal of this host's tenant for a while: 503 with `reasonCode` `TENANT_UNAVAILABLE` */
+    public static function isTenantUnavailableAnswer(int $statusCode, ?string $reasonCode): bool
+    {
+        return $statusCode === 503 && $reasonCode === DriveTenantUnavailableException::REASON_TENANT_UNAVAILABLE;
+    }
+
+    /** A `Retry-After` in whole seconds (rounded up, at most a day); null for none, a date or anything that is no number */
+    public static function parseRetryAfterSeconds(?string $retryAfter): ?int
+    {
+        $retryAfter = $retryAfter !== null ? trim($retryAfter) : '';
+        if ($retryAfter === '' || !is_numeric($retryAfter)) {
+            return null;
+        }
+        $seconds = (float)$retryAfter;
+        if (is_nan($seconds)) {
+            return null;
+        }
+        return (int)max(0.0, min(86400.0, ceil($seconds)));
     }
 
     protected function waitBeforeRetry(int $attempt, ?string $retryAfter): void
@@ -655,7 +702,7 @@ class DriveServiceClient extends Service
     {
         $baseUrl = rtrim((string)$this->getSetting('url', ''), '/');
         if ($baseUrl === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (' . self::ENVIRONMENT_VARIABLES['url'] . ').', 'SERVICE_NOT_CONFIGURED');
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (' . self::ENVIRONMENT_VARIABLES['url'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
         }
         foreach ($query as $name => $value) {
             if ($value === null) {
@@ -672,7 +719,7 @@ class DriveServiceClient extends Service
     {
         $credential = (string)$this->getSetting('credential', '');
         if ($credential === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service API key is not configured (' . self::ENVIRONMENT_VARIABLES['credential'] . ').', 'SERVICE_NOT_CONFIGURED');
+            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service API key is not configured (' . self::ENVIRONMENT_VARIABLES['credential'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
         }
         return $credential;
     }
@@ -729,13 +776,13 @@ class DriveServiceClient extends Service
         if (is_string($extraHeaders) && trim($extraHeaders) !== '') {
             $extraHeaders = json_decode($extraHeaders, true);
             if (!is_array($extraHeaders)) {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) are no JSON object.', 'SERVICE_NOT_CONFIGURED');
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) are no JSON object.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
             }
         }
         if (is_array($extraHeaders) && $extraHeaders !== []) {
             foreach ($extraHeaders as $headerName => $headerValue) {
                 if (!is_string($headerName) || !is_scalar($headerValue)) {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) must map header names to strings.', 'SERVICE_NOT_CONFIGURED');
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) must map header names to strings.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
                 }
                 $httpClientOptions['headers'][$headerName] = (string)$headerValue;
             }
@@ -744,11 +791,11 @@ class DriveServiceClient extends Service
         if (is_array($extraHeaderEnvironmentVariables)) {
             foreach ($extraHeaderEnvironmentVariables as $headerName => $environmentVariableName) {
                 if (!is_string($headerName) || !is_string($environmentVariableName) || $environmentVariableName === '') {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaderEnvironmentVariables) must map header names to environment variable names.', 'SERVICE_NOT_CONFIGURED');
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaderEnvironmentVariables) must map header names to environment variable names.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
                 }
                 $headerValue = Config::getEnv($environmentVariableName);
                 if ($headerValue === null || $headerValue === false || $headerValue === '') {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra header ' . $headerName . ' of the drive service client has no value: set ' . $environmentVariableName . '.', 'SERVICE_NOT_CONFIGURED');
+                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra header ' . $headerName . ' of the drive service client has no value: set ' . $environmentVariableName . '.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
                 }
                 $httpClientOptions['headers'][$headerName] = (string)$headerValue;
             }
@@ -774,7 +821,7 @@ class DriveServiceClient extends Service
         if ($this->driveCallContextSigner === null) {
             $signingKey = (string)$this->getSetting('contextSigningKey', '');
             if ($signingKey === '') {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context private key is not configured (' . self::ENVIRONMENT_VARIABLES['contextSigningKey'] . ').', 'SERVICE_NOT_CONFIGURED');
+                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context private key is not configured (' . self::ENVIRONMENT_VARIABLES['contextSigningKey'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
             }
             $this->driveCallContextSigner = DriveCallContextSigner::fromEncodedKey(
                 (string)$this->getSetting('hostId', ''),

@@ -15,6 +15,7 @@ use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveCallContextSigner;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
@@ -104,6 +105,69 @@ class DriveServiceClientTest extends TestCase
             $this->assertSame(503, $exception->serviceStatus);
         }
         $this->assertCount(1, $this->requests);
+    }
+
+    public function testATenantUnavailableAnswerIsNeverRetriedWithinTheCallAndIsItsOwnException(): void
+    {
+        $tenantUnavailableAnswer = '{"error":"The tenant is not available right now.","reasonCode":"TENANT_UNAVAILABLE"}';
+        $driveServiceClient = $this->buildClient(
+            new MockResponse($tenantUnavailableAnswer, ['http_code' => 503, 'response_headers' => ['Retry-After' => '30', 'Content-Type' => 'application/json']]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/5', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('A 503 TENANT_UNAVAILABLE must be thrown.');
+        } catch (DriveTenantUnavailableException $exception) {
+            $this->assertSame(503, $exception->serviceStatus);
+            $this->assertSame(DriveTenantUnavailableException::REASON_TENANT_UNAVAILABLE, $exception->reasonCode);
+            $this->assertSame(30, $exception->retryAfterSeconds);
+            $this->assertSame(503, $exception->getCode(), 'the own routes of the host answer it as 503, not 500');
+            $this->assertInstanceOf(DriveServiceUnavailableException::class, $exception, 'every catch of the unavailable exception still catches it');
+        }
+        $this->assertCount(1, $this->requests, 'a read is not sent again while the tenant is out (no retry storm)');
+
+        // a mutating call with an operation key, also behind the gateway's 403 mapping
+        $driveServiceClient = $this->buildClient(
+            new MockResponse($tenantUnavailableAnswer, ['http_code' => 403, 'response_headers' => [DriveServiceClient::HEADER_REFUSAL => '503']]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        try {
+            $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.txt'], DriveServiceClient::OPERATION_KEY_AUTO, DriveCallContext::forSystem('test'));
+            $this->fail('A 503 TENANT_UNAVAILABLE must be thrown.');
+        } catch (DriveTenantUnavailableException $exception) {
+            $this->assertNull($exception->retryAfterSeconds);
+        }
+        $this->assertCount(1, $this->requests);
+
+        // a 503 without the reason (the gateway, a restart) stays retried, and the reason alone on another status is no tenant refusal
+        $this->assertTrue($driveServiceClient->isRetriedWithinTheCall(503, null));
+        $this->assertTrue($driveServiceClient->isRetriedWithinTheCall(503, 'GATEWAY_UNAVAILABLE'));
+        $this->assertFalse($driveServiceClient->isRetriedWithinTheCall(503, 'TENANT_UNAVAILABLE'));
+        $this->assertFalse(DriveServiceClient::isTenantUnavailableAnswer(500, 'TENANT_UNAVAILABLE'));
+    }
+
+    public function testATenantUnavailableAnswerIsDistinctFromAMissingConfiguration(): void
+    {
+        $driveServiceClient = new DriveServiceClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test']);
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/5', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('A missing credential must be refused.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertNotInstanceOf(DriveTenantUnavailableException::class, $exception);
+            $this->assertSame(DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED, $exception->reasonCode);
+        }
+        $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => 503, 'response_headers' => ['Retry-After' => '1.2']]));
+        $exception = null;
+        try {
+            $driveServiceClient->requestJson('POST', '/cards', [], [], null, DriveCallContext::forSystem('test'));
+        } catch (DriveServiceUnavailableException $exception) {
+        }
+        $this->assertNotInstanceOf(DriveTenantUnavailableException::class, $exception, 'a 503 without the reason is no tenant refusal');
+        $this->assertSame(2, DriveServiceClient::parseRetryAfterSeconds('1.2'));
+        $this->assertSame(86400, DriveServiceClient::parseRetryAfterSeconds('1e400'));
+        $this->assertNull(DriveServiceClient::parseRetryAfterSeconds('Wed, 21 Oct 2026 07:28:00 GMT'));
+        $this->assertNull(DriveServiceClient::parseRetryAfterSeconds(null));
     }
 
     public function testAGatewayRefusalIsRetriedOnAReadAndOnACallWithAnOperationKey(): void

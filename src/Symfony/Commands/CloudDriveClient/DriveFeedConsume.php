@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Symfony\Commands\CloudDriveClient;
 
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Services\DDDService;
@@ -23,7 +24,9 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * a run whose lock is lost stops). A halted consumer (cursor from another epoch, issue log CRITICAL once) reads
  * nothing until `app:clouddrive:feed:reset-cursor`: a single run ends with failure; a worker (`--loopSeconds`) stays up,
  * says so once and looks again every `--haltedSleepSeconds` — a reset lets it go on without a restart, and a process
- * manager never sees a crash loop.
+ * manager never sees a crash loop. A multi-tenant service's 503 `TENANT_UNAVAILABLE` (the host's tenant is out there for
+ * a while) is the same for a while: a single run ends with failure and says so; a worker says so once, waits
+ * (`Retry-After`, at least {@see MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS}) and reads on; the cursor never moves.
  *
  * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes the current page, reads
  * no further page and releases its lock with its own token, so the next pod's run takes over at once. A cache that
@@ -44,6 +47,12 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
 
     /** @var int A worker (`--loopSeconds`) looks at a halted consumer again after this pause */
     public const int DEFAULT_HALTED_SLEEP_SECONDS = 60;
+
+    /**
+     * @var int A worker waits at least this long after a 503 `TENANT_UNAVAILABLE` (longer when the service's
+     *     `Retry-After` asks for it, at most {@see getMaxPauseSeconds()})
+     */
+    public const int MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS = 15;
 
     protected string $lockKey = '';
 
@@ -79,8 +88,34 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
             $isWorker = (int)$input->getOption('loopSeconds') > 0;
             $loopEndsAt = time() + max(0, (int)$input->getOption('loopSeconds'));
             $isHaltReported = false;
+            $isTenantUnavailableReported = false;
             do {
-                $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->continueAfterPage(...));
+                try {
+                    $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->continueAfterPage(...));
+                } catch (DriveTenantUnavailableException $driveTenantUnavailableException) {
+                    // the service keeps this host's tenant out for a while: a single run fails and says so, a worker waits
+                    if (!$isTenantUnavailableReported) {
+                        $symfonyStyle->warning(sprintf(
+                            'Consumer "%s": the drive service has the tenant of this host out of service for now (TENANT_UNAVAILABLE); nothing was read, the cursor stays.%s',
+                            $consumerName,
+                            $isWorker ? ' The worker waits and reads on when the service takes the tenant again.' : ''
+                        ));
+                        $isTenantUnavailableReported = true;
+                    }
+                    if (!$isWorker) {
+                        return Command::FAILURE;
+                    }
+                    if (!$this->refreshLock()) {
+                        $symfonyStyle->warning(sprintf('The lock of consumer "%s" was lost; this run stops.', $consumerName));
+                        return Command::SUCCESS;
+                    }
+                    $this->sleepWhileTenantUnavailable(static::computeTenantUnavailablePauseSeconds($driveTenantUnavailableException->retryAfterSeconds, $loopEndsAt - time()));
+                    continue;
+                }
+                if ($isTenantUnavailableReported) {
+                    $symfonyStyle->success(sprintf('Consumer "%s": the drive service takes the tenant again; it reads on.', $consumerName));
+                    $isTenantUnavailableReported = false;
+                }
                 if ($this->isShutdownRequested()) {
                     $symfonyStyle->warning(sprintf('Consumer "%s" stops on signal %d after the current page; its lock is released.', $consumerName, (int)$this->receivedShutdownSignal));
                     return $this->getShutdownExitCode();
@@ -219,6 +254,25 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
     public static function getMaxPauseSeconds(): int
     {
         return max(1, intdiv(static::LOCK_SECONDS, 2));
+    }
+
+    /**
+     * The pause of a worker after a 503 `TENANT_UNAVAILABLE`: the service's `Retry-After`, at least
+     * {@see MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS}, at most the rest of the loop and {@see getMaxPauseSeconds()}
+     */
+    public static function computeTenantUnavailablePauseSeconds(?int $retryAfterSeconds, int $remainingLoopSeconds): int
+    {
+        return max(1, min(
+            max(static::MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS, (int)$retryAfterSeconds),
+            $remainingLoopSeconds,
+            static::getMaxPauseSeconds()
+        ));
+    }
+
+    /** The pause of a worker while the service answers 503 `TENANT_UNAVAILABLE` (a test shortens it) */
+    protected function sleepWhileTenantUnavailable(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     /** The pause of a worker before it looks again at a halted consumer (a test shortens it) */

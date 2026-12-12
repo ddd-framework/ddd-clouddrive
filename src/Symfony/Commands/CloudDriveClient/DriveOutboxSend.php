@@ -77,6 +77,9 @@ class DriveOutboxSend extends Command implements SignalableCommandInterface
                     $driveOutboxSendResult->gaveUpCount,
                     $driveOutboxSendResult->heldBackCount
                 ));
+                if ($driveOutboxSendResult->isTenantUnavailable) {
+                    $symfonyStyle->warning('The drive service has the tenant of this host out of service for now (TENANT_UNAVAILABLE); the run stopped after one call, the entries wait and are sent later.');
+                }
                 if ($this->isShutdownRequested()) {
                     break;
                 }
@@ -85,7 +88,9 @@ class DriveOutboxSend extends Command implements SignalableCommandInterface
                     return Command::SUCCESS;
                 }
                 if (time() < $loopEndsAt) {
-                    sleep(min(max(1, (int)$input->getOption('sleepSeconds')), static::getMaxPauseSeconds()));
+                    // while the tenant is out, a worker asks again after the outbox's first backoff, not after its short pause
+                    $pauseSeconds = max(1, (int)$input->getOption('sleepSeconds'), $driveOutboxSendResult->isTenantUnavailable ? DriveOutboxService::RETRY_BASE_SECONDS : 0);
+                    sleep(min($pauseSeconds, static::getMaxPauseSeconds(), max(1, $loopEndsAt - time())));
                 }
             } while (time() < $loopEndsAt && !$this->isShutdownRequested());
             if ($this->isShutdownRequested()) {

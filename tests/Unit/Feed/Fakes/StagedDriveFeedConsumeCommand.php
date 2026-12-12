@@ -18,6 +18,9 @@ class StagedDriveFeedConsumeCommand extends DriveFeedConsume
 
     public ?int $resetAfterHaltedSleeps = null;
 
+    /** @var int[] the pauses while the tenant was unavailable, in seconds */
+    public array $tenantUnavailableSleeps = [];
+
     public function __construct(public ScriptedDriveFeedConsumerService $scriptedDriveFeedConsumerService)
     {
         parent::__construct();
@@ -53,5 +56,10 @@ class StagedDriveFeedConsumeCommand extends DriveFeedConsume
         if ($this->resetAfterHaltedSleeps !== null && count($this->haltedSleeps) >= $this->resetAfterHaltedSleeps) {
             $this->scriptedDriveFeedConsumerService->isHalted = false;
         }
+    }
+
+    protected function sleepWhileTenantUnavailable(int $seconds): void
+    {
+        $this->tenantUnavailableSleeps[] = $seconds;
     }
 }

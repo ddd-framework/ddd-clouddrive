@@ -13,6 +13,7 @@ use DDD\Domain\CloudDrive\Entities\Outbox\DriveOutboxSendResult;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Infrastructure\Base\DateTime\DateTime;
@@ -32,6 +33,9 @@ use Throwable;
  * ({@see calculateRetryDelaySeconds()}); after {@see GIVE_UP_AFTER_SECONDS} (24 h, the contract's limit; the service
  * keeps an operation 7 days) or at once on a refusal that a retry cannot change (a 4xx other than 401, 408, 409
  * `OPERATION_IN_PROGRESS`, 425 and 429, {@see isRetryable()}) the entry is given up and reported to the host's issue log.
+ * A multi-tenant service's 503 `TENANT_UNAVAILABLE` ({@see DriveTenantUnavailableException}) ends the run after that
+ * entry: the entry waits for its backoff or the service's `Retry-After` (the longer), the other due entries stay due and
+ * the next run sends one of them first (one call per run while the tenant is out, no burst).
  *
  * Users: revoke of a connected drive (K8, {@see enqueueSpaceErase()}), host events written inside a host transaction
  * (C15, {@see enqueueHostEvent()}), scope keys after an anchor moved (K3, {@see enqueueScopeKeys()}), the finalize of
@@ -157,6 +161,10 @@ class DriveOutboxService extends EntitiesService
                 continue;
             }
             $this->sendEntry($driveOutboxEntry, $driveOutboxSendResult);
+            if ($driveOutboxSendResult->isTenantUnavailable) {
+                // 503 TENANT_UNAVAILABLE: every other entry would get the same answer; the next run tries again
+                break;
+            }
             if ($driveOutboxEntry->isPending()) {
                 $waitingPaths[$path] = true;
             }
@@ -199,7 +207,13 @@ class DriveOutboxService extends EntitiesService
                 $driveOutboxSendResult->gaveUpCount++;
                 return;
             }
-            $driveOutboxEntry->nextAttemptAt = DateTime::fromTimestamp($nowTimestamp + static::calculateRetryDelaySeconds((int)$driveOutboxEntry->attempts));
+            $retryDelaySeconds = static::calculateRetryDelaySeconds((int)$driveOutboxEntry->attempts);
+            if ($throwable instanceof DriveTenantUnavailableException) {
+                // the whole tenant is out at the service: wait at least as long as it asks, and send nothing more this run
+                $retryDelaySeconds = max($retryDelaySeconds, min(static::RETRY_MAX_SECONDS, (int)($throwable->retryAfterSeconds ?? 0)));
+                $driveOutboxSendResult->isTenantUnavailable = true;
+            }
+            $driveOutboxEntry->nextAttemptAt = DateTime::fromTimestamp($nowTimestamp + $retryDelaySeconds);
             $this->storeEntry($driveOutboxEntry);
             $driveOutboxSendResult->retryCount++;
             return;

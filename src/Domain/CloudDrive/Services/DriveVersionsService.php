@@ -390,14 +390,16 @@ class DriveVersionsService extends EntitiesService
     }
 
     /**
-     * Scans a version's blob again (D3, write right on its space); answers the blob's state
+     * Scans a version's blob again (D3, write right on its space); answers the blob's state. A multi-tenant drive
+     * service queues the scan as a job: then PENDING, and the result arrives later ({@see DriveBlob::findStateOfRescanAnswer()})
      *
      * @throws Exception
      */
     public function rescanVersion(DriveFileVersion|int $driveFileVersion): string
     {
         $driveFileVersionId = $driveFileVersion instanceof DriveFileVersion ? (int)$driveFileVersion->id : $driveFileVersion;
-        return (string)$this->writeToService('POST', '/versions/' . $driveFileVersionId . '/rescan')->get('state');
+        $driveServiceResponse = $this->writeToService('POST', '/versions/' . $driveFileVersionId . '/rescan');
+        return DriveBlob::findStateOfRescanAnswer(is_string($driveServiceResponse->get('state')) ? $driveServiceResponse->get('state') : null, $driveServiceResponse->get('isQueued'));
     }
 
     /**

@@ -48,6 +48,39 @@ class DriveFileManagerFactsTest extends TestCase
             self::assertSame($expectedStatus, $driveBlob->findScanStatus(), $blobState);
         }
     }
+    public function testAnOutcomeOnlyScanVerdictStillReadsAndAFindingIsKept(): void
+    {
+        // a multi-tenant drive service: only the outcome (the code), no signature name, no scanner words
+        $infectedBlob = new DriveBlob();
+        $infectedBlob->state = DriveBlob::STATE_BLOCKED;
+        $infectedBlob->stateReasonCode = DriveBlob::STATE_REASON_CODE_SCAN_INFECTED;
+        self::assertSame(DriveBlob::SCAN_STATUS_INFECTED, $infectedBlob->findScanStatus());
+        self::assertSame('malware found by the scan', $infectedBlob->findReadableStateReason());
+
+        $tooLargeBlob = new DriveBlob();
+        $tooLargeBlob->state = DriveBlob::STATE_BLOCKED;
+        $tooLargeBlob->stateReasonCode = DriveBlob::STATE_REASON_CODE_SCAN_TOO_LARGE;
+        self::assertSame(DriveBlob::SCAN_STATUS_BLOCKED, $tooLargeBlob->findScanStatus(), 'the code alone tells a size limit from a finding');
+
+        // a single-tenant service still names the finding: kept as it came
+        $infectedBlob->stateReason = 'malware: stream: Eicar-Test-Signature FOUND';
+        self::assertSame('malware: stream: Eicar-Test-Signature FOUND', $infectedBlob->findReadableStateReason());
+        self::assertSame('some new code', DriveBlob::buildReadableStateReason(null, 'SOME_NEW_CODE'));
+        self::assertNull(DriveBlob::buildReadableStateReason(' ', null));
+        foreach (DriveBlob::STATE_REASON_CODES as $stateReasonCode) {
+            self::assertArrayHasKey($stateReasonCode, DriveBlob::STATE_REASON_TEXTS_BY_CODE);
+        }
+    }
+
+    public function testAQueuedRescanReadsAsPendingNeverAsFailedAgain(): void
+    {
+        self::assertSame(DriveBlob::STATE_RELEASED, DriveBlob::findStateOfRescanAnswer(DriveBlob::STATE_RELEASED), 'a scan inside the call');
+        self::assertSame(DriveBlob::STATE_SCAN_FAILED, DriveBlob::findStateOfRescanAnswer(DriveBlob::STATE_SCAN_FAILED), 'a scan inside the call that failed again');
+        self::assertSame(DriveBlob::STATE_PENDING, DriveBlob::findStateOfRescanAnswer(DriveBlob::STATE_PENDING));
+        self::assertSame(DriveBlob::STATE_PENDING, DriveBlob::findStateOfRescanAnswer(DriveBlob::STATE_SCAN_FAILED, true), 'queued, the job has not run yet');
+        self::assertSame(DriveBlob::STATE_RELEASED, DriveBlob::findStateOfRescanAnswer(DriveBlob::STATE_RELEASED, true), 'a decided state stays');
+    }
+
     public function testAPlainFolderListingKeepsTheNameCursor(): void
     {
         $driveNodeListQuery = new DriveNodeListQuery();

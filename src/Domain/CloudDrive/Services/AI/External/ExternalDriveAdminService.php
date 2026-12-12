@@ -2558,7 +2558,10 @@ class ExternalDriveAdminService extends Service
         }
         if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
             $state = strtolower(str_replace('_', ' ', (string)$driveBlob->state));
-            $stateReason = trim((string)($driveBlob->stateReason ?? ''));
+            // a multi-tenant service scans in its queue: a scan that did not end within the wait leaves the blob PENDING
+            $stateReason = $driveBlob->state === DriveBlob::STATE_PENDING
+                ? 'the malware scan did not end within the wait; upload it again in a minute'
+                : (string)($driveBlob->findReadableStateReason() ?? '');
             $this->discardUploadedBlob($driveBlob, $uploadedBlobId);
             throw new BadRequestException(sprintf('Not uploaded: the drive did not release "%s" (%s)%s.', $fileName, $state, $stateReason !== '' ? ': ' . $stateReason : ''));
         }

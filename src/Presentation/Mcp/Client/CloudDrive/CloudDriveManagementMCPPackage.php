@@ -755,6 +755,10 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             return DriveMcpResponseDto::withLines([], sprintf('No change: the scan of version %d is %s, only a failed scan runs again.', $requestDto->versionId, strtolower($currentBlobState !== '' ? $currentBlobState : 'gone')));
         }
         $blobState = $agentDriveServiceCallsService->rescanVersion($requestDto->versionId);
+        if ($blobState === DriveBlob::STATE_PENDING) {
+            // a multi-tenant drive service scans in its queue: the result comes later, not in this answer
+            return DriveMcpResponseDto::withLines([], sprintf('The scan of version %d runs again: the drive queued it and releases or blocks the version when it ran; look again later (getDriveFile).', $requestDto->versionId));
+        }
         return DriveMcpResponseDto::withLines([], sprintf('Scanned version %d again: %s.', $requestDto->versionId, strtolower($blobState)));
     }
 

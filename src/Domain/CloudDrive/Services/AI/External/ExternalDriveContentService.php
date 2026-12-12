@@ -440,7 +440,8 @@ class ExternalDriveContentService extends Service
         $content = $driveDownload->content;
         $driveBlob = $this->getExternalDriveBlobsService()->storeThroughIntake((int)$driveSpace->id, $content, $driveDownload->contentType, $renditionFileName);
         if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
-            throw new BadRequestException(sprintf('"%s" was not released by the intake (%s): %s', $driveExternalItem->displayName, $driveBlob->state, (string)$driveBlob->stateReason));
+            $stateReason = $driveBlob->findReadableStateReason();
+            throw new BadRequestException(sprintf('"%s" was not released by the intake (%s)%s', $driveExternalItem->displayName, $driveBlob->state, $stateReason !== null ? ': ' . $stateReason : ''));
         }
         $driveExternalRendition = DriveExternalRendition::newInstance();
         $driveExternalRendition->driveExternalItemId = (int)$driveExternalItem->id;

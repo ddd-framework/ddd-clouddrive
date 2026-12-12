@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\AI;
 
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveReleasedBlob;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveNodeWriteAnswer;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
@@ -308,11 +309,14 @@ class AgentDriveServiceCallsService extends Service
         return static::listElements($driveServiceResponse->get('items'));
     }
 
-    /** D3: runs the scan of a version again; the blob state after it */
+    /**
+     * D3: runs the scan of a version again; the blob state after it, PENDING when a multi-tenant drive service queued
+     * the scan as a job ({@see DriveBlob::findStateOfRescanAnswer()})
+     */
     public function rescanVersion(int $driveFileVersionId): string
     {
         $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/versions/' . $driveFileVersionId . '/rescan', [], new stdClass(), DriveServiceClient::OPERATION_KEY_AUTO);
-        return (string)($driveServiceResponse->get('state') ?? '');
+        return DriveBlob::findStateOfRescanAnswer(is_string($driveServiceResponse->get('state')) ? $driveServiceResponse->get('state') : null, $driveServiceResponse->get('isQueued'));
     }
 
     /** L1 (SYSTEM): the service's status (`DriveServiceStatusResponseDto` as sent) */

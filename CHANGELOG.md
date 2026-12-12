@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **feat(client): multi-tenant drive service** (`mgamadeus/ddd-clouddrive-server` 3.0); works against single-tenant
+  servers 2.x unchanged; no new setting or env variable. No host step.
+  - A 503 `TENANT_UNAVAILABLE` is the new `DriveTenantUnavailableException` (subclass of
+    `DriveServiceUnavailableException`, `retryAfterSeconds`, HTTP 503 on the host's routes), never retried inside the
+    call (`DriveServiceClient::isRetriedWithinTheCall()`); the outbox stops its run after the first such answer and
+    waits for `Retry-After` (`DriveOutboxSendResult::$isTenantUnavailable`); the feed consumer's cron run fails naming
+    it, a worker waits and reads on (`DriveFeedConsume::MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS`).
+    `DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED` / `REASON_SERVICE_UNREACHABLE` name the existing
+    codes.
+  - Outcome-only scan verdicts: `DriveBlob::findReadableStateReason()` / `buildReadableStateReason()`
+    (`STATE_REASON_TEXTS_BY_CODE`) for an answer without the scanner's finding; the browser sink says "found malware",
+    connected-drive intake refusals no longer end in an empty reason.
+  - A queued rescan reads as PENDING (`DriveBlob::findStateOfRescanAnswer()`); `rescanDriveFileVersion` says the result
+    comes later.
+
 ## 1.0.7
 
 - **Compatibility:** works beside `mgamadeus/ddd-agents` 2.0 (Composer dev range `^1.0 || ^2.0`, npm peer range of

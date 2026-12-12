@@ -14,6 +14,7 @@ use DDD\Domain\AI\Entities\Browser\Files\BrowserStoredFiles;
 use DDD\Domain\AI\Services\AgentSpaces\AgentSpacesService;
 use DDD\Domain\AI\Services\Browser\BrowserFileSink;
 use DDD\Domain\AI\Services\Browser\BrowserFileSinksService;
+use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Entities\AI\Browser\DriveSinkWriteResult;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
@@ -389,7 +390,7 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         }
         if ($blobState === DriveBlob::STATE_BLOCKED) {
             $browserStoredFile = $driveBlob->findScanStatus() === DriveBlob::SCAN_STATUS_INFECTED
-                ? BrowserStoredFile::refused('quarantined: the malware scan found ' . mb_substr(static::describeBlobReason($driveBlob, 'a threat'), 0, 200) . '; nobody can read the file', BrowserStoredFile::STATE_QUARANTINED)
+                ? BrowserStoredFile::refused('quarantined: the malware scan found ' . mb_substr(static::describeFindingOfBlob($driveBlob), 0, 200) . '; nobody can read the file', BrowserStoredFile::STATE_QUARANTINED)
                 : BrowserStoredFile::refused('the drive blocked the file: ' . mb_substr(static::describeBlobReason($driveBlob, 'blocked'), 0, 300), BrowserStoredFile::STATE_FAILED);
             $browserStoredFile->path = $drivePath;
             return $browserStoredFile;
@@ -406,15 +407,23 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         return $browserStoredFile;
     }
 
-    /** The reason of a blob's state: its text where the answer carried one, else its reason code, else the fallback */
+    /**
+     * The reason of a blob's state: its text where the answer carried one, else the text of its reason code
+     * ({@see DriveBlob::findReadableStateReason()}), else the fallback
+     */
     public static function describeBlobReason(?DriveBlob $driveBlob, string $fallback): string
     {
-        $stateReason = $driveBlob?->stateReason ?? null;
-        if (is_string($stateReason) && $stateReason !== '') {
-            return $stateReason;
-        }
-        $stateReasonCode = $driveBlob?->stateReasonCode ?? null;
-        return is_string($stateReasonCode) && $stateReasonCode !== '' ? strtolower(str_replace('_', ' ', $stateReasonCode)) : $fallback;
+        return $driveBlob?->findReadableStateReason() ?? $fallback;
+    }
+
+    /**
+     * What the scan found: the scanner's finding where the answer carried one (a single-tenant drive service), else
+     * "malware" — a multi-tenant service sends only the outcome (`SCAN_INFECTED`), never the signature
+     */
+    public static function describeFindingOfBlob(?DriveBlob $driveBlob): string
+    {
+        $stateReason = trim((string)($driveBlob?->stateReason ?? ''));
+        return $stateReason !== '' ? $stateReason : 'malware';
     }
 
     /** A size for a reason text as the drive's file lines show it (binary units: 256 MB, 1 GB) */
@@ -769,10 +778,14 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     /**
      * Whether a failed send may succeed when sent again: no answer, a 5xx, or a refusal of the service's web gateway
      * before it read the body (429 over a limit or no free slot, 408 a body too slow); not when the service refused the
-     * bytes or the token (every other 4xx)
+     * bytes or the token (every other 4xx), and not on a multi-tenant service's 503 `TENANT_UNAVAILABLE` (the tenant
+     * stays out longer than the part's retries wait)
      */
     public static function isRetryableSendFailure(Throwable $throwable): bool
     {
+        if ($throwable instanceof DriveTenantUnavailableException) {
+            return false;
+        }
         $serviceStatus = property_exists($throwable, 'serviceStatus') ? (int)($throwable->serviceStatus ?? 0) : 0;
         return $serviceStatus === 0 || $serviceStatus >= 500 || in_array($serviceStatus, static::RETRYABLE_GATEWAY_STATUSES, true);
     }
