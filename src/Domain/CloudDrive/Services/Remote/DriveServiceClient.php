@@ -269,11 +269,7 @@ class DriveServiceClient extends Service
                 $this->waitBeforeRetry($attempt, $retryAfter);
                 continue;
             }
-            $exception = $this->buildException($statusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
-            if ($exception instanceof DriveTenantUnavailableException) {
-                $exception->retryAfterSeconds = static::parseRetryAfterSeconds($retryAfter);
-            }
-            throw $exception;
+            throw $this->buildExceptionOfAnswer($response, $statusCode, $errorBody, $reasonCode);
         }
         throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service did not answer: ' . static::removeUrlsFromMessage($lastThrowable?->getMessage() ?? 'no attempt'), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
     }
@@ -292,8 +288,11 @@ class DriveServiceClient extends Service
         ]);
         $statusCode = $response->getStatusCode();
         if ($statusCode >= 300) {
+            // the registration is a call of its own: a 503 TENANT_UNAVAILABLE here keeps its Retry-After, a gateway
+            // refusal behind a 403 is that refusal
             $errorBody = $this->decodeErrorBody($response);
-            throw $this->buildException($statusCode, $errorBody, isset($errorBody->reasonCode) ? (string)$errorBody->reasonCode : null, static::findServiceRelease($response));
+            $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
+            throw $this->buildExceptionOfAnswer($response, static::findEffectiveStatusCode($statusCode, $response->getHeaders(false)), $errorBody, $reasonCode);
         }
         $data = json_decode($response->getContent(false));
         return [self::HEADER_CONTEXT_ID => (string)($data->contextId ?? '')];
@@ -334,6 +333,19 @@ class DriveServiceClient extends Service
      * a 405 are {@see DriveServiceProtocolException}. The service's release (`X-App-Release`) goes into the exception
      * and its message.
      */
+    /**
+     * The client's exception of an error answer ({@see self::buildException()}); a 503 `TENANT_UNAVAILABLE` carries the
+     * answer's `Retry-After` as {@see DriveTenantUnavailableException::$retryAfterSeconds}.
+     */
+    protected function buildExceptionOfAnswer(ResponseInterface $response, int $effectiveStatusCode, stdClass $errorBody, ?string $reasonCode): Exception
+    {
+        $exception = $this->buildException($effectiveStatusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
+        if ($exception instanceof DriveTenantUnavailableException) {
+            $exception->retryAfterSeconds = static::parseRetryAfterSeconds($response->getHeaders(false)['retry-after'][0] ?? null);
+        }
+        return $exception;
+    }
+
     protected function buildException(int $statusCode, stdClass $errorBody, ?string $reasonCode, ?string $serviceRelease = null): Exception
     {
         $hasServiceError = isset($errorBody->error) && is_string($errorBody->error) && $errorBody->error !== '';
@@ -364,6 +376,13 @@ class DriveServiceClient extends Service
             $isUnknownRoute => DriveServiceProtocolException::fromServiceAnswer($statusCode, $message, DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND),
             $statusCode === 405 => DriveServiceProtocolException::fromServiceAnswer($statusCode, $message, DriveServiceProtocolException::REASON_METHOD_NOT_ALLOWED),
             $statusCode === 400 || $statusCode === 413 || $statusCode === 416 => DriveServiceBadRequestException::fromServiceAnswer($statusCode, $message, $reasonCode),
+            // this host's credential is a transfer proxy's: a configuration error of the host, not a right the caller lacks
+            static::isTransferCredentialAnswer($statusCode, $reasonCode) => DriveServiceUnavailableException::fromServiceAnswer(
+                $statusCode,
+                $message . ' The credential in ' . self::ENVIRONMENT_VARIABLES['credential'] . ' is of kind TRANSFER (made for the'
+                    . ' sandbox broker\'s transfer role, it reaches only the working-copy byte routes); the host needs its own credential.',
+                $reasonCode
+            ),
             $statusCode === 403 => DriveServiceForbiddenException::fromServiceAnswer($statusCode, $message, $reasonCode),
             $statusCode === 404 => DriveServiceNotFoundException::fromServiceAnswer($statusCode, $message, $reasonCode),
             $statusCode === 409 => DriveServiceConflictException::fromServiceAnswer($statusCode, $message, $reasonCode),
@@ -495,6 +514,15 @@ class DriveServiceClient extends Service
             return false;
         }
         return in_array($statusCode, static::RETRYABLE_STATUS_CODES, true) || ($statusCode === 409 && $reasonCode === DriveServiceConflictException::REASON_OPERATION_IN_PROGRESS);
+    }
+
+    /**
+     * The service refused this host's credential because it is of kind `TRANSFER` (a transfer proxy's): 403 with
+     * `reasonCode` `TRANSFER_CREDENTIAL`; the same on every route, so never sent again
+     */
+    public static function isTransferCredentialAnswer(int $statusCode, ?string $reasonCode): bool
+    {
+        return $statusCode === 403 && $reasonCode === DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL;
     }
 
     /** A multi-tenant service's refusal of this host's tenant for a while: 503 with `reasonCode` `TENANT_UNAVAILABLE` */

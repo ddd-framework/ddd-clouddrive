@@ -153,6 +153,16 @@ What the client handles:
   at least `MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS`). Not the same as `SERVICE_NOT_CONFIGURED`
   (`DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED`: this host's configuration is missing, nothing was
   sent; `DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE` = no answer) nor a 503 of the web gateway without that reason (another pod takes the retry at once: retried as before).
+  The context registration (A1, a large call context) is a call of its own: its 503 `TENANT_UNAVAILABLE` keeps its
+  `Retry-After` too, and the call itself is not sent.
+- **403 `TRANSFER_CREDENTIAL`** (`DriveServiceClient::isTransferCredentialAnswer()`): `CLOUDDRIVE_SERVER_API_KEY` holds
+  a credential of kind `TRANSFER`, the one made for the sandbox broker's transfer role (it reaches only the working-copy
+  byte routes). A configuration error of the host, not a right the caller lacks: `DriveServiceUnavailableException`
+  with `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL` (500 on the host's routes, never sent again); the
+  message names the variable. Put the host's own credential there; the `TRANSFER` one belongs into the broker's tenant
+  file only.
+- **Service tokens stay opaque:** delivery, upload and working-copy tokens carry the tenant (`tn`); the client passes
+  them as it gets them and never reads them.
 - **Scan verdicts are the outcome only:** a multi-tenant service answers `stateReasonCode` (`SCAN_INFECTED`,
   `SCAN_TOO_LARGE`, `SCAN_FAILED`, …) and the scan status, never the scanner's finding (signature name) or its words:
   `stateReason`, `DriveNodeListItem::$latestVersionStateReason` and `DriveFileVersionListItem::$scanDetail` may be

@@ -11,6 +11,12 @@
     it, a worker waits and reads on (`DriveFeedConsume::MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS`).
     `DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED` / `REASON_SERVICE_UNREACHABLE` name the existing
     codes.
+  - The context registration (A1) keeps the `Retry-After` of its 503 `TENANT_UNAVAILABLE` (and reads a gateway refusal
+    behind a 403 as that refusal) like every other call.
+  - A 403 `TRANSFER_CREDENTIAL` (the host was given the broker's `TRANSFER` credential) is a configuration error of the
+    host: `DriveServiceUnavailableException` with `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL`
+    (`DriveServiceClient::isTransferCredentialAnswer()`), 500 on the host's routes, the message naming
+    `CLOUDDRIVE_SERVER_API_KEY`; not a `DriveServiceForbiddenException` as if the caller lacked a right.
   - Outcome-only scan verdicts: `DriveBlob::findReadableStateReason()` / `buildReadableStateReason()`
     (`STATE_REASON_TEXTS_BY_CODE`) for an answer without the scanner's finding; the browser sink says "found malware",
     connected-drive intake refusals no longer end in an empty reason.

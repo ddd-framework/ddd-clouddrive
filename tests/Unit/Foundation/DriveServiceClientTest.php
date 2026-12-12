@@ -146,6 +146,49 @@ class DriveServiceClientTest extends TestCase
         $this->assertFalse(DriveServiceClient::isTenantUnavailableAnswer(500, 'TENANT_UNAVAILABLE'));
     }
 
+    public function testATransferCredentialOfThisHostIsAConfigurationErrorNotAMissingRight(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"A transfer credential reaches the working-copy byte routes only.","reasonCode":"TRANSFER_CREDENTIAL"}', ['http_code' => 403]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/5', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('A 403 TRANSFER_CREDENTIAL must be thrown.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertNotInstanceOf(DriveTenantUnavailableException::class, $exception);
+            $this->assertSame(DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL, $exception->reasonCode);
+            $this->assertSame(403, $exception->serviceStatus);
+            $this->assertSame(500, $exception->getCode(), 'the host\'s configuration, not a right the caller lacks');
+            $this->assertStringContainsString(DriveServiceClient::ENVIRONMENT_VARIABLES['credential'], $exception->getMessage());
+            $this->assertStringContainsString('kind TRANSFER', $exception->getMessage());
+        }
+        $this->assertCount(1, $this->requests, 'the same on every attempt: never sent again');
+        $this->assertTrue(DriveServiceClient::isTransferCredentialAnswer(403, 'TRANSFER_CREDENTIAL'));
+        $this->assertFalse(DriveServiceClient::isTransferCredentialAnswer(403, 'READ_ONLY_CREDENTIAL'), 'a read-only credential stays a 403');
+    }
+
+    public function testATenantUnavailableAnswerToTheContextRegistrationKeepsItsRetryAfter(): void
+    {
+        $driveServiceClient = $this->buildClient(
+            new MockResponse('{"error":"The tenant cannot be served now; retry later.","reasonCode":"TENANT_UNAVAILABLE"}', ['http_code' => 503, 'response_headers' => ['Retry-After' => '10']]),
+            new MockResponse('{"ok":true}', ['http_code' => 200])
+        );
+        $driveCallContext = new DriveCallContext();
+        $driveCallContext->principalKey = 'account:1';
+        $driveScopeGrant = DriveScopeGrant::create(array_map(static fn(int $index): string => 'worldFiles:' . (1_000_000 + $index), range(1, 400)), ['READ']);
+        $driveCallContext->scopeGrants->add($driveScopeGrant);
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/list', [], null, null, $driveCallContext);
+            $this->fail('A 503 TENANT_UNAVAILABLE of the context registration must be thrown.');
+        } catch (DriveTenantUnavailableException $exception) {
+            $this->assertSame(10, $exception->retryAfterSeconds);
+            $this->assertSame(503, $exception->getCode());
+        }
+        $this->assertCount(1, $this->requests, 'the call itself is not sent after its context was refused');
+        $this->assertSame('http://drive.test/api/drive/contexts', $this->requests[0]['url']);
+    }
+
     public function testATenantUnavailableAnswerIsDistinctFromAMissingConfiguration(): void
     {
         $driveServiceClient = new DriveServiceClient();
