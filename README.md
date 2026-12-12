@@ -29,7 +29,15 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   (`DriveServiceClient::findEffectiveStatusCode()`). Refusals come back as
   `DriveServiceBadRequestException`, `DriveServiceForbiddenException`, `DriveServiceNotFoundException`,
   `DriveServiceConflictException`, `DriveServiceUnavailableException`, each with `reasonCode`
-  (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`. Their error answer shows
+  (`DriveServiceErrorTrait`); a 404 of a location walk is `DriveLocationNotFoundException`.
+  `DriveServiceUnavailableException` (no answer, 5xx, a gateway's 429 / 408, 401, a 403 `TRANSFER_CREDENTIAL`, a
+  missing configuration of this host) is a Core `ServiceUnavailableException`: the host's routes answer it as **503**
+  (not 500), with `Retry-After` when the service sent one with a 429 or 503
+  (`DriveServiceUnavailableException::$retryAfterSeconds`); a missing configuration
+  (`DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED`, `DriveServiceUnavailableException::isServiceNotConfigured()`:
+  `CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_PRIVATE_KEY` or the extra headers not set) is a
+  setup step: written to the issues log once per process and message at WARNING, never as a CRITICAL issue per
+  request. A host's access hook needs no own "not configured" check for it. Their error answer shows
   the service's internals (its release, `serviceStatus`, `serviceRelease`, ids in its sentence) only to an administrator
   (by default SUPERADMIN or ADMIN, as for the rights below) in the INTERNAL audience (`DriveCallContextsService::mayExposeServiceInternals()`, host hook
   `DriveCallContextProviderService::maySeeServiceInternals()`); a partner or a person of a client API gets the sentence
@@ -143,7 +151,7 @@ What the client handles:
 - **503 `TENANT_UNAVAILABLE`** (the tenant's database unreachable, its breaker open, its secrets changing): the
   exception `DriveTenantUnavailableException` (a subclass of `DriveServiceUnavailableException`, so every catch of
   that class still catches it; `reasonCode` `TENANT_UNAVAILABLE`, `retryAfterSeconds` from `Retry-After`, the host's
-  own routes answer it as 503, not 500). Transient, but never sent again inside the call
+  own routes answer it as 503 with that `Retry-After`). Transient, but never sent again inside the call
   (`DriveServiceClient::isRetriedWithinTheCall()`, `DriveServiceClient::isTenantUnavailableAnswer()`,
   `DriveServiceClient::parseRetryAfterSeconds()`): the service keeps the tenant out for
   at least half a minute and probes it itself. The outbox ends its run after the first such answer (that entry waits
@@ -158,7 +166,7 @@ What the client handles:
 - **403 `TRANSFER_CREDENTIAL`** (`DriveServiceClient::isTransferCredentialAnswer()`): `CLOUDDRIVE_SERVER_API_KEY` holds
   a credential of kind `TRANSFER`, the one made for the sandbox broker's transfer role (it reaches only the working-copy
   byte routes). A configuration error of the host, not a right the caller lacks: `DriveServiceUnavailableException`
-  with `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL` (500 on the host's routes, never sent again); the
+  with `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL` (503 on the host's routes, no `Retry-After`: it needs a fix, not time; never sent again); the
   message names the variable; outbox entries wait for the fix as on a 401 (an erase is never given up for it). Put
   the host's own credential there; the `TRANSFER` one belongs into the broker's tenant
   file only.

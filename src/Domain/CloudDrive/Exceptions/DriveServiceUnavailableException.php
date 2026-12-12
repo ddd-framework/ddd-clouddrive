@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Exceptions;
 
-use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Exceptions\ServiceUnavailableException;
 
 /**
  * The drive service answered: the drive service is unreachable (`serviceStatus` 0), answered 5xx, a refusal of its web
@@ -13,9 +13,13 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
  * of its own (411, 415, …; those stay the same however often they are sent).
  * A multi-tenant service's 503 `TENANT_UNAVAILABLE` is the subclass {@see DriveTenantUnavailableException}.
  *
+ * Also thrown before any call when this host's configuration of the client is missing
+ * ({@see self::REASON_SERVICE_NOT_CONFIGURED}). A {@see ServiceUnavailableException}: the host's routes answer 503,
+ * with `Retry-After` when the service sent one on a 429 or 503 ({@see ServiceUnavailableException::getRetryAfterSeconds()}).
+ *
  * @phpstan-consistent-constructor
  */
-class DriveServiceUnavailableException extends InternalErrorException
+class DriveServiceUnavailableException extends ServiceUnavailableException
 {
     use DriveServiceErrorTrait;
 
@@ -30,4 +34,16 @@ class DriveServiceUnavailableException extends InternalErrorException
      *     sandbox broker's transfer role, valid only on the working-copy byte routes); the host needs its own credential
      */
     public const string REASON_TRANSFER_CREDENTIAL = 'TRANSFER_CREDENTIAL';
+
+    /**
+     * @var int|null The service's `Retry-After` in whole seconds when it sent one with a 429 or 503 (null otherwise); the
+     *     host's routes pass it on as their own `Retry-After` ({@see ServiceUnavailableException::getResponseHeaders()})
+     */
+    public ?int $retryAfterSeconds = null;
+
+    /** Whether this host's configuration of the client is missing (a setup step, nothing was sent) */
+    public function isServiceNotConfigured(): bool
+    {
+        return $this->reasonCode === self::REASON_SERVICE_NOT_CONFIGURED;
+    }
 }

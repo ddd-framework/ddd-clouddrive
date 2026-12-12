@@ -106,7 +106,7 @@ From clouddrive-server 3.0 one service can serve several hosts (tenants); the cr
 step, no new setting; single-tenant services 2.x keep working. The client handles 503 `TENANT_UNAVAILABLE`
 (`DriveTenantUnavailableException`, never retried inside the call, outbox and feed wait), 403 `TRANSFER_CREDENTIAL`
 (the host holds the broker's `TRANSFER` credential: `DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL`,
-500, a configuration error), outcome-only scan verdicts
+503 without `Retry-After`, a configuration error), outcome-only scan verdicts
 (`DriveBlob::findReadableStateReason()`) and queued rescans (`DriveBlob::findStateOfRescanAnswer()`); service tokens
 (with the tenant claim `tn`) stay opaque. README "A multi-tenant drive service".
 
@@ -259,6 +259,7 @@ Details: [references/agent-part.md](references/agent-part.md).
 
 | Symptom | Check / read |
 |---|---|
+| the admin drive routes answer 503 with reason `SERVICE_NOT_CONFIGURED` (one WARNING line per process in the issues log) | this host's client configuration is missing (`CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_PRIVATE_KEY`, an extra header's variable): set it; a setup step, no issue. `DriveServiceUnavailableException` is a Core `ServiceUnavailableException` (503, `Retry-After` from a service's 429 / 503): catch it or `ServiceUnavailableException`, not `InternalErrorException`: README "Calling the drive service" |
 | every drive call fails with `DriveServiceUnavailableException` reason `TRANSFER_CREDENTIAL` (service status 403) | `CLOUDDRIVE_SERVER_API_KEY` holds the credential of kind `TRANSFER` that the drive's operators made for the sandbox broker; give the host its own (`NORMAL`) credential of the tenant (outbox entries wait meanwhile, as on a 401): README "A multi-tenant drive service" |
 | a drive call fails with `DriveTenantUnavailableException` (503 `TENANT_UNAVAILABLE`), the outbox stops after one entry, the feed cron fails naming it | a multi-tenant drive service (clouddrive-server 3.0) has this host's tenant out for a while (database unreachable, breaker open, secrets changing): nothing to fix in the host; not retried inside the call, the outbox and a feed worker wait (`Retry-After`) and go on by themselves. Not `SERVICE_NOT_CONFIGURED` (the host's own configuration). Persisting: the service's operators (tenant entry, secrets): README "A multi-tenant drive service" |
 | a refused or blocked file names no finding, only "malware found by the scan" / `SCAN_INFECTED`; `scanDetail` empty | intended with a multi-tenant drive service: the outcome only, the finding stays in the platform's log; read `DriveBlob::findReadableStateReason()`, never parse the reason text |

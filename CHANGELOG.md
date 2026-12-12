@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **fix(client)!: `DriveServiceUnavailableException` is a 503, not a 500.** It now extends Core's
+  `ServiceUnavailableException` (was `InternalErrorException`); requires `mgamadeus/ddd` `^4.3.1`. Class name,
+  `reasonCode` and the `REASON_*` constants are unchanged; `DriveTenantUnavailableException` stays its subclass.
+  - Every unavailable case answers 503 on the host's routes: no answer (`SERVICE_UNREACHABLE`), 5xx, a gateway's 429 /
+    408, 401, 403 `TRANSFER_CREDENTIAL`, 503 `TENANT_UNAVAILABLE` and a missing configuration of this host
+    (`SERVICE_NOT_CONFIGURED`). `Retry-After` is passed on when the service sent one with a 429 or 503
+    (`DriveServiceUnavailableException::$retryAfterSeconds`, moved up from `DriveTenantUnavailableException`, still
+    public); a missing configuration and a transfer credential carry none (they need a fix, not time).
+  - A missing configuration (`CLOUDDRIVE_SERVER_URL`, `CLOUDDRIVE_SERVER_API_KEY`, `CLOUDDRIVE_CONTEXT_PRIVATE_KEY`, the
+    extra headers) is a setup step: written to the issues log once per process and message at WARNING and marked as
+    logged, so the issues capture no longer records a CRITICAL issue per request
+    (`DriveServiceUnavailableException::isServiceNotConfigured()`).
+  - **Host step:** code that catches `InternalErrorException` to handle a drive outage catches
+    `DriveServiceUnavailableException` (or Core's `ServiceUnavailableException`) instead. A host whose access hook
+    (`throwForbiddenUnlessCloudDriveAccessAllowed()`) or controller answers its own "drive not configured" can drop
+    it: the routes answer 503 `SERVICE_NOT_CONFIGURED` by themselves.
+- **docs(web):** the file screen imports the lucide icon `FolderUser`: hosts need `lucide-react` within the peer range
+  `>=1.57.0 <2` (a host on lucide-react 0.x fails to build the screen).
+
 ## 1.1.0
 
 - **feat(client): multi-tenant drive service** (`mgamadeus/ddd-clouddrive-server` 3.0); works against single-tenant

@@ -18,7 +18,9 @@ use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Services\IssuesLogService;
 use DDD\Infrastructure\Services\Service;
+use Psr\Log\LogLevel;
 use stdClass;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
@@ -110,6 +112,9 @@ class DriveServiceClient extends Service
 
     /** @var bool True while {@see self::$settings} came from {@see self::setSettings()}: the environment is not read */
     protected bool $settingsAreReplaced = false;
+
+    /** @var array<string, bool> The not-configured messages already written to the issues log in this process (a handful of fixed sentences) */
+    protected static array $loggedNotConfiguredMessages = [];
 
     /**
      * One JSON call. `$path` is below `/api/drive` (or a full `/api/drive/…`, `/drive-content/…` path); `$query`
@@ -328,13 +333,14 @@ class DriveServiceClient extends Service
     }
 
     /**
-     * The client's exception of an error answer ({@see self::buildException()}); a 503 `TENANT_UNAVAILABLE` carries the
-     * answer's `Retry-After` as {@see DriveTenantUnavailableException::$retryAfterSeconds}.
+     * The client's exception of an error answer ({@see self::buildException()}); a 429 or 503 (the subclass for
+     * `TENANT_UNAVAILABLE` included) carries the answer's `Retry-After` as
+     * {@see DriveServiceUnavailableException::$retryAfterSeconds}, which the host's routes answer as their own.
      */
     protected function buildExceptionOfAnswer(ResponseInterface $response, int $effectiveStatusCode, stdClass $errorBody, ?string $reasonCode): Exception
     {
         $exception = $this->buildException($effectiveStatusCode, $errorBody, $reasonCode, static::findServiceRelease($response));
-        if ($exception instanceof DriveTenantUnavailableException) {
+        if ($exception instanceof DriveServiceUnavailableException && in_array($effectiveStatusCode, [429, 503], true)) {
             $exception->retryAfterSeconds = static::parseRetryAfterSeconds($response->getHeaders(false)['retry-after'][0] ?? null);
         }
         return $exception;
@@ -730,7 +736,7 @@ class DriveServiceClient extends Service
     {
         $baseUrl = rtrim((string)$this->getSetting('url', ''), '/');
         if ($baseUrl === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service URL is not configured (' . self::ENVIRONMENT_VARIABLES['url'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+            throw $this->buildServiceNotConfiguredException('The drive service URL is not configured (' . self::ENVIRONMENT_VARIABLES['url'] . ').');
         }
         foreach ($query as $name => $value) {
             if ($value === null) {
@@ -743,11 +749,39 @@ class DriveServiceClient extends Service
         return $baseUrl . $servicePath . $queryString;
     }
 
+    /**
+     * The exception of a missing configuration of this host ({@see DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED},
+     * nothing was sent): a setup step, not a fault. Its first occurrence per process and message goes to the issues log
+     * at WARNING; every occurrence is marked as logged ({@see IssuesLogService::markLogged()}), so the issues capture does
+     * not log the uncaught 503 of a host route as CRITICAL on every request.
+     */
+    protected function buildServiceNotConfiguredException(string $message): DriveServiceUnavailableException
+    {
+        $exception = DriveServiceUnavailableException::fromServiceAnswer(0, $message, DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+        if (!isset(static::$loggedNotConfiguredMessages[$message])) {
+            static::$loggedNotConfiguredMessages[$message] = true;
+            try {
+                /** @var IssuesLogService $issuesLogService */
+                $issuesLogService = DDDService::instance()->getService(IssuesLogService::class);
+                $issuesLogService->logThrowable(
+                    $exception,
+                    LogLevel::WARNING,
+                    ['reasonCode' => DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED],
+                    section: PHP_SAPI === 'cli' ? IssuesLogService::LOG_MESSAGE_SECTION_CLI : IssuesLogService::LOG_MESSAGE_SECTION_HTTP
+                );
+            } catch (Throwable) {
+                // a failing issues log never hides the refusal itself
+            }
+        }
+        IssuesLogService::markLogged($exception);
+        return $exception;
+    }
+
     protected function getCredential(): string
     {
         $credential = (string)$this->getSetting('credential', '');
         if ($credential === '') {
-            throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service API key is not configured (' . self::ENVIRONMENT_VARIABLES['credential'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+            throw $this->buildServiceNotConfiguredException('The drive service API key is not configured (' . self::ENVIRONMENT_VARIABLES['credential'] . ').');
         }
         return $credential;
     }
@@ -804,13 +838,13 @@ class DriveServiceClient extends Service
         if (is_string($extraHeaders) && trim($extraHeaders) !== '') {
             $extraHeaders = json_decode($extraHeaders, true);
             if (!is_array($extraHeaders)) {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) are no JSON object.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+                throw $this->buildServiceNotConfiguredException('The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) are no JSON object.');
             }
         }
         if (is_array($extraHeaders) && $extraHeaders !== []) {
             foreach ($extraHeaders as $headerName => $headerValue) {
                 if (!is_string($headerName) || !is_scalar($headerValue)) {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) must map header names to strings.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+                    throw $this->buildServiceNotConfiguredException('The extra headers of the drive service client (CloudDrive.settings.service.extraHeaders) must map header names to strings.');
                 }
                 $httpClientOptions['headers'][$headerName] = (string)$headerValue;
             }
@@ -819,11 +853,11 @@ class DriveServiceClient extends Service
         if (is_array($extraHeaderEnvironmentVariables)) {
             foreach ($extraHeaderEnvironmentVariables as $headerName => $environmentVariableName) {
                 if (!is_string($headerName) || !is_string($environmentVariableName) || $environmentVariableName === '') {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra headers of the drive service client (CloudDrive.settings.service.extraHeaderEnvironmentVariables) must map header names to environment variable names.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+                    throw $this->buildServiceNotConfiguredException('The extra headers of the drive service client (CloudDrive.settings.service.extraHeaderEnvironmentVariables) must map header names to environment variable names.');
                 }
                 $headerValue = Config::getEnv($environmentVariableName);
                 if ($headerValue === null || $headerValue === false || $headerValue === '') {
-                    throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The extra header ' . $headerName . ' of the drive service client has no value: set ' . $environmentVariableName . '.', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+                    throw $this->buildServiceNotConfiguredException('The extra header ' . $headerName . ' of the drive service client has no value: set ' . $environmentVariableName . '.');
                 }
                 $httpClientOptions['headers'][$headerName] = (string)$headerValue;
             }
@@ -849,7 +883,7 @@ class DriveServiceClient extends Service
         if ($this->driveCallContextSigner === null) {
             $signingKey = (string)$this->getSetting('contextSigningKey', '');
             if ($signingKey === '') {
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive context private key is not configured (' . self::ENVIRONMENT_VARIABLES['contextSigningKey'] . ').', DriveServiceUnavailableException::REASON_SERVICE_NOT_CONFIGURED);
+                throw $this->buildServiceNotConfiguredException('The drive context private key is not configured (' . self::ENVIRONMENT_VARIABLES['contextSigningKey'] . ').');
             }
             $this->driveCallContextSigner = DriveCallContextSigner::fromEncodedKey(
                 (string)$this->getSetting('hostId', ''),

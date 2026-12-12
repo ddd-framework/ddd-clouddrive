@@ -159,7 +159,8 @@ class DriveServiceClientTest extends TestCase
             $this->assertNotInstanceOf(DriveTenantUnavailableException::class, $exception);
             $this->assertSame(DriveServiceUnavailableException::REASON_TRANSFER_CREDENTIAL, $exception->reasonCode);
             $this->assertSame(403, $exception->serviceStatus);
-            $this->assertSame(500, $exception->getCode(), 'the host\'s configuration, not a right the caller lacks');
+            $this->assertSame(503, $exception->getCode(), 'the host\'s configuration, not a right the caller lacks');
+            $this->assertSame([], $exception->getResponseHeaders(), 'a configuration error needs a fix, not time: no Retry-After');
             $this->assertStringContainsString(DriveServiceClient::ENVIRONMENT_VARIABLES['credential'], $exception->getMessage());
             $this->assertStringContainsString('kind TRANSFER', $exception->getMessage());
         }
