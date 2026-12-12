@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.7
 
 - **Compatibility:** works beside `mgamadeus/ddd-agents` 2.0 (Composer dev range `^1.0 || ^2.0`, npm peer range of
   `@mgamadeus/ddd-agents` `>=0.17.0 <3`); the drive uses nothing 2.0 removed. No host step.
