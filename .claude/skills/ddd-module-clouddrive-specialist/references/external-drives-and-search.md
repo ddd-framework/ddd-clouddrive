@@ -344,8 +344,9 @@ file, with page and highlights; `DriveSearchPassage::$passage` is `#[Required]`)
 below the cut, `belowCutCount` names them: "nothing certain found, show N weak hits") and
 `DriveSearchResult::$queryTranslationSkippedReason` (`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED`: the host
 should have translated and could not; `DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE` only from releases before
-the pending translation) and `DriveSearchResult::$queryTranslationPending` (the translation is being made: the next
-search of the query is translated).
+the pending translation) and `DriveSearchResult::$queryTranslationPending` (the translation is still owed: being made after this answer, or,
+from 2.18.0 with `queryTranslationRestMilliseconds` on the admin answers, waiting for a request with
+`translateQuery=true`; see "Query translation by the host").
 
 Two more rank classes: `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS` (below the literal classes, above meaning) and
 `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (the words only in the description or tags, not in the name, the
@@ -378,7 +379,7 @@ translates a content query of at most three words (a filter-only search, no word
 No model answers within what a search may wait (field: Gemini Flash Lite 0.74-1.61 s, gpt-oss-120b 0.55-1.66 s for a
 new word; a 300 ms deadline missed every call and, aborting it, cached nothing). So a web search never waits for the
 model: a query met for the first time is searched at once without translations and answers `queryTranslationPending`
-true; the model call runs after the response (`DriveSearchQueryTranslationService::deferTranslation()` on
+true; the model call (on the screen's routes from 2.18.0 only for a request with `translateQuery=true`, below) runs after the response (`DriveSearchQueryTranslationService::deferTranslation()` on
 `kernel.terminate`, then `DriveSearchQueryTranslationService::translateAfterResponse()`; the in-flight mark
 `DriveSearchQueryTranslationService::IN_FLIGHT_KEY_SUFFIX` keeps other requests from asking again; they look into the cache every `DriveSearchQueryTranslationService::IN_FLIGHT_POLL_MILLISECONDS`) and fills the
 cache; the screen asks once more after about 1.5 s and gets the translated hits. Names and words show at once. A failed
@@ -398,7 +399,12 @@ asks again after that rest time with `translateQuery=true` when the query is sti
 same; that request answers pending (the call runs after it) and the screen asks once more after about 1.5 s for the
 translated hits. A client that never sends the flag (an older screen) gets no model call from typing at all, by
 design. `translateQuery()` (third parameter `$mayStartModelCall`, default true), `applyToRequest()` and the agent's
-`findFiles` are not typed by a person: they translate at once as before.
+`findFiles` are not typed by a person: they translate at once as before (but `minQueryLetters` applies to them too:
+a one- or two-letter query is no longer translated on the agent's path; `minQueryLetters` 0 restores it).
+A host subclass that overrides `translateQuery()` must declare the third parameter `bool $mayStartModelCall = true`
+(PHP refuses an override with fewer parameters); one that overrides
+`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()` calls `translateTypedQuery()` with the request's
+`translateQuery`.
 Both admin search routes do this (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`,
 `CloudDriveControllerTrait::applyQueryTranslationToSearchResponseDto()`) when the caller sent `inContent=true`, no
 `translatedTerms` of its own and no `literalQuery`. **Corrections:** while the translation is pending the request goes

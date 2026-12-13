@@ -79,8 +79,12 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   host's `queryTranslationRestMilliseconds` (setting `search.queryTranslation.restMilliseconds`, 1200 when the host names
   none) with `translateQuery: true`, only while the query is unchanged, and once more after
   `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS` for the model's answer; the translated hits then replace the list. A
-  known translation applies at once. Nothing to configure on the screen; a host without the flag simply translates
-  as before (it ignores it).
+  known translation applies at once. Nothing to configure on the screen; a host before 2.18.0 ignores the flag and translates
+  as before. Update both packages together: a web screen before 2.18.0 never sends `translateQuery`, so with a 2.18.0
+  host its typing starts no model call at all. The screen's search hook does this with `queryTranslationRequeryOf()`,
+  `translationRequeryArgOf()`, `CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS`, `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES` and
+  `CloudDriveTranslationRequery` (internal to the hook, not package exports); a host's own search UI sends
+  `translateQuery: true` on `DriveSearchArg` / `DriveCrossSpaceSearchArg` the same way.
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:

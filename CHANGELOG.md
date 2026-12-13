@@ -19,7 +19,8 @@
   parameter `$mayStartModelCall` of `translateQuery()` (default true), `DriveSearchQueryTranslation::$isAwaitingRestedQuery`,
   `CloudDriveControllerTrait::getDriveSearchQueryTranslationService()`.
   Web: `queryTranslationRequeryOf()`, `translationRequeryArgOf()`, `CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS`,
-  `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES`, type `CloudDriveTranslationRequery`, `translateQuery` on `DriveSearchArg`
+  `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES`, type `CloudDriveTranslationRequery` (internal to the screen's search hook,
+  not package exports), `translateQuery` on `DriveSearchArg`
   and `DriveCrossSpaceSearchArg`, `queryTranslationRestMilliseconds` on both answers; `shouldRequeryForQueryTranslation()`
   is gone (it was not exported).
 - **feat: settings `search.queryTranslation.minQueryLetters` (3) and `search.queryTranslation.restMilliseconds`
@@ -30,7 +31,8 @@
   (the web package before this release) gets no model call from typing at all: intended, typing alone never reaches
   the model. The agent's `findFiles`, commands and `applyToRequest()` are not typed by a person and translate at once
   as before. A host that overrides `applyQueryTranslationToSearchRequestDto()` calls `translateTypedQuery()` with the
-  request's flag. A query of one or two letters is no longer translated (also on the agent's path); set
+  request's flag. A host subclass that overrides `DriveSearchQueryTranslationService::translateQuery()` must add the
+  third parameter `bool $mayStartModelCall = true` to its signature (PHP refuses an override with fewer parameters). A query of one or two letters is no longer translated (also on the agent's path); set
   `minQueryLetters` to 0 for the old behaviour.
 
 ## 2.17.0 (2026-12-14)
