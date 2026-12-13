@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Host / operator
+
+- **Narrow `previewState` / `previewKinds` when spreading generated rows into `DriveNodeListItem`:** a host whose
+  generated API types give a drive row's `previewState` as `string` and `previewKinds` as `string[]` cannot spread
+  such a row into the package's `DriveNodeListItem` as is, which types them as the unions `DrivePreviewState` and
+  `DrivePreviewKind[]`. Map both fields to the union values (and drop unknown ones) before the spread.
+
 ## 2.6.0
 
 ### Host / operator
