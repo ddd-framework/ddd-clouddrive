@@ -71,6 +71,9 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   From 2.16.0 (drive service 3.15.2) the raw answers type `meaningPendingFileCount` and a hit's `isMeaningPending`
   (its meaning vectors are still owed by a backlog, so it may rank lower by meaning than it will), and `skippedStages`
   may hold `CONTENT` (the content index did not answer: names only). Types only; the hook does not map them.
+  From 2.17.0 (drive service 3.15.3) the raw answers also type `contentIndexPendingFileCount` (files of the searched
+  places whose index work, words or meaning, is still owed) and `contentWordsPendingFileCount` (of them, those whose
+  words are not indexed yet): a fresh upload not found yet is explained even when it is not a hit. Types only.
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:

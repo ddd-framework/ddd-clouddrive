@@ -109,6 +109,9 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   From 2.16.0 the raw answers also type `meaningPendingFileCount` (hits whose meaning vectors a backlog still owes)
   and each hit's `isMeaningPending`, and `skippedStages` may hold `CONTENT` (the content index did not answer, names
   only); types only: the hook does not map them, a host screen may show "N files are still being read".
+  From 2.17.0 the raw answers also type `contentIndexPendingFileCount` (files of the searched places whose index work,
+  words or meaning, is still owed; drive service 3.15.3) and `contentWordsPendingFileCount` (of them, the files whose
+  words are not indexed yet); types only, a host screen may say "N files are still being indexed".
   The request builders `search`, `crossSpaceSearch` and `externalSearch` take the type filter as `families` from
   2.14.0 (`DriveSearchFilters.families`, `DriveExternalSearchArg.families`); `kinds` stays.
   Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
