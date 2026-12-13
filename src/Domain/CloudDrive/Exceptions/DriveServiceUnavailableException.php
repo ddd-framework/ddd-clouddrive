@@ -36,6 +36,19 @@ class DriveServiceUnavailableException extends ServiceUnavailableException
     public const string REASON_TRANSFER_CREDENTIAL = 'TRANSFER_CREDENTIAL';
 
     /**
+     * @var string The web gateway's 429 for a tenant whose requests of this minute are used up (`X-Drive-Refusal:
+     *     rate`): a refusal for the rest of the minute, `Retry-After` names the seconds until the next one
+     */
+    public const string REASON_REQUEST_RATE_EXCEEDED = 'REQUEST_RATE_EXCEEDED';
+
+    /**
+     * @var string This process sent more drive calls than its request budget allows
+     *     ({@see \DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient::countRequestAgainstBudget()}): nothing was
+     *     sent; the message names the routes of the loop
+     */
+    public const string REASON_REQUEST_BUDGET_EXCEEDED = 'REQUEST_BUDGET_EXCEEDED';
+
+    /**
      * @var int|null The service's `Retry-After` in whole seconds when it sent one with a 429 or 503 (null otherwise); the
      *     host's routes pass it on as their own `Retry-After` ({@see ServiceUnavailableException::getResponseHeaders()})
      */
@@ -50,6 +63,12 @@ class DriveServiceUnavailableException extends ServiceUnavailableException
     public function isTransientRefusal(): bool
     {
         return $this->retryAfterSeconds !== null && !$this->isServiceNotConfigured() && $this->reasonCode !== self::REASON_TRANSFER_CREDENTIAL;
+    }
+
+    /** Whether the drive's request budget of the minute is used up (the gateway's or this process's own) */
+    public function isRequestRateRefusal(): bool
+    {
+        return in_array($this->reasonCode, [self::REASON_REQUEST_RATE_EXCEEDED, self::REASON_REQUEST_BUDGET_EXCEEDED], true);
     }
 
     /** Whether this host's configuration of the client is missing (a setup step, nothing was sent) */

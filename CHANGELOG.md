@@ -2,6 +2,22 @@
 
 ## 2.2.0
 
+- **fix: the minute's request budget is told apart from no free slot, and one process cannot burn it in a loop.** A
+  sandbox claim that read a blob and a grant per file sent about 20 calls a second for minutes and used up the
+  tenant's `requestsPerMinute` (1,200 per pod) for every process of the host; its refusals read as "no free slot"
+  and were retried for 20 s, which cannot help within the minute. Now a 429 with `X-Drive-Refusal: rate` or
+  `REQUEST_RATE_EXCEEDED` (ddd-clouddrive-server 3.4+, `DriveServiceClient::isRequestRateAnswer()`) says "The drive's
+  request budget for this minute is used up; nothing was changed. Retry in about N s" with the server's `Retry-After`
+  (`DriveServiceUnavailableException::REASON_REQUEST_RATE_EXCEEDED`, `DriveServiceUnavailableException::isRequestRateRefusal()`)
+  and is waited for once only when the minute ends within the wait budget. A process sends at most
+  `service.requestBudgetPerMinute` calls per minute (600, 0 = none); the next is refused before it is sent with
+  `DriveServiceUnavailableException::REASON_REQUEST_BUDGET_EXCEEDED`, naming its most frequent routes ("GET
+  /system/blobs/{id} ×412 …"); an operation caps itself with `DriveServiceClient::runWithRequestCeiling()`. Both are
+  transient refusals with a retry hint, so ddd-agents answers the tool call "busy, retry in N s".
+- **feat: restore grants of many blobs in one call** (`DriveContentGrantsService::createWorkspaceRestoreGrants()`,
+  `DriveRestoreGrants`; I14B of ddd-clouddrive-server 3.4+, up to 1000 blobs per call; against an older server one I14
+  call per blob, remembered per process). The sandbox's drive store uses it for claims, pulls and `drive get`.
+
 - **fix: a busy drive is waited for, and its refusal reads as "busy, retry in N s", not as an internal error.** A wave
   of an agent's tool runs storing pictures (12 at once) beside the person's tile reads used up the drive service's
   slots; the agent's shell then failed three times as "an internal error occurred … will most likely fail again", the

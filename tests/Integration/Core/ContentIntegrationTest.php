@@ -115,6 +115,27 @@ class ContentIntegrationTest extends DriveCoreIntegrationTestCase
         ));
     }
 
+    /** I14B: the grants of many blobs in one call; an unknown blob gets none */
+    public function testRestoreGrantsOfManyBlobsInOneCall(): void
+    {
+        $driveSpace = $this->createSpace('content-restore-batch');
+        $driveBlobIds = [];
+        foreach (['a.txt', 'b.txt', 'c.txt'] as $fileName) {
+            $driveNode = $this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->writeFileContent($driveSpace, $fileName, static::uniqueContent($fileName)))->driveNode;
+            $driveBlobIds[] = (int)$this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->find((int)$driveNode?->currentVersionId))?->driveBlobId;
+        }
+        $driveWorkingCopy = $this->asWriterOf($driveSpace, fn() => static::getDriveWorkingCopiesService()->findOrCreateWorkingCopy($driveSpace, 'restore-batch'));
+        $driveRestoreGrants = $this->asWriterOf($driveSpace, fn() => static::getDriveContentGrantsService()->createWorkspaceRestoreGrants($driveWorkingCopy, [...$driveBlobIds, 999999999]));
+        $this->assertSame(3, $driveRestoreGrants->count());
+        foreach ($driveBlobIds as $driveBlobId) {
+            $driveRestoreGrant = $driveRestoreGrants->findByDriveBlobId($driveBlobId);
+            $this->assertNotNull($driveRestoreGrant);
+            $this->assertStringStartsWith((string)static::getDriveServiceClient()->buildRunnerUrl(DriveServiceClient::CONTENT_PREFIX . '/workingCopies/blobs/'), $driveRestoreGrant->url);
+            $this->assertNotEmpty($driveRestoreGrant->workingCopyToken);
+        }
+        $this->assertNull($driveRestoreGrants->findByDriveBlobId(999999999));
+    }
+
     public function testRefusalsWithoutGrantAndWithoutWriteRight(): void
     {
         $driveSpace = $this->createSpace('content-rights');

@@ -7,6 +7,9 @@ namespace DDD\Domain\CloudDrive\Services;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveFileCards;
 use DDD\Domain\CloudDrive\Entities\Content\DriveRestoreGrant;
+use DDD\Domain\CloudDrive\Entities\Content\DriveRestoreGrants;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceProtocolException;
 use DDD\Domain\CloudDrive\Entities\Content\DriveServiceDelivery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
@@ -32,6 +35,12 @@ use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 class DriveContentGrantsService extends Service
 {
     use DriveServiceCallsTrait;
+
+    /** I14B: the most blobs one call grants (the service's maximum) */
+    public const int MAX_RESTORE_GRANTS_PER_CALL = 1000;
+
+    /** True once the service answered I14B as an unknown route (a release before it): I14 per blob from then on */
+    protected bool $isRestoreGrantsBatchMissing = false;
 
     public const string SVG_CONTENT_TYPE = 'image/svg+xml';
 
@@ -181,6 +190,59 @@ class DriveContentGrantsService extends Service
         $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
         $driveRestoreGrant->url = (string)$driveServiceClient->buildRunnerUrl($driveRestoreGrant->url);
         return $driveRestoreGrant;
+    }
+
+    /**
+     * I14B: the restore grants of several blobs of a working copy in one call (at most
+     * {@see MAX_RESTORE_GRANTS_PER_CALL} per call; more are sent in several calls). A blob the service refuses gets no
+     * grant ({@see DriveRestoreGrants::findByDriveBlobId()} answers null). Against a service without I14B (before
+     * ddd-clouddrive-server 3.4) each blob is granted by I14, one call per blob, and the process remembers that.
+     *
+     * @param int[] $driveBlobIds
+     * @throws Exception
+     */
+    public function createWorkspaceRestoreGrants(DriveWorkingCopy|int $driveWorkingCopy, array $driveBlobIds): DriveRestoreGrants
+    {
+        $driveWorkingCopyId = $driveWorkingCopy instanceof DriveWorkingCopy ? (int)$driveWorkingCopy->id : $driveWorkingCopy;
+        $driveBlobIds = array_values(array_unique(array_filter(array_map('intval', $driveBlobIds), static fn(int $driveBlobId): bool => $driveBlobId > 0)));
+        $driveRestoreGrants = new DriveRestoreGrants();
+        /** @var DriveServiceClient $driveServiceClient */
+        $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
+        foreach (array_chunk($driveBlobIds, static::MAX_RESTORE_GRANTS_PER_CALL) as $driveBlobIdChunk) {
+            $chunkGrants = null;
+            if (!$this->isRestoreGrantsBatchMissing) {
+                try {
+                    $chunkGrants = $this->readFromService('POST', '/workingCopies/' . $driveWorkingCopyId . '/restoreGrants/batch', [], ['driveBlobIds' => $driveBlobIdChunk])
+                        ->hydrate('grants', DriveRestoreGrants::class);
+                } catch (DriveServiceProtocolException $driveServiceProtocolException) {
+                    if (!in_array($driveServiceProtocolException->reasonCode, [DriveServiceProtocolException::REASON_ROUTE_NOT_FOUND, DriveServiceProtocolException::REASON_METHOD_NOT_ALLOWED], true)) {
+                        throw $driveServiceProtocolException;
+                    }
+                    $this->isRestoreGrantsBatchMissing = true;
+                }
+            }
+            if ($chunkGrants === null && $this->isRestoreGrantsBatchMissing) {
+                $chunkGrants = new DriveRestoreGrants();
+                foreach ($driveBlobIdChunk as $driveBlobId) {
+                    try {
+                        $driveRestoreGrant = $this->createWorkspaceRestoreGrant($driveWorkingCopyId, $driveBlobId, '');
+                        $chunkGrants->add($driveRestoreGrant);
+                    } catch (DriveServiceNotFoundException) {
+                        // not restorable: no grant
+                    }
+                }
+                foreach ($chunkGrants->getElements() as $driveRestoreGrant) {
+                    $driveRestoreGrants->add($driveRestoreGrant);
+                }
+                continue;
+            }
+            foreach (($chunkGrants?->getElements() ?? []) as $driveRestoreGrant) {
+                // the service answers the I19 path; the runner gets the absolute URL of the service
+                $driveRestoreGrant->url = (string)$driveServiceClient->buildRunnerUrl($driveRestoreGrant->url);
+                $driveRestoreGrants->add($driveRestoreGrant);
+            }
+        }
+        return $driveRestoreGrants;
     }
 
     /**

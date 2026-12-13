@@ -243,7 +243,7 @@ collation.
    `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30 (idle and
    connect timeout of one call), `maxDurationSeconds` 0 (total time of one call, 0 = unlimited), `maxAttempts`
    3, `retryBaseDelayMilliseconds` 200, `transientRefusalWaitSeconds` 20, `transientRefusalWaitSecondsInWebRequest` 2,
-   `transientRefusalRetryAfterSeconds` 5, `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
+   `transientRefusalRetryAfterSeconds` 5, `requestBudgetPerMinute` 600 (0 = none), `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
    `clientCertificatePath`, `clientKeyPath`), `agentFileSink` (`maxConcurrentWrites` 4, `writeSlotWaitSeconds` 60),
    `content` (`deliveryMode`,
    `accelInternalPrefix`), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`

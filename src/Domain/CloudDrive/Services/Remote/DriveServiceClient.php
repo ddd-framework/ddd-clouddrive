@@ -103,6 +103,18 @@ class DriveServiceClient extends Service
     /** @var string The `reasonCode` of the web gateway's 429 (over a limit or no free slot) */
     public const string REASON_TOO_MANY_REQUESTS = 'TOO_MANY_REQUESTS';
 
+    /** @var string `X-Drive-Refusal` of a 429 for a tenant whose requests of this minute are used up (server 3.4+) */
+    public const string REFUSAL_REQUEST_RATE = 'rate';
+
+    /** @var string `X-Drive-Refusal` of a 429 for no free slot (server 3.4+) */
+    public const string REFUSAL_NO_SLOT = 'slots';
+
+    /** @var int The drive calls one process may send per minute (`requestBudgetPerMinute`; 0 = no budget) */
+    public const int DEFAULT_REQUEST_BUDGET_PER_MINUTE = 600;
+
+    /** @var int The routes a refusal of the request budget names (the most frequent first) */
+    public const int MAX_ROUTES_IN_BUDGET_MESSAGE = 4;
+
     /** @var string The `reasonCode` of the web gateway's 503 (its admission is not available) */
     public const string REASON_GATEWAY_UNAVAILABLE = 'GATEWAY_UNAVAILABLE';
 
@@ -145,6 +157,18 @@ class DriveServiceClient extends Service
 
     /** @var bool True while {@see self::$settings} came from {@see self::setSettings()}: the environment is not read */
     protected bool $settingsAreReplaced = false;
+
+    /** @var int The minute ({@see time()} / 60) {@see self::$requestCountsByRoute} counts */
+    protected int $requestBudgetMinute = 0;
+
+    /** @var array<string, int> The calls of this process in the current minute, by route template (`GET /nodes/{id}`) */
+    protected array $requestCountsByRoute = [];
+
+    /**
+     * @var DriveRequestCeiling[] The open ceilings of {@see self::runWithRequestCeiling()}, innermost last (an
+     *     implementation detail, never serialised)
+     */
+    protected array $requestCeilings = [];
 
     /** @var array<string, bool> The not-configured messages already written to the issues log in this process (a handful of fixed sentences) */
     protected static array $loggedNotConfiguredMessages = [];
@@ -274,6 +298,7 @@ class DriveServiceClient extends Service
             if ($attempt > 1 && $contentStartPosition !== null) {
                 fseek($content, $contentStartPosition);
             }
+            $this->countRequestAgainstBudget($method, $servicePath);
             $requestHeaders = $headers;
             $requestHeaders[self::HEADER_CALL_CLASS] ??= $this->findCallClass();
             $requestHeaders['Authorization'] = 'Bearer ' . $this->getCredential();
@@ -311,6 +336,24 @@ class DriveServiceClient extends Service
             $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
             $statusCode = static::findEffectiveStatusCode($statusCode, $response->getHeaders(false));
             $retryAfter = $response->getHeaders(false)['retry-after'][0] ?? null;
+            if (static::isRequestRateAnswer($statusCode, $reasonCode, $response->getHeaders(false))) {
+                // the tenant's requests of this minute are used up: a retry before the minute turns is refused again;
+                // wait once for the next minute when it starts within the wait budget, else tell the caller when
+                $reasonCode = DriveServiceUnavailableException::REASON_REQUEST_RATE_EXCEEDED;
+                $rateDelayMilliseconds = ((static::parseRetryAfterSeconds($retryAfter) ?? 60) * 1000) + mt_rand(0, 1000);
+                if ($isRetryable && $attempt === 1 && $rateDelayMilliseconds <= $waitBudgetMilliseconds) {
+                    $this->waitMillisecondsForTransientRefusal($rateDelayMilliseconds);
+                    $waitedMilliseconds += $rateDelayMilliseconds;
+                    continue;
+                }
+                $errorBody = $this->describeRequestRateRefusalForCaller($errorBody, $retryAfter, $waitedMilliseconds);
+                $errorBody->reasonCode = $reasonCode;
+                $exception = $this->buildExceptionOfAnswer($response, $statusCode, $errorBody, $reasonCode);
+                if ($exception instanceof DriveServiceUnavailableException) {
+                    $exception->retryAfterSeconds ??= 60;
+                }
+                throw $exception;
+            }
             if ($this->isRetriedWithinTheCall($statusCode, $reasonCode) && $attempt < $maxAttempts) {
                 $this->waitBeforeRetry($attempt, $retryAfter);
                 $waitedMilliseconds += $this->computeRetryDelayMilliseconds($attempt, $retryAfter);
@@ -437,6 +480,130 @@ class DriveServiceClient extends Service
     protected function waitMillisecondsForTransientRefusal(int $delayMilliseconds): void
     {
         usleep($delayMilliseconds * 1000);
+    }
+
+    /**
+     * Whether a refusal says the tenant's requests of this minute are used up (ddd-clouddrive-server 3.4+): 429 with
+     * `reasonCode` `REQUEST_RATE_EXCEEDED` or `X-Drive-Refusal: rate` (a 403 the gateway's admission answered
+     * directly included). Not a short wait for a slot: a retry within the minute is refused again.
+     *
+     * @param array<string, string[]> $responseHeaders lower-case names
+     */
+    public static function isRequestRateAnswer(int $statusCode, ?string $reasonCode, array $responseHeaders): bool
+    {
+        if ($statusCode !== 429) {
+            return false;
+        }
+        return $reasonCode === DriveServiceUnavailableException::REASON_REQUEST_RATE_EXCEEDED
+            || trim((string)($responseHeaders[strtolower(self::HEADER_REFUSAL)][0] ?? '')) === self::REFUSAL_REQUEST_RATE;
+    }
+
+    /** The error body of a rate refusal as its caller reads it: the minute's budget is gone, when to try again */
+    protected function describeRequestRateRefusalForCaller(stdClass $errorBody, ?string $retryAfter, int $waitedMilliseconds): stdClass
+    {
+        $retryAfterSeconds = static::parseRetryAfterSeconds($retryAfter) ?? 60;
+        $describedErrorBody = clone $errorBody;
+        $describedErrorBody->error = sprintf(
+            'The drive\'s request budget for this minute is used up%s; nothing was changed. Retry in about %d s, when the next minute starts; repeating the call sooner is refused again.',
+            $waitedMilliseconds >= 1000 ? sprintf(' (still after waiting %d s)', intdiv($waitedMilliseconds, 1000)) : '',
+            max(1, $retryAfterSeconds)
+        );
+        return $describedErrorBody;
+    }
+
+    /**
+     * The request budget of this process, counted before every attempt that goes out: at most `requestBudgetPerMinute`
+     * (default {@see self::DEFAULT_REQUEST_BUDGET_PER_MINUTE}; 0 = none) calls per minute, and within
+     * {@see self::runWithRequestCeiling()} at most its ceiling. Above it nothing is sent: a
+     * {@see DriveServiceUnavailableException} `REQUEST_BUDGET_EXCEEDED` names the routes that used it, so a loop that
+     * calls the drive per file shows itself instead of burning the tenant's requests of the minute for everyone.
+     *
+     * @throws DriveServiceUnavailableException
+     */
+    public function countRequestAgainstBudget(string $method, string $servicePath): void
+    {
+        $routeTemplate = static::buildRouteTemplate($method, $servicePath);
+        $currentMinute = intdiv(time(), 60);
+        if ($currentMinute !== $this->requestBudgetMinute) {
+            $this->requestBudgetMinute = $currentMinute;
+            $this->requestCountsByRoute = [];
+        }
+        $this->requestCountsByRoute[$routeTemplate] = ($this->requestCountsByRoute[$routeTemplate] ?? 0) + 1;
+        foreach ($this->requestCeilings as $driveRequestCeiling) {
+            $driveRequestCeiling->countRequest($routeTemplate);
+            if ($driveRequestCeiling->isExceeded()) {
+                throw $this->buildRequestBudgetException(
+                    sprintf('%s needs more than %d drive calls', $driveRequestCeiling->label, $driveRequestCeiling->maxRequests),
+                    $driveRequestCeiling->requestCountsByRoute,
+                    $this->getTransientRefusalRetryAfterSeconds()
+                );
+            }
+        }
+        $budgetPerMinute = max(0, (int)$this->getSetting('requestBudgetPerMinute', static::DEFAULT_REQUEST_BUDGET_PER_MINUTE));
+        if ($budgetPerMinute > 0 && array_sum($this->requestCountsByRoute) > $budgetPerMinute) {
+            throw $this->buildRequestBudgetException(
+                sprintf('This process sent more than %d drive calls in this minute (CloudDrive.settings.service.requestBudgetPerMinute)', $budgetPerMinute),
+                $this->requestCountsByRoute,
+                60 - (time() % 60)
+            );
+        }
+    }
+
+    /**
+     * Runs an operation under a ceiling of drive calls (a sandbox call's preparation, a batch): past `$maxRequests`
+     * calls inside it the next call throws {@see DriveServiceUnavailableException} `REQUEST_BUDGET_EXCEEDED` naming
+     * `$label` and the routes. Ceilings nest; the per-minute budget applies as well.
+     *
+     * @template T
+     * @param callable(mixed ...): T $operation
+     * @return T
+     */
+    public function runWithRequestCeiling(int $maxRequests, string $label, callable $operation, mixed ...$arguments): mixed
+    {
+        $driveRequestCeiling = new DriveRequestCeiling($label, max(1, $maxRequests));
+        $this->requestCeilings[] = $driveRequestCeiling;
+        try {
+            return $operation(...$arguments);
+        } finally {
+            array_pop($this->requestCeilings);
+        }
+    }
+
+    /** The calls of this process in the current minute (a test, a diagnosis) */
+    public function countRequestsOfCurrentMinute(): int
+    {
+        return $this->requestBudgetMinute === intdiv(time(), 60) ? array_sum($this->requestCountsByRoute) : 0;
+    }
+
+    /** A route as the budget counts it: the method and the path below the service, every number as `{id}`, no query */
+    public static function buildRouteTemplate(string $method, string $servicePath): string
+    {
+        $path = (string)strtok($servicePath, '?');
+        if (str_starts_with($path, self::API_PREFIX . '/')) {
+            $path = substr($path, strlen(self::API_PREFIX));
+        }
+        $path = (string)preg_replace('#/[0-9]+(?=/|$)#', '/{id}', $path);
+        $path = (string)preg_replace('#/(keys|releasedBlobs)/[^/]+#', '/$1/{key}', $path);
+        return strtoupper($method) . ' ' . $path;
+    }
+
+    /**
+     * @param array<string, int> $requestCountsByRoute
+     */
+    protected function buildRequestBudgetException(string $reason, array $requestCountsByRoute, int $retryAfterSeconds): DriveServiceUnavailableException
+    {
+        arsort($requestCountsByRoute);
+        $routeLines = [];
+        foreach (array_slice($requestCountsByRoute, 0, static::MAX_ROUTES_IN_BUDGET_MESSAGE, true) as $routeTemplate => $requestCount) {
+            $routeLines[] = sprintf('%s ×%d', $routeTemplate, $requestCount);
+        }
+        $driveServiceUnavailableException = DriveServiceUnavailableException::fromServiceAnswer(
+            429,
+            sprintf('%s; most of them: %s. A loop calls the drive once per item; nothing was sent. Retry in about %d s.', $reason, implode(', ', $routeLines), max(1, $retryAfterSeconds)),
+            DriveServiceUnavailableException::REASON_REQUEST_BUDGET_EXCEEDED
+        );
+        $driveServiceUnavailableException->retryAfterSeconds = max(1, $retryAfterSeconds);
+        return $driveServiceUnavailableException;
     }
 
     /**
@@ -689,6 +856,9 @@ class DriveServiceClient extends Service
             return $statusCode;
         }
         $refusal = trim((string)($responseHeaders[strtolower(self::HEADER_REFUSAL)][0] ?? ''));
+        if ($refusal === self::REFUSAL_REQUEST_RATE) {
+            return 429;
+        }
         return in_array($refusal, ['429', '503'], true) ? (int)$refusal : $statusCode;
     }
 

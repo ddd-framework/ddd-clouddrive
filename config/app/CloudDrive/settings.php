@@ -35,6 +35,10 @@ return [
         // the Retry-After a transient refusal carries when the service sent none (the host's 503 and an agent's tool
         // result name it)
         'transientRefusalRetryAfterSeconds' => 5,
+        // the drive calls one process may send per minute (0 = none): above it a call is refused before it is sent,
+        // naming the routes that used the budget (a loop per file), instead of using up the tenant's requests of the
+        // minute for every process of the host (the service's requestsPerMinute counts per pod)
+        'requestBudgetPerMinute' => 600,
         // lifetime of a call context (at most 60 s, a limit of the service)
         'contextLifetimeSeconds' => 30,
         // headers on every call to the service, for a gateway in front of it: name → value (never a secret here).
