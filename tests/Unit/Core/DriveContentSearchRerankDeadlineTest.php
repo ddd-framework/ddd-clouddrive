@@ -174,6 +174,32 @@ class DriveContentSearchRerankDeadlineTest extends DriveClientServicesTestCase
         }
     }
 
+    public function testTheServicesSkippedStagesAndTimingsAreReadAndAnswered(): void
+    {
+        $this->queueJson('{"items":{"elements":[]},"isContentSearchAvailable":true,"meaningSkipped":true,"skippedStages":["MEANING","FACETS"],"searchTimings":"run;dur=900, content-embed;dur=0"}');
+        $this->queueJson('{"items":{"elements":[]},"isContentSearchAvailable":true}');
+        $driveSearchService = $this->buildSearchService(null);
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = 'auge';
+        $driveSearchRequest->inContent = true;
+
+        $driveSearchResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertSame([DriveSearchResult::SKIPPED_STAGE_MEANING, DriveSearchResult::SKIPPED_STAGE_FACETS], $driveSearchResult->skippedStages);
+        self::assertSame('run;dur=900, content-embed;dur=0', $driveSearchResult->searchTimings);
+        $olderServiceResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertSame([], $olderServiceResult->skippedStages);
+        self::assertNull($olderServiceResult->searchTimings);
+
+        // the host's stages first, then the service's prefixed
+        $searchTimings = DriveSearchControllerForTimings::buildSearchTimings(['translate' => 2, 'service' => 640], $driveSearchResult->searchTimings);
+        self::assertSame('translate;dur=2, service;dur=640, total;dur=642, service-run;dur=900, service-content-embed;dur=0', $searchTimings);
+        self::assertSame('translate;dur=2, total;dur=2', DriveSearchControllerForTimings::buildSearchTimings(['translate' => 2], null));
+        foreach ([new DriveNodesGetResponseDto(), new DriveCrossSpaceSearchGetResponseDto()] as $responseDto) {
+            self::assertSame([], $responseDto->skippedStages);
+            self::assertNull($responseDto->searchTimings);
+        }
+    }
+
     protected function buildSearchService(?object $fakeRerankService): DriveSearchService
     {
         $driveSearchService = new class () extends DriveSearchService {

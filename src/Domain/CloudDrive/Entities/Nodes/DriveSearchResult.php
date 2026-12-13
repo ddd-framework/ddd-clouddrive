@@ -84,6 +84,32 @@ class DriveSearchResult extends ValueObject
      */
     public bool $isMeaningUncertain = false;
 
+    /** Values of {@see $skippedStages} */
+    public const string SKIPPED_STAGE_MEANING = 'MEANING';
+
+    public const string SKIPPED_STAGE_FURTHER_MATCHES = 'FURTHER_MATCHES';
+
+    public const string SKIPPED_STAGE_MEANING_SENTENCES = 'MEANING_SENTENCES';
+
+    public const string SKIPPED_STAGE_PLACE_COUNTS = 'PLACE_COUNTS';
+
+    public const string SKIPPED_STAGE_FACETS = 'FACETS';
+
+    /**
+     * @var string[] What the service left out of this answer to stay fast or because a part did not answer: `MEANING`
+     *     (no query vector in time: words and names only), `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,
+     *     `FACETS` (past `search.enrichmentBudgetMilliseconds`). The ranking and the quality cut always run; empty
+     *     for a complete answer and from services before the one that sends it
+     */
+    public array $skippedStages = [];
+
+    /**
+     * @var string|null The stages of the search and their milliseconds in `Server-Timing` form (`translate;dur=2,
+     *     service;dur=640, …, service-run;dur=600, service-content-embed;dur=1, …`): the host's stages, then the drive
+     *     service's prefixed `service-`; for admin screens and measurements
+     */
+    public ?string $searchTimings = null;
+
     /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
      *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending

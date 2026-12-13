@@ -91,6 +91,23 @@ class DriveNodesGetResponseDto extends RestResponseDto
     public bool $isMeaningUncertain = false;
 
     /**
+     * @var string[] What the service left out of this answer to stay fast or because a part did not answer: `MEANING`
+     *     (no query vector in time: words and names only), `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,
+     *     `FACETS` (past `search.enrichmentBudgetMilliseconds`). The ranking and the quality cut always run; empty
+     *     for a complete answer and from services before the one that sends it
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public array $skippedStages = [];
+
+    /**
+     * @var string|null The stages of the search and their milliseconds in `Server-Timing` form (`translate;dur=2,
+     *     service;dur=640, …, service-run;dur=600, service-content-embed;dur=1, …`): the host's stages, then the drive
+     *     service's prefixed `service-`; for admin screens and measurements
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $searchTimings = null;
+
+    /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
      *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending
      *     translation); null when it was translated, is pending, not short or the host does not translate

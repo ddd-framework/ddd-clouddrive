@@ -134,6 +134,9 @@ class DriveSearchService extends Service
         $driveSearchResult->isQualityCutApplied = (bool)$driveServiceResponse->get('isQualityCutApplied');
         $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchResult->isMeaningUncertain = (bool)$driveServiceResponse->get('isMeaningUncertain');
+        $driveSearchResult->skippedStages = array_values(array_filter(array_map('strval', (array)($driveServiceResponse->get('skippedStages') ?? [])), static fn (string $stage): bool => $stage !== ''));
+        $searchTimings = $driveServiceResponse->get('searchTimings');
+        $driveSearchResult->searchTimings = is_string($searchTimings) && $searchTimings !== '' ? $searchTimings : null;
         $driveSearchResult->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
         $driveSearchResult->queryTranslationPending = $driveSearchQueryTranslation->isPending;
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Search answers: skipped stages and timings, translation prompt
+
+- **feat: `DriveSearchResult::$skippedStages`** (`DriveSearchResult::SKIPPED_STAGE_MEANING`, `SKIPPED_STAGE_FURTHER_MATCHES`,
+  `SKIPPED_STAGE_MEANING_SENTENCES`, `SKIPPED_STAGE_PLACE_COUNTS`, `SKIPPED_STAGE_FACETS`) and
+  **`DriveSearchResult::$searchTimings`**, on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto` too:
+  what the drive service left out of the answer, and the stages with their milliseconds in `Server-Timing` form (the
+  host's `translate`, `service`, `rank`, … then the service's prefixed `service-`;
+  `CloudDriveControllerTrait::buildSearchTimings()`). The host's route need not pass the header on.
+- **fix: the query translation prompt asks for the other languages only**, never the query's own spelling ("lernkartne"
+  -> "lernkarten" made the typo a translation hit). A drive service from 3.13.0 also treats such a term as the
+  correction.
+
+Host notes: nothing to change; a prompt override in the app (`AI/Prompts/CloudDrive/Search/QueryTranslation.md`)
+should take the new rule.
+
 ## 2.12.0 (2026-12-13)
 
 ### Query translation and corrections

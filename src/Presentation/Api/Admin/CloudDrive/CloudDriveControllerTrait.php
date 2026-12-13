@@ -668,6 +668,7 @@ trait CloudDriveControllerTrait
         $this->applyHostStepsToListItems($responseDto->items);
         $stageMilliseconds['hostSteps'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->logSlowSearch('/spaces/' . $requestDto->driveSpaceId . '/search', $stageMilliseconds);
+        $responseDto->searchTimings = static::buildSearchTimings($stageMilliseconds, $responseDto->searchTimings);
         return $responseDto;
     }
 
@@ -704,6 +705,7 @@ trait CloudDriveControllerTrait
         $this->applyHostStepsToListItems($responseDto->items);
         $stageMilliseconds['hostSteps'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->logSlowSearch('/search', $stageMilliseconds);
+        $responseDto->searchTimings = static::buildSearchTimings($stageMilliseconds, $responseDto->searchTimings);
         return $responseDto;
     }
 
@@ -1243,6 +1245,24 @@ trait CloudDriveControllerTrait
             $stages[] = $stage . '=' . $milliseconds;
         }
         DDDService::instance()->getLogger()->warning('[CloudDrive] screen search ' . $route . ' took ' . $totalMilliseconds . ' ms: ' . implode(' ', $stages));
+    }
+
+    /**
+     * The stages of a screen search in `Server-Timing` form: the host's (`translate`, `service`, `rank`, `hostSteps`,
+     * `total`), then the drive service's own (its `searchTimings`) prefixed `service-`
+     *
+     * @param array<string, int> $stageMilliseconds stage => milliseconds (method-local map)
+     */
+    public static function buildSearchTimings(array $stageMilliseconds, ?string $serviceTimings): string
+    {
+        $timings = [];
+        foreach ($stageMilliseconds + ['total' => array_sum($stageMilliseconds)] as $stage => $milliseconds) {
+            $timings[] = $stage . ';dur=' . $milliseconds;
+        }
+        foreach (array_filter(array_map('trim', explode(',', (string)$serviceTimings))) as $serviceTiming) {
+            $timings[] = 'service-' . $serviceTiming;
+        }
+        return implode(', ', $timings);
     }
 
     /** Names (one batch) and thumbnail URLs of a list answer */

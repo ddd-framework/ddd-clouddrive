@@ -246,6 +246,10 @@ export interface DriveNodesResponse {
   placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
+  /** What the service left out to stay fast: `MEANING`, `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`, `FACETS`. The ranking and the cut always run. */
+  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
+  /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
+  searchTimings?: string | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
@@ -1308,6 +1312,10 @@ export interface DriveCrossSpaceSearchResponse {
   placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
+  /** What the service left out to stay fast: `MEANING`, `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`, `FACETS`. The ranking and the cut always run. */
+  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
+  /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
+  searchTimings?: string | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
