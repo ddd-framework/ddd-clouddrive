@@ -888,7 +888,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             return $this->getExternalDriveAgentStoreService()->readDriveFileContent($callProvenance, $agentDrivePath, $maxBytes);
         }
         $driveSpace = $this->requireSpaceOfMount($agentDriveMount);
-        $this->commitUncommittedSource($callProvenance, $agentDriveMount, $driveSpace, $agentDrivePath);
+        // a saved, uncommitted change of the own drive is committed first: one flush and one read of the entries
+        $this->commitUncommittedSources($callProvenance, [$agentDrivePath]);
         $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
             throw new NotFoundException(static::appendNumberedFileHint(sprintf('%s does not exist. Check the path with listFiles.', $agentDrivePath->getWorkspacePath()), $agentDrivePath->argument));

@@ -262,7 +262,10 @@ class CloudDriveAgentConversationFileStatesProviderService extends Service imple
         return $listItemsByNodeId;
     }
 
-    /** The id of the live node at the path of the space as the reader reads it; null when there is none */
+    /**
+     * The id of the live node at the path of the space as the reader reads it (C6 only: its state comes from the list
+     * item of the batch after it); null when there is none
+     */
     protected function findNodeIdOfPath(int $driveSpaceId, string $path): ?int
     {
         $path = trim(trim($path), '/');
@@ -271,8 +274,7 @@ class CloudDriveAgentConversationFileStatesProviderService extends Service imple
         }
         $driveSpace = new DriveSpace();
         $driveSpace->id = $driveSpaceId;
-        $driveNode = $this->getDriveNodesService()->findNodeByPath($driveSpace, $path);
-        return $driveNode instanceof DriveNode && $driveNode->id !== null && !$driveNode->isTrashed() ? (int)$driveNode->id : null;
+        return $this->getDriveNodesService()->findNodeIdByPath($driveSpace, $path);
     }
 
     /** The state of a node by its list item; no item (gone, trashed, not readable on its own) is MISSING */

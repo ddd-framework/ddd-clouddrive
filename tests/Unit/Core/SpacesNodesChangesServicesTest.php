@@ -121,7 +121,7 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
         $this->assertSame(5, $this->asUser(fn() => $driveSpacesService->requireSpaceWithRight(5, DriveScopeGrant::RIGHT_WRITE))->id);
         $this->assertSame('/api/drive/spaces/5', $this->findRequestPath(0));
 
-        $this->queueJson('{"driveSpace":{"id":5,"audience":"INTERNAL"},"item":{"id":5,"canWrite":true,"canManage":false}}');
+        // the same caller's second read of the space is answered by the client's read memo (no queued answer needed)
         try {
             $this->asUser(fn() => $driveSpacesService->requireSpaceWithRight(5, DriveScopeGrant::RIGHT_MANAGE));
             $this->fail('MANAGE without canManage must be refused.');
@@ -129,6 +129,9 @@ class SpacesNodesChangesServicesTest extends DriveClientServicesTestCase
             $this->addToAssertionCount(1);
         }
 
+        $this->assertCount(1, $this->requests, 'the MANAGE check reused the kept answer');
+        // the memo keeps the space a few seconds: a space gone since is seen once it is emptied (a write, a new job)
+        static::getDriveServiceClient()->forgetReadMemo();
         $this->responseQueue[] = new MockResponse('{"reasonCode":"SPACE_NOT_FOUND"}', ['http_code' => 404]);
         $this->expectException(NotFoundException::class);
         $this->asUser(fn() => $driveSpacesService->requireSpaceWithRight(5));

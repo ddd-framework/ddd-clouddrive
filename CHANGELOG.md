@@ -2,7 +2,38 @@
 
 ## Unreleased
 
+### Agent step drive calls
+
+- **feat: fewer drive calls per agent step.** One step of an agent conversation (the mounts of its context, a
+  listing, a read, the cards of three files, a copy, the file states of the results) made 55–59 drive calls; it makes
+  25–31 now (`tests/Unit/Agents/AgentStepDriveCallsTest.php`, `DRIVE_STEP_REPORT=1` prints the table per step):
+  - **Read memo of the client:** `DriveServiceClient` answers a repeated read of `GET /spaces/{id}`,
+    `POST /spaces/query`, `GET /system/spaces/keys/{key}` (a missing key too), `GET /spaces/{id}/newestWorkingCopy`
+    and the working copy of a key (`PUT /spaces/{id}/workingCopies/{key}`) from the process for 10 s, `GET /nodes/{id}`
+    and `GET /spaces/{id}/resolve` for 3 s (`DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE`). The key holds
+    the tenant (URL and credential), the database scope and the call context's claims (principal, audience, grants):
+    an answer is never reused for another caller. Every write of the client (anything but GET, HEAD and the query
+    POSTs of `DriveServiceClient::READ_ONLY_POST_ROUTES`) empties it, and so do a new worker job
+    (`WorkerStateResetterInterface`) and a switch of the database scope (`ScopeBoundServiceStateInterface`).
+  - **Paths of the file states by C6 alone** (`DriveNodesService::findNodeIdByPath()`): the states come from the one
+    C1 batch by node ids after it, no `GET /nodes/{id}` per path.
+  - **A read commits its uncommitted source with one read of the entries** (`commitUncommittedSources()`, as the
+    cards and copies do), not two.
+- **feat: the drive's calls are counted by route:** `DriveServiceClient::findCallCountsOfProcess()`
+  (`DriveRouteCallCounts`: sent attempts and memo hits per route since the process started). Beside the next
+  ddd-agents release the turn's `turnEnd` event carries them as `outboundCalls.clouddrive` (`CloudDriveOutboundCallCountsProviderService`),
+  printed per turn by `app:agent:inspect <id> --outbound-calls`.
+
 ### Host / operator
+
+- **The read memo is on by default.** A read of the same caller within its seconds no longer reaches the service: a
+  space, a node or a path another party changed is seen after at most 10 s (spaces), 3 s (nodes, paths), or at once
+  after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it
+  off) and `readMemoSecondsByRoute` (route template → seconds; 0 removes a route). A host that knows of a change
+  made elsewhere calls `DriveServiceClient::forgetReadMemo()`.
+- **Route template of a working copy by key:** `DriveServiceClient::buildRouteTemplate()` names
+  `PUT /spaces/{id}/workingCopies/<key>` as `PUT /spaces/{id}/workingCopies/{key}` (the request budget's message and
+  the counts).
 
 - **Narrow `previewState` / `previewKinds` when spreading generated rows into `DriveNodeListItem`:** a host whose
   generated API types give a drive row's `previewState` as `string` and `previewKinds` as `string[]` cannot spread

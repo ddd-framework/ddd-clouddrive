@@ -141,6 +141,27 @@ class DriveNodesService extends EntitiesService
     }
 
     /**
+     * The id of the live node at a path below the root (C6 alone: no C7 of the node); null when a segment is missing or
+     * for the root ('')
+     *
+     * @throws BadRequestException
+     */
+    public function findNodeIdByPath(DriveSpace $driveSpace, string $path): ?int
+    {
+        $path = implode('/', static::splitPath($path));
+        if ($path === '') {
+            return null;
+        }
+        try {
+            $driveServiceResponse = $this->readFromService('GET', '/spaces/' . (int)$driveSpace->id . '/resolve', ['path' => $path]);
+        } catch (DriveLocationNotFoundException|DriveServiceNotFoundException) {
+            return null;
+        }
+        $driveNodeListItem = $driveServiceResponse->hydrate('item', DriveNodeListItem::class);
+        return $driveNodeListItem instanceof DriveNodeListItem && $driveNodeListItem->id > 0 ? (int)$driveNodeListItem->id : null;
+    }
+
+    /**
      * C9: the folder at the path, created with every missing parent. `$actorPrincipalKey` and `$workingCopyKey` are
      * kept for the callers of 0.9: the service takes the actor from the call context.
      *

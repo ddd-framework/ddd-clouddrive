@@ -247,7 +247,10 @@ collation.
    `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30 (idle and
    connect timeout of one call), `maxDurationSeconds` 0 (total time of one call, 0 = unlimited), `maxAttempts`
    3, `retryBaseDelayMilliseconds` 200, `transientRefusalWaitSeconds` 20, `transientRefusalWaitSecondsInWebRequest` 2,
-   `transientRefusalRetryAfterSeconds` 5, `requestBudgetPerMinute` 600 (0 = none), `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
+   `transientRefusalRetryAfterSeconds` 5, `requestBudgetPerMinute` 600 (0 = none), `readMemoEnabled` true (repeated
+   reads of the same caller answered from the process for a few seconds, emptied by every write),
+   `readMemoSecondsByRoute` (route template → seconds, 0 removes a route; defaults
+   `DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE`), `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
    `clientCertificatePath`, `clientKeyPath`), `agentFileSink` (`maxConcurrentWrites` 4, `writeSlotWaitSeconds` 60),
    `content` (`deliveryMode`,
    `accelInternalPrefix`, `previewUrlWindowSeconds` 3600), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
