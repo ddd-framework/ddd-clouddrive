@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Search parts are required in the API schema
+
+- **fix: `DriveTextRange::$start`, `DriveTextRange::$length` and `DriveSearchPassage::$passage` carry `#[Required]`**: they are always sent, so a TypeScript SDK generated from the OpenAPI document types them as required and its rows fit the drive screen's own types without a mapper.
+
 ### `isReadByOcr` is not known past the passage limit
 
 - **fix: `DriveNodeListItem::$isReadByOcr` is `?bool`, null by default**: false said "not read by OCR" also for a hit

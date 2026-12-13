@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Entities\Nodes;
 
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Presentation\Base\OpenApi\Attributes\Required;
 
 /** A further place in a file that matched a search (besides the hit's own passage): another page, slide, sheet or line. */
 class DriveSearchPassage extends ValueObject
 {
     /** @var string The text around the match, cut at word boundaries */
+    #[Required]
     public string $passage = '';
 
     /** @var int|null The page, slide or sheet (1-based) */
