@@ -6,9 +6,9 @@ the Composer package `mgamadeus/ddd-clouddrive` (same repository, same version, 
 | Entry | What it holds | Peers |
 |---|---|---|
 | `@mgamadeus/ddd-clouddrive` | `createCloudDriveApi({ baseApi, apiPrefix, audience?, externalApiPrefix? })` — the drive routes of `CloudDriveControllerTrait` (and, with `externalApiPrefix`, of `CloudDriveExternalControllerTrait`) injected into the host's RTK Query api; `createCloudDriveApi({ baseApi, apiPrefixOf, externalApiPrefixOf?, audience? })` — one injection for a prefix per scope, `forScope(scope)` answers each scope's api ([Prefix per scope](#prefix-per-scope)) — and the payload types | `@mgamadeus/ddd-admin-ui` |
-| `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui` ≥ 0.15.0, `react`, `lucide-react` ≥ 1.57.0 |
+| `@mgamadeus/ddd-clouddrive/screen` | `CloudDriveScreen` (the file manager of `@mgamadeus/ddd-admin-ui/files` bound to the drive: spaces, folders, upload, versions, trash, activity, accesses, URL state, path bar), `CloudDriveSpacePicker`, `useCloudDriveFileAdapter`, the file actions and the mapping helpers | `@mgamadeus/ddd-admin-ui` ≥ 0.22.0, `react`, `lucide-react` ≥ 1.57.0 |
 | `@mgamadeus/ddd-clouddrive/agents` | `createCloudDriveCardsSource({ baseApi, apiPrefix, screenRoute?, buildDriveScreenHref?, buildCardOpenLink?, texts?, translate? })` — the store behind the `DriveFiles` cards of `@mgamadeus/ddd-agents` — and `buildDriveScreenHref()` | `@mgamadeus/ddd-agents` (optional) |
-| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api?, screenRoute?, fileHeaderVariant?, folderCanvasBody?, renderFolderThumbnailRow?, loadFolderFacts?, translateFolderCard?, kinds?, widgets?, storeOpener?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` (or the parts alone: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`) — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` | `@mgamadeus/ddd-agents` ≥ 0.17.0, `@mgamadeus/ddd-admin-ui` ≥ 0.15.0, `react`, `lucide-react` ≥ 1.57.0 |
+| `@mgamadeus/ddd-clouddrive/canvas` | `registerCloudDriveCanvases({ api?, screenRoute?, fileHeaderVariant?, folderCanvasBody?, renderFolderThumbnailRow?, loadFolderFacts?, translateFolderCard?, kinds?, widgets?, storeOpener?, loadPdfJs?, loadCodeHighlighter?, renderMarkdown? })` (or the parts alone: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`) — a file of a `DriveFiles` block opens in the canvas beside the agent chat (the file viewer of `@mgamadeus/ddd-admin-ui/files`, a text file can be edited there), a folder as a compact file manager; the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` | `@mgamadeus/ddd-agents` ≥ 0.17.0, `@mgamadeus/ddd-admin-ui` ≥ 0.22.0, `react`, `lucide-react` ≥ 1.57.0 |
 | `@mgamadeus/ddd-clouddrive/styles.css` | the package's own stylesheet (the `DriveFolder` card; plain CSS, no Tailwind): import it once in the chat app | none |
 | `@mgamadeus/ddd-clouddrive/pure` | the request builders of every route (`buildCloudDriveRequests(apiPrefix, externalApiPrefix?)`, `defaultExternalApiPrefixOf`, type `CloudDriveRequest`), the upload sender (`sendDriveUpload`, `driveUploadIdempotencyKeyOf`, `DRIVE_UPLOAD_ATTEMPTS`, `DRIVE_UPLOAD_BODY_TYPE`, types `DriveUploadSender`, `DriveUploadProgress`, `DriveUploadIdentity`), `formatDriveSize`, `parseDriveTime` and the payload types — for a host that sends the requests itself ([Without React](#without-react-pure)) | none (no React, no RTK, no `@mgamadeus/ddd-admin-ui`) |
 
@@ -51,22 +51,22 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
 - A content search (a drive service with its content index): the search shows a hit's passage as its snippet
   (`p. 3: …` when the page is known, `contentSnippetOf()`), the hit carries `passage`, `page` and `matchedBy`
   (`DriveNodeMatchedBy`), from drive service 3.8 also `rankClass` (`DriveSearchRankClass`), `searchScore`,
-  `nameHighlights` / `passageHighlights` (`DriveTextRange`, UTF-16 units), `pageKind`, `line`, `isBelowCut`; the
+  `nameHighlights` / `passageHighlights` (`DriveTextRange`, UTF-16 units; `start`, `length` and a further match's
+  `passage` are required in the generated types since 2.15.0), `pageKind`, `line`, `isBelowCut`; the
   answer `isQualityCutApplied`, `belowCutCount` and `scope` (`DriveSearchScope`).
 - Words in the file list's search ("Here") search names, words and meaning of the files in the open folder and every
   folder below it: `driveContentSearchArgOf()` builds `GET /spaces/{id}/search?inContent=true&inFolderId=…` (the
   space's root: the whole space), ranked by the service, paged by continuation; filters without words keep listing
   `/children`.
-- The file search (with `@mgamadeus/ddd-admin-ui` 0.21.0+, `FileManagerProps.search`): the screen passes
+- The file search (`FileManagerProps.search` of `@mgamadeus/ddd-admin-ui`, since 0.21.0; the peer floor is 0.22.0): the screen passes
   `createCloudDriveFileSearchHook(api, contextRef)` as `search`; one field over names, content and meaning, the place
   as tabs (this folder with subfolders, the area, every area, each connected drive), one list best first. From drive
-  service 3.9 a hit also carries `isReadByOcr` (a scanned page read by OCR; typed, the file search draws no mark for
-  it yet), `meaningMatchText` (the matched part of a picture's machine caption) and the answer `unreadableFileCount`.
+  service 3.9 a hit also carries `isReadByOcr` (a scanned page read by OCR; null when not known, e.g. past the service's
+  passage limit, so only false means "no scan"; typed, the file search draws no mark for it yet), `meaningMatchText` (the matched part of a picture's machine caption) and the answer `unreadableFileCount`.
   From 2.15.0 the hook also passes `orderedBy`, `originalQueryHadNoHits` and each hit's `translatedTerm` (admin-ui
   0.22.0 draws "Search for X instead", "Newest first", "via translation"), sends `literalQuery` for "Search for X
   instead", asks counts the service skipped under load once more quietly, asks a filter without words on connected
-  drives too, and puts a failure's text into `errorDetail`. An older admin-ui ignores `search` and keeps the search
-  above. Mapping helpers in `cloudDriveFileSearch.ts` (skill
+  drives too, and puts a failure's text into `errorDetail`. Mapping helpers in `cloudDriveFileSearch.ts` (skill
   reference `web-screen-and-places.md`).
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the

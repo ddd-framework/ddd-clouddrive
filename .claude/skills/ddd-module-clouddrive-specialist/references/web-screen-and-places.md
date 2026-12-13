@@ -2,7 +2,7 @@
 
 The npm package `@mgamadeus/ddd-clouddrive` (same version as the Composer package; `web/README.md` is the manual).
 This file covers the places navigator, the search over every place, connected drives in the screen and the file
-canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.15 (the file manager's paste and folder intake since 0.15; the list's `FileListFailure`, the filters'
+canvas head. Version floors: `@mgamadeus/ddd-admin-ui` 0.22 (the file search's release 2 fields since 0.22, `FileManagerProps.search` since 0.21; the file manager's paste and folder intake since 0.15; the list's `FileListFailure`, the filters'
 `useTypeCounts`, `fileTypeCountsOf`, `fileAreaMarkOf` and `FILE_NAVIGATOR_ROW_CLASS` since 0.13; the file manager's
 `navigator`, `renderOverview`,
 `renderAreaHeader`, `renderAreaLock`, `areaSearch`, the viewer's `headerContainer`, `hasNoSize`; since 0.10, and the
@@ -68,8 +68,8 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   each usable connected drive in its own request, at once; each place shows as it answers; a place not searched names
   why and its next step (`externalDriveNotSearchedReasonOf()`). Helpers `cloudDriveSearchPlanOf()`,
   `cloudDriveSearchGroupsOf()`, `driveSearchFiltersOf()`.
-- **File search** (`createCloudDriveFileSearchHook(api, contextRef)`, passed as `FileManagerProps.search` of an
-  admin-ui 0.21.0+ with `FileSearch`; an older admin-ui keeps the search over every place above): one field over names,
+- **File search** (`createCloudDriveFileSearchHook(api, contextRef)`, passed as `FileManagerProps.search` of
+  admin-ui's `FileSearch`, since 0.21.0, the floor is 0.22.0): one field over names,
   content and meaning, the place as tabs. Only the place of the list is asked: the open folder with its subfolders and
   the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive

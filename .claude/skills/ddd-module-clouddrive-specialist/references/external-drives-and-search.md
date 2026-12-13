@@ -304,7 +304,7 @@ Every content search looks at names, words and meaning; the scope only says wher
 |---|---|
 | `DriveNodeListItem::$rankClass` | the hit's class, best first (`DriveNodeListItem::RANK_CLASSES`): `DriveNodeListItem::RANK_CLASS_EXACT_NAME` (the name, with or without extension, is the query), `DriveNodeListItem::RANK_CLASS_NAME_PREFIX`, `DriveNodeListItem::RANK_CLASS_PHRASE` (the words as one phrase in name, description or tags), `DriveNodeListItem::RANK_CLASS_ALL_WORDS` (every content word of the query), `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS`, `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (release 2, below), `DriveNodeListItem::RANK_CLASS_MEANING`, `DriveNodeListItem::RANK_CLASS_SOME_WORDS`. The answer is ordered by class, then by score |
 | `DriveNodeListItem::$searchScore` | the score inside the class (fusion of name, words and meaning); comparable within one answer only |
-| `DriveNodeListItem::$nameHighlights`, `DriveNodeListItem::$passageHighlights` | `DriveTextRanges` of `DriveTextRange` (`start`, `length`) in UTF-16 code units (`text.slice(start, start + length)` in JavaScript): the whole words holding a query word (a name also inside words: `Lernkarten` for `karten`). Built by `DriveTextRanges::findWordRanges()` |
+| `DriveNodeListItem::$nameHighlights`, `DriveNodeListItem::$passageHighlights` | `DriveTextRanges` of `DriveTextRange` (`start`, `length`; both `#[Required]`, so a generated SDK types them as required) in UTF-16 code units (`text.slice(start, start + length)` in JavaScript): the whole words holding a query word (a name also inside words: `Lernkarten` for `karten`). Built by `DriveTextRanges::findWordRanges()` |
 | `DriveNodeListItem::$pageKind`, `DriveNodeListItem::$line` | what `page` counts (`DriveNodeListItem::PAGE_KIND_PAGE`, `DriveNodeListItem::PAGE_KIND_SLIDE`, `DriveNodeListItem::PAGE_KIND_SHEET`); the 1-based line of a passage in a text without pages |
 | `DriveNodeListItem::$isBelowCut` | the hit is below the quality cut: answered only with `includeBelowCut=true` (`DriveSearchRequest::$includeBelowCut`, the request DTOs' `includeBelowCut`), after the others |
 | `DriveSearchResult::$isQualityCutApplied`, `DriveSearchResult::$belowCutCount` (and the admin answers) | the cut ran; how many hits it left out |
@@ -336,7 +336,7 @@ and the admin routes); an older service ignores them and answers its defaults (n
 
 Further answer fields: `DriveNodeListItem::$folderNames` (the folders from the space's root down to the hit's folder),
 `DriveNodeListItem::$furtherMatches` (`DriveSearchPassages` of `DriveSearchPassage`: further passages of the same
-file, with page and highlights), `DriveNodeListItem::$meaningMatchText` with `DriveNodeListItem::$meaningMatchRange`
+file, with page and highlights; `DriveSearchPassage::$passage` is `#[Required]`), `DriveNodeListItem::$meaningMatchText` with `DriveNodeListItem::$meaningMatchRange`
 (the sentence of the passage closest to the query, its range in UTF-16 code units),
 `DriveSearchResult::$isMeaningUncertain` (only meaning hits, too close together to tell a match from noise: all lie
 below the cut, `belowCutCount` names them: "nothing certain found, show N weak hits") and
