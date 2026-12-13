@@ -69,6 +69,10 @@ describe('drive payloads as file manager views', () => {
     assert.equal('hasSanitizedImage' in driveFileViewOf(file({ name: 'logo.svg', hasSanitizedImage: false }), ROOT), false);
     assert.equal('hasSanitizedImage' in driveFileViewOf(file({ name: 'logo.svg' }), ROOT), false, 'an older server: no picture');
     assert.equal(driveFileViewOf(file({ name: 'letter.docx', hasPdfRendition: true }), ROOT).hasPdfRendition, true);
+    const heic = driveFileViewOf(file({ name: 'photo.heic', tileUrl: '/c/tile', previewUrl: '/c/preview', thumbnailUrl: null }), ROOT) as unknown as Record<string, unknown>;
+    assert.equal(heic.tileUrl, '/c/tile', 'the service\'s tile picture');
+    assert.equal(heic.previewUrl, '/c/preview');
+    assert.equal('tileUrl' in driveFileViewOf(file({ name: 'photo.png' }), ROOT), false, 'an older server: no tile picture');
   });
 
   it('derives the family and extension when the server sends none', () => {

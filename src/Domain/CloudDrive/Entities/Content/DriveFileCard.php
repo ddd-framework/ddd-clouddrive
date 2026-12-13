@@ -57,6 +57,30 @@ class DriveFileCard extends ValueObject
     /** @var string|null The AI mark of a picture (`AIImageKind`: GENERATED or EDITED); null when it carries none or the server is older */
     public ?string $aiImageKind = null;
 
+    /** @var string|null The previews of a released picture (PENDING, RUNNING, READY, FAILED, NOT_APPLICABLE); null for other files and older servers */
+    public ?string $previewState = null;
+
+    /** @var string[] The READY preview kinds (THUMBNAIL, TILE, PREVIEW) */
+    public array $previewKinds = [];
+
+    /** @var int|null The version the previews belong to */
+    public ?int $previewVersionId = null;
+
+    /** @var string|null A tiny `data:image/webp;base64,…` picture to show while the thumbnail loads */
+    public ?string $previewPlaceholder = null;
+
+    /** @var int|null Width of the largest READY preview */
+    public ?int $previewWidth = null;
+
+    /** @var int|null Height of the largest READY preview */
+    public ?int $previewHeight = null;
+
+    /** @var string|null The host's URL of the 960 px WebP preview (a tile), when READY; also for HEIC and SVG */
+    public ?string $tileUrl = null;
+
+    /** @var string|null The host's URL of the 2048 px WebP preview (a large view), when READY; also for HEIC and SVG */
+    public ?string $previewUrl = null;
+
     /** @var string|null The host's deep link into its drive screen (`CloudDrive.settings.adminLinkTemplate`); null without a template */
     public ?string $adminLink = null;
 

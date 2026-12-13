@@ -6,6 +6,7 @@ namespace DDD\Tests\CloudDrive\Unit\Presentation;
 
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
@@ -61,6 +62,31 @@ class DrivePreviewUrlsUnitTest extends TestCase
         $this->assertNull($driveNodeListItem->thumbnailUrl, 'a screen would open the original inline');
         $this->assertSame(DriveContentToken::DERIVATIVE_TILE, $this->readTokenOfUrl((string)$driveNodeListItem->tileUrl)?->derivativeKind);
         $this->assertSame(DriveContentToken::DERIVATIVE_PREVIEW, $this->readTokenOfUrl((string)$driveNodeListItem->previewUrl)?->derivativeKind);
+    }
+
+    public function testAFileCardWithReadyPreviewsGetsTheirUrls(): void
+    {
+        $driveFileCard = new DriveFileCard();
+        $driveFileCard->reference = 'drive/21';
+        $driveFileCard->contentType = 'image/jpeg';
+        $driveFileCard->previewState = 'READY';
+        $driveFileCard->previewKinds = ['THUMBNAIL', 'TILE', 'PREVIEW'];
+        $driveFileCard->previewVersionId = 44;
+        (new DriveHostUrlsService())->applyToFileCard($driveFileCard);
+        $this->assertSame(DriveContentToken::DERIVATIVE_THUMBNAIL, $this->readTokenOfUrl((string)$driveFileCard->thumbnailUrl)?->derivativeKind);
+        $this->assertSame(DriveContentToken::DERIVATIVE_TILE, $this->readTokenOfUrl((string)$driveFileCard->tileUrl)?->derivativeKind);
+        $this->assertSame(DriveContentToken::DERIVATIVE_PREVIEW, $this->readTokenOfUrl((string)$driveFileCard->previewUrl)?->derivativeKind);
+        $this->assertNull($this->readTokenOfUrl((string)$driveFileCard->inlineUrl)?->derivativeKind, 'the inline URL stays the original');
+
+        $heicCard = new DriveFileCard();
+        $heicCard->reference = 'drive/22';
+        $heicCard->contentType = 'image/heic';
+        $heicCard->previewState = 'READY';
+        $heicCard->previewKinds = ['THUMBNAIL', 'TILE'];
+        $heicCard->previewVersionId = 45;
+        (new DriveHostUrlsService())->applyToFileCard($heicCard);
+        $this->assertNull($heicCard->thumbnailUrl);
+        $this->assertNotNull($heicCard->tileUrl);
     }
 
     public function testItemsWithoutReadyPreviewsKeepTheThumbnailOfTheOriginal(): void

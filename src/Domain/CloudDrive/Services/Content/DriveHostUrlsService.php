@@ -204,6 +204,29 @@ class DriveHostUrlsService extends Service
         if (UntrustedContentHeaders::isInlineContentType($driveFileCard->contentType)) {
             $driveFileCard->thumbnailUrl = $driveFileCard->inlineUrl;
         }
+        $this->applyPreviewUrlsToFileCard($driveFileCard, $driveNodeId);
+    }
+
+    /**
+     * The preview URLs of a file card whose previews are READY, as {@see applyPreviewUrlsToListItem()}: the thumbnail
+     * becomes the 320 px preview (JPEG, PNG, GIF, WebP only), `tileUrl` / `previewUrl` the 960 / 2048 px ones
+     */
+    public function applyPreviewUrlsToFileCard(DriveFileCard $driveFileCard, int $driveNodeId): void
+    {
+        if ($driveFileCard->previewState !== self::PREVIEW_STATE_READY || $driveFileCard->previewVersionId === null || $driveFileCard->previewKinds === []) {
+            return;
+        }
+        $now = time();
+        $previewKinds = $driveFileCard->previewKinds;
+        if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true) && UntrustedContentHeaders::isInlineContentType($driveFileCard->contentType)) {
+            $driveFileCard->thumbnailUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
+        }
+        if (in_array(DriveContentToken::DERIVATIVE_TILE, $previewKinds, true)) {
+            $driveFileCard->tileUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
+        }
+        if (in_array(DriveContentToken::DERIVATIVE_PREVIEW, $previewKinds, true)) {
+            $driveFileCard->previewUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
+        }
     }
 
     /**

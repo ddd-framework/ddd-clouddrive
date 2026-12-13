@@ -52,6 +52,11 @@
   picture for the window. Items without READY previews keep the thumbnail of the original. Web types:
   `DrivePreviewState`, `DrivePreviewKind` and the new fields of `DriveNodeListItem`.
 
+  File cards (`DriveFileCard`) carry the same preview fields and get `tileUrl` / `previewUrl` too
+  (`DriveHostUrlsService::applyPreviewUrlsToFileCard()`). The web parts hand `tileUrl` / `previewUrl` on to the file
+  manager (`@mgamadeus/ddd-admin-ui` with tile and preview pictures draws them), to the agents' `DriveFiles` cards, to
+  the folder card's thumbnail row and to the file canvas.
+
   **Host:** nothing to do: no new route (the content route serves the previews), no schema step. Optional setting
   `CloudDrive.settings.content.previewUrlWindowSeconds`. A screen shows `previewPlaceholder` while the thumbnail loads
   and reserves the tile's aspect from `previewWidth` / `previewHeight`.

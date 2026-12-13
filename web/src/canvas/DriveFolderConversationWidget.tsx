@@ -146,7 +146,9 @@ const useThumbnailUrls = (api: CloudDriveApi | null | undefined, facts: DriveFol
   if (!cards || cards.length === 0) return NO_THUMBNAIL_URLS;
   const thumbnailUrlsByReference: Record<string, string> = {};
   for (const card of cards) {
-    if (card.thumbnailUrl) thumbnailUrlsByReference[card.reference] = card.thumbnailUrl;
+    // a small picture: the thumbnail, else the service's tile picture (a HEIC or SVG picture has no thumbnail)
+    const thumbnailUrl = card.thumbnailUrl ?? card.tileUrl;
+    if (thumbnailUrl) thumbnailUrlsByReference[card.reference] = thumbnailUrl;
   }
   return thumbnailUrlsByReference;
 };

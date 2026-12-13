@@ -140,6 +140,9 @@ export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | nu
   ...driveNewestVersionReasonOf(item),
   hasWorkingCopyChanges: item.hasWorkingCopyChanges === true,
   thumbnailUrl: item.thumbnailUrl ?? null,
+  // the service's pictures of a picture (@mgamadeus/ddd-admin-ui with tileUrl / previewUrl; an older file manager ignores them)
+  ...(item.tileUrl ? { tileUrl: item.tileUrl } : {}),
+  ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
   ...(item.hasPdfRendition === true ? { hasPdfRendition: true } : {}),
   ...(item.hasSanitizedImage === true ? { hasSanitizedImage: true } : {}),
   uploadedBy: item.createdByName ?? null,

@@ -317,6 +317,12 @@ stays the same for half the window and is valid for at least the window (`DriveH
 so a second visit is served from the browser's cache and a tile scrolled to later still loads. The fetch asks E3 for
 the preview with `cacheUntil` = the token's end; the service answers `private, max-age, immutable`, which the stream
 passes on. Every other item (no previews yet, FAILED, an older service) keeps the thumbnail of the original as before.
+File cards carry the same fields (`DriveFileCard::$previewState`, `DriveFileCard::$previewKinds`,
+`DriveFileCard::$previewVersionId`, `DriveFileCard::$previewPlaceholder`, `DriveFileCard::$previewWidth`,
+`DriveFileCard::$previewHeight`) and get `DriveFileCard::$tileUrl` / `DriveFileCard::$previewUrl` the same way
+(`DriveHostUrlsService::applyPreviewUrlsToFileCard()`); `inlineUrl` and `downloadUrl` stay the original. The web parts
+pass `tileUrl` / `previewUrl` on: the drive screen's file views, the agents' `DriveFiles` cards, the folder card's
+thumbnail row (thumbnail, else tile picture) and the file canvas (a HEIC picture with a preview opens).
 
 The nginx block for `x-accel` (internal location, credential from the host's secret, redacted log format, error log at
 `crit`, buffering off) is in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet; copy it from there. nginx resolves the

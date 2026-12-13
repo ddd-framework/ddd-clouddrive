@@ -114,6 +114,9 @@ const toAgentCard = (
   downloadUrl: card.downloadUrl ?? null,
   ...(card.hasPdfRendition === true ? { hasPdfRendition: true } : {}),
   ...(card.hasSanitizedImage === true ? { hasSanitizedImage: true } : {}),
+  // the service's pictures of a picture (ddd-agents with tileUrl / previewUrl draws them; an older one ignores them)
+  ...(card.tileUrl ? { tileUrl: card.tileUrl } : {}),
+  ...(card.previewUrl ? { previewUrl: card.previewUrl } : {}),
 });
 
 /** How long before `urlsExpireAt` a URL counts as expired: the click, the redirect and the bucket's clock. */

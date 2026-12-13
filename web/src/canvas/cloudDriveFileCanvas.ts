@@ -21,6 +21,8 @@ export const CLOUD_DRIVE_STORE_NAME = 'clouddrive';
  */
 export const cloudDriveFileCanvasReferenceOf = (
   card: Pick<DriveFileCard, 'reference' | 'name' | 'isFolder' | 'contentType' | 'thumbnailUrl'> & {
+    /** The service's large picture of a picture (ddd-agents cards with `previewUrl`). */
+    previewUrl?: string | null;
     hasPdfRendition?: boolean | null;
     hasSanitizedImage?: boolean | null;
   }
@@ -36,6 +38,8 @@ export const cloudDriveFileCanvasReferenceOf = (
     thumbnailUrl: card.thumbnailUrl ?? null,
     hasPdfRendition: card.hasPdfRendition === true,
     hasSanitizedImage: card.hasSanitizedImage === true,
+    // the service's large picture stands in for a picture the browser cannot show (@mgamadeus/ddd-admin-ui with previewUrl)
+    ...(card.previewUrl ? { previewUrl: card.previewUrl } : {}),
   });
   return kind === 'none' ? null : reference;
 };

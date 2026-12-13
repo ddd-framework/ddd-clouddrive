@@ -148,6 +148,17 @@ export interface DriveFileCard {
   inlineUrl?: string | null;
   downloadUrl?: string | null;
   thumbnailUrl?: string | null;
+  /** The 960 px WebP preview of a picture (a tile), when READY; also for HEIC and SVG. */
+  tileUrl?: string | null;
+  /** The 2048 px WebP preview of a picture (a large view), when READY; also for HEIC and SVG. */
+  previewUrl?: string | null;
+  /** The previews of a released picture, as on `DriveNodeListItem`. */
+  previewState?: DrivePreviewState | null;
+  previewKinds?: DrivePreviewKind[];
+  previewVersionId?: number | null;
+  previewPlaceholder?: string | null;
+  previewWidth?: number | null;
+  previewHeight?: number | null;
   urlsExpireAt?: string | null;
   /** The file's place in the host's drive screen (`CloudDrive.settings.adminLinkTemplate`; ddd-clouddrive ≥ 0.1.0-rc.14). */
   adminLink?: string | null;
