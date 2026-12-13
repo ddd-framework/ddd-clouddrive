@@ -344,6 +344,12 @@ class DriveNodeListItem extends ValueObject
     public ?float $meaningSimilarity = null;
 
     /**
+     * @var bool|null Some of the file's passages still wait for their meaning vectors (a backlog): found by meaning
+     *     through the parts that have one; null when not known (services before 3.15.2, hits past the passage limit)
+     */
+    public ?bool $isMeaningPending = null;
+
+    /**
      * @var DriveTextRanges|null The parts of {@see $name} that match the query's words (UTF-16 code units); null outside
      *     a content search, empty when the name does not hold a query word
      */

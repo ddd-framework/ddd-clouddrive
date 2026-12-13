@@ -19,6 +19,9 @@ class DriveSearchResult extends ValueObject
     /** The service's query embedder did not answer */
     public const string MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE = 'EMBEDDER_UNAVAILABLE';
 
+    /** The service's content index did not answer: the hits are by name only ({@see SKIPPED_STAGE_CONTENT}) */
+    public const string MEANING_SKIPPED_REASON_INDEX_UNAVAILABLE = 'INDEX_UNAVAILABLE';
+
     /** The host's language model did not translate the query within its deadline */
     public const string QUERY_TRANSLATION_SKIPPED_DEADLINE = 'DEADLINE';
 
@@ -95,6 +98,9 @@ class DriveSearchResult extends ValueObject
 
     public const string SKIPPED_STAGE_FACETS = 'FACETS';
 
+    /** The content search did not answer (its index failed or timed out): names only */
+    public const string SKIPPED_STAGE_CONTENT = 'CONTENT';
+
     /**
      * @var string[] What the service left out of this answer to stay fast or because a part did not answer: `MEANING`
      *     (no query vector in time: words and names only), `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,
@@ -124,6 +130,13 @@ class DriveSearchResult extends ValueObject
      *     below the cut); null without a meaning search and from services before 3.15.0
      */
     public ?float $bestMeaningSimilarity = null;
+
+    /**
+     * @var int|null How many hits of this page wait for part of their meaning vectors (passages indexed by words, their
+     *     meaning vectors owed by a backlog): they may rank lower by meaning than they will; null from services
+     *     before 3.15.2 and without a meaning search
+     */
+    public ?int $meaningPendingFileCount = null;
 
     /**
      * @var float|null The fifth best such similarity (the last one when fewer): how far the best stands apart from

@@ -6,6 +6,18 @@
 
 - **feat: `CloudDriveScreenProps.fileSearch`** (`Omit<FileSearchOptions, 'useFileSearch'>`): `assistantName` (the button reads "Ask Mia"), `onAsk`, `askLabel`, `showErrorDetails` and the other options of admin-ui's file search box reach it through the drive screen; the screen keeps setting the data hook and the connected drives.
 
+### Owed meaning and an unavailable content index on the search answer
+
+- **feat: `DriveSearchResult::$meaningPendingFileCount`** (also on `DriveNodesGetResponseDto` and
+  `DriveCrossSpaceSearchGetResponseDto`) **and `DriveNodeListItem::$isMeaningPending`**: the drive service (3.15.2)
+  says which hits still wait for the meaning vectors of their text (a backlog after an upload), so a low meaning
+  rank right after an upload is not read as a bad match. Optional, null from older services; not `#[Required]`.
+- **feat: `DriveSearchResult::MEANING_SKIPPED_REASON_INDEX_UNAVAILABLE` and `DriveSearchResult::SKIPPED_STAGE_CONTENT`**:
+  the service's content index did not answer and the hits are by name only. Web types: `'CONTENT'` in `skippedStages`,
+  `meaningPendingFileCount`, `isMeaningPending`.
+
+  Host notes: nothing to change; a screen may show the count of files still being read.
+
 ## 2.15.0 (2026-12-13)
 
 ### Search parts are required in the API schema

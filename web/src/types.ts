@@ -247,7 +247,7 @@ export interface DriveNodesResponse {
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
   /** What the service left out to stay fast: `MEANING`, `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`, `FACETS`. The ranking and the cut always run. */
-  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
+  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | 'CONTENT' | string)[] | null;
   /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
   searchTimings?: string | null;
   /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
@@ -256,6 +256,8 @@ export interface DriveNodesResponse {
   bestMeaningSimilarity?: number | null;
   /** The fifth best such similarity (the last one when fewer): how far the best stands apart. */
   meaningSimilarityAtRank5?: number | null;
+  /** Hits of this page whose meaning vectors are partly owed by a backlog (drive service ≥ 3.15.2). */
+  meaningPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
@@ -648,6 +650,8 @@ export interface DriveNodeListItem {
   searchScore?: number | null;
   /** The cosine similarity of the query's meaning to the hit (0 to 1), for every hit meaning found; null otherwise. */
   meaningSimilarity?: number | null;
+  /** Some passages of the file still wait for their meaning vectors; null when not known. */
+  isMeaningPending?: boolean | null;
   /** The words of the name holding a query word. */
   nameHighlights?: { elements?: DriveTextRange[] } | null;
   /** The words of `passage` holding a query word. */
@@ -1323,7 +1327,7 @@ export interface DriveCrossSpaceSearchResponse {
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
   /** What the service left out to stay fast: `MEANING`, `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`, `FACETS`. The ranking and the cut always run. */
-  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
+  skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | 'CONTENT' | string)[] | null;
   /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
   searchTimings?: string | null;
   /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
@@ -1332,6 +1336,8 @@ export interface DriveCrossSpaceSearchResponse {
   bestMeaningSimilarity?: number | null;
   /** The fifth best such similarity (the last one when fewer): how far the best stands apart. */
   meaningSimilarityAtRank5?: number | null;
+  /** Hits of this page whose meaning vectors are partly owed by a backlog (drive service ≥ 3.15.2). */
+  meaningPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */

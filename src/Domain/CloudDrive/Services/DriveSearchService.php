@@ -140,6 +140,8 @@ class DriveSearchService extends Service
         $driveSearchResult->searchTimings = is_string($searchTimings) && $searchTimings !== '' ? $searchTimings : null;
         $orderedBy = $driveServiceResponse->get('orderedBy');
         $driveSearchResult->orderedBy = is_string($orderedBy) && $orderedBy !== '' ? $orderedBy : null;
+        $meaningPendingFileCount = $driveServiceResponse->get('meaningPendingFileCount');
+        $driveSearchResult->meaningPendingFileCount = is_numeric($meaningPendingFileCount) ? (int)$meaningPendingFileCount : null;
         $bestMeaningSimilarity = $driveServiceResponse->get('bestMeaningSimilarity');
         $driveSearchResult->bestMeaningSimilarity = is_numeric($bestMeaningSimilarity) ? (float)$bestMeaningSimilarity : null;
         $meaningSimilarityAtRank5 = $driveServiceResponse->get('meaningSimilarityAtRank5');

@@ -113,6 +113,14 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
     public ?float $bestMeaningSimilarity = null;
 
     /**
+     * @var int|null How many hits of this page wait for part of their meaning vectors (passages indexed by words, their
+     *     meaning vectors owed by a backlog): they may rank lower by meaning than they will; null from services
+     *     before 3.15.2 and without a meaning search
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?int $meaningPendingFileCount = null;
+
+    /**
      * @var float|null The fifth best such similarity (the last one when fewer): how far the best stands apart from
      *     the rest; null without a meaning search and from services before 3.15.0
      */
