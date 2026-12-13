@@ -238,11 +238,18 @@ folder or trashed leaves the mirror. The root of a space keeps our name.
 
 ## One request shape for every search (`DriveSearchRequest`)
 
-`query`, `kinds` (comma list of `DriveSearchRequest::KINDS`: `FILE`, `FOLDER`, `GOOGLE_DOC`, `GOOGLE_SHEET`,
-`GOOGLE_SLIDES`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `IMAGE`, `TEXT`), `changedSince`, `changedUntil`
-(`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET /spaces/{id}/search` of both
-controllers and on `GET /search`. Each route keeps its own older names: `GET /spaces/{id}/search` of our spaces `family`, `cursor`,
-`modifiedFrom`, `modifiedTo`; the external search `types`, `modifiedFrom`, `modifiedTo`; `GET /search` none. `query` is
+`query`, `families` (the type filter: comma list of `DriveFileFamily::FAMILIES`, `DriveSearchRequest::$families`,
+`DriveSearchRequest::parseFamilies()`; an unknown family answers 400 naming it), `kinds` (comma list of
+`DriveSearchRequest::KINDS`: `FILE`, `FOLDER`, `GOOGLE_DOC`, `GOOGLE_SHEET`, `GOOGLE_SLIDES`, `PDF`, `DOCUMENT`,
+`SPREADSHEET`, `PRESENTATION`, `IMAGE`, `TEXT`; for folders and the kinds of connected drives), `changedSince`,
+`changedUntil` (`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET
+/spaces/{id}/search` of both controllers and on `GET /search`. `families` is the type filter of every search route
+from 2.14.0 (before, `GET /search` ignored it and answered `families=PDF` alone with the 400 below): our spaces send it
+to the drive service (across spaces from drive service 3.15.0); a connected drive applies the families that are kinds
+(PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT) as those kinds and answers the others in `unsupportedFilters`.
+`kinds` stays accepted on every route. Each route keeps its own older names: `GET /spaces/{id}/search` of our spaces
+`family` (adds one family, also on `GET /search`), `cursor`, `modifiedFrom`, `modifiedTo`; the external search
+`types`, `modifiedFrom`, `modifiedTo`; `GET /search` none besides `family`. `query` is
 optional on all three routes (from 2.13.1 on the per-space ones too; before, a filter without words answered 400
 "Property "query" is missing" there): a search with at least one filter and no words lists every match, newest change
 first (`orderedBy` `MODIFIED` from drive service 3.13.1; a connected drive keeps the provider's order) and is never

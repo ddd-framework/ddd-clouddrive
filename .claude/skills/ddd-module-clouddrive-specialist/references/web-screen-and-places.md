@@ -91,7 +91,11 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
   The raw answers `DriveNodesResponse` and `DriveCrossSpaceSearchResponse` carry `skippedStages` and `searchTimings`
   from 2.13.0 (types only: the screen shows neither; an admin screen or a measurement reads them), and `orderedBy`
-  from 2.13.1 (`MODIFIED`: a search without words, newest change first; types only, a screen may say so).
+  from 2.13.1 (`MODIFIED`: a search without words, newest change first; types only, a screen may say so), and
+  `bestMeaningSimilarity` / `meaningSimilarityAtRank5` from 2.14.0 with `meaningSimilarity` on each hit
+  (`DriveNodeListItem`; the raw cosine similarity of the meaning search, drive service 3.15.0; types only, for tuning).
+  The request builders `search`, `crossSpaceSearch` and `externalSearch` take the type filter as `families` from
+  2.14.0 (`DriveSearchFilters.families`, `DriveExternalSearchArg.families`); `kinds` stays.
   Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
   (`CloudDriveFileSearchRequest`, `CloudDriveFileSearchHit`, `CloudDriveFileSearchPassage`,
   `CloudDriveFileSearchTextRange`, `CloudDriveFileSearchRecognizedFilter`, `CloudDriveFileSearchPlaceResult`,
