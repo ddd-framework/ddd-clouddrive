@@ -14,6 +14,14 @@
   conversation and version (`DriveAgentVersionLocksService`). Host: nothing to do beyond running the feed consumer;
   `DRIVE_VERSION_LOCKED` is NOT in `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK`.
 
+- **perf: `showFiles` and `copyFiles` commit the sandbox's saved changes once per call.** `findDriveFiles()` and
+  `saveDriveFiles()` flushed the live sandbox and committed once per own-drive path (two flushes and a commit per
+  file); now `CloudDriveAgentDriveStoreService::commitUncommittedSources()` flushes once and commits all named paths
+  with a saved change in one commit, and the spaces of the mounts are read once per call. Measured against the test
+  server with 12 uncommitted pictures and a 0.3 s sandbox flush: `showFiles` 16.7 s → 5.8 s (24 → 2 flushes, 96 → 41
+  drive calls), `copyFiles` 17.6 s → 12.3 s (148 → 104 drive calls). The commit never waited for the virus check
+  (asynchronous ingest): the cards show `pending scan` and follow the check as before. A conflict or refusal of the
+  commit still refuses that one copy. `commitUncommittedSource()` is deprecated (kept for subclasses).
 - **feat: content search of our spaces.** With a drive service that has the content index, `inContent=true` on
   `GET /spaces/{id}/search` and `GET /search` searches the files' text. Each hit (`DriveNodeListItem`) carries
   `passage` (the text around the hit, foreign text), `page` (1-based, null when unknown) and `matchedBy`

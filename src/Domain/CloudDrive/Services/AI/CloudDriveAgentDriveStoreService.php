@@ -31,6 +31,7 @@ use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveContentGrantsService;
@@ -292,6 +293,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     public function findDriveFiles(AgentToolCallProvenance $callProvenance, array $agentDrivePaths): AgentDriveFiles
     {
         $agentDriveFiles = new AgentDriveFiles();
+        // files of the own drive the sandbox just wrote or changed are committed first, so the cards show them: one
+        // flush of the sandbox and one commit for all of them, not one of each per file
+        $this->commitUncommittedSources($callProvenance, $agentDrivePaths);
+        $driveSpacesBySpaceKey = [];
         foreach ($agentDrivePaths as $agentDrivePath) {
             try {
                 $agentDriveMount = $this->requireMount($agentDrivePath);
@@ -302,9 +307,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     }
                     continue;
                 }
-                $driveSpace = $this->requireSpaceOfMount($agentDriveMount);
-                // a file of the own drive the sandbox just wrote or changed is committed first, so a card shows it
-                $this->commitUncommittedSource($callProvenance, $agentDriveMount, $driveSpace, $agentDrivePath);
+                $driveSpace = $driveSpacesBySpaceKey[(string)$agentDriveMount->spaceKey] ??= $this->requireSpaceOfMount($agentDriveMount);
                 $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
                 if ($driveNode !== null) {
                     $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
@@ -330,6 +333,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveSaveResult = new AgentDriveSaveResult();
         $agentDriveSaveResult->savedFiles = new AgentDriveFiles();
         $importedFileReferences = new FileReferences();
+        // saved, uncommitted changes of own-drive sources are committed first, so each copy carries what the sandbox
+        // holds now: one flush and one commit for all sources
+        $commitRefusalsByArgument = $this->commitUncommittedSources($callProvenance, $sourcePaths);
+        $sourceSpacesBySpaceKey = [];
         foreach ($sourcePaths as $sourcePath) {
             $importedFileReference = $this->findFileReferenceOfAnotherSource($sourcePath);
             if ($importedFileReference !== null) {
@@ -358,8 +365,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     }
                     continue;
                 }
-                $sourceSpace = $this->requireSpaceOfMount($sourceMount);
-                $commitRefusal = $this->commitUncommittedSource($callProvenance, $sourceMount, $sourceSpace, $sourcePath);
+                $sourceSpace = $sourceSpacesBySpaceKey[(string)$sourceMount->spaceKey] ??= $this->requireSpaceOfMount($sourceMount);
+                $commitRefusal = $commitRefusalsByArgument[$sourcePath->argument] ?? null;
                 if ($commitRefusal !== null) {
                     $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $commitRefusal;
                     continue;
@@ -1081,8 +1088,113 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /**
+     * The saved, uncommitted changes of the own-drive paths among `$agentDrivePaths` (paths, not references) are
+     * committed first, so a card or a copy carries what the sandbox holds now: per working copy one flush of the live
+     * sandbox ({@see DriveWorkingCopiesService::findCurrentEntries()}) and one commit of every named path with a saved
+     * change, instead of one of each per path. The commit does not wait for the virus check of what it committed
+     * (the drive's ingest runs after it); the file's state shows the check until it ends. Answers, by the path's
+     * argument, why a path cannot be read or copied (its commit failed or left a conflict); a path without an answer can.
+     *
+     * @param AgentDrivePath[] $agentDrivePaths
+     * @return array<string, string> the refusal of each path whose change could not be committed, by argument
+     */
+    protected function commitUncommittedSources(AgentToolCallProvenance $callProvenance, array $agentDrivePaths): array
+    {
+        $ownDrivePathsBySpaceKey = [];
+        $ownDriveMountsBySpaceKey = [];
+        foreach ($agentDrivePaths as $agentDrivePath) {
+            if (!$agentDrivePath instanceof AgentDrivePath || $agentDrivePath->reference !== null) {
+                continue;
+            }
+            try {
+                $agentDriveMount = $this->requireMount($agentDrivePath);
+            } catch (NotFoundException|BadRequestException|ForbiddenException) {
+                continue;
+            }
+            if (!$agentDriveMount->isOwnDrive || ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
+                continue;
+            }
+            $ownDrivePathsBySpaceKey[(string)$agentDriveMount->spaceKey][] = $agentDrivePath;
+            $ownDriveMountsBySpaceKey[(string)$agentDriveMount->spaceKey] = $agentDriveMount;
+        }
+        $commitRefusalsByArgument = [];
+        foreach ($ownDrivePathsBySpaceKey as $spaceKey => $ownDrivePaths) {
+            $commitRefusalsByArgument += $this->commitUncommittedSourcesOfOwnDrive($callProvenance, $ownDriveMountsBySpaceKey[$spaceKey], $ownDrivePaths);
+        }
+        return $commitRefusalsByArgument;
+    }
+
+    /**
+     * {@see commitUncommittedSources()} for the paths of one own drive: one flush, one commit of the paths with a saved
+     * change.
+     *
+     * @param AgentDrivePath[] $ownDrivePaths
+     * @return array<string, string> the refusal of each path whose change could not be committed, by argument
+     */
+    protected function commitUncommittedSourcesOfOwnDrive(AgentToolCallProvenance $callProvenance, AgentDriveMount $ownDriveMount, array $ownDrivePaths): array
+    {
+        $commitRefusalsByArgument = [];
+        try {
+            $ownDriveSpace = $this->requireSpaceOfMount($ownDriveMount);
+            $driveWorkingCopiesService = $this->getDriveWorkingCopiesService();
+            $driveWorkingCopy = $this->findOwnWorkingCopyOfCall($callProvenance, $ownDriveSpace);
+            if ($driveWorkingCopy === null) {
+                return [];
+            }
+            // the host flushes its live sandbox first: a change not yet saved becomes an entry
+            $savedPaths = [];
+            foreach ($driveWorkingCopiesService->findCurrentEntries($driveWorkingCopy)->getElements() as $driveWorkingCopyEntry) {
+                $savedPaths[(string)$driveWorkingCopyEntry->path] = true;
+            }
+            $committedPaths = [];
+            foreach ($ownDrivePaths as $ownDrivePath) {
+                if (isset($savedPaths[$ownDrivePath->pathInMount])) {
+                    $committedPaths[$ownDrivePath->pathInMount] = $ownDrivePath->pathInMount;
+                }
+            }
+            if ($committedPaths === []) {
+                return [];
+            }
+            $driveCommitResult = $driveWorkingCopiesService->commitChanges($driveWorkingCopy, 'committed before a copy', array_values($committedPaths));
+            foreach ($ownDrivePaths as $ownDrivePath) {
+                if (!isset($committedPaths[$ownDrivePath->pathInMount])) {
+                    continue;
+                }
+                $commitFailureLine = static::findCommitFailureLineOfPath($driveCommitResult, $ownDrivePath->pathInMount);
+                if ($commitFailureLine !== null) {
+                    $commitRefusalsByArgument[$ownDrivePath->argument] = 'its saved change could not be committed first (' . $commitFailureLine . '): resolve it with commitDriveChanges, then copy';
+                }
+            }
+        } catch (Throwable $throwable) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] commit before a copy failed', ['paths' => count($ownDrivePaths), 'reason' => $throwable->getMessage()]);
+            foreach ($ownDrivePaths as $ownDrivePath) {
+                $commitRefusalsByArgument[$ownDrivePath->argument] = 'its saved change could not be committed first: ' . $throwable->getMessage();
+            }
+        }
+        return $commitRefusalsByArgument;
+    }
+
+    /** Why the commit left one path uncommitted (its conflict or refusal), null when it committed it */
+    public static function findCommitFailureLineOfPath(DriveCommitResult $driveCommitResult, string $path): ?string
+    {
+        $conflictedFile = $driveCommitResult->conflictedFiles?->findByPath($path);
+        if ($conflictedFile !== null) {
+            return $path . ': ' . ($conflictedFile->conflictReason ?? 'conflict');
+        }
+        foreach ($driveCommitResult->refusedLines as $refusedLine) {
+            if (str_starts_with((string)$refusedLine, $path . ': ')) {
+                return (string)$refusedLine;
+            }
+        }
+        return null;
+    }
+
+    /**
      * A source of the own drive with a saved, uncommitted change is committed first, so the copy carries what the
      * sandbox holds now. Answers why the source cannot be copied (the commit failed or left a conflict), null when it can.
+     *
+     * @deprecated the drive tools commit all their sources at once with {@see commitUncommittedSources()} (one flush
+     *     and one commit per call); kept for subclasses that call it, removed in the next major version
      */
     protected function commitUncommittedSource(AgentToolCallProvenance $callProvenance, AgentDriveMount $sourceMount, DriveSpace $sourceSpace, AgentDrivePath $sourcePath): ?string
     {

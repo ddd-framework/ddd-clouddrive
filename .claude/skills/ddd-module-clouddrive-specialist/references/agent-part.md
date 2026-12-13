@@ -220,6 +220,18 @@ writes, and the sandbox never held a copy the drive wrote. After the copies the 
 own drive's newest; none is created) is marked for a pull (`requestPullOfOwnWorkingCopyOfCall()`), so `drive get` and
 the shell see the copy in the same turn.
 
+Sources and shown files of the own drive with a saved, uncommitted change (the sandbox wrote them) are committed
+before `showFiles` shows them and before `copyFiles` copies them:
+`CloudDriveAgentDriveStoreService::commitUncommittedSources()` (protected, called by `findDriveFiles()` and
+`saveDriveFiles()`) flushes the live sandbox once (`DriveWorkingCopiesService::findCurrentEntries()`) and commits every
+named path with a saved change in ONE `DriveWorkingCopiesService::commitChanges()`, per working copy, not one flush
+and one commit per file. The commit does not wait for the virus check (the service's ingest runs after it, `asyncIngest`
+on, always in multi-tenant mode): the card shows the file at once with `pending scan`, and its state follows through
+the file state and the drive's change signal; nothing serves the bytes before the check releases the version. A path
+whose commit conflicts or is refused gets its line (`CloudDriveAgentDriveStoreService::findCommitFailureLineOfPath()`)
+as the copy's refusal; `showFiles` then shows what the drive holds. The per-path
+`CloudDriveAgentDriveStoreService::commitUncommittedSource()` is deprecated.
+
 `CloudDriveAgentDriveSavePrecheckService` (port `AgentDriveSavePrecheck`): before `copyFiles` asks the owner for a
 consent mount, `DriveImportsService::findImportRefusals()` runs (write right, facts, flow rule; no byte read), so a
 copy the rule refuses is never put to the owner.
