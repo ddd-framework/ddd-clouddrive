@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.16.0 (2026-12-13)
 
 ### The host sets the file search box's options
 
