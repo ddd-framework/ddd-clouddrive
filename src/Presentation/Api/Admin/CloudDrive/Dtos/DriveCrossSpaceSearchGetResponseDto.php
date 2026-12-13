@@ -41,4 +41,19 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
     /** @var bool The meaning (dense) part of the content search answered; false = words and names only */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public bool $isMeaningSearchAvailable = false;
+
+    /**
+     * @var bool The service skipped the meaning (dense) part of this content search (e.g. past its deadline for the
+     *     query's embedding): the items were found by words and names only; false when it searched by meaning, did not
+     *     search the content, or is older and does not send the flag
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $meaningSkipped = false;
+
+    /**
+     * @var string|null Why the meaning part was skipped ({@see \DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchResult::MEANING_SKIPPED_REASON_DEADLINE},
+     *     `EMBEDDER_UNAVAILABLE`); null when it was not skipped or the service does not send a reason
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $meaningSkippedReason = null;
 }

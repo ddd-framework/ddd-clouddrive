@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **fix(search): the answer fields of a drive service's content search are declared** — `meaningSkipped` and
+  `meaningSkippedReason` on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto`, `matchedPart` on
+  `DriveNodeListItem` (`MATCHED_PART_PASSAGE`, `MATCHED_PART_DESCRIPTION`), `DriveSearchResult::$meaningSkippedReason`
+  (`MEANING_SKIPPED_REASON_DEADLINE`, `MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE`) read from the service's answer. A
+  drive service serialises through these classes, so it answers the fields only with this release installed. All
+  optional, false / null by default: an older service still works, nothing to change.
+
 ## 2.5.0
 
 ### Host / operator

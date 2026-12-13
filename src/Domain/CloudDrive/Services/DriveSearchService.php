@@ -99,6 +99,8 @@ class DriveSearchService extends Service
         $driveSearchResult->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveSearchResult->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $driveSearchResult->isMeaningSkipped = static::isMeaningSkippedInAnswer($driveServiceResponse);
+        $meaningSkippedReason = $driveServiceResponse->get('meaningSkippedReason');
+        $driveSearchResult->meaningSkippedReason = $driveSearchResult->isMeaningSkipped && is_string($meaningSkippedReason) && $meaningSkippedReason !== '' ? $meaningSkippedReason : null;
         $driveSearchResult->items = $this->rerankContentHitsWhenDue(
             $driveSearchRequest->query,
             $driveSearchRequest->inContent,

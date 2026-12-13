@@ -8,9 +8,12 @@ use DDD\Domain\AI\Repo\Argus\Texts\Rerank\ArgusPassageRerank;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchResult;
 use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\Search\Rerank\DriveSearchPassageRerankService;
 use DDD\Infrastructure\Libs\Config;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveCrossSpaceSearchGetResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveNodesGetResponseDto;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -141,6 +144,34 @@ class DriveContentSearchRerankDeadlineTest extends DriveClientServicesTestCase
 
         self::assertTrue($driveSearchService->searchReadableSpaces($driveSearchRequest)->isMeaningSkipped);
         self::assertFalse($driveSearchService->searchReadableSpaces($driveSearchRequest)->isMeaningSkipped, 'a service without the flag');
+    }
+
+    public function testTheServicesMeaningSkippedReasonAndMatchedPartAreReadAndAnswered(): void
+    {
+        $this->queueJson('{"items":{"elements":[{"id":1,"driveSpaceId":2,"name":"Plan.pdf","passage":"plan","matchedBy":"WORDS","matchedPart":"DESCRIPTION"}]},"isContentSearchAvailable":true,"meaningSkipped":true,"meaningSkippedReason":"DEADLINE"}');
+        $this->queueJson('{"items":{"elements":[{"id":1,"driveSpaceId":2,"name":"Plan.pdf","passage":"plan","matchedBy":"WORDS"}]},"isContentSearchAvailable":true}');
+        $driveSearchService = $this->buildSearchService(null);
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = 'plan';
+        $driveSearchRequest->inContent = true;
+
+        $driveSearchResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertSame(DriveSearchResult::MEANING_SKIPPED_REASON_DEADLINE, $driveSearchResult->meaningSkippedReason);
+        self::assertSame(DriveNodeListItem::MATCHED_PART_DESCRIPTION, $driveSearchResult->items->first()->matchedPart);
+        $olderServiceResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertNull($olderServiceResult->meaningSkippedReason, 'an older service sends no reason');
+        self::assertNull($olderServiceResult->items->first()->matchedPart, 'an older service sends no matched part');
+
+        // the answers of a drive service declare the fields, optional with the defaults of an older service
+        foreach ([new DriveNodesGetResponseDto(), new DriveCrossSpaceSearchGetResponseDto()] as $responseDto) {
+            self::assertFalse($responseDto->meaningSkipped);
+            self::assertNull($responseDto->meaningSkippedReason);
+            $responseDto->meaningSkipped = true;
+            $responseDto->meaningSkippedReason = DriveSearchResult::MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE;
+            $serialized = $responseDto->toObject();
+            self::assertTrue($serialized["meaningSkipped"]);
+            self::assertSame('EMBEDDER_UNAVAILABLE', $serialized["meaningSkippedReason"]);
+        }
     }
 
     protected function buildSearchService(?object $fakeRerankService): DriveSearchService

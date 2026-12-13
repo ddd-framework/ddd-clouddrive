@@ -27,6 +27,12 @@ class DriveNodeListItem extends ValueObject
     /** @var string[] Every value of {@see $matchedBy} */
     public const array MATCHED_BY_VALUES = [self::MATCHED_BY_MEANING, self::MATCHED_BY_WORDS, self::MATCHED_BY_NAME];
 
+    /** A content search hit found in a passage of the file's text */
+    public const string MATCHED_PART_PASSAGE = 'PASSAGE';
+
+    /** A content search hit found by the file's facts: its name, path, description or tags */
+    public const string MATCHED_PART_DESCRIPTION = 'DESCRIPTION';
+
     public int $id = 0;
 
     public int $driveSpaceId = 0;
@@ -207,6 +213,12 @@ class DriveNodeListItem extends ValueObject
      *     outside a content search and from older services
      */
     public ?string $matchedBy = null;
+
+    /**
+     * @var string|null Which part of the file a content search hit matched: PASSAGE ({@see MATCHED_PART_PASSAGE}) or
+     *     DESCRIPTION ({@see MATCHED_PART_DESCRIPTION}); null for name hits, other lists and older services
+     */
+    public ?string $matchedPart = null;
 
     /**
      * @var float|null The client's rerank of a content search judged this hit ({@see \DDD\Domain\CloudDrive\Services\DriveSearchService::rerankContentHitsWhenDue()}):

@@ -271,9 +271,12 @@ and `GET /search` (C4). The answer is additive (an older service sends none of i
 | `DriveNodeListItem::$passage` | the text around the hit, up to about 600 characters; foreign text of the file (shown as text, never interpreted) |
 | `DriveNodeListItem::$page` | 1-based page of the passage in the document; null when unknown |
 | `DriveNodeListItem::$matchedBy` | the strongest way it matched: `DriveNodeListItem::MATCHED_BY_MEANING`, `DriveNodeListItem::MATCHED_BY_WORDS`, `DriveNodeListItem::MATCHED_BY_NAME` (all in `DriveNodeListItem::MATCHED_BY_VALUES`) |
+| `DriveNodeListItem::$matchedPart` | which part of the file a content hit matched: `DriveNodeListItem::MATCHED_PART_PASSAGE` (its text) or `DriveNodeListItem::MATCHED_PART_DESCRIPTION` (name, path, description, tags); null for name hits and older services |
 | `DriveSearchResult::$isContentSearchAvailable`, `DriveNodeListPage::$isContentSearchAvailable` (and the admin answers `DriveCrossSpaceSearchGetResponseDto`, `DriveNodesGetResponseDto`) | the service searched the content for this request |
 | `DriveSearchResult::$isMeaningSearchAvailable`, `DriveNodeListPage::$isMeaningSearchAvailable` (and the admin answers) | the meaning (dense) part answered; false = words and names only (e.g. the embedder is down) |
 | `DriveSearchResult::$isMeaningSkipped`, `DriveNodeListPage::$isMeaningSkipped` | the service skipped the meaning part for this request (its `meaningSkipped`, e.g. past its own deadline for the query's embedding; read by `DriveSearchService::isMeaningSkippedInAnswer()`); false from a service that does not send it |
+| `DriveSearchResult::$meaningSkippedReason` | why: `DriveSearchResult::MEANING_SKIPPED_REASON_DEADLINE` or `DriveSearchResult::MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE` (the service's `meaningSkippedReason`, kept only when the meaning part was skipped); null otherwise |
+| `DriveNodesGetResponseDto::$meaningSkipped`, `DriveNodesGetResponseDto::$meaningSkippedReason`, `DriveCrossSpaceSearchGetResponseDto::$meaningSkipped`, `DriveCrossSpaceSearchGetResponseDto::$meaningSkippedReason` | the same flag and reason on a drive service's answers (wire names `meaningSkipped`, `meaningSkippedReason`); optional, false / null from an older service |
 
 The service answers the hits in fused order (name and content hits) and never reranks. The client reranks the WHOLE
 page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and by both admin search

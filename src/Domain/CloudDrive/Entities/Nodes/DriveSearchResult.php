@@ -13,6 +13,12 @@ use DDD\Domain\Base\Entities\ValueObject;
  */
 class DriveSearchResult extends ValueObject
 {
+    /** The query's embedding did not come within the service's meaning deadline */
+    public const string MEANING_SKIPPED_REASON_DEADLINE = 'DEADLINE';
+
+    /** The service's query embedder did not answer */
+    public const string MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE = 'EMBEDDER_UNAVAILABLE';
+
     public DriveNodeListItems $items;
 
     /** @var string|null Pass as `continuation` for the next page; null at the end */
@@ -45,6 +51,13 @@ class DriveSearchResult extends ValueObject
      *     only; false when it searched by meaning, did not search the content, or does not send the flag
      */
     public bool $isMeaningSkipped = false;
+
+    /**
+     * @var string|null Why the service skipped the meaning part (`meaningSkippedReason`: {@see MEANING_SKIPPED_REASON_DEADLINE},
+     *     {@see MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE}, or another value of a newer service); null when it was not
+     *     skipped or the service does not send a reason
+     */
+    public ?string $meaningSkippedReason = null;
 
     public function __construct()
     {
