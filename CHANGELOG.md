@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
 - **fix: a busy drive is waited for, and its refusal reads as "busy, retry in N s", not as an internal error.** A wave
   of an agent's tool runs storing pictures (12 at once) beside the person's tile reads used up the drive service's
