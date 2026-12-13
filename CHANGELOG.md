@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.7.0
 
 ### Agent step drive calls
 
@@ -34,6 +34,9 @@
 
 ### Host / operator
 
+- **Requires `mgamadeus/ddd-agents` 2.19.0 or newer when ddd-agents is installed** (`conflict` `<2.19.0`): only from
+  2.19.0 on does the agent empty the read memo at every step start and after its forked tool calls, so an agent never
+  reads its own write of a parallel tool call stale. A host without ddd-agents is unaffected.
 - **The read memo is on by default.** A read of the same caller within its seconds no longer reaches the service: a
   space, a node or a path another party changed is seen after at most 10 s (spaces), 3 s (nodes, paths), or at once
   after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it
