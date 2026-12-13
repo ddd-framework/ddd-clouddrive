@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 (2026-12-13)
 
 ### Search release 2: the fields of the new file search, query translation by the host
 
