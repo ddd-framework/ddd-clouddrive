@@ -22,6 +22,9 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   of the service's web gateway (a rate or admission refusal, a body too slow), 502, 503, 504 — and on 409
   `OPERATION_IN_PROGRESS`, only for a call that may be sent again: GET, HEAD, a call with an operation key, a PUT of a
   body in memory or in a seekable stream (sent again from where it started, `DriveServiceClient::findRewindPositionOfContent()`);
+  a refusal of the web gateway before the service read the call (`DriveServiceClient::isGatewayRefusalAnswer()`: 429 no
+  free slot or over the minute's budget, 503 `GATEWAY_UNAVAILABLE`) is retried and waited for on EVERY call whose body
+  can be sent again, a POST without operation key included (the delivery issue E3 of a grid tile; it changed nothing);
   never an iterable body (read once: it fails at its first refusal; the browser file sink sends its parts again on 429,
   408, 5xx and no answer, `CloudDriveBrowserFileSinkService::RETRYABLE_GATEWAY_STATUSES`). A busy or restarting service
   (`DriveServiceClient::WAIT_BUDGET_STATUS_CODES`: 429, 502, 503 but `TENANT_UNAVAILABLE`, 504) is waited for past

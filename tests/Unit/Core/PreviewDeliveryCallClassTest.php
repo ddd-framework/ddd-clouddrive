@@ -8,6 +8,7 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
 use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveCallContextSigner;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Infrastructure\Services\DDDService;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -80,6 +81,51 @@ class PreviewDeliveryCallClassTest extends DriveClientServicesTestCase
         self::assertInstanceOf(DriveServiceUnavailableException::class, $refusal);
         self::assertSame(['Retry-After' => '4'], $refusal->getResponseHeaders());
         self::assertSame(DriveServiceClient::CALL_CLASS_PREVIEW, $this->requests[0]['headers'][strtolower(DriveServiceClient::HEADER_CALL_CLASS)] ?? null);
+    }
+
+    public function testATileIssueRefusedForNoFreeSlotIsSentAgainInsteadOfBecomingA503(): void
+    {
+        $this->responseQueue[] = new MockResponse(
+            '{"error":"The service has no free slot for this call; retry later.","reasonCode":"TOO_MANY_REQUESTS"}',
+            ['http_code' => 429, 'response_headers' => ['Retry-After' => '0', DriveServiceClient::HEADER_REFUSAL => 'slots']]
+        );
+        $this->responseQueue[] = new MockResponse('{"url":"/drive-content/deliveries?token=t"}', ['http_code' => 200]);
+        // the shipped default: a call is tried up to three times
+        static::getDriveServiceClient()->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 3, 'transientRefusalWaitSeconds' => 0, 'retryBaseDelayMilliseconds' => 1]);
+        static::getDriveServiceClient()->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
+
+        $driveServiceResponse = $this->asSystem(fn() => static::getDriveServiceClient()->requestJson('POST', '/deliveries', [], ['driveNodeId' => 1, 'derivative' => 'TILE'], null, null, [DriveServiceClient::HEADER_CALL_CLASS => DriveServiceClient::CALL_CLASS_PREVIEW]));
+
+        self::assertSame('/drive-content/deliveries?token=t', $driveServiceResponse->get('url'));
+        self::assertCount(2, $this->requests, 'the gateway refused before the service read the issue: sent again');
+        self::assertSame(DriveServiceClient::CALL_CLASS_PREVIEW, $this->requests[1]['headers'][strtolower(DriveServiceClient::HEADER_CALL_CLASS)] ?? null);
+    }
+
+    public function testAPreviewKeepsTheImmutableCachingAndTheValidatorsOfTheService(): void
+    {
+        $this->getDriveContentStreamsService()->setContentSettings(['deliveryMode' => DriveContentStreamsService::DELIVERY_MODE_STREAM]);
+        $serviceHeaders = ['Content-Type' => 'image/webp', 'Cache-Control' => 'private, max-age=3000, immutable', 'ETag' => '"abc-tile-g1"'];
+        $this->responseQueue[] = new MockResponse('RIFF....WEBP', ['http_code' => 200, 'response_headers' => $serviceHeaders]);
+        $this->responseQueue[] = new MockResponse('', ['http_code' => 304, 'response_headers' => $serviceHeaders]);
+
+        $previewResponse = $this->getDriveContentStreamsService()->createDeliveryResponse('/drive-content/deliveries?token=t', Request::create('/api/public/drive/content/token'), DriveServiceClient::CALL_CLASS_PREVIEW);
+        $revalidationRequest = Request::create('/api/public/drive/content/token', 'GET', [], [], [], ['HTTP_IF_NONE_MATCH' => '"abc-tile-g1"']);
+        $revalidationResponse = $this->getDriveContentStreamsService()->createDeliveryResponse('/drive-content/deliveries?token=t', $revalidationRequest, DriveServiceClient::CALL_CLASS_PREVIEW);
+
+        // the browser keeps a tile for the URL's window: the host passes the service's caching on unchanged
+        self::assertSame(['immutable', 'max-age=3000', 'private'], static::sortedCacheControlDirectives($previewResponse->headers->get('Cache-Control')));
+        self::assertSame('"abc-tile-g1"', $previewResponse->headers->get('ETag'));
+        self::assertSame('"abc-tile-g1"', $this->requests[1]['headers']['if-none-match'] ?? null, 'the validator reaches the service');
+        self::assertSame(304, $revalidationResponse->getStatusCode());
+        self::assertSame(['immutable', 'max-age=3000', 'private'], static::sortedCacheControlDirectives($revalidationResponse->headers->get('Cache-Control')));
+    }
+
+    /** @return string[] the directives of a `Cache-Control` value, sorted (Symfony orders them its own way) */
+    protected static function sortedCacheControlDirectives(?string $cacheControl): array
+    {
+        $directives = array_map('trim', explode(',', (string)$cacheControl));
+        sort($directives);
+        return $directives;
     }
 
     protected function getDriveContentStreamsService(): DriveContentStreamsService

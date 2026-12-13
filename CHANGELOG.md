@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Picture grid
+
+- **fix(client): a tile no longer turns into a 503 when the drive has no free slot.** The delivery issue of a preview
+  (E3, `POST /deliveries` without operation key) was never sent again, so a 429 "no free slot" of the drive server's
+  gateway reached the browser as the host's 503 (about one tile in ten of a 20-picture folder). A refusal of the gateway
+  itself (`DriveServiceClient::isGatewayRefusalAnswer()`: 429, 503 `GATEWAY_UNAVAILABLE`) changed nothing on the service:
+  it is now retried and waited for (`service.maxAttempts`, `transientRefusalWaitSecondsInWebRequest`) on every call whose
+  body can be sent again, a POST without operation key included. A 408 or 5xx of such a POST and an iterable upload are
+  still not sent again.
+- **feat(web): a grid tile loads the smallest picture that covers it.** `driveFileViewOf()` hands the file manager
+  `tileSources` (the THUMBNAIL and TILE previews with their pixel sizes, `driveTileSourcesOf()`,
+  `DRIVE_PREVIEW_LONG_EDGES`) when both are READY; `@mgamadeus/ddd-admin-ui` with `FileView.tileSources` draws them as
+  `srcset`, so a tile of up to about 320 px at pixel density 1 takes the 320 px thumbnail instead of the 960 px tile.
+- test: the host's content route keeps the service's `Cache-Control: private, max-age, immutable` and `ETag` of a
+  preview and answers its 304.
+
+### Host / operator
+
+- Nothing to change. With the next ddd-clouddrive-server release the delivery issue of a preview also runs on the server's preview lane.
+
 ### Tests
 
 - test: `DriveWritesUnderLoadTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also

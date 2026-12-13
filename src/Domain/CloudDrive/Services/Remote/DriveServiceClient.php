@@ -109,7 +109,9 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
     /**
      * @var int[] Statuses a retryable call (GET, HEAD, a call with an operation key, a PUT of a body in memory) is sent
      *     again on: the web gateway refused it before reading the body (429 over a limit or no free slot, 408 a body
-     *     too slow) or the service is unavailable (502, 503, 504). None of them changed anything on the service. A 503
+     *     too slow) or the service is unavailable (502, 503, 504). None of them changed anything on the service. A
+     *     refusal of the gateway itself ({@see self::isGatewayRefusalAnswer()}) is sent again on every call whose body
+     *     can be sent again, a POST without operation key included. A 503
      *     `TENANT_UNAVAILABLE` of a multi-tenant service is the exception: never sent again inside the call
      *     ({@see self::isRetriedWithinTheCall()}).
      */
@@ -580,8 +582,11 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
         $contentStartPosition = static::findRewindPositionOfContent($content);
         $isBodyRepeatable = $content === null || is_string($content) || $contentStartPosition !== null;
         $isRetryable = $isBodyRepeatable && ($operationKey !== null || in_array($method, ['GET', 'HEAD'], true) || $method === 'PUT');
-        $maxAttempts = $isRetryable ? max(1, (int)$this->getSetting('maxAttempts', 3)) : 1;
-        $waitBudgetMilliseconds = $isRetryable ? $this->getTransientRefusalWaitBudgetMilliseconds() : 0;
+        // a refusal of the web gateway ({@see self::isGatewayRefusalAnswer()}: no free slot, the minute's requests used
+        // up, its admission unavailable) came before the service read the call: every call whose body can be sent
+        // again is sent again then, a POST without an operation key included (the delivery issue E3 of a grid tile)
+        $maxAttempts = $isBodyRepeatable ? max(1, (int)$this->getSetting('maxAttempts', 3)) : 1;
+        $waitBudgetMilliseconds = $isBodyRepeatable ? $this->getTransientRefusalWaitBudgetMilliseconds() : 0;
         $waitedMilliseconds = 0;
         for ($attempt = 1; ; $attempt++) {
             if ($attempt > 1 && $contentStartPosition !== null) {
@@ -599,7 +604,7 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
                 ]);
                 $statusCode = $response->getStatusCode();
             } catch (TransportExceptionInterface $transportException) {
-                if ($attempt < $maxAttempts) {
+                if ($isRetryable && $attempt < $maxAttempts) {
                     $this->waitBeforeRetry($attempt, null);
                     continue;
                 }
@@ -616,12 +621,14 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
             $reasonCode = isset($errorBody->reasonCode) && is_string($errorBody->reasonCode) ? $errorBody->reasonCode : null;
             $statusCode = static::findEffectiveStatusCode($statusCode, $response->getHeaders(false));
             $retryAfter = $response->getHeaders(false)['retry-after'][0] ?? null;
+            // a call that is not retryable by itself is sent again only after a refusal of the web gateway
+            $mayBeSentAgain = $isRetryable || ($isBodyRepeatable && static::isGatewayRefusalAnswer($statusCode, $reasonCode));
             if (static::isRequestRateAnswer($statusCode, $reasonCode, $response->getHeaders(false))) {
                 // the tenant's requests of this minute are used up: a retry before the minute turns is refused again;
                 // wait once for the next minute when it starts within the wait budget, else tell the caller when
                 $reasonCode = DriveServiceUnavailableException::REASON_REQUEST_RATE_EXCEEDED;
                 $rateDelayMilliseconds = ((static::parseRetryAfterSeconds($retryAfter) ?? 60) * 1000) + mt_rand(0, 1000);
-                if ($isRetryable && $attempt === 1 && $rateDelayMilliseconds <= $waitBudgetMilliseconds) {
+                if ($mayBeSentAgain && $attempt === 1 && $rateDelayMilliseconds <= $waitBudgetMilliseconds) {
                     $this->waitMillisecondsForTransientRefusal($rateDelayMilliseconds);
                     $waitedMilliseconds += $rateDelayMilliseconds;
                     continue;
@@ -634,12 +641,12 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
                 }
                 throw $exception;
             }
-            if ($this->isRetriedWithinTheCall($statusCode, $reasonCode) && $attempt < $maxAttempts) {
+            if ($mayBeSentAgain && $this->isRetriedWithinTheCall($statusCode, $reasonCode) && $attempt < $maxAttempts) {
                 $this->waitBeforeRetry($attempt, $retryAfter);
                 $waitedMilliseconds += $this->computeRetryDelayMilliseconds($attempt, $retryAfter);
                 continue;
             }
-            if ($attempt >= $maxAttempts && $this->isWaitedForPastMaxAttempts($statusCode, $reasonCode)) {
+            if ($mayBeSentAgain && $attempt >= $maxAttempts && $this->isWaitedForPastMaxAttempts($statusCode, $reasonCode)) {
                 // the service is busy (no free slot) or restarting: wait with a growing pause while the budget lasts
                 $delayMilliseconds = min(
                     $this->computeTransientRefusalDelayMilliseconds($attempt, $retryAfter),

@@ -241,18 +241,37 @@ class DriveServiceClientTest extends TestCase
         $this->assertSame('hello', $this->requests[1]['body']);
     }
 
-    public function testAGatewayRefusalIsNotRetriedWithoutAnOperationKeyOrForAStreamedBody(): void
+    public function testAGatewayRefusalIsRetriedOnAPostWithoutOperationKeyButNotForAStreamedBody(): void
     {
-        foreach ([429, 408] as $statusCode) {
-            $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
-            try {
-                $driveServiceClient->requestJson('POST', '/cards', [], ['references' => []], null, DriveCallContext::forSystem('test'));
-                $this->fail($statusCode . ' of a POST without operation key was passed over.');
-            } catch (DriveServiceUnavailableException $exception) {
-                $this->assertSame($statusCode, $exception->serviceStatus);
-            }
-            $this->assertCount(1, $this->requests, $statusCode . ' of a POST without operation key is not sent again');
+        // the gateway refused before the service read the call (no free slot): nothing changed, a POST is sent again —
+        // the delivery issue E3 of a grid tile must not become a 503 of the host
+        $noSlotAnswer = '{"error":"The service has no free slot for this call; retry later.","reasonCode":"TOO_MANY_REQUESTS"}';
+        $driveServiceClient = $this->buildClient(
+            new MockResponse($noSlotAnswer, ['http_code' => 429, 'response_headers' => ['Retry-After' => '0']]),
+            new MockResponse('{"url":"/drive-content/deliveries?token=t"}', ['http_code' => 200])
+        );
+        $driveServiceResponse = $driveServiceClient->requestJson('POST', '/deliveries', [], ['driveNodeId' => 7, 'derivative' => 'TILE'], null, DriveCallContext::forSystem('test'), [DriveServiceClient::HEADER_CALL_CLASS => DriveServiceClient::CALL_CLASS_PREVIEW]);
+        $this->assertSame('/drive-content/deliveries?token=t', $driveServiceResponse->get('url'));
+        $this->assertCount(2, $this->requests, 'a POST refused by the gateway is sent again');
+        $this->assertSame($this->requests[0]['body'], $this->requests[1]['body']);
+        $this->assertSame('preview', $this->requests[1]['headers']['x-drive-call-class'], 'the retry keeps the call class');
 
+        // the admission unavailable (503 GATEWAY_UNAVAILABLE) is a refusal of the gateway too
+        $driveServiceClient = $this->buildClient(new MockResponse('{"error":"The admission of the service is not available.","reasonCode":"GATEWAY_UNAVAILABLE"}', ['http_code' => 503]), new MockResponse('{}', ['http_code' => 200]));
+        $driveServiceClient->requestJson('POST', '/cards', [], ['references' => []], null, DriveCallContext::forSystem('test'));
+        $this->assertCount(2, $this->requests);
+
+        // a 408 (a body too slow) may follow a partly read body: a POST without operation key is not sent again
+        $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => 408]), new MockResponse('{}', ['http_code' => 200]));
+        try {
+            $driveServiceClient->requestJson('POST', '/cards', [], ['references' => []], null, DriveCallContext::forSystem('test'));
+            $this->fail('408 of a POST without operation key was passed over.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame(408, $exception->serviceStatus);
+        }
+        $this->assertCount(1, $this->requests, '408 of a POST without operation key is not sent again');
+
+        foreach ([429, 408] as $statusCode) {
             $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
             $contentChunks = (static function (): \Generator {
                 yield 'hel';
@@ -344,8 +363,8 @@ class DriveServiceClientTest extends TestCase
             $this->assertStringStartsWith('The drive is busy right now (no free slot for this call, still after waiting 2 s); nothing was changed. Retry this call in about 5 s.', $exception->getMessage());
         }
 
-        // a POST without operation key is never sent again; a tenant out of service is not waited for
-        foreach ([[429, $noSlotAnswer, 'POST', null], [503, '{"error":"out","reasonCode":"TENANT_UNAVAILABLE"}', 'GET', null]] as [$statusCode, $answer, $method, $operationKey]) {
+        // a POST without operation key is not sent again after a service's 503; a tenant out of service is not waited for
+        foreach ([[503, '{"error":"The database is restarting."}', 'POST', null], [503, '{"error":"out","reasonCode":"TENANT_UNAVAILABLE"}', 'GET', null]] as [$statusCode, $answer, $method, $operationKey]) {
             $driveServiceClient = new WaitRecordingDriveServiceClient();
             $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 20]);
             $driveServiceClient->setHttpClient(new MockHttpClient(static fn(): MockResponse => new MockResponse($answer, ['http_code' => $statusCode])));
