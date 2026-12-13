@@ -15,11 +15,13 @@ use DDD\Domain\CloudDrive\Entities\AI\FileSink\DriveAgentFileSinkWriteSlot;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
+use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
 use DDD\Infrastructure\Cache\Cache;
@@ -59,6 +61,10 @@ use Throwable;
  * writes without a slot (the client waits for a busy drive itself, `DriveServiceClient`). The slot covers only the
  * write's short calls (reserve, bytes, complete without a scan wait, tags): the scan is waited for afterwards, outside
  * the slot, by short reads of the blob's state ({@see waitForScanOfStoredFile()}), so a slot turns over in seconds.
+ *
+ * The sandbox: a written file marks the working copy of the context's workspace (else the space's newest) for a pull
+ * ({@see requestPullOfWorkingCopy()}), so the shell's next call in the same turn has it (a build script that refers to
+ * the picture's path); without the mark only the next turn pulled it.
  */
 class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
 {
@@ -127,10 +133,34 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         } finally {
             $this->releaseWriteSlot($driveAgentFileSinkWriteSlot);
         }
-        if ($agentStoredFile->state !== AgentStoredFile::STATE_SCAN_PENDING || $agentFileToStore->scanWaitSeconds <= 0 || $agentStoredFile->path === null) {
-            return $agentStoredFile;
+        if ($agentStoredFile->state === AgentStoredFile::STATE_SCAN_PENDING && $agentFileToStore->scanWaitSeconds > 0 && $agentStoredFile->path !== null) {
+            $agentStoredFile = $this->runInSinkContext($agentFileSinkContext, $this->waitForScanOfStoredFile(...), $driveSpace, $agentStoredFile, $agentFileToStore->scanWaitSeconds);
         }
-        return $this->runInSinkContext($agentFileSinkContext, $this->waitForScanOfStoredFile(...), $driveSpace, $agentStoredFile, $agentFileToStore->scanWaitSeconds);
+        if ($agentStoredFile->isWritten()) {
+            $this->runInSinkContext($agentFileSinkContext, $this->requestPullOfWorkingCopy(...), $driveSpace, $agentFileSinkContext);
+        }
+        return $agentStoredFile;
+    }
+
+    /**
+     * Marks the working copy of the context's sandbox (its workspace key, else the space's newest) for a pull (I15), so
+     * the shell's next call in this turn pulls the written file. Creates no working copy; a failure is logged, never
+     * fails the store (the next turn pulls).
+     */
+    protected function requestPullOfWorkingCopy(DriveSpace $driveSpace, AgentFileSinkContext $agentFileSinkContext): void
+    {
+        try {
+            /** @var DriveWorkingCopiesService $driveWorkingCopiesService */
+            $driveWorkingCopiesService = DDDService::instance()->getService(DriveWorkingCopiesService::class);
+            $workspaceKey = trim((string)($agentFileSinkContext->workspaceKey ?? ''));
+            $driveWorkingCopy = $workspaceKey !== '' ? $driveWorkingCopiesService->findWorkingCopy($driveSpace, $workspaceKey) : null;
+            $driveWorkingCopy ??= $driveWorkingCopiesService->findNewestWorkingCopy($driveSpace);
+            if ($driveWorkingCopy instanceof DriveWorkingCopy) {
+                $driveWorkingCopiesService->requestPull($driveWorkingCopy);
+            }
+        } catch (Throwable $throwable) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] agent file sink: pull mark after a store not set', ['driveSpaceId' => $driveSpace->id ?? null, 'reason' => mb_substr($throwable->getMessage(), 0, 300)]);
+        }
     }
 
     /**

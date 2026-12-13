@@ -22,6 +22,15 @@ that account); an operator that does not resolve is refused (`buildOperatorConte
 never writes as nobody. Only an eval case's scratch drive runs SYSTEM `system:agent-file-sink`
 (`CloudDriveAgentFileSinkService::SYSTEM_JOB`).
 
+## The sandbox sees it in the same turn
+
+A written file (stored or still in its scan, after the scan wait) marks the working copy of the context's workspace
+(`AgentFileSinkContext::$workspaceKey`, else the space's newest) for a pull
+(`CloudDriveAgentFileSinkService::requestPullOfWorkingCopy()`, `DriveWorkingCopiesService::requestPull()`): the shell's
+next call of the same turn pulls it, also into a folder the sink created. Without the mark only the next turn pulled
+(a single `generateImages` with `folder` whose pictures a build script of the same turn referred to failed with
+"missing picture"). A failed mark is logged, never fails the store.
+
 ## Write slots
 
 Waves of tool runs (ddd-agents' `AI.concurrency.maxConcurrentToolRuns`, 12 per conversation tree, beside 5 model

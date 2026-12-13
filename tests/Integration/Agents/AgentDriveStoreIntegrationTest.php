@@ -6,12 +6,16 @@ namespace DDD\Tests\CloudDrive\Integration\Agents;
 
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
+use DDD\Domain\AI\Entities\Files\AgentFileSinkContext;
+use DDD\Domain\AI\Entities\Files\AgentFileToStore;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\AI\AgentSpaceDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Tests\CloudDrive\Integration\Agents\Support\AgentDriveServerTestCase;
+use DDD\Tests\CloudDrive\Integration\Agents\Support\OwnDriveAgentFileSinkService;
 
 /**
  * The agent's drive store on the drive service: the own drive by key (K2/K1) with the library mounted read-only (B4),
@@ -145,6 +149,43 @@ class AgentDriveStoreIntegrationTest extends AgentDriveServerTestCase
             $copiedFile = $driveWorkingCopiesService->findChangesSince($driveWorkingCopy)->changedFiles->findByPath('out/logos/logo.txt');
             self::assertNotNull($copiedFile, 'the copy is in the feed of the working copy');
             self::assertNotNull($copiedFile->versionId);
+        });
+    }
+
+    /**
+     * The field case: a picture of a single image call stored into a NEW folder of the own drive did not reach the
+     * running sandbox in the same turn (no pull mark: only the next turn pulled). The sink marks the working copy of the
+     * context's workspace, and the file is in its feed with its content hash, so the next shell call pulls it.
+     */
+    public function testAFileTheSinkWritesIntoANewFolderMarksTheSandboxForAPullAndIsInItsFeed(): void
+    {
+        $ownDriveSpace = $this->asSystem(fn(): ?DriveSpace => static::getMountResolver()->findOrCreateOwnDriveSpace($this->agentSpace));
+        $workspaceKey = 'space-' . (int)$this->agentSpace->id;
+        $driveWorkingCopiesService = static::getDriveWorkingCopiesService();
+        $driveWorkingCopy = $this->asAgent(function () use ($driveWorkingCopiesService, $ownDriveSpace, $workspaceKey): DriveWorkingCopy {
+            $driveWorkingCopy = $driveWorkingCopiesService->findOrCreateWorkingCopy($ownDriveSpace, $workspaceKey);
+            $driveWorkingCopiesService->consumePullRequest($driveWorkingCopy);
+            return $driveWorkingCopy;
+        });
+        $sink = new OwnDriveAgentFileSinkService($ownDriveSpace, $this->buildAgentContext());
+        $agentFileToStore = new AgentFileToStore();
+        $agentFileToStore->bytes = 'picture bytes';
+        $agentFileToStore->contentType = 'text/plain';
+        $agentFileToStore->folderPath = 'work/cards/img2';
+        $agentFileToStore->fileName = 'tooth.txt';
+        $agentFileSinkContext = new AgentFileSinkContext();
+        $agentFileSinkContext->agentSpaceId = (int)$this->agentSpace->id;
+        $agentFileSinkContext->accountId = $this->accountId;
+        $agentFileSinkContext->workspaceKey = $workspaceKey;
+
+        $agentStoredFile = $sink->storeFile($agentFileToStore, $agentFileSinkContext);
+
+        self::assertTrue($agentStoredFile->isWritten(), (string)$agentStoredFile->reason);
+        $this->asAgent(function () use ($driveWorkingCopiesService, $driveWorkingCopy): void {
+            self::assertTrue($driveWorkingCopiesService->isPullRequested($driveWorkingCopy), 'the sandbox pulls at its next call of this turn');
+            $storedFile = $driveWorkingCopiesService->findChangesSince($driveWorkingCopy)->changedFiles->findByPath('work/cards/img2/tooth.txt');
+            self::assertNotNull($storedFile, 'the file in the new folder is in the feed of the working copy');
+            self::assertSame(hash('sha256', 'picture bytes'), strtolower((string)$storedFile->sha256));
         });
     }
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **fix: a file the agent file sink writes reaches the sandbox in the same turn.** The sink (pictures of a single
+  `generateImages` with `folder`, other tool-made files) never marked the sandbox's working copy for a pull, so only
+  the next turn pulled them: a build script of the same turn failed with "missing picture" (a set's pictures came
+  in because its end starts a new turn). A written file now marks the working copy of the context's workspace (else
+  the space's newest) for a pull (`CloudDriveAgentFileSinkService::requestPullOfWorkingCopy()`), as copies and browser
+  downloads did; the shell's next call pulls it, also into a folder the sink created.
+
 - **feat: the agent's findFiles searches the content of our spaces.** With words it sends `inContent`; on a drive
   service with its content index the hits come by name, words and meaning, reranked like the screen's
   (`DriveSearchService::rerankContentHitsWhenDue()`), each hit's line ending with how it matched, its page and passage
