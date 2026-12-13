@@ -632,7 +632,8 @@ trait CloudDriveControllerTrait
     /**
      * Files and folders of a space whose name contains the query; with filters or an order, one page of them. With
      * `inContent=true` on a service with the content index the content is searched too (`isContentSearchAvailable`;
-     * hits with `passage`, `page`, `matchedBy`), reranked by the client when ddd-ai is installed.
+     * hits with `passage`, `page`, `matchedBy`, `rankClass`, highlights; weak hits below the quality cut counted in
+     * `belowCutCount`), in the service's rank order (reranked only with `search.rerankScreenContentHits`).
      *
      * @throws Exception
      */
@@ -647,9 +648,10 @@ trait CloudDriveControllerTrait
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
         $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
         if ($responseDto->items !== null) {
-            // content hits (inContent on a service with the content index) in the rerank's order, the nodes alike
+            // content hits (inContent on a service with the content index) in the service's rank order (the screen's
+            // rerank only when switched on), the nodes alike
             $driveSearchService = $this->getDriveSearchService();
-            $responseDto->items = $driveSearchService->rerankContentHitsWhenDue($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
+            $responseDto->items = $driveSearchService->rankScreenContentHits($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
             if (isset($responseDto->driveNodes)) {
                 $driveSearchService->orderNodesLikeItems($responseDto->driveNodes, $responseDto->items);
             }
@@ -662,8 +664,9 @@ trait CloudDriveControllerTrait
      * A search over every space of ours the caller reads (or only those of `spaceIds` it reads; an id it does not
      * read yields no hit), one query, files first, each hit with its `driveSpaceId`. External drives are never part
      * of it: each is searched through its own route. `inContent=true` searches the content on a service with the
-     * content index (`isContentSearchAvailable`; hits with `passage`, `page`, `matchedBy`, reranked by the client when
-     * ddd-ai is installed); a service without it answers `inContent` in `unsupportedFilters`.
+     * content index (`isContentSearchAvailable`; hits with `passage`, `page`, `matchedBy`, `rankClass`, highlights, in the
+     * service's rank order; reranked only with `search.rerankScreenContentHits`); a service without it answers
+     * `inContent` in `unsupportedFilters`.
      *
      * @throws Exception
      */
@@ -677,8 +680,9 @@ trait CloudDriveControllerTrait
         // manager when the parameter is absent) never applies
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
         $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
-        // content hits (inContent on a service with the content index) in the rerank's order
-        $responseDto->items = $this->getDriveSearchService()->rerankContentHitsWhenDue($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
+        // content hits (inContent on a service with the content index) in the service's rank order (the screen's rerank
+        // only when switched on)
+        $responseDto->items = $this->getDriveSearchService()->rankScreenContentHits($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }

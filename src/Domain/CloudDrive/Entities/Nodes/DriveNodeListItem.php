@@ -33,6 +33,30 @@ class DriveNodeListItem extends ValueObject
     /** A content search hit found by the file's facts: its name, path, description or tags */
     public const string MATCHED_PART_DESCRIPTION = 'DESCRIPTION';
 
+    /** Rank class of a search hit: the folded name equals the query (with or without its extension) */
+    public const string RANK_CLASS_EXACT_NAME = 'EXACT_NAME';
+
+    /** Rank class: the folded name starts with the query */
+    public const string RANK_CLASS_NAME_PREFIX = 'NAME_PREFIX';
+
+    /** Rank class: the name, description or tags hold the query's words as one phrase (queries of two words or more) */
+    public const string RANK_CLASS_PHRASE = 'PHRASE';
+
+    /** Rank class: every content word of the query is in the name or in the file (words of the index) */
+    public const string RANK_CLASS_ALL_WORDS = 'ALL_WORDS';
+
+    /** Rank class: found by the meaning of the query (its embedding), not by all of its words */
+    public const string RANK_CLASS_MEANING = 'MEANING';
+
+    /** Rank class: some, not all, content words of the query are in the file (after the meaning hits) */
+    public const string RANK_CLASS_SOME_WORDS = 'SOME_WORDS';
+
+    /** @var string[] The rank classes, best first: a search answers its hits in this order */
+    public const array RANK_CLASSES = [
+        self::RANK_CLASS_EXACT_NAME, self::RANK_CLASS_NAME_PREFIX, self::RANK_CLASS_PHRASE, self::RANK_CLASS_ALL_WORDS,
+        self::RANK_CLASS_MEANING, self::RANK_CLASS_SOME_WORDS,
+    ];
+
     public int $id = 0;
 
     public int $driveSpaceId = 0;
@@ -217,6 +241,30 @@ class DriveNodeListItem extends ValueObject
     /** @var int|null The 1-based page of {@see $passage} in the document; null when unknown or without passage */
     public ?int $page = null;
 
+    /** {@see $page} counts pages (PDF, text, documents) */
+    public const string PAGE_KIND_PAGE = 'PAGE';
+
+    /** {@see $page} counts the slides of a presentation */
+    public const string PAGE_KIND_SLIDE = 'SLIDE';
+
+    /** {@see $page} counts the sheets of a spreadsheet */
+    public const string PAGE_KIND_SHEET = 'SHEET';
+
+    /** @var string|null What {@see $page} counts: PAGE, SLIDE or SHEET; null without page */
+    public ?string $pageKind = null;
+
+    /** @var int|null The 1-based line where the passage starts, in a text without pages (text, Markdown, code); null otherwise */
+    public ?int $line = null;
+
+    /**
+     * @var string|null Reserved: the sentence of a document, or the word of a picture's description, the meaning of the
+     *     query matched (to mark "auge" ≈ "eye"); null in this release (a meaning hit's own `passage` is the matched part)
+     */
+    public ?string $meaningMatchText = null;
+
+    /** @var DriveSearchPassages|null Reserved: further matched places in the same file; null in this release */
+    public ?DriveSearchPassages $furtherMatches = null;
+
     /**
      * @var string|null The strongest way a search hit matched: MEANING, WORDS or NAME ({@see MATCHED_BY_VALUES}); null
      *     outside a content search and from older services
@@ -228,6 +276,36 @@ class DriveNodeListItem extends ValueObject
      *     DESCRIPTION ({@see MATCHED_PART_DESCRIPTION}); null for name hits, other lists and older services
      */
     public ?string $matchedPart = null;
+
+    /**
+     * @var string|null The rank class of a content search hit ({@see RANK_CLASSES}, best first): the answer is ordered by
+     *     class, then by score inside a class; null outside a content search and from services before 3.8.0
+     */
+    public ?string $rankClass = null;
+
+    /**
+     * @var float|null The hit's score inside its rank class (reciprocal rank fusion of name, words and meaning; higher =
+     *     better); comparable only within one answer; null outside a content search
+     */
+    public ?float $searchScore = null;
+
+    /**
+     * @var DriveTextRanges|null The parts of {@see $name} that match the query's words (UTF-16 code units); null outside
+     *     a content search, empty when the name does not hold a query word
+     */
+    public ?DriveTextRanges $nameHighlights = null;
+
+    /**
+     * @var DriveTextRanges|null The parts of {@see $passage} that match the query's words (UTF-16 code units); null
+     *     without passage
+     */
+    public ?DriveTextRanges $passageHighlights = null;
+
+    /**
+     * @var bool The hit is below the search's quality cut: sent only when the request asked for those hits
+     *     (`includeBelowCut=true`), after every hit above the cut
+     */
+    public bool $isBelowCut = false;
 
     /**
      * @var float|null The client's rerank of a content search judged this hit ({@see \DDD\Domain\CloudDrive\Services\DriveSearchService::rerankContentHitsWhenDue()}):

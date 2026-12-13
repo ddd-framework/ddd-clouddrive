@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Services;
 
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchResult;
@@ -43,6 +44,14 @@ class DriveSearchService extends Service
 
     /** @var string The setting that switches the rerank of content hits (default true) */
     public const string SETTING_RERANK_CONTENT_HITS = 'CloudDrive.settings.search.rerankContentHits';
+
+    /**
+     * @var string The setting that switches the rerank of content hits on the screen routes (the per-space and the
+     *     cross-space search of the file manager; default false): the service answers its hits ranked by class with
+     *     a quality cut, and a model call would cost the screen seconds. The agent's search keeps
+     *     {@see SETTING_RERANK_CONTENT_HITS}
+     */
+    public const string SETTING_RERANK_SCREEN_CONTENT_HITS = 'CloudDrive.settings.search.rerankScreenContentHits';
 
     /** @var string The setting of the rerank's deadline in milliseconds (default {@see DEFAULT_RERANK_DEADLINE_MILLISECONDS}; 0 = none) */
     public const string SETTING_RERANK_DEADLINE_MILLISECONDS = 'CloudDrive.settings.search.rerankDeadlineMilliseconds';
@@ -89,6 +98,7 @@ class DriveSearchService extends Service
             'limit' => max(1, min(static::MAX_LIMIT, $driveSearchRequest->limit ?? static::DEFAULT_LIMIT)),
             'spaceIds' => $onlySpaceIds !== [] ? implode(',', $onlySpaceIds) : null,
             'includeSystem' => $driveSearchRequest->includeSystem,
+            'includeBelowCut' => $driveSearchRequest->includeBelowCut ? true : null,
         ]);
         $driveSearchResult = new DriveSearchResult();
         $driveSearchResult->items = $driveServiceResponse->hydrate('items', DriveNodeListItems::class) ?? new DriveNodeListItems();
@@ -101,6 +111,9 @@ class DriveSearchService extends Service
         $driveSearchResult->isMeaningSkipped = static::isMeaningSkippedInAnswer($driveServiceResponse);
         $meaningSkippedReason = $driveServiceResponse->get('meaningSkippedReason');
         $driveSearchResult->meaningSkippedReason = $driveSearchResult->isMeaningSkipped && is_string($meaningSkippedReason) && $meaningSkippedReason !== '' ? $meaningSkippedReason : null;
+        $driveSearchResult->isQualityCutApplied = (bool)$driveServiceResponse->get('isQualityCutApplied');
+        $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
+        $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
         $driveSearchResult->items = $this->rerankContentHitsWhenDue(
             $driveSearchRequest->query,
             $driveSearchRequest->inContent,
@@ -255,6 +268,22 @@ class DriveSearchService extends Service
     protected function getRerankDeadlineMilliseconds(): int
     {
         return max(0, (int)(Config::getSetting(static::SETTING_RERANK_DEADLINE_MILLISECONDS) ?? static::DEFAULT_RERANK_DEADLINE_MILLISECONDS));
+    }
+
+    /**
+     * The screen's ranking of a content search page: reranked only when {@see SETTING_RERANK_SCREEN_CONTENT_HITS} is on
+     * (default off: the service's rank classes and quality cut stand); otherwise the service's order. Never throws.
+     */
+    public function rankScreenContentHits(string $query, ?bool $inContent, bool $isContentSearchAvailable, DriveNodeListItems $driveNodeListItems): DriveNodeListItems
+    {
+        try {
+            if (!(bool)(Config::getSetting(static::SETTING_RERANK_SCREEN_CONTENT_HITS) ?? false)) {
+                return $driveNodeListItems;
+            }
+        } catch (Throwable) {
+            return $driveNodeListItems;
+        }
+        return $this->rerankContentHitsWhenDue($query, $inContent, $isContentSearchAvailable, $driveNodeListItems);
     }
 
     /** The setting {@see SETTING_RERANK_CONTENT_HITS} (unset = on) */

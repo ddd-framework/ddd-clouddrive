@@ -36,7 +36,10 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?int $maxSizeBytes = null;
 
-    /** @var bool|null Also search the content: our spaces have no content search, `true` is answered in `unsupportedFilters` */
+    /**
+     * @var bool|null Also search the content (words and meaning) where the drive service has its content index; a
+     *     service without it answers `true` in `unsupportedFilters` and searches the names
+     */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $inContent = null;
 
@@ -56,6 +59,10 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?bool $includeSystem = null;
 
+    /** @var bool|null A content search also answers its hits below the quality cut (after the others, `isBelowCut`); default false */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $includeBelowCut = null;
+
     /**
      * @throws BadRequestException
      */
@@ -72,6 +79,7 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
         $driveSearchRequest->continuation = $this->continuation;
         $driveSearchRequest->limit = $this->limit;
         $driveSearchRequest->includeSystem = $this->includeSystem ?? false;
+        $driveSearchRequest->includeBelowCut = $this->includeBelowCut ?? false;
         return $driveSearchRequest;
     }
 

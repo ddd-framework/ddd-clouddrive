@@ -790,8 +790,12 @@ column of place levels exists, nothing changes. Details: the skill reference `ex
 `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and `GET /search`;
 answers name `unsupportedFilters` and `isCut`. `inContent=true` searches the content of our spaces on a drive service
 with the content index: answers carry `isContentSearchAvailable` and `isMeaningSearchAvailable`, each hit `passage`,
-`page` and `matchedBy` (`MEANING`, `WORDS`, `NAME`), and the client reranks the page with mgamadeus/ddd-ai's passage
-rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, default true; within
+`page` and `matchedBy` (`MEANING`, `WORDS`, `NAME`), from drive service 3.8 also `rankClass`, `searchScore`, name and
+passage highlights (UTF-16 ranges), `pageKind`, `line`, and the answer `isQualityCutApplied`, `belowCutCount` and
+`scope` (weak hits are left out and counted; `includeBelowCut=true` answers them after the others). The file manager's
+routes keep the service's order (setting `CloudDrive.settings.search.rerankScreenContentHits`, default false); the
+agent's search reranks the page with mgamadeus/ddd-ai's passage rerank when installed (setting
+`CloudDrive.settings.search.rerankContentHits`, default true; within
 `CloudDrive.settings.search.rerankDeadlineMilliseconds`, default 3000, else the fused order stays); a service without the
 index names `inContent` in `unsupportedFilters`. `GET /search` never covers connected drives (the screen asks each
 usable one itself). The screen shows a content hit's passage (with its page) under the file; the agent's `findFiles`

@@ -278,9 +278,38 @@ and `GET /search` (C4). The answer is additive (an older service sends none of i
 | `DriveSearchResult::$meaningSkippedReason` | why: `DriveSearchResult::MEANING_SKIPPED_REASON_DEADLINE` or `DriveSearchResult::MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE` (the service's `meaningSkippedReason`, kept only when the meaning part was skipped); null otherwise |
 | `DriveNodesGetResponseDto::$meaningSkipped`, `DriveNodesGetResponseDto::$meaningSkippedReason`, `DriveCrossSpaceSearchGetResponseDto::$meaningSkipped`, `DriveCrossSpaceSearchGetResponseDto::$meaningSkippedReason` | the same flag and reason on a drive service's answers (wire names `meaningSkipped`, `meaningSkippedReason`); optional, false / null from an older service |
 
-The service answers the hits in fused order (name and content hits) and never reranks. The client reranks the WHOLE
-page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and by both admin search
-routes; the per-space route orders `driveNodes` like the items with `DriveSearchService::orderNodesLikeItems()`) reranks when the request
+### Ranked answer fields (drive service 3.8 and later)
+
+Every content search looks at names, words and meaning; the scope only says where. A screen builds on these fields
+(all optional on the wire: null, false or 0 from an older service). **Final** in this release:
+
+| Field | Meaning |
+|---|---|
+| `DriveNodeListItem::$rankClass` | the hit's class, best first (`DriveNodeListItem::RANK_CLASSES`): `DriveNodeListItem::RANK_CLASS_EXACT_NAME` (the name, with or without extension, is the query), `DriveNodeListItem::RANK_CLASS_NAME_PREFIX`, `DriveNodeListItem::RANK_CLASS_PHRASE` (the words as one phrase in name, description or tags), `DriveNodeListItem::RANK_CLASS_ALL_WORDS` (every content word of the query), `DriveNodeListItem::RANK_CLASS_MEANING`, `DriveNodeListItem::RANK_CLASS_SOME_WORDS`. The answer is ordered by class, then by score |
+| `DriveNodeListItem::$searchScore` | the score inside the class (fusion of name, words and meaning); comparable within one answer only |
+| `DriveNodeListItem::$nameHighlights`, `DriveNodeListItem::$passageHighlights` | `DriveTextRanges` of `DriveTextRange` (`start`, `length`) in UTF-16 code units (`text.slice(start, start + length)` in JavaScript): the whole words holding a query word (a name also inside words: `Lernkarten` for `karten`). Built by `DriveTextRanges::findWordRanges()` |
+| `DriveNodeListItem::$pageKind`, `DriveNodeListItem::$line` | what `page` counts (`DriveNodeListItem::PAGE_KIND_PAGE`, `DriveNodeListItem::PAGE_KIND_SLIDE`, `DriveNodeListItem::PAGE_KIND_SHEET`); the 1-based line of a passage in a text without pages |
+| `DriveNodeListItem::$isBelowCut` | the hit is below the quality cut: answered only with `includeBelowCut=true` (`DriveSearchRequest::$includeBelowCut`, the request DTOs' `includeBelowCut`), after the others |
+| `DriveSearchResult::$isQualityCutApplied`, `DriveSearchResult::$belowCutCount` (and the admin answers) | the cut ran; how many hits it left out |
+| `DriveSearchResult::$scope` (and the admin answers' `scope`) | `DriveSearchScope`: `kind` `DriveSearchScope::KIND_FOLDER` (with subfolders, `inFolderId`), `DriveSearchScope::KIND_SPACE`, `DriveSearchScope::KIND_ALL_SPACES` (`spaceCount`), `DriveSearchScope::KIND_CONNECTED_DRIVE`; `driveSpaceId`, `folderNodeId`, `includesSubfolders` |
+| passage | cut at word boundaries by the service |
+
+**Reserved** (documented and typed, always null until a later release): `DriveNodeListItem::$meaningMatchText` (the
+sentence or the description word the meaning matched), `DriveNodeListItem::$furtherMatches` (`DriveSearchPassages` of
+`DriveSearchPassage`: further places in the same file), `DriveSearchResult::$facets` (`DriveSearchFacets`: `families`,
+`spaces`, `periods` as `DriveSearchFacetValues` of `DriveSearchFacetValue`), `DriveSearchResult::$recognizedFilters`
+(`DriveSearchRecognizedFilters` of `DriveSearchRecognizedFilter`: filters recognised in the query's text) and
+`DriveSearchResult::$didYouMean`, `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read).
+A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
+
+**The screen keeps the service's order.** Both admin search routes call `DriveSearchService::rankScreenContentHits()`:
+no rerank unless `CloudDrive.settings.search.rerankScreenContentHits`
+(`DriveSearchService::SETTING_RERANK_SCREEN_CONTENT_HITS`, default false) is on — the service's classes and cut stand
+and the screen pays no model call. The agent's search keeps the rerank below.
+
+The rerank (agent path, or the screen with the setting on) takes the WHOLE
+page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and, through
+`rankScreenContentHits()`, by both admin search routes; the per-space route orders `driveNodes` like the items with `DriveSearchService::orderNodesLikeItems()`) reranks when the request
 had `inContent=true`, the answer `isContentSearchAvailable`, at least 2 hits and words, and the setting
 `CloudDrive.settings.search.rerankContentHits` (`DriveSearchService::SETTING_RERANK_CONTENT_HITS`, default true) is
 on. The rerank is ddd-ai's `AIPassageRerankService::rerankPassageIndices()` (mgamadeus/ddd-ai from 4.4, only

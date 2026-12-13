@@ -113,6 +113,12 @@ class DriveSearchRequest extends ValueObject
      */
     public bool $includeSystem = false;
 
+    /**
+     * @var bool A content search also answers the hits below its quality cut, after the others and marked `isBelowCut`
+     *     (default false: they are only counted)
+     */
+    public bool $includeBelowCut = false;
+
     /** @return string[] The filters that carry a value, by their names in FILTERS */
     public function getGivenFilterNames(): array
     {

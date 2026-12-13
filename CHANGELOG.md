@@ -43,6 +43,26 @@
 ### Host / operator
 
 - Nothing to change. With the next ddd-clouddrive-server release the delivery issue of a preview also runs on the server's preview lane.
+### Search answer fields
+
+- **feat: ranked answer fields of the content search** (drive service 3.8 and later; additive, null / false / 0 from
+  an older service). Per hit: `rankClass` (`EXACT_NAME`, `NAME_PREFIX`, `PHRASE`, `ALL_WORDS`, `MEANING`,
+  `SOME_WORDS`, best first), `searchScore`, `nameHighlights` / `passageHighlights` (`DriveTextRanges`, UTF-16 code
+  units; `DriveTextRanges::findWordRanges()`), `pageKind` (`PAGE`, `SLIDE`, `SHEET`), `line`, `isBelowCut`. Per answer:
+  `isQualityCutApplied`, `belowCutCount`, `scope` (`DriveSearchScope`: `FOLDER` with subfolders, `SPACE`,
+  `ALL_SPACES`, `CONNECTED_DRIVE`). Request: `includeBelowCut` (both search DTOs, `DriveSearchRequest`). Documented in
+  the module skill's search reference and the OpenAPI of the admin routes.
+- **feat: reserved fields** (typed, documented, null in this release): `meaningMatchText`, `furtherMatches`
+  (`DriveSearchPassages`), `facets` (`DriveSearchFacets`), `recognizedFilters` (`DriveSearchRecognizedFilters`),
+  `didYouMean`, `unreadableFileCount`.
+- **feat: the file manager's searches keep the service's order.** The admin search routes no longer rerank content hits
+  with a model call (they cost the screen up to 3 s and showed the left-out hits anyway): new setting
+  `CloudDrive.settings.search.rerankScreenContentHits` (default false; true = the old behaviour). The agent's
+  `findFiles` keeps its rerank and `agentMinRerankScore`.
+
+**Host notes:** nothing to change. A host that wants the screen rerank back sets
+`CloudDrive.settings.search.rerankScreenContentHits` to true.
+
 
 ### Tests
 

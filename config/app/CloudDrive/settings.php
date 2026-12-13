@@ -102,6 +102,9 @@ return [
         // the client reranks the whole page with ddd-ai's passage rerank (AIPassageRerankService, mgamadeus/ddd-ai
         // from 4.4, when installed). false = keep the service's order
         'rerankContentHits' => true,
+        // the file manager's searches (per space and across spaces) keep the service's order: its rank classes and
+        // quality cut, no model call on the screen; true = rerank the screen's page like the agent's
+        'rerankScreenContentHits' => false,
         // the rerank answers within this many milliseconds or the fused order stays (the model call gets it as its
         // timeout beside ddd-ai); 0 = no deadline
         'rerankDeadlineMilliseconds' => 3000,

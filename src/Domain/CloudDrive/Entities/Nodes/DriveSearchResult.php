@@ -59,6 +59,36 @@ class DriveSearchResult extends ValueObject
      */
     public ?string $meaningSkippedReason = null;
 
+    /**
+     * @var bool The service applied its quality cut to this content search: weak hits (a few of many query words, a
+     *     meaning far behind the best) are left out and counted in {@see $belowCutCount}
+     */
+    public bool $isQualityCutApplied = false;
+
+    /**
+     * @var int Hits of this search below the quality cut (left out unless `includeBelowCut=true`; then answered after
+     *     the others with `isBelowCut`); 0 without cut
+     */
+    public int $belowCutCount = 0;
+
+    /** @var string|null Reserved for a spelling suggestion ("did you mean"); always null in this release */
+    public ?string $didYouMean = null;
+
+    /** @var DriveSearchScope|null Where the search looked (folder with subfolders, space, all spaces, connected drive) */
+    public ?DriveSearchScope $scope = null;
+
+    /** @var DriveSearchFacets|null Reserved: hits per type, place and period; null in this release */
+    public ?DriveSearchFacets $facets = null;
+
+    /** @var DriveSearchRecognizedFilters|null Reserved: filters recognised in the query's text; null in this release */
+    public ?DriveSearchRecognizedFilters $recognizedFilters = null;
+
+    /**
+     * @var int|null Reserved: files in the scope whose content the index cannot read (scanned PDFs without text,
+     *     pictures without description); null in this release
+     */
+    public ?int $unreadableFileCount = null;
+
     public function __construct()
     {
         $this->items = new DriveNodeListItems();
