@@ -644,6 +644,7 @@ trait CloudDriveControllerTrait
     public function searchDriveNodes(DriveSearchGetRequestDto $requestDto): DriveNodesGetResponseDto
     {
         $this->prepareCloudDriveAction();
+        $requestDto->requireWordsOrFilter();
         /** @var DriveNodesGetResponseDto $responseDto */
         // system nodes only when asked for (not given: hidden, as the client's searches); always sent, so the service's
         // own rule (shown to a manager) never applies
@@ -1424,7 +1425,8 @@ trait CloudDriveControllerTrait
      */
     protected function applyQueryTranslationToSearchRequestDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto): ?DriveSearchQueryTranslation
     {
-        if ($requestDto->inContent !== true || trim((string)($requestDto->translatedTerms ?? '')) !== '' || ($requestDto->literalQuery ?? false) === true) {
+        // a filter-only search has no words to translate
+        if (trim($requestDto->query) === '' || $requestDto->inContent !== true || trim((string)($requestDto->translatedTerms ?? '')) !== '' || ($requestDto->literalQuery ?? false) === true) {
             return null;
         }
         /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */

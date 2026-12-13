@@ -90,7 +90,7 @@ class DriveSearchService extends Service
     {
         $driveSearchRequest->requireValidSizes();
         if (trim($driveSearchRequest->query) === '' && !$driveSearchRequest->hasFilters()) {
-            throw new BadRequestException('A search needs words or a filter.');
+            throw new BadRequestException(DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE);
         }
         static::parseContinuation($driveSearchRequest->continuation);
         /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
@@ -137,6 +137,8 @@ class DriveSearchService extends Service
         $driveSearchResult->skippedStages = array_values(array_filter(array_map('strval', (array)($driveServiceResponse->get('skippedStages') ?? [])), static fn (string $stage): bool => $stage !== ''));
         $searchTimings = $driveServiceResponse->get('searchTimings');
         $driveSearchResult->searchTimings = is_string($searchTimings) && $searchTimings !== '' ? $searchTimings : null;
+        $orderedBy = $driveServiceResponse->get('orderedBy');
+        $driveSearchResult->orderedBy = is_string($orderedBy) && $orderedBy !== '' ? $orderedBy : null;
         $driveSearchResult->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
         $driveSearchResult->queryTranslationPending = $driveSearchQueryTranslation->isPending;
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);

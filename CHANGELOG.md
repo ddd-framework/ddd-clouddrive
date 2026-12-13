@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Filter-only search in every scope
+
+- **fix: a search with a filter and no words no longer answers 400 "Property "query" is missing"** for one space, a
+  folder and a connected drive: `query` is optional on `DriveSearchGetRequestDto` and `DriveExternalSearchGetRequestDto`
+  (as on `DriveCrossSpaceSearchGetRequestDto`; the screen leaves an empty query out). Without words and without any
+  filter the routes refuse with `DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE` (400, a sentence for people;
+  `DriveSearchGetRequestDto::requireWordsOrFilter()`, `DriveExternalSearchGetRequestDto::requireWordsOrFilter()`).
+  A filter-only search is never translated.
+- **feat: `DriveSearchResult::$orderedBy`** (`DriveSearchResult::ORDERED_BY_MODIFIED`), on `DriveNodesGetResponseDto`
+  and `DriveCrossSpaceSearchGetResponseDto` and the web types: a drive service from 3.13.1 answers `MODIFIED` for a
+  search without words (every match, newest change first), so a screen can say so. A connected drive's search keeps
+  the provider's order.
+
+Host notes: nothing to change.
+
 ## 2.13.0 (2026-12-13)
 
 ### Search answers: skipped stages and timings, translation prompt

@@ -83,8 +83,15 @@
             "text": "A search needs words or a filter.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a search is started with an empty search field and no filter.",
             "origins": [
-                "DriveSearchService::searchReadableSpaces",
                 "ExternalDriveAdminService::readSearchPage"
+            ]
+        },
+        {
+            "key": "A search needs words or a filter: type a word, or choose a type, a time or a size.",
+            "text": "A search needs words or a filter: type a word, or choose a type, a time or a size.",
+            "hint": "Error message from the server in the file manager of a drive (a space, a folder, all areas or a connected drive), shown in a toast or above the list when a search is started with an empty search field and no filter. 'Type' means a file type (PDF, picture), 'time' a change date range, 'size' a file size range.",
+            "origins": [
+                "DriveSearchRequest"
             ]
         },
         {

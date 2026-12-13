@@ -16,8 +16,8 @@ class DriveExternalSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::PATH, required: true)]
     public int $driveSpaceId;
 
-    /** @var string The words to search for */
-    #[Parameter(in: Parameter::QUERY, required: true)]
+    /** @var string The words to search for; empty with at least one filter */
+    #[Parameter(in: Parameter::QUERY, required: false)]
     public string $query = '';
 
     /** @var string|null The `nextContinuation` of the previous page */
@@ -95,6 +95,19 @@ class DriveExternalSearchGetRequestDto extends RequestDto
         $driveSearchRequest->continuation = $this->continuation;
         $driveSearchRequest->limit = $this->limit;
         return $driveSearchRequest;
+    }
+
+    /**
+     * Refuses a search without words and without any filter of this route
+     *
+     * @throws BadRequestException
+     */
+    public function requireWordsOrFilter(): void
+    {
+        $filterValues = [$this->modifiedFrom, $this->modifiedTo, $this->createdFrom, $this->createdTo, $this->types, $this->minSizeBytes, $this->maxSizeBytes, $this->inFolderId, $this->kinds, $this->changedSince, $this->changedUntil];
+        if (trim($this->query) === '' && array_filter($filterValues, static fn (mixed $value): bool => $value !== null && $value !== '') === []) {
+            throw new BadRequestException(DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE);
+        }
     }
 
     /** @return string[] the types of `types` that are no kind of {@see DriveSearchRequest::KINDS} (SHARED_DRIVE), kept as provider types */

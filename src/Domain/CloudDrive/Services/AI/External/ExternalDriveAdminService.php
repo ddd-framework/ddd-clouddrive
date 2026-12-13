@@ -1244,7 +1244,7 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         if (trim($driveSearchRequest->query) === '' && $searchFilters->isEmpty()) {
             throw new BadRequestException($unsupportedFilterNames !== []
                 ? sprintf('This drive cannot apply %s; a search here needs words or another filter.', implode(', ', $unsupportedFilterNames))
-                : 'A search needs words or a filter.');
+                : DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE);
         }
         $limit = max(1, min(static::MAX_SEARCH_LIMIT, $driveSearchRequest->limit ?? static::DEFAULT_SEARCH_LIMIT));
         $driveExternalItemsPage = $this->search($driveSpace, $accountId, $driveSearchRequest->query, $driveSearchRequest->continuation, $limit, $searchFilters);

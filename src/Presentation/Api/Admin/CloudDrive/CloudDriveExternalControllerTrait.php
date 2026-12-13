@@ -237,6 +237,7 @@ trait CloudDriveExternalControllerTrait
     {
         $accountId = $this->prepareCloudDriveExternalAction();
         $externalDriveAdminService = $this->getExternalDriveAdminService();
+        $requestDto->requireWordsOrFilter();
         $driveSpace = $externalDriveAdminService->requireSpace($requestDto->driveSpaceId);
         $driveSearchRequest = $requestDto->buildSearchRequest();
         try {

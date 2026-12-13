@@ -18,8 +18,8 @@ class DriveSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::PATH, required: true)]
     public int $driveSpaceId;
 
-    /** @var string Words of the name */
-    #[Parameter(in: Parameter::QUERY, required: true)]
+    /** @var string Words of the name (case and accents do not matter); empty with at least one filter */
+    #[Parameter(in: Parameter::QUERY, required: false)]
     public string $query = '';
 
     /** @var int|null The most hits (default 50, at most 200) */
@@ -136,6 +136,21 @@ class DriveSearchGetRequestDto extends RequestDto
     /** @var string|null The `nextContinuation` (or `nextCursor`) of the previous page (wins over `cursor`) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $continuation = null;
+
+    /**
+     * Refuses a search without words and without any filter of this route (a filter-only search lists every match,
+     * newest change first)
+     *
+     * @throws BadRequestException
+     */
+    public function requireWordsOrFilter(): void
+    {
+        $filterValues = [$this->family, $this->families, $this->createdFrom, $this->createdTo, $this->createdByMe, $this->updatedFrom, $this->updatedTo, $this->uploadedBy,
+            $this->origin, $this->driveNodeIds, $this->modifiedFrom, $this->modifiedTo, $this->minSizeBytes, $this->maxSizeBytes, $this->kinds, $this->changedSince, $this->changedUntil, $this->unreadable];
+        if (trim($this->query) === '' && array_filter($filterValues, static fn (mixed $value): bool => $value !== null && $value !== '' && $value !== false) === []) {
+            throw new BadRequestException(DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE);
+        }
+    }
 
     /**
      * The request in the one shape of every search; the older names (`modifiedFrom`, `modifiedTo`) stand in for the

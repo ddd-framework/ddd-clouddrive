@@ -110,6 +110,15 @@ class DriveSearchResult extends ValueObject
      */
     public ?string $searchTimings = null;
 
+    /** Value of {@see $orderedBy}: newest change first */
+    public const string ORDERED_BY_MODIFIED = 'MODIFIED';
+
+    /**
+     * @var string|null How the hits are ordered when it is not by relevance: `MODIFIED` for a search without words
+     *     (filters only: every match, newest change first); null for a ranked search and from older services
+     */
+    public ?string $orderedBy = null;
+
     /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
      *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending

@@ -17,6 +17,9 @@ use DateTimeZone;
  */
 class DriveSearchRequest extends ValueObject
 {
+    /** The answer to a search without words and without a filter (400) */
+    public const string WORDS_OR_FILTER_REQUIRED_MESSAGE = 'A search needs words or a filter: type a word, or choose a type, a time or a size.';
+
     public const string KIND_FILE = 'FILE';
     public const string KIND_FOLDER = 'FOLDER';
     public const string KIND_GOOGLE_DOC = 'GOOGLE_DOC';

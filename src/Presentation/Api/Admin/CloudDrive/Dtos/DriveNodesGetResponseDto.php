@@ -108,6 +108,13 @@ class DriveNodesGetResponseDto extends RestResponseDto
     public ?string $searchTimings = null;
 
     /**
+     * @var string|null How the hits are ordered when it is not by relevance: `MODIFIED` for a search without words
+     *     (filters only: every match, newest change first); null for a ranked search and from older services
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $orderedBy = null;
+
+    /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
      *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending
      *     translation); null when it was translated, is pending, not short or the host does not translate

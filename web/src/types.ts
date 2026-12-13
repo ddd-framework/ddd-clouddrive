@@ -250,6 +250,8 @@ export interface DriveNodesResponse {
   skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
   /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
   searchTimings?: string | null;
+  /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
+  orderedBy?: 'MODIFIED' | string | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
@@ -1316,6 +1318,8 @@ export interface DriveCrossSpaceSearchResponse {
   skippedStages?: ('MEANING' | 'FURTHER_MATCHES' | 'MEANING_SENTENCES' | 'PLACE_COUNTS' | 'FACETS' | string)[] | null;
   /** The search's stages with their milliseconds (`Server-Timing` form; the service's prefixed `service-`), for admin screens. */
   searchTimings?: string | null;
+  /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
+  orderedBy?: 'MODIFIED' | string | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
