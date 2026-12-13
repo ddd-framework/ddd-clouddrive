@@ -373,6 +373,12 @@ without `autoCorrect` (the service offers `didYouMean` only: "zahn" is a real wo
 (`DriveSearchQueryTranslationService::deferTranslationOfCorrection()`); never a `didYouMean`, never under the typed
 query. The cache key carries `DriveSearchQueryTranslationService::CACHE_VERSION` (answers cached under older rules are
 not read), and cached terms pass `DriveSearchQueryTranslationService::filterTranslatedTerms()` again when read.
+**Other languages only (from 2.13.0):** the prompt asks for the OTHER languages of the request only, never the query's
+own spelling or a synonym in its own language ("lernkartne" -> "lernkarten" made the typo a translation hit). A host
+that overrides `config/app/AI/Prompts/CloudDrive/Search/QueryTranslation.md` takes this rule into its copy. A drive
+service from 3.13.0 also treats a translated term within two edits of the query as the spelling and searches it as
+`correctedQuery`, and leaves out of the translations a word it recognised as a filter ("Auge Bild": "image" is not
+searched).
 `DriveSearchService::searchReadableSpaces()` (the agent's path) makes the call at once with its own timeout.
 
 Not translated: a query that looks like a file name (`DriveSearchQueryTranslationService::looksLikeFileName()`: a word
@@ -408,7 +414,12 @@ and the screen pays no model call. The agent's search keeps the rerank below.
 stages as a warning (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`); the
 `service` stage is the drive service, which answers its own stages as the header `Server-Timing` and logs them past
 1 s (ddd-clouddrive-server 3.12.0, its `operations.md` › Content index › Search latency; an older service sends no
-header and the host's log line stands alone).
+header and the host's log line stands alone). From 2.13.0 both admin search routes also put the stages into the
+answer: `searchTimings` (`CloudDriveControllerTrait::buildSearchTimings()`: `translate`, `service`, `rank`,
+`hostSteps`, `total`, then the service's own stages prefixed `service-`, from drive service 3.13.0), so the host's
+route need not pass the `Server-Timing` header on; `skippedStages` names what the service left out to stay fast
+(`MEANING`: no query vector in time, words and names only; `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,
+`FACETS`: past the service's enrichment budget). The ranking and the quality cut always run.
 
 The rerank (agent path, or the screen with the setting on) takes the WHOLE
 page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and, through
