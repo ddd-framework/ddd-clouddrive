@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI;
 
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveReleasedBlob;
@@ -174,6 +175,28 @@ class AgentDriveServiceCallsService extends Service
         ?array $fileWriteFields,
         ?int $targetFolderNodeId = null
     ): DriveNodeWriteAnswer {
+        $driveServiceCall = static::buildCopyFileCall($targetDriveSpaceId, $sourceDriveNodeId, $sourceDriveFileVersionId, $targetFolderPath, $name, $comment, $expectedLatestVersionId, $fileWriteFields, $targetFolderNodeId);
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson($driveServiceCall->method, $driveServiceCall->path, [], $driveServiceCall->body, DriveServiceClient::OPERATION_KEY_AUTO);
+        return static::readWriteAnswer($driveServiceResponse);
+    }
+
+    /**
+     * The F7 call of {@see copyFile()}, to send side by side with other copies
+     * ({@see DriveServiceClient::requestJsonSideBySide()}; read its answer with {@see readWriteAnswer()})
+     *
+     * @param array<string, mixed>|null $fileWriteFields
+     */
+    public static function buildCopyFileCall(
+        int $targetDriveSpaceId,
+        int $sourceDriveNodeId,
+        ?int $sourceDriveFileVersionId,
+        string $targetFolderPath,
+        ?string $name,
+        ?string $comment,
+        ?int $expectedLatestVersionId,
+        ?array $fileWriteFields,
+        ?int $targetFolderNodeId = null
+    ): DriveServiceCall {
         $requestBody = DriveServiceClient::removeNullValues([
             'sourceDriveNodeId' => $sourceDriveNodeId,
             'sourceDriveFileVersionId' => $sourceDriveFileVersionId,
@@ -184,8 +207,7 @@ class AgentDriveServiceCallsService extends Service
             'expectedLatestVersionId' => $expectedLatestVersionId,
             'fileWrite' => $fileWriteFields,
         ]);
-        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/spaces/' . $targetDriveSpaceId . '/copies', [], $requestBody, DriveServiceClient::OPERATION_KEY_AUTO);
-        return static::readWriteAnswer($driveServiceResponse);
+        return DriveServiceCall::create('POST', '/spaces/' . $targetDriveSpaceId . '/copies', $requestBody);
     }
 
     /**

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **perf: `copyFiles` sends its Drive→Drive copies as one batch.** The copies are checked one after the other, then
+  sent through `DriveServiceClient::requestJsonSideBySide()` (new, with `DriveServiceCall` / `DriveServiceCalls`) and
+  the versions of their records are read in ONE call instead of two per file. Side by side only up to
+  `CloudDrive.settings.agentCopies.maxSideBySideCopies` (default 1), each copy holding a write slot of the agent file
+  sink (`CloudDriveAgentFileSinkService::acquireFreeWriteSlot()`). Measured against the test server, 12 files: 104 → 81
+  drive calls, 9.2 s → 6.5 s; 33 files: 272 → 207 calls. Parallel copies into one folder deadlock in the current drive
+  service (PostgreSQL 40P01 on the folder's row, answered 500): keep the setting at 1 until the service retries it.
+- **Host / operator:** new setting `CloudDrive.settings.agentCopies.maxSideBySideCopies` (1 to 8, default 1).
 - **feat: a version above the drive's scan limit is named at save.** With a service that sends `maxScannableFileBytes`
   on `/settings`, a commit lists `lockedLines` (`path vN: 66.6 MB is above the scan limit of 25 MB: this version stays
   locked and the owner keeps seeing v1. Make the file smaller …`, also in `buildSummaryLine()`), the agent file sink

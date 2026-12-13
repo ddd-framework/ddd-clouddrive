@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\Remote;
 
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceBadRequestException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
@@ -299,16 +301,7 @@ class DriveServiceClient extends Service
                 fseek($content, $contentStartPosition);
             }
             $this->countRequestAgainstBudget($method, $servicePath);
-            $requestHeaders = $headers;
-            $requestHeaders[self::HEADER_CALL_CLASS] ??= $this->findCallClass();
-            $requestHeaders['Authorization'] = 'Bearer ' . $this->getCredential();
-            if ($operationKey !== null) {
-                $requestHeaders[self::HEADER_OPERATION_KEY] = $operationKey;
-            }
-            if ($withContext && $driveCallContext !== null) {
-                // a fresh JWS per attempt: a retry after seconds must not send an expired context
-                $requestHeaders += $this->buildContextHeaders($driveCallContext, $method, $servicePath);
-            }
+            $requestHeaders = $this->buildAttemptHeaders($headers, $method, $servicePath, $operationKey, $withContext ? $driveCallContext : null);
             try {
                 $response = $this->getHttpClient()->request($method, $this->buildUrl($servicePath, $query), [
                     'headers' => $requestHeaders,
@@ -380,6 +373,93 @@ class DriveServiceClient extends Service
             }
             throw $exception;
         }
+    }
+
+    /**
+     * The headers of one attempt: the call class, the credential, the operation key and, with a call context, a fresh
+     * JWS of it (a retry after seconds must not send an expired context)
+     *
+     * @param array<string, string> $headers
+     * @return array<string, string>
+     * @throws Exception
+     */
+    protected function buildAttemptHeaders(array $headers, string $method, string $servicePath, ?string $operationKey, ?DriveCallContext $driveCallContext): array
+    {
+        $requestHeaders = $headers;
+        $requestHeaders[self::HEADER_CALL_CLASS] ??= $this->findCallClass();
+        $requestHeaders['Authorization'] = 'Bearer ' . $this->getCredential();
+        if ($operationKey !== null) {
+            $requestHeaders[self::HEADER_OPERATION_KEY] = $operationKey;
+        }
+        if ($driveCallContext !== null) {
+            $requestHeaders += $this->buildContextHeaders($driveCallContext, $method, $servicePath);
+        }
+        return $requestHeaders;
+    }
+
+    /**
+     * Sends JSON calls side by side, at most `$maxConcurrentCalls` at once (a window waits for all its answers before
+     * the next starts), under the call context of now. Each call's first attempt goes out with the others; a call whose
+     * first attempt fails (no answer, any status of 300 and above) goes the way of {@see requestJson()} once more, with
+     * its retries, its waits and its exception, under the same operation key, so a mutating call the service already
+     * applied is replayed, never applied twice. Fills each call's `response` or `failure`; never throws for one call.
+     * A call without an operation key that is no GET gets one. `$driveCallContext` null: the call context of now.
+     */
+    public function requestJsonSideBySide(DriveServiceCalls $driveServiceCalls, int $maxConcurrentCalls, ?DriveCallContext $driveCallContext = null): void
+    {
+        $pendingCalls = $driveServiceCalls->getElements();
+        foreach (array_chunk($pendingCalls, max(1, $maxConcurrentCalls)) as $windowCalls) {
+            $startedResponsesByCallIndex = [];
+            foreach ($windowCalls as $callIndex => $driveServiceCall) {
+                try {
+                    if ($driveServiceCall->operationKey === null && !in_array($driveServiceCall->method, ['GET', 'HEAD'], true)) {
+                        $servicePathOfKey = $this->resolveServicePath($driveServiceCall->path);
+                        $driveServiceCall->operationKey = $this->newOperationKey(strtolower($driveServiceCall->method) . ':' . trim(str_replace('/', '.', substr($servicePathOfKey, strlen(self::API_PREFIX))), '.'));
+                    }
+                    $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
+                    $startedResponsesByCallIndex[$callIndex] = $this->startJsonAttempt($driveServiceCall, $driveCallContext);
+                } catch (Throwable $startFailure) {
+                    $driveServiceCall->failure = $startFailure;
+                }
+            }
+            foreach ($startedResponsesByCallIndex as $callIndex => $startedResponse) {
+                $driveServiceCall = $windowCalls[$callIndex];
+                try {
+                    if ($startedResponse->getStatusCode() < 300) {
+                        $driveServiceCall->response = $this->buildJsonResponse($startedResponse);
+                        continue;
+                    }
+                } catch (TransportExceptionInterface) {
+                    // no answer: the full way below tries again
+                }
+                try {
+                    $driveServiceCall->response = $this->requestJson($driveServiceCall->method, $driveServiceCall->path, $driveServiceCall->query, $driveServiceCall->body, $driveServiceCall->operationKey, $driveCallContext);
+                } catch (Throwable $callFailure) {
+                    $driveServiceCall->failure = $callFailure;
+                }
+            }
+        }
+    }
+
+    /**
+     * The first attempt of a call of {@see requestJsonSideBySide()}: sent, not yet read (the HTTP client sends the
+     * attempts of a window together and reads them as they come)
+     *
+     * @throws Exception
+     */
+    protected function startJsonAttempt(DriveServiceCall $driveServiceCall, ?DriveCallContext $driveCallContext): ResponseInterface
+    {
+        $servicePath = $this->resolveServicePath($driveServiceCall->path);
+        $this->countRequestAgainstBudget($driveServiceCall->method, $servicePath);
+        $content = $driveServiceCall->body === null ? '' : (string)json_encode($driveServiceCall->body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $requestHeaders = $this->buildAttemptHeaders(['Content-Type' => 'application/json', 'Accept' => 'application/json'], $driveServiceCall->method, $servicePath, $driveServiceCall->operationKey, $driveCallContext);
+        return $this->getHttpClient()->request($driveServiceCall->method, $this->buildUrl($servicePath, $driveServiceCall->query), [
+            'headers' => $requestHeaders,
+            'body' => $content,
+            'timeout' => (float)$this->getSetting('timeoutSeconds', 30),
+            'max_duration' => (float)$this->getSetting('maxDurationSeconds', 0),
+            'max_redirects' => 0,
+        ]);
     }
 
     /**

@@ -84,6 +84,12 @@ return [
         'maxConcurrentWrites' => 4,
         'writeSlotWaitSeconds' => 60,
     ],
+    // copyFiles: the most Drive→Drive copies of one call sent side by side (each holds a write slot of agentFileSink
+    // while it runs); 1 = one after the other. Raise it only with a drive service that retries a deadlock of parallel
+    // writes into one folder (an older one answers such a copy with 500)
+    'agentCopies' => [
+        'maxSideBySideCopies' => 1,
+    ],
     // the largest file DriveImportsService copies in from another file source; null = the default of 50 MB
     'maxImportBytes' => null,
     // the most pixels of a picture an import decodes (to remove its metadata), refused before the read from the source's

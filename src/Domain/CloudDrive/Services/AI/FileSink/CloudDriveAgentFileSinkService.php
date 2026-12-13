@@ -234,6 +234,42 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         }
     }
 
+    /**
+     * Whether the host limits its writes to the drive with write slots: `maxConcurrentWrites` above 0 and a cache that
+     * holds locks. False: every writer writes without a slot.
+     */
+    public function isWriteSlotLimitActive(): bool
+    {
+        if ($this->getMaxConcurrentWrites() <= 0) {
+            return false;
+        }
+        $lockCache = $this->getWriteSlotLockCache();
+        return $lockCache !== null && (!method_exists($lockCache, 'canHoldLocks') || $lockCache->canHoldLocks());
+    }
+
+    /**
+     * A free write slot at this moment, without waiting (one look at every slot); null when all are taken or the limit
+     * is not active ({@see isWriteSlotLimitActive()}). A batch that holds one slot from {@see acquireWriteSlot()} takes
+     * further ones with this to write side by side, never more than are free.
+     */
+    public function acquireFreeWriteSlot(): ?DriveAgentFileSinkWriteSlot
+    {
+        if (!$this->isWriteSlotLimitActive()) {
+            return null;
+        }
+        $maxConcurrentWrites = $this->getMaxConcurrentWrites();
+        $lockCache = $this->getWriteSlotLockCache();
+        $firstSlotIndex = random_int(0, $maxConcurrentWrites - 1);
+        for ($offset = 0; $offset < $maxConcurrentWrites; $offset++) {
+            $lockKey = static::WRITE_SLOT_LOCK_KEY_PREFIX . (($firstSlotIndex + $offset) % $maxConcurrentWrites);
+            $lockToken = $lockCache?->acquireLock($lockKey, static::WRITE_SLOT_LOCK_SECONDS);
+            if ($lockToken !== null) {
+                return DriveAgentFileSinkWriteSlot::create($lockKey, $lockToken);
+            }
+        }
+        return null;
+    }
+
     /** Frees a write slot with its own token (a slot another store took after its lock ran out stays); never throws */
     public function releaseWriteSlot(?DriveAgentFileSinkWriteSlot $driveAgentFileSinkWriteSlot): void
     {

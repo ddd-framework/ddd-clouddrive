@@ -24,6 +24,10 @@ use DDD\Domain\AI\Services\Drives\AgentDriveStore;
 use DDD\Domain\AI\Services\Drives\AgentDriveTransferTarget;
 use DDD\Domain\AI\Entities\Drives\AgentFileTransferPlan;
 use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveTransferSource;
+use DDD\Domain\CloudDrive\Services\AI\FileSink\CloudDriveAgentFileSinkService;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
+use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveCopyOfSource;
+use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveCopiesOfSources;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
@@ -48,6 +52,7 @@ use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use Exception;
@@ -290,6 +295,12 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         return $cursor === null && $nextCursor === null ? $pageEntryCount : null;
     }
 
+    /** @var int The most Drive→Drive copies of one `copyFiles` sent side by side by default (`agentCopies.maxSideBySideCopies`) */
+    public const int DEFAULT_SIDE_BY_SIDE_COPIES = 1;
+
+    /** @var int The upper bound of `agentCopies.maxSideBySideCopies` */
+    public const int MAX_SIDE_BY_SIDE_COPIES = 8;
+
     public function findDriveFiles(AgentToolCallProvenance $callProvenance, array $agentDrivePaths): AgentDriveFiles
     {
         $agentDriveFiles = new AgentDriveFiles();
@@ -337,6 +348,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         // holds now: one flush and one commit for all sources
         $commitRefusalsByArgument = $this->commitUncommittedSources($callProvenance, $sourcePaths);
         $sourceSpacesBySpaceKey = [];
+        $pendingCopies = new DriveCopiesOfSources();
+        $pendingTargetNames = [];
         foreach ($sourcePaths as $sourcePath) {
             $importedFileReference = $this->findFileReferenceOfAnotherSource($sourcePath);
             if ($importedFileReference !== null) {
@@ -386,7 +399,13 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                     $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': its content is not released (its virus check is still running, or it was blocked): copy it again in a minute';
                     continue;
                 }
-                $sourceVersion = $this->getDriveVersionsService()->findVersionsByIds([(int)$sourceNode->currentVersionId])->first();
+                if (isset($pendingTargetNames[(string)$sourceNode->name])) {
+                    // a second source of the same name: the first copy is written first, so this one sees it as the
+                    // target's newest version (and its stale-base check), as one after the other did
+                    $this->copySourcesSideBySide($callProvenance, $pendingCopies, $targetMount, $targetSpace, $agentDriveSaveResult);
+                    $pendingCopies = new DriveCopiesOfSources();
+                    $pendingTargetNames = [];
+                }
                 // the base of the write: the target's newest version as it is now; a copy made from an older version of
                 // the target is refused instead of written on top of what someone saved meanwhile
                 $existingTargetNode = $this->findTargetChild($targetSpace, $targetFolderNode, (string)$sourceNode->name);
@@ -399,45 +418,30 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 }
                 // F7: the copy in one call (source read right, target write right, quota, scan on the service);
                 // compare and swap on the newest version read above: a version written between the read and this
-                // write is a conflict (a refused line), never silently replaced; `copiedFrom*` set by the service
-                $previousVersionId = $existingTargetNode?->latestVersionId !== null ? (int)$existingTargetNode->latestVersionId : null;
-                $driveNodeWriteAnswer = $this->getAgentDriveServiceCallsService()->copyFile(
+                // write is a conflict (a refused line), never silently replaced; `copiedFrom*` set by the service.
+                // The copies are sent side by side after the checks ({@see copySourcesSideBySide()})
+                $driveCopyOfSource = new DriveCopyOfSource();
+                $driveCopyOfSource->sourcePath = $sourcePath;
+                $driveCopyOfSource->sourceNode = $sourceNode;
+                $driveCopyOfSource->previousVersionId = $existingTargetNode?->latestVersionId !== null ? (int)$existingTargetNode->latestVersionId : null;
+                $driveCopyOfSource->driveServiceCall = AgentDriveServiceCallsService::buildCopyFileCall(
                     (int)$targetSpace->id,
                     (int)$sourceNode->id,
                     (int)$sourceNode->currentVersionId,
                     '',
                     (string)$sourceNode->name,
                     'copied from ' . $sourcePath->getWorkspacePath(),
-                    $previousVersionId,
+                    $driveCopyOfSource->previousVersionId,
                     static::buildCopyWriteFields((bool)$sourceNode->isContentUntrusted || $sourceSpace->isShared(), null),
                     (int)$targetFolderNode->id
                 );
-                $savedNode = $driveNodeWriteAnswer->driveNode;
-                $isConflict = $driveNodeWriteAnswer->isConflict;
-                $conflictReason = $driveNodeWriteAnswer->conflictReason;
-                if ($isConflict || $savedNode === null) {
-                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . ($conflictReason ?? 'not written');
-                    continue;
-                }
-                $agentDriveFile = $this->buildAgentDriveFile($targetMount, $savedNode);
-                $agentDriveSaveResult->savedFiles->add($agentDriveFile);
-                $writtenVersionId = $savedNode->latestVersionId !== null ? (int)$savedNode->latestVersionId : null;
-                $writtenVersion = $writtenVersionId !== null && $writtenVersionId !== $previousVersionId
-                    ? $this->getDriveVersionsService()->findVersionsByIds([$writtenVersionId])->first()
-                    : null;
-                $this->recordSavedFile(
-                    $callProvenance,
-                    $targetMount,
-                    $savedNode,
-                    $writtenVersion instanceof DriveFileVersion ? $writtenVersion : null,
-                    $previousVersionId,
-                    $sourceNode,
-                    $sourceVersion instanceof DriveFileVersion ? $sourceVersion : null
-                );
+                $pendingCopies->add($driveCopyOfSource);
+                $pendingTargetNames[(string)$sourceNode->name] = true;
             } catch (NotFoundException|BadRequestException $refusal) {
                 $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $refusal->getMessage();
             }
         }
+        $this->copySourcesSideBySide($callProvenance, $pendingCopies, $targetMount, $targetSpace, $agentDriveSaveResult);
         if ($importedFileReferences->count() > 0) {
             $this->importFilesOfOtherSources($callProvenance, $importedFileReferences, $targetMount, $targetSpace, $targetFolderPath, $agentDriveSaveResult);
         }
@@ -447,6 +451,119 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             $this->requestPullOfOwnWorkingCopyOfCall($callProvenance, $targetSpace);
         }
         return $agentDriveSaveResult;
+    }
+
+    /**
+     * Sends the checked Drive→Drive copies of a batch side by side and adds their results: a saved file and its
+     * record of file changes for each written copy, a refused line for a conflict or a refusal of the service. At most
+     * as many copies run at once as {@see getMaxSideBySideCopies()} and the host's write slots allow
+     * ({@see CloudDriveAgentFileSinkService::acquireWriteSlot()}: one slot waited for, further free ones taken without
+     * waiting); without a slot limit {@see getMaxSideBySideCopies()}. The versions of the records are read in one call. A failure that is no
+     * refusal (the service unavailable) is thrown after the copies that went through are recorded.
+     *
+     * @throws Throwable the first failure of a copy that is no refusal
+     */
+    protected function copySourcesSideBySide(
+        AgentToolCallProvenance $callProvenance,
+        DriveCopiesOfSources $driveCopiesOfSources,
+        AgentDriveMount $targetMount,
+        DriveSpace $targetSpace,
+        AgentDriveSaveResult $agentDriveSaveResult
+    ): void {
+        if ($driveCopiesOfSources->count() === 0) {
+            return;
+        }
+        $driveServiceCalls = new DriveServiceCalls();
+        foreach ($driveCopiesOfSources->getElements() as $driveCopyOfSource) {
+            $driveServiceCalls->add($driveCopyOfSource->driveServiceCall);
+        }
+        $cloudDriveAgentFileSinkService = $this->getCloudDriveAgentFileSinkService();
+        $heldWriteSlots = [];
+        try {
+            $firstWriteSlot = $cloudDriveAgentFileSinkService->acquireWriteSlot();
+            if ($firstWriteSlot !== null) {
+                $heldWriteSlots[] = $firstWriteSlot;
+                $wantedSlotCount = min($this->getMaxSideBySideCopies(), $driveCopiesOfSources->count());
+                while (count($heldWriteSlots) < $wantedSlotCount && ($freeWriteSlot = $cloudDriveAgentFileSinkService->acquireFreeWriteSlot()) !== null) {
+                    $heldWriteSlots[] = $freeWriteSlot;
+                }
+            }
+            $maxConcurrentCopies = $heldWriteSlots !== [] || $cloudDriveAgentFileSinkService->isWriteSlotLimitActive()
+                ? max(1, count($heldWriteSlots))
+                : $this->getMaxSideBySideCopies();
+            $this->getAgentDriveServiceCallsService()->getDriveServiceClient()->requestJsonSideBySide($driveServiceCalls, $maxConcurrentCopies);
+        } finally {
+            foreach ($heldWriteSlots as $heldWriteSlot) {
+                $cloudDriveAgentFileSinkService->releaseWriteSlot($heldWriteSlot);
+            }
+        }
+
+        $versionIds = [];
+        foreach ($driveCopiesOfSources->getElements() as $driveCopyOfSource) {
+            $versionIds[] = (int)$driveCopyOfSource->sourceNode->currentVersionId;
+            $writtenNode = $driveCopyOfSource->driveServiceCall->response !== null ? AgentDriveServiceCallsService::readWriteAnswer($driveCopyOfSource->driveServiceCall->response)->driveNode : null;
+            if ($writtenNode?->latestVersionId !== null) {
+                $versionIds[] = (int)$writtenNode->latestVersionId;
+            }
+        }
+        $versionsById = [];
+        foreach ($this->getDriveVersionsService()->findVersionsByIds(array_values(array_unique($versionIds)))->getElements() as $driveFileVersion) {
+            $versionsById[(int)$driveFileVersion->id] = $driveFileVersion;
+        }
+
+        $firstUnexpectedFailure = null;
+        foreach ($driveCopiesOfSources->getElements() as $driveCopyOfSource) {
+            $sourcePath = $driveCopyOfSource->sourcePath;
+            $driveServiceCall = $driveCopyOfSource->driveServiceCall;
+            if ($driveServiceCall->failure !== null) {
+                if ($driveServiceCall->failure instanceof NotFoundException || $driveServiceCall->failure instanceof BadRequestException) {
+                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . $driveServiceCall->failure->getMessage();
+                } else {
+                    $firstUnexpectedFailure ??= $driveServiceCall->failure;
+                }
+                continue;
+            }
+            $driveNodeWriteAnswer = AgentDriveServiceCallsService::readWriteAnswer($driveServiceCall->response);
+            $savedNode = $driveNodeWriteAnswer->driveNode;
+            if ($driveNodeWriteAnswer->isConflict || $savedNode === null) {
+                $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . ($driveNodeWriteAnswer->conflictReason ?? 'not written');
+                continue;
+            }
+            $agentDriveFile = $this->buildAgentDriveFile($targetMount, $savedNode);
+            $agentDriveSaveResult->savedFiles->add($agentDriveFile);
+            $writtenVersionId = $savedNode->latestVersionId !== null ? (int)$savedNode->latestVersionId : null;
+            $writtenVersion = $writtenVersionId !== null && $writtenVersionId !== $driveCopyOfSource->previousVersionId ? ($versionsById[$writtenVersionId] ?? null) : null;
+            $this->recordSavedFile(
+                $callProvenance,
+                $targetMount,
+                $savedNode,
+                $writtenVersion,
+                $driveCopyOfSource->previousVersionId,
+                $driveCopyOfSource->sourceNode,
+                $versionsById[(int)$driveCopyOfSource->sourceNode->currentVersionId] ?? null
+            );
+        }
+        if ($firstUnexpectedFailure !== null) {
+            throw $firstUnexpectedFailure;
+        }
+    }
+
+    /**
+     * The most Drive→Drive copies of one `copyFiles` sent side by side (`CloudDrive.settings.agentCopies.maxSideBySideCopies`,
+     * default {@see DEFAULT_SIDE_BY_SIDE_COPIES}, 1 to {@see MAX_SIDE_BY_SIDE_COPIES})
+     */
+    public function getMaxSideBySideCopies(): int
+    {
+        $agentCopiesSettings = Config::get('CloudDrive.settings.agentCopies');
+        $maxSideBySideCopies = is_array($agentCopiesSettings) ? ($agentCopiesSettings['maxSideBySideCopies'] ?? null) : null;
+        return max(1, min(static::MAX_SIDE_BY_SIDE_COPIES, (int)($maxSideBySideCopies ?? static::DEFAULT_SIDE_BY_SIDE_COPIES)));
+    }
+
+    protected function getCloudDriveAgentFileSinkService(): CloudDriveAgentFileSinkService
+    {
+        /** @var CloudDriveAgentFileSinkService $cloudDriveAgentFileSinkService */
+        $cloudDriveAgentFileSinkService = DDDService::instance()->getService(CloudDriveAgentFileSinkService::class);
+        return $cloudDriveAgentFileSinkService;
     }
 
     /**
