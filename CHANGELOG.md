@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0
+## Unreleased
 
 - **fix: the minute's request budget is told apart from no free slot, and one process cannot burn it in a loop.** A
   sandbox claim that read a blob and a grant per file sent about 20 calls a second for minutes and used up the
@@ -17,6 +17,21 @@
 - **feat: restore grants of many blobs in one call** (`DriveContentGrantsService::createWorkspaceRestoreGrants()`,
   `DriveRestoreGrants`; I14B of ddd-clouddrive-server 3.4+, up to 1000 blobs per call; against an older server one I14
   call per blob, remembered per process). The sandbox's drive store uses it for claims, pulls and `drive get`.
+- **Host / operator:**
+  - New setting `service.requestBudgetPerMinute` in `config/app/CloudDrive/settings.php` (600; 0 = none): the drive
+    calls one process may send per minute. A host whose settings file replaces the module's keeps the default unless
+    it sets it. Raise it for a process that legitimately sends more (a bulk import command); keep it below the
+    tenant's `limits.requestsPerMinute` on the service (per pod; a tenant without it has no limit) so one process
+    cannot use up the minute for every process of the host.
+  - With ddd-clouddrive-server 3.4.0+: a rate refusal (`X-Drive-Refusal: rate`) is told apart from no free slot and
+    not retried within the minute; claims and pulls of a sandbox use I14B (one call per 1,000 blobs). Against an older
+    server: I14B is an unknown route, the client falls back to one I14 call per blob (remembered per process), and a
+    rate refusal still looks like no free slot (waited for within `transientRefusalWaitSeconds`). Update the server
+    first for the full effect; the order is free.
+  - The server's own nginx configuration must carry the `rate` branch (server 3.4.0 › Rollout / Upgrade), else a rate
+    refusal arrives as 403.
+
+## 2.2.0
 
 - **fix: a busy drive is waited for, and its refusal reads as "busy, retry in N s", not as an internal error.** A wave
   of an agent's tool runs storing pictures (12 at once) beside the person's tile reads used up the drive service's
