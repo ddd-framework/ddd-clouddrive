@@ -80,6 +80,12 @@ class DriveNodeListItem extends ValueObject
      */
     public ?string $latestVersionStateReason = null;
 
+    /** @var string|null The code of {@see $latestVersionStateReason} (the blob's `stateReasonCode`: `SCAN_TOO_LARGE`, `TYPE_POLICY`, …); null while the version is readable or from an older service */
+    public ?string $latestVersionStateReasonCode = null;
+
+    /** @var int|null The scan limit in bytes the newest version was above (`SCAN_TOO_LARGE`); null otherwise or from an older service */
+    public ?int $latestVersionScanLimitBytes = null;
+
     /**
      * @var string|null The AI mark of the file's picture (`AIImageKind::GENERATED` or `EDITED`), as the drive service
      *     read it from the newest version's bytes; null for folders, other files, pictures without a mark or not read

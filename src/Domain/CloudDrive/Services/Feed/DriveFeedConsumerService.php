@@ -15,6 +15,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Transfers\DriveTransferredNode;
 use DDD\Domain\CloudDrive\Entities\Transfers\DriveTransferredNodes;
+use DDD\Domain\CloudDrive\Services\AI\DriveAgentVersionLocksService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveBlobsService;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
@@ -194,6 +195,9 @@ class DriveFeedConsumerService extends EntitiesService
         $driveFeedConsumeResult->pageCount = 1;
         $driveFeedConsumeResult->readEvents = count($events);
         $driveFeedConsumeResult->isCaughtUp = count($events) < $pageSize;
+        // before the page's transaction: a version the scan locked is noted in the conversations that wrote it (once
+        // each, a repeated page notes nothing new; never fails the page)
+        $this->noteLockedVersionsOfEvents($events);
         $cursorRow ??= DriveFeedConsumerCursor::newInstance();
         $cursorRow->consumerName = $consumerName;
         $cursorRow->epoch = $epochBefore ?? $pageEpoch;
@@ -202,6 +206,26 @@ class DriveFeedConsumerService extends EntitiesService
             throw $eventFailure;
         }
         return $driveFeedConsumeResult;
+    }
+
+    /**
+     * The `BLOCKED` events of the page to the agent conversations that wrote their versions
+     * ({@see DriveAgentVersionLocksService}); nothing without the agent package. Never throws.
+     *
+     * @param stdClass[] $events
+     */
+    protected function noteLockedVersionsOfEvents(array $events): void
+    {
+        if (!DriveAgentVersionLocksService::isAvailable()) {
+            return;
+        }
+        try {
+            /** @var DriveAgentVersionLocksService $driveAgentVersionLocksService */
+            $driveAgentVersionLocksService = DDDService::instance()->getService(DriveAgentVersionLocksService::class);
+            $this->getDriveCallContextsService()->runWithContext(DriveCallContext::forSystem(static::SYSTEM_JOB), $driveAgentVersionLocksService->noteLockedVersionsOfEvents(...), $events);
+        } catch (Throwable $noteFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] the locked versions of a feed page were not noted', ['reason' => $noteFailure->getMessage()]);
+        }
     }
 
     /** J1 as SYSTEM: the page after `$cursor` (null: from the start), with the stored epoch (null: none yet) */

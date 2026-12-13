@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **feat: a version above the drive's scan limit is named at save.** With a service that sends `maxScannableFileBytes`
+  on `/settings`, a commit lists `lockedLines` (`path vN: 66.6 MB is above the scan limit of 25 MB: this version stays
+  locked and the owner keeps seeing v1. Make the file smaller …`, also in `buildSummaryLine()`), the agent file sink
+  refuses with that sentence, and the drive store reads `above the scan limit` (ddd-agents with
+  `AgentDriveFile::STATE_ABOVE_SCAN_LIMIT`). `DriveScanLimitBreach`, `DriveServiceSettingsService::findScanLimitBreach()`.
+  No limit known (older service): unchanged. The list item carries `latestVersionStateReasonCode` and
+  `latestVersionScanLimitBytes`.
+- **feat: a locked version reaches the conversation that wrote it.** The feed's `BLOCKED` event becomes one signal
+  `DRIVE_VERSION_LOCKED` (owes work) in each conversation whose file changes name the version, exactly once per
+  conversation and version (`DriveAgentVersionLocksService`). Host: nothing to do beyond running the feed consumer;
+  `DRIVE_VERSION_LOCKED` is NOT in `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK`.
+
 - **feat: content search of our spaces.** With a drive service that has the content index, `inContent=true` on
   `GET /spaces/{id}/search` and `GET /search` searches the files' text. Each hit (`DriveNodeListItem`) carries
   `passage` (the text around the hit, foreign text), `page` (1-based, null when unknown) and `matchedBy`

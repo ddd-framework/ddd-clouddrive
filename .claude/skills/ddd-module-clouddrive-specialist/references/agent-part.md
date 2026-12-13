@@ -101,6 +101,26 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   that overrides `AgentDriveStoresService::resolveDrivePath()` adds its third parameter
   `?AgentToolCallProvenance $callProvenance = null` (the drive tools pass the call).
 - A version a person saves beside a conversation is noted to the agent (`DRIVE_FILE_CHANGED_BY_PERSON`). The web app registers it as owing no work: `registerSignalSourcesThatOweNoWork(...CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK)` (`./agents` of the web package).
+- **Scan limit, known at save.** The service's `/settings` names `maxScannableFileBytes` (`DriveServiceSettings::$maxScannableFileBytes`,
+  `DriveServiceSettingsService::findMaxScannableFileBytes()`, null: no limit known, nothing changes). A version above it
+  stays locked until a scan with a higher limit (the service rescans by itself); the client says so at once from the
+  size (`DriveServiceSettingsService::findScanLimitBreach()`, the value object `DriveScanLimitBreach` with
+  `DriveScanLimitBreach::buildText()` and `DriveScanLimitBreach::formatMegabytes()`; files below an unscanned system
+  folder such as `work/` never breach it): the commit's `DriveCommitResult::$lockedLines`
+  (`DriveWorkingCopiesService::buildLockedLinesOfCommit()`, also in `buildSummaryLine()` as `locked: …`), the agent
+  file sink's refusal, and the drive store's state `above the scan limit` with the sentence (ddd-agents with
+  `AgentDriveFile::STATE_ABOVE_SCAN_LIMIT`; older ones keep `pending scan`). The list item carries
+  `DriveNodeListItem::$latestVersionStateReasonCode` and `DriveNodeListItem::$latestVersionScanLimitBytes` for the drive screen.
+- **A locked version is work in the conversation that wrote it.** The feed consumer hands every `BLOCKED` event to
+  `DriveAgentVersionLocksService::noteLockedVersionsOfEvents()` (before the page's transaction, never failing it): each
+  root conversation whose recorded file changes name the version
+  (`DriveAgentVersionLocksService::findConversationIdsThatWroteVersion()`) gets ONE signal `CloudDriveConversationSignalSource::DRIVE_VERSION_LOCKED`
+  (owes work, a running turn takes it over, idle it starts one) built by
+  `DriveAgentVersionLocksService::buildLockedVersionNote()`: file, version, why (scan limit with both sizes, type rules,
+  malware), what the owner keeps seeing, the repair. Exactly once per conversation and version through the marker
+  `DriveAgentVersionLocksService::buildVersionMarker()` (`DriveAgentVersionLocksService::hasNoteOfVersion()`); a
+  repeated feed page notes nothing new. Needs ddd-agents' record of file changes
+  (`DriveAgentVersionLocksService::isAvailable()`); `DriveAgentVersionLocksService::noteLockedVersion()` notes one event.
 
 ## Eval scratch drives
 

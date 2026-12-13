@@ -26,17 +26,31 @@ enum CloudDriveConversationSignalSource: string implements ConversationSignalSou
      */
     case DRIVE_FILE_CHANGED_BY_PERSON = 'DRIVE_FILE_CHANGED_BY_PERSON';
 
+    /**
+     * The drive's malware scan blocked or quarantined a version an agent of the conversation wrote (above the scan limit,
+     * refused by the type rules, malware found): the version before stays current. WORK: the agent repairs (a smaller
+     * file) or tells the owner, instead of leaving "done" over a version nobody sees. Written once per conversation and
+     * version by the host's feed consumer ({@see \DDD\Domain\CloudDrive\Services\AI\DriveAgentVersionLocksService}).
+     */
+    case DRIVE_VERSION_LOCKED = 'DRIVE_VERSION_LOCKED';
+
     // --- basic questions ---
 
-    /** A note the owed-turn walks see through: the next turn reads it, nothing answers it. */
+    /** A person's edit is a note the owed-turn walks see through; a locked version is work. */
     public function owesWork(): bool
     {
-        return false;
+        return $this === self::DRIVE_VERSION_LOCKED;
+    }
+
+    /** A running turn takes a locked version over at its next model call; idle, the signal starts a turn. */
+    public function isPickedUpByRunningTurn(): bool
+    {
+        return $this === self::DRIVE_VERSION_LOCKED;
     }
 
     /** The file changed although no tool of the conversation wrote it: a read of it before the note no longer holds. */
     public function invalidatesEarlierReads(): bool
     {
-        return true;
+        return $this === self::DRIVE_FILE_CHANGED_BY_PERSON;
     }
 }

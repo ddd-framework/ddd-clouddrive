@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services\AI;
 
+use DDD\Domain\CloudDrive\Entities\Settings\DriveScanLimitBreach;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveSpaceMount;
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
 use DDD\Domain\AI\Entities\AgentSpaces\AgentSpace;
@@ -832,8 +834,38 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveFile->description = $driveNode->description;
         $agentDriveFile->tags = $driveNode->getTagList();
         $agentDriveFile->state = $this->findAgentDriveFileStateOfNode($driveNode);
+        $this->applyScanLimitState($agentDriveFile, $driveNode);
         $this->applyOpenLink($agentDriveFile, $driveNode);
         return $agentDriveFile;
+    }
+
+    /**
+     * A newest version above the service's scan limit (still waiting for its scan, or blocked by it) reads
+     * `above the scan limit` with the sentence of {@see DriveScanLimitBreach}: it stays locked and the owner keeps the
+     * version before, known from the size at once. Needs ddd-agents with `AgentDriveFile::STATE_ABOVE_SCAN_LIMIT`; without
+     * it, or without a known limit, the state stays as it was.
+     */
+    protected function applyScanLimitState(AgentDriveFile $agentDriveFile, DriveNode $driveNode): void
+    {
+        if (!defined(AgentDriveFile::class . '::STATE_ABOVE_SCAN_LIMIT') || !static::hasUnreleasedNewestVersion($driveNode)
+            || !in_array($agentDriveFile->state, [AgentDriveFile::STATE_PENDING_SCAN, AgentDriveFile::STATE_BLOCKED], true)) {
+            return;
+        }
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        $maxScannableFileBytes = $driveServiceSettingsService->findMaxScannableFileBytes();
+        if ($maxScannableFileBytes === null || (int)$driveNode->sizeBytes <= $maxScannableFileBytes) {
+            return;
+        }
+        $previousVersionNumber = $driveNode->currentVersionId !== null && $driveNode->versionNumber !== null ? (int)$driveNode->versionNumber - 1 : null;
+        $driveScanLimitBreach = $driveServiceSettingsService->findScanLimitBreach((int)$driveNode->sizeBytes, $this->getDriveNodesService()->buildPath($driveNode), $previousVersionNumber);
+        if ($driveScanLimitBreach === null) {
+            return;
+        }
+        $agentDriveFile->state = (string)constant(AgentDriveFile::class . '::STATE_ABOVE_SCAN_LIMIT');
+        if (property_exists($agentDriveFile, 'stateNote')) {
+            $agentDriveFile->stateNote = $driveScanLimitBreach->buildText();
+        }
     }
 
     /**

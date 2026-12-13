@@ -19,6 +19,7 @@ use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
 use DDD\Infrastructure\Cache\Cache;
@@ -282,7 +283,15 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
             return AgentStoredFile::refused('the drive kept another version of ' . $folderPath . '/' . $fileName);
         }
         $this->applyMetadata($writtenNode, $agentFileToStore);
-        $agentStoredFile = $this->buildStateOfBlob($this->findLatestBlobOfNode($writtenNode));
+        $latestBlob = $this->findLatestBlobOfNode($writtenNode);
+        $agentStoredFile = $this->buildStateOfBlob($latestBlob);
+        // above the scan limit the file stays locked: said now, while the agent can still make it smaller
+        $driveScanLimitBreach = $agentStoredFile->state === AgentStoredFile::STATE_SCAN_PENDING
+            ? $this->getDriveServiceSettingsService()->findScanLimitBreach($latestBlob?->sizeBytes ?? $agentFileToStore->getSizeBytes(), $folderPath . '/' . $fileName)
+            : null;
+        if ($driveScanLimitBreach !== null) {
+            $agentStoredFile = AgentStoredFile::refused($folderPath . '/' . $fileName . ' was stored but ' . lcfirst($driveScanLimitBreach->buildText()));
+        }
         $agentStoredFile->path = $folderPath . '/' . $fileName;
         if ($agentStoredFile->isWritten()) {
             $agentStoredFile->reference = $writtenNode->buildReference();
@@ -552,6 +561,13 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         /** @var DriveCallContextsService $driveCallContextsService */
         $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
         return $driveCallContextsService;
+    }
+
+    protected function getDriveServiceSettingsService(): DriveServiceSettingsService
+    {
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        return $driveServiceSettingsService;
     }
 
     protected function getDriveNodesService(): DriveNodesService

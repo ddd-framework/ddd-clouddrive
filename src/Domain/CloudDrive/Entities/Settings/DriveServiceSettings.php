@@ -38,6 +38,13 @@ class DriveServiceSettings extends ValueObject
     /** @var bool The service answers the trash over spaces in one call (C20 `GET /trash`); false from a service before it */
     public bool $trashAcrossSpacesEnabled = false;
 
+    /**
+     * @var int|null The largest version the service's malware scan takes, in bytes; a larger version stays locked (the
+     *     version before stays current) until a scan with a higher limit. Null: no limit known (a service before the
+     *     field, no scanner, or a scanner without a limit)
+     */
+    public ?int $maxScannableFileBytes = null;
+
     public function __construct()
     {
         $this->systemFolders = new DriveSystemFolderSettingsList();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services;
 
+use DDD\Domain\CloudDrive\Entities\Settings\DriveScanLimitBreach;
 use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
 use DDD\Domain\CloudDrive\Entities\Settings\DriveSpaceKindSettings;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
@@ -142,6 +143,48 @@ class DriveServiceSettingsService extends Service
         }
         $this->lastKnownUnscannedSystemFolderNames = array_values(array_unique($unscannedFolderNames));
         return $this->lastKnownUnscannedSystemFolderNames;
+    }
+
+    /**
+     * The largest version the service's malware scan takes ({@see DriveServiceSettings::$maxScannableFileBytes}); null
+     * when none is known: a service before the field, or the settings cannot be read now (never throws: the callers
+     * only add a warning, and without a known limit they behave as before)
+     */
+    public function findMaxScannableFileBytes(): ?int
+    {
+        if ($this->unavailableUntil > time()) {
+            return null;
+        }
+        try {
+            $maxScannableFileBytes = $this->getSettings()->maxScannableFileBytes ?? null;
+        } catch (Throwable) {
+            $this->unavailableUntil = time() + static::UNAVAILABLE_RETRY_SECONDS;
+            return null;
+        }
+        return $maxScannableFileBytes !== null && $maxScannableFileBytes > 0 ? (int)$maxScannableFileBytes : null;
+    }
+
+    /**
+     * The breach of the scan limit by a version of `$sizeBytes` at `$path` (a path in its space): larger than
+     * {@see findMaxScannableFileBytes()} and outside the system folders whose files are released without a scan
+     * ({@see getUnscannedSystemFolderNames()}, a nested path only). Null when it fits or no limit is known.
+     *
+     * @param int|null $previousVersionNumber the version people keep seeing; null for a new file
+     */
+    public function findScanLimitBreach(?int $sizeBytes, ?string $path = null, ?int $previousVersionNumber = null): ?DriveScanLimitBreach
+    {
+        if ($sizeBytes === null) {
+            return null;
+        }
+        $maxScannableFileBytes = $this->findMaxScannableFileBytes();
+        if ($maxScannableFileBytes === null || $sizeBytes <= $maxScannableFileBytes) {
+            return null;
+        }
+        $pathInSpace = ltrim((string)$path, '/');
+        if (str_contains($pathInSpace, '/') && in_array(explode('/', $pathInSpace, 2)[0], $this->getUnscannedSystemFolderNames(), true)) {
+            return null;
+        }
+        return DriveScanLimitBreach::of($sizeBytes, $maxScannableFileBytes, $previousVersionNumber);
     }
 
     public function getDriveServiceClient(): DriveServiceClient

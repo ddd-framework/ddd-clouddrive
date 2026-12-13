@@ -19,6 +19,13 @@ class DriveCommitResult extends ValueObject
     /** @var string[] path: reason */
     public array $refusedLines = [];
 
+    /**
+     * @var string[] `path vN: <sentence>` of each committed version above the scan limit: stored, but locked until a
+     *     scan with a higher limit ({@see \DDD\Domain\CloudDrive\Entities\Settings\DriveScanLimitBreach}); filled by
+     *     the client from the service's limit, never by the service
+     */
+    public array $lockedLines = [];
+
     public function buildSummaryLine(): string
     {
         $committedParts = [];
@@ -36,6 +43,9 @@ class DriveCommitResult extends ValueObject
         }
         foreach ($this->refusedLines as $refusedLine) {
             $summaryLines[] = 'refused: ' . $refusedLine;
+        }
+        foreach ($this->lockedLines as $lockedLine) {
+            $summaryLines[] = 'locked: ' . $lockedLine;
         }
         return implode("\n", $summaryLines);
     }

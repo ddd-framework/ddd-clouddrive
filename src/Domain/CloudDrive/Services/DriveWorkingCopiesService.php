@@ -189,8 +189,35 @@ class DriveWorkingCopiesService extends EntitiesService
         $driveCommitResult = $driveServiceResponse->hydrate('result', DriveCommitResult::class) ?? new DriveCommitResult();
         $driveCommitResult->committedFiles ??= new DriveWorkingCopyFiles();
         $driveCommitResult->conflictedFiles ??= new DriveWorkingCopyFiles();
+        $driveCommitResult->lockedLines = $this->buildLockedLinesOfCommit($driveCommitResult);
         $this->getDriveWorkingCopyListenersService()->notifyAfterWorkingCopyCommitted($driveWorkingCopy, $driveCommitResult, $driveCommitResolutions);
         return $driveCommitResult;
+    }
+
+    /**
+     * One line per committed version above the service's scan limit ({@see DriveServiceSettingsService::findScanLimitBreach()}):
+     * the writer learns at once that the version stays locked and the version before stays current. Nothing when no
+     * limit is known (a service before the field) or for a deleted file, a move without new content, a released blob.
+     *
+     * @return string[]
+     */
+    public function buildLockedLinesOfCommit(DriveCommitResult $driveCommitResult): array
+    {
+        $lockedLines = [];
+        foreach (($driveCommitResult->committedFiles?->getElements() ?? []) as $committedFile) {
+            if (in_array($committedFile->changeKind, [DriveWorkingCopyEntry::CHANGE_DELETED, DriveWorkingCopyEntry::CHANGE_MOVED], true)
+                || $committedFile->blobState === DriveBlob::STATE_RELEASED) {
+                continue;
+            }
+            $previousVersionNumber = $committedFile->changeKind === DriveWorkingCopyEntry::CHANGE_ADDED || $committedFile->versionNumber === null
+                ? null
+                : (int)$committedFile->versionNumber - 1;
+            $driveScanLimitBreach = $this->getDriveServiceSettingsService()->findScanLimitBreach($committedFile->sizeBytes, $committedFile->path, $previousVersionNumber);
+            if ($driveScanLimitBreach !== null) {
+                $lockedLines[] = $committedFile->path . ($committedFile->versionNumber !== null ? ' v' . $committedFile->versionNumber : '') . ': ' . $driveScanLimitBreach->buildText();
+            }
+        }
+        return $lockedLines;
     }
 
     /**
