@@ -76,6 +76,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
     public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
 
+    /** @var string The passage rerank of ddd-ai: the drive search's rerank with a deadline registers only beside it */
+    public const string PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Texts\\Rerank\\AIPassageRerankService';
+
     public static function getOwnedNamespaces(): array
     {
         return self::OWNED_NAMESPACES;
@@ -128,6 +131,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\' => self::AGENTS_PACKAGE_CLASS,
             'DDD\\Domain\\CloudDrive\\Entities\\AI\\' => self::AGENTS_PACKAGE_CLASS,
             'DDD\\Presentation\\Mcp\\Client\\CloudDrive\\' => self::AGENTS_PACKAGE_CLASS,
+            // the content search's rerank with a deadline extends ddd-ai's passage rerank
+            'DDD\\Domain\\CloudDrive\\Services\\Search\\Rerank\\' => self::PASSAGE_RERANK_SERVICE_CLASS,
             // app:agent:check-installation of ddd-agents >= 0.5.0: the rendition check and the drive's table conditions
             'DDD\\Domain\\CloudDrive\\Services\\Installation\\' => self::FEATURE_TABLE_CONDITION_PROVIDER_CLASS,
         ];

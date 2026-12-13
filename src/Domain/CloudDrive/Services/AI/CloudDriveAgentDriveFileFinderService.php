@@ -8,6 +8,7 @@ use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFiles;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
@@ -15,9 +16,11 @@ use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
@@ -26,8 +29,10 @@ use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Infrastructure\Untrusted\UnsafeNameCharacters;
 
 /**
  * `findFiles` in the mounts of the drive store: a space of ours through the service's node search (C3: name, family,
@@ -38,6 +43,12 @@ use DDD\Infrastructure\Services\Service;
  * {@see includesSystemNodesBelow()}), an
  * external mount through {@see ExternalDriveAgentStoreService::findFiles()} (the provider's name and content search
  * inside the space's root).
+ *
+ * A content search for the agent is cut to what matches: one search over several spaces of ours sends the searches of
+ * every space side by side and reranks their hits once ({@see findPrefetchedSearchPage()}); weak hits are left out and
+ * counted ({@see isWeakContentHit()}), passage hits come before name hits and hits found by their facts alone
+ * ({@see orderFoundFiles()}), whose description is cut and marked `matched by its description`
+ * ({@see applyFoundDescription()}); a skipped meaning search is named.
  */
 class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriveFileFinder
 {
@@ -60,6 +71,53 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
 
     /** @var int The nodes the stem stage of a name search looks at, at most */
     public const int STEM_CANDIDATE_LIMIT = 200;
+
+    /** @var string The setting of the lowest rerank score a content hit of `findFiles` keeps ({@see DEFAULT_MIN_RERANK_SCORE}) */
+    public const string SETTING_MIN_RERANK_SCORE = 'CloudDrive.settings.search.agentMinRerankScore';
+
+    /**
+     * @var float The lowest rerank score kept when the setting is not given: ddd-ai's rerank answers a verdict (1.0 kept,
+     *     0.0 left out, {@see DriveNodeListItem::$rerankScore}), so every hit it left out goes
+     */
+    public const float DEFAULT_MIN_RERANK_SCORE = 0.5;
+
+    /** @var int The characters of a found file's description the model reads at most */
+    public const int MAX_FOUND_DESCRIPTION_CHARACTERS = 160;
+
+    /** @var string How a hit found by its facts alone (name, path, description, tags; no passage) is marked */
+    public const string FACTS_MATCH_TEXT = 'matched by its description';
+
+    /** @var string The note of a content search whose meaning part the service skipped */
+    public const string MEANING_SKIPPED_NOTE = 'meaning search skipped, found by words and names only';
+
+    /**
+     * @var string[] Words that alone make no match (German and English function words): a content hit whose only words in
+     *     common with the query are these is left out when no rerank judged it
+     */
+    public const array STOP_WORDS = [
+        'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines', 'und', 'oder',
+        'aber', 'mit', 'ohne', 'von', 'vom', 'zu', 'zum', 'zur', 'im', 'in', 'ins', 'am', 'an', 'auf', 'aus', 'bei',
+        'für', 'über', 'unter', 'nach', 'vor', 'ist', 'sind', 'war', 'wie', 'was', 'wer', 'wo', 'als', 'auch', 'nicht',
+        'kein', 'keine', 'es', 'er', 'sie', 'wir', 'ihr', 'ich', 'du', 'man', 'sich', 'so', 'noch', 'nur', 'alle',
+        'the', 'a', 'an', 'and', 'or', 'but', 'with', 'without', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'from',
+        'about', 'is', 'are', 'was', 'were', 'be', 'it', 'its', 'this', 'that', 'these', 'those', 'as', 'not', 'no',
+        'all', 'any', 'some', 'my', 'our', 'your', 'their',
+    ];
+
+    /** @var AgentToolCallProvenance|null The call whose search pages are prefetched (compared by identity) */
+    protected ?AgentToolCallProvenance $prefetchCallProvenance = null;
+
+    /** @var string|null The search the prefetched pages answer ({@see buildPrefetchKey()}) */
+    protected ?string $prefetchKey = null;
+
+    /**
+     * @var array<int, DriveNodeListPage> The pages of the prefetched spaces not yet taken, by space id, in the service's
+     *     order (implementation cache of one `findFiles` call, never serialized)
+     */
+    protected array $prefetchedPagesBySpaceId = [];
+
+    /** @var array<int, int> The joint rerank's position of each prefetched item, by its object id */
+    protected array $prefetchRerankPositionByItemObjectId = [];
 
     public function getStoreName(): string
     {
@@ -143,10 +201,12 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         // words search the files' text, too: a service without content index answers by name and says so
         // (`isContentSearchAvailable` false), an older service ignores the parameter
         $searchParameters['inContent'] = $nameQuery !== '' ? true : null;
-        $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
-        $driveNodeListPage = $agentDriveServiceCallsService->searchSpace((int)$driveSpace->id, $searchParameters);
-        static::fillNodesOfItems($driveNodeListPage);
-        $this->rerankContentHits($nameQuery, $driveNodeListPage);
+        $driveNodeListPage = $this->findPrefetchedSearchPage($callProvenance, $agentDriveFindRequest, (int)$driveSpace->id, $nameQuery, $searchParameters);
+        if ($driveNodeListPage === null) {
+            $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace((int)$driveSpace->id, $searchParameters);
+            static::fillNodesOfItems($driveNodeListPage);
+            $this->rerankContentHits($nameQuery, $driveNodeListPage);
+        }
         $foundNodes = $driveNodeListPage->driveNodes;
         $nextContinuation = $driveNodeListPage->nextContinuation;
         $hitNodes = $foundNodes;
@@ -158,6 +218,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
             $itemsByNodeId[(int)$driveNodeListItem->id] = $driveNodeListItem;
         }
+        $significantQueryWords = static::findSignificantWords($nameQuery);
+        $minRerankScore = $this->getMinRerankScore();
+        $weakHitCount = 0;
+        $tierByFileObjectId = [];
         foreach ($hitNodes->getElements() as $foundNode) {
             if (!static::matchesKinds($foundNode, $requestedKinds)) {
                 continue;
@@ -168,12 +232,23 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             if ($extensions !== [] && (!$foundNode->isFile() || !DriveNameQuery::hasOneOfExtensions((string)$foundNode->name, $extensions))) {
                 continue;
             }
+            $driveNodeListItem = $itemsByNodeId[(int)$foundNode->id] ?? null;
+            if ($driveNodeListPage->isContentSearchAvailable && $driveNodeListItem !== null
+                && static::isWeakContentHit($driveNodeListItem, $foundNode, $significantQueryWords, $minRerankScore)
+            ) {
+                $weakHitCount++;
+                continue;
+            }
             $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
-            static::applyContentMatches($agentDriveFile, $itemsByNodeId[(int)$foundNode->id] ?? null);
+            static::applyContentMatches($agentDriveFile, $driveNodeListItem);
+            static::applyFoundDescription($agentDriveFile, $driveNodeListItem);
+            $tierByFileObjectId[spl_object_id($agentDriveFile)] = static::findFoundFileTier($driveNodeListItem);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
+        static::orderFoundFiles($agentDriveFindResult->agentDriveFiles, $tierByFileObjectId);
         $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
         $agentDriveFindResult->continuation = $nextContinuation;
+        static::applySearchNotes($agentDriveFindResult, static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped));
         return $agentDriveFindResult;
     }
 
@@ -187,8 +262,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         if (!$driveNodeListPage->isContentSearchAvailable || $driveNodeListPage->items->count() < 2) {
             return;
         }
-        /** @var DriveSearchService $driveSearchService */
-        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
+        $driveSearchService = $this->getDriveSearchService();
         $driveNodeListPage->items = $driveSearchService->rerankContentHitsWhenDue($query, true, true, $driveNodeListPage->items);
         $driveSearchService->orderNodesLikeItems($driveNodeListPage->driveNodes, $driveNodeListPage->items);
     }
@@ -212,17 +286,370 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     }
 
     /**
-     * How a content search found the file, from its item: `matchedBy`, the passage and its page (ddd-agents with
-     * `AgentDriveFile::$matchedPassage`; with an older one, and for an item without them, nothing is set)
+     * How a content search found the file, from its item: `matchedBy` (one of the known values, case ignored; an
+     * unknown value is not passed on), the passage and its page (ddd-agents with `AgentDriveFile::$matchedPassage`;
+     * with an older one, and for an item without them, nothing is set). A MEANING hit reads `matched by meaning`, a
+     * WORDS hit `words found` (ddd-agents' `AgentDriveFile::buildMatchLine()`).
      */
     public static function applyContentMatches(AgentDriveFile $agentDriveFile, ?DriveNodeListItem $driveNodeListItem): void
     {
-        if ($driveNodeListItem === null || $driveNodeListItem->matchedBy === null || !property_exists($agentDriveFile, 'matchedPassage')) {
+        $matchedBy = $driveNodeListItem?->findKnownMatchedBy();
+        if ($driveNodeListItem === null || $matchedBy === null || !property_exists($agentDriveFile, 'matchedPassage')) {
             return;
         }
-        $agentDriveFile->matchedBy = $driveNodeListItem->matchedBy;
-        $agentDriveFile->matchedPassage = $driveNodeListItem->passage;
+        $agentDriveFile->matchedBy = $matchedBy;
+        $agentDriveFile->matchedPassage = $driveNodeListItem->hasPassage() ? $driveNodeListItem->passage : null;
         $agentDriveFile->matchedPage = $driveNodeListItem->page;
+    }
+
+    /**
+     * The description of a found file as the model reads it: on one line, at most
+     * {@see MAX_FOUND_DESCRIPTION_CHARACTERS} (a picture's caption or generation prompt is never printed whole); a hit
+     * found by its facts alone ({@see DriveNodeListItem::isFactsOnlyHit()}) is marked {@see FACTS_MATCH_TEXT}, since
+     * it has no passage that would say how it matched
+     */
+    public static function applyFoundDescription(AgentDriveFile $agentDriveFile, ?DriveNodeListItem $driveNodeListItem): void
+    {
+        $description = trim((string)preg_replace('/\s+/u', ' ', (string)$agentDriveFile->description));
+        if (mb_strlen($description) > static::MAX_FOUND_DESCRIPTION_CHARACTERS) {
+            $description = rtrim(mb_substr($description, 0, static::MAX_FOUND_DESCRIPTION_CHARACTERS - 1)) . '…';
+        }
+        if ($driveNodeListItem !== null && $driveNodeListItem->isFactsOnlyHit()) {
+            $agentDriveFile->description = $description !== ''
+                ? sprintf('%s: "%s"', static::FACTS_MATCH_TEXT, UnsafeNameCharacters::escapeUnsafeNameCharacters(str_replace('"', "'", $description)))
+                : static::FACTS_MATCH_TEXT;
+            return;
+        }
+        $agentDriveFile->description = $description !== '' ? $description : null;
+    }
+
+    /**
+     * Whether the agent's `findFiles` leaves a content hit out as weak: a hit the rerank judged below the setting
+     * {@see SETTING_MIN_RERANK_SCORE}; a hit no rerank judged when it was found by words and shares no word with the
+     * query but stop words ({@see STOP_WORDS}) in its name, passage, description and tags. Name and meaning hits
+     * without a rerank's verdict stay.
+     *
+     * @param string[] $significantQueryWords the query's words without stop words ({@see findSignificantWords()})
+     */
+    public static function isWeakContentHit(DriveNodeListItem $driveNodeListItem, DriveNode $driveNode, array $significantQueryWords, float $minRerankScore): bool
+    {
+        if ($driveNodeListItem->rerankScore !== null) {
+            return $driveNodeListItem->rerankScore < $minRerankScore;
+        }
+        if ($driveNodeListItem->findKnownMatchedBy() !== DriveNodeListItem::MATCHED_BY_WORDS || $significantQueryWords === []) {
+            return false;
+        }
+        $hitText = implode(' ', [(string)$driveNode->name, (string)$driveNodeListItem->passage, (string)$driveNode->description, implode(' ', $driveNode->getTagList())]);
+        return !static::containsOneOfWords($hitText, $significantQueryWords);
+    }
+
+    /**
+     * The words of a text that can make a match: lower case, letters and digits, at least 2 characters, no stop word
+     *
+     * @return string[]
+     */
+    public static function findSignificantWords(string $text): array
+    {
+        $significantWords = [];
+        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text)) ?: [] as $word) {
+            if (mb_strlen($word) >= 2 && !in_array($word, static::STOP_WORDS, true)) {
+                $significantWords[$word] = $word;
+            }
+        }
+        return array_values($significantWords);
+    }
+
+    /**
+     * Whether a text holds one of the words or its stem (a word of more than 4 characters without its last 3, at least
+     * 4: `Körperteilen` is found in `Körperteile`), case ignored
+     *
+     * @param string[] $words
+     */
+    public static function containsOneOfWords(string $text, array $words): bool
+    {
+        $lowerText = mb_strtolower($text);
+        foreach ($words as $word) {
+            $wordLength = mb_strlen($word);
+            $stem = $wordLength > 4 ? mb_substr($word, 0, max(4, $wordLength - 3)) : $word;
+            if ($stem !== '' && mb_strpos($lowerText, $stem) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The order tier of a found file: 0 a passage hit, 1 a name hit or no content hit, 2 a hit by its facts alone */
+    public static function findFoundFileTier(?DriveNodeListItem $driveNodeListItem): int
+    {
+        if ($driveNodeListItem === null) {
+            return 1;
+        }
+        if ($driveNodeListItem->hasPassage() && $driveNodeListItem->findKnownMatchedBy() !== DriveNodeListItem::MATCHED_BY_NAME) {
+            return 0;
+        }
+        return $driveNodeListItem->isFactsOnlyHit() ? 2 : 1;
+    }
+
+    /**
+     * Passage hits first, then name hits, then hits by their facts alone ({@see findFoundFileTier()}); within a tier
+     * the search's order stays
+     *
+     * @param array<int, int> $tierByFileObjectId the tier of each file by its object id (method-local map of the caller)
+     */
+    public static function orderFoundFiles(AgentDriveFiles $agentDriveFiles, array $tierByFileObjectId): void
+    {
+        $positionByFileObjectId = [];
+        foreach (array_values($agentDriveFiles->getElements()) as $position => $agentDriveFile) {
+            $positionByFileObjectId[spl_object_id($agentDriveFile)] = $position;
+        }
+        $agentDriveFiles->sort(static function (AgentDriveFile $agentDriveFile, AgentDriveFile $otherAgentDriveFile) use ($tierByFileObjectId, $positionByFileObjectId): int {
+            $objectId = spl_object_id($agentDriveFile);
+            $otherObjectId = spl_object_id($otherAgentDriveFile);
+            return [$tierByFileObjectId[$objectId] ?? 1, $positionByFileObjectId[$objectId]] <=> [$tierByFileObjectId[$otherObjectId] ?? 1, $positionByFileObjectId[$otherObjectId]];
+        });
+    }
+
+    /**
+     * The notes of one mount's search: how many weak hits were left out, and that the service skipped the meaning
+     * search
+     *
+     * @return string[]
+     */
+    public static function buildSearchNotes(int $weakHitCount, bool $isMeaningSkipped): array
+    {
+        $searchNotes = [];
+        if ($weakHitCount > 0) {
+            $searchNotes[] = sprintf($weakHitCount === 1 ? '%d weak hit left out' : '%d weak hits left out', $weakHitCount);
+        }
+        if ($isMeaningSkipped) {
+            $searchNotes[] = static::MEANING_SKIPPED_NOTE;
+        }
+        return $searchNotes;
+    }
+
+    /**
+     * Puts the notes where the model reads them: beside the place's line above its hits; without a hit, `findFiles`
+     * names the place with the notes and answers "(nothing found)" (ddd-agents names a refused place with its message,
+     * so the search ends here with {@see NotFoundException}; the place's continuation, if any, is not passed on)
+     *
+     * @param string[] $searchNotes
+     * @throws NotFoundException no hit is left, but notes are
+     */
+    public static function applySearchNotes(AgentDriveFindResult $agentDriveFindResult, array $searchNotes): void
+    {
+        if ($searchNotes === []) {
+            return;
+        }
+        if ($agentDriveFindResult->agentDriveFiles->count() > 0) {
+            $agentDriveFindResult->placeLine = ltrim($agentDriveFindResult->placeLine . ' · ' . implode(' · ', $searchNotes), ' ·');
+            return;
+        }
+        throw new NotFoundException(sprintf('nothing found (%s).', implode('; ', $searchNotes)));
+    }
+
+    /** The setting {@see SETTING_MIN_RERANK_SCORE} (unset = {@see DEFAULT_MIN_RERANK_SCORE}) */
+    protected function getMinRerankScore(): float
+    {
+        return (float)(Config::getSetting(static::SETTING_MIN_RERANK_SCORE) ?? static::DEFAULT_MIN_RERANK_SCORE);
+    }
+
+    /**
+     * The page of this space from one search of every space of ours that the call searches: when `findFiles` searches
+     * every mount by words (no `in`, no place named in the words, the first page), the first space's call sends the
+     * searches of all those spaces side by side and reranks their hits once over the joined list (with the rerank's
+     * deadline); each later mount of the same call takes its page from here. Cut to the mount's limit in the service's
+     * order. Null when this search is not such a search, the call's mounts are not known, fewer than 2 spaces are
+     * searched, or this space's prefetch failed: the mount then searches on its own.
+     *
+     * @param array<string, mixed> $searchParameters
+     */
+    protected function findPrefetchedSearchPage(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest, int $driveSpaceId, string $nameQuery, array $searchParameters): ?DriveNodeListPage
+    {
+        if (!static::isSearchOfEveryMount($callProvenance, $agentDriveFindRequest, $searchParameters)) {
+            return null;
+        }
+        $prefetchKey = static::buildPrefetchKey($searchParameters);
+        if ($this->prefetchCallProvenance !== $callProvenance || $this->prefetchKey !== $prefetchKey) {
+            $this->resetPrefetch();
+            if (!$this->prefetchSearchPagesOfMounts($callProvenance, $driveSpaceId, $nameQuery, $searchParameters)) {
+                return null;
+            }
+            $this->prefetchCallProvenance = $callProvenance;
+            $this->prefetchKey = $prefetchKey;
+        }
+        $driveNodeListPage = $this->prefetchedPagesBySpaceId[$driveSpaceId] ?? null;
+        unset($this->prefetchedPagesBySpaceId[$driveSpaceId]);
+        if ($driveNodeListPage === null) {
+            return null;
+        }
+        return $this->cutPrefetchedPage($driveNodeListPage, (int)($searchParameters['limit'] ?? AgentDriveServiceCallsService::MAX_SEARCH_LIMIT));
+    }
+
+    /**
+     * Whether the search runs over every mount of the call by words: the first page, no folder, the content asked
+     * for, and the tool's own arguments name no place (`in` empty, the words as given: ddd-agents did not take a place
+     * out of them). Without the tool's arguments: false.
+     *
+     * @param array<string, mixed> $searchParameters
+     */
+    public static function isSearchOfEveryMount(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest, array $searchParameters): bool
+    {
+        if (($searchParameters['inContent'] ?? null) !== true || ($searchParameters['continuation'] ?? null) !== null
+            || isset($searchParameters['inFolderId']) || $agentDriveFindRequest->pathInMount !== ''
+        ) {
+            return false;
+        }
+        $toolArguments = $callProvenance->toolArguments;
+        if (!is_array($toolArguments) || trim((string)($toolArguments['in'] ?? '')) !== '') {
+            return false;
+        }
+        $argumentWords = [];
+        foreach (preg_split('/\s+/u', trim((string)($toolArguments['query'] ?? ''))) ?: [] as $argumentWord) {
+            if ($argumentWord !== '' && !(str_starts_with($argumentWord, '#') && mb_strlen($argumentWord) > 1)) {
+                $argumentWords[] = $argumentWord;
+            }
+        }
+        return implode(' ', $argumentWords) === trim($agentDriveFindRequest->query);
+    }
+
+    /**
+     * The search a prefetch answers: every parameter but the page size (later mounts of one call ask for fewer)
+     *
+     * @param array<string, mixed> $searchParameters
+     */
+    public static function buildPrefetchKey(array $searchParameters): string
+    {
+        unset($searchParameters['limit']);
+        ksort($searchParameters);
+        return hash('sha256', (string)json_encode($searchParameters, JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * Sends the searches of every space of ours the call mounts side by side and reranks their content hits once;
+     * false when the call's mounts are not known or fewer than 2 spaces (this one among them) are searched
+     *
+     * @param array<string, mixed> $searchParameters
+     */
+    protected function prefetchSearchPagesOfMounts(AgentToolCallProvenance $callProvenance, int $driveSpaceId, string $nameQuery, array $searchParameters): bool
+    {
+        $agentDriveMounts = $this->getCloudDriveAgentDriveStoreService()->findRememberedMountsOfCall($callProvenance);
+        if ($agentDriveMounts === null) {
+            return false;
+        }
+        $driveSpaceIds = [];
+        foreach ($agentDriveMounts->getElements() as $agentDriveMount) {
+            if ($this->searchesMount($agentDriveMount) && !ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
+                $driveSpaceIds[(int)$agentDriveMount->spaceKey] = (int)$agentDriveMount->spaceKey;
+            }
+        }
+        if (count($driveSpaceIds) < 2 || !isset($driveSpaceIds[$driveSpaceId])) {
+            return false;
+        }
+        $driveServiceCalls = new DriveServiceCalls();
+        $spaceIdByCallObjectId = [];
+        foreach ($driveSpaceIds as $searchedDriveSpaceId) {
+            $driveServiceCall = AgentDriveServiceCallsService::buildSearchSpaceCall($searchedDriveSpaceId, $searchParameters);
+            $spaceIdByCallObjectId[spl_object_id($driveServiceCall)] = $searchedDriveSpaceId;
+            $driveServiceCalls->add($driveServiceCall);
+        }
+        $this->getAgentDriveServiceCallsService()->requestSearchCallsSideBySide($driveServiceCalls);
+        foreach ($driveServiceCalls->getElements() as $driveServiceCall) {
+            if ($driveServiceCall->response === null) {
+                // a failed space searches again on its own and names its failure there
+                continue;
+            }
+            $driveNodeListPage = AgentDriveServiceCallsService::readSearchPage($driveServiceCall->response);
+            static::fillNodesOfItems($driveNodeListPage);
+            $this->prefetchedPagesBySpaceId[$spaceIdByCallObjectId[spl_object_id($driveServiceCall)]] = $driveNodeListPage;
+        }
+        $this->rerankPrefetchedPages($nameQuery);
+        return true;
+    }
+
+    /**
+     * One rerank over the content hits of every prefetched page, joined by turns (each space's best first, so the
+     * rerank's candidates hold the head of every space); each item keeps its position in the verdict
+     */
+    protected function rerankPrefetchedPages(string $nameQuery): void
+    {
+        $joinedItems = new DriveNodeListItems();
+        $itemListsOfPages = [];
+        foreach ($this->prefetchedPagesBySpaceId as $driveNodeListPage) {
+            if ($driveNodeListPage->isContentSearchAvailable) {
+                $itemListsOfPages[] = array_values($driveNodeListPage->items->getElements());
+            }
+        }
+        for ($turn = 0; $itemListsOfPages !== [] && $turn < max(array_map('count', $itemListsOfPages)); $turn++) {
+            foreach ($itemListsOfPages as $itemList) {
+                if (isset($itemList[$turn])) {
+                    $driveNodeListItem = $itemList[$turn];
+                    $joinedItems->add($driveNodeListItem);
+                }
+            }
+        }
+        if ($joinedItems->count() < 2) {
+            return;
+        }
+        $driveSearchService = $this->getDriveSearchService();
+        $rerankedItems = $driveSearchService->rerankContentHitsWhenDue($nameQuery, true, true, $joinedItems);
+        foreach (array_values($rerankedItems->getElements()) as $position => $driveNodeListItem) {
+            $this->prefetchRerankPositionByItemObjectId[spl_object_id($driveNodeListItem)] = $position;
+        }
+    }
+
+    /**
+     * A prefetched page as this mount's answer: its first `$limit` hits in the service's order (the continuation then
+     * starts after them), ordered by the joint rerank. Null when it must be cut but its continuation is no offset: the
+     * mount then searches on its own.
+     */
+    protected function cutPrefetchedPage(DriveNodeListPage $driveNodeListPage, int $limit): ?DriveNodeListPage
+    {
+        $itemElements = array_values($driveNodeListPage->items->getElements());
+        if (count($itemElements) > $limit) {
+            if ($driveNodeListPage->nextContinuation !== null && !ctype_digit($driveNodeListPage->nextContinuation)) {
+                return null;
+            }
+            $keptItems = new DriveNodeListItems();
+            $keptNodeIds = [];
+            foreach (array_slice($itemElements, 0, max(1, $limit)) as $driveNodeListItem) {
+                $keptItems->add($driveNodeListItem);
+                $keptNodeIds[(int)$driveNodeListItem->id] = true;
+            }
+            $keptNodes = new DriveNodes();
+            foreach ($driveNodeListPage->driveNodes->getElements() as $driveNode) {
+                if (isset($keptNodeIds[(int)$driveNode->id])) {
+                    $keptNodes->add($driveNode);
+                }
+            }
+            $driveNodeListPage->items = $keptItems;
+            $driveNodeListPage->driveNodes = $keptNodes;
+            $driveNodeListPage->nextContinuation = (string)max(1, $limit);
+            $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;
+        }
+        $positionByObjectId = $this->prefetchRerankPositionByItemObjectId;
+        $itemCount = count($itemElements);
+        $serverPositionByObjectId = [];
+        foreach (array_values($driveNodeListPage->items->getElements()) as $serverPosition => $driveNodeListItem) {
+            $serverPositionByObjectId[spl_object_id($driveNodeListItem)] = $serverPosition;
+        }
+        $driveNodeListPage->items->sort(static function (DriveNodeListItem $driveNodeListItem, DriveNodeListItem $otherDriveNodeListItem) use ($positionByObjectId, $serverPositionByObjectId, $itemCount): int {
+            $objectId = spl_object_id($driveNodeListItem);
+            $otherObjectId = spl_object_id($otherDriveNodeListItem);
+            return ($positionByObjectId[$objectId] ?? PHP_INT_MAX - $itemCount + $serverPositionByObjectId[$objectId])
+                <=> ($positionByObjectId[$otherObjectId] ?? PHP_INT_MAX - $itemCount + $serverPositionByObjectId[$otherObjectId]);
+        });
+        $driveSearchService = $this->getDriveSearchService();
+        $driveSearchService->orderNodesLikeItems($driveNodeListPage->driveNodes, $driveNodeListPage->items);
+        return $driveNodeListPage;
+    }
+
+    /** Forgets the prefetched pages of an earlier call */
+    protected function resetPrefetch(): void
+    {
+        $this->prefetchCallProvenance = null;
+        $this->prefetchKey = null;
+        $this->prefetchedPagesBySpaceId = [];
+        $this->prefetchRerankPositionByItemObjectId = [];
     }
 
     /**
@@ -389,7 +816,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $agentDrivePath->pathInMount = $pathInMount;
         $driveNode = $this->getCloudDriveAgentDriveStoreService()->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null || (int)$driveNode->driveSpaceId !== (int)$driveSpace->id) {
-            throw new NotFoundException(sprintf('"%s" is no folder of this drive.', $pathInMount));
+            throw new NotFoundException(CloudDriveAgentDriveStoreService::appendNumberedFileHint(sprintf('"%s" is no folder of this drive.', $pathInMount), $pathInMount));
         }
         if (!$driveNode->isFolder()) {
             throw new BadRequestException(sprintf('"%s" is a file; `in` names a folder.', $pathInMount));
@@ -402,6 +829,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
         $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         return $cloudDriveAgentDriveStoreService;
+    }
+
+    protected function getDriveSearchService(): DriveSearchService
+    {
+        /** @var DriveSearchService $driveSearchService */
+        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
+        return $driveSearchService;
     }
 
     protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService

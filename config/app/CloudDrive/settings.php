@@ -102,6 +102,12 @@ return [
         // the client reranks the whole page with ddd-ai's passage rerank (AIPassageRerankService, mgamadeus/ddd-ai
         // from 4.4, when installed). false = keep the service's order
         'rerankContentHits' => true,
+        // the rerank answers within this many milliseconds or the fused order stays (the model call gets it as its
+        // timeout beside ddd-ai); 0 = no deadline
+        'rerankDeadlineMilliseconds' => 3000,
+        // the agent's findFiles leaves out content hits the rerank judged below this score (kept 1.0, left out 0.0)
+        // and names how many; 0 keeps every hit
+        'agentMinRerankScore' => 0.5,
     ],
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top

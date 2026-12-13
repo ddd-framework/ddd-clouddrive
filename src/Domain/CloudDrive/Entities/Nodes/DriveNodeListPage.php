@@ -35,6 +35,12 @@ class DriveNodeListPage extends ValueObject
     /** @var bool A content search: its meaning (dense) part answered; false = words and names only */
     public bool $isMeaningSearchAvailable = false;
 
+    /**
+     * @var bool A content search: the service skipped its meaning part for this request (`meaningSkipped`, e.g. past its
+     *     deadline); the hits were found by words and names only. False from a service that does not send the flag
+     */
+    public bool $isMeaningSkipped = false;
+
     public function __construct()
     {
         $this->driveNodes = new DriveNodes();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\AI;
 
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveReleasedBlob;
@@ -17,6 +18,7 @@ use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Services\DDDService;
@@ -39,6 +41,9 @@ class AgentDriveServiceCallsService extends Service
 
     /** @var int The service's largest page of a node search (C3) */
     public const int MAX_SEARCH_LIMIT = 200;
+
+    /** @var int The searches of several spaces of one `findFiles` call sent at once */
+    public const int MAX_SIDE_BY_SIDE_SEARCHES = 4;
 
     /** K2 (SYSTEM): the space of a key; null when none exists */
     public function findSpaceByKey(string $spaceKey, string $systemJob = self::SYSTEM_JOB_AGENT_DRIVE): ?DriveSpace
@@ -126,14 +131,44 @@ class AgentDriveServiceCallsService extends Service
     /**
      * C3: the nodes of a space matching a search (name query and filters of `DriveSearchGetRequestDto`; `driveNodes`),
      * their items (a content search's `passage`, `page` and `matchedBy` on them), whether the content and the meaning
-     * were searched, and the continuation of the next page (`nextContinuation` = `nextCursor`, null on the last)
+     * were searched (and whether the service skipped the meaning part, `meaningSkipped`), and the continuation of the
+     * next page (`nextContinuation` = `nextCursor`, null on the last)
      *
      * @param array<string, mixed> $searchParameters
      */
     public function searchSpace(int $driveSpaceId, array $searchParameters): DriveNodeListPage
     {
+        $driveServiceCall = static::buildSearchSpaceCall($driveSpaceId, $searchParameters);
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson($driveServiceCall->method, $driveServiceCall->path, $driveServiceCall->query);
+        return static::readSearchPage($driveServiceResponse);
+    }
+
+    /**
+     * The C3 call of {@see searchSpace()}, to send side by side with the searches of other spaces
+     * ({@see requestSearchCallsSideBySide()}; read its answer with {@see readSearchPage()})
+     *
+     * @param array<string, mixed> $searchParameters
+     */
+    public static function buildSearchSpaceCall(int $driveSpaceId, array $searchParameters): DriveServiceCall
+    {
         $searchParameters['query'] = (string)($searchParameters['query'] ?? '');
-        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('GET', '/spaces/' . $driveSpaceId . '/search', $searchParameters);
+        $driveServiceCall = DriveServiceCall::create('GET', '/spaces/' . $driveSpaceId . '/search');
+        $driveServiceCall->query = $searchParameters;
+        return $driveServiceCall;
+    }
+
+    /**
+     * Sends searches of several spaces side by side, at most {@see MAX_SIDE_BY_SIDE_SEARCHES} at once, under the call
+     * context of now; fills each call's `response` or `failure`, never throws for one call
+     */
+    public function requestSearchCallsSideBySide(DriveServiceCalls $driveServiceCalls): void
+    {
+        $this->getDriveServiceClient()->requestJsonSideBySide($driveServiceCalls, static::MAX_SIDE_BY_SIDE_SEARCHES);
+    }
+
+    /** The page of a C3 answer ({@see searchSpace()}) */
+    public static function readSearchPage(DriveServiceResponse $driveServiceResponse): DriveNodeListPage
+    {
         $driveNodeListPage = new DriveNodeListPage();
         $driveNodes = $driveServiceResponse->hydrate('driveNodes', DriveNodes::class);
         if ($driveNodes instanceof DriveNodes) {
@@ -145,6 +180,7 @@ class AgentDriveServiceCallsService extends Service
         }
         $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
+        $driveNodeListPage->isMeaningSkipped = DriveSearchService::isMeaningSkippedInAnswer($driveServiceResponse);
         $nextContinuation = $driveServiceResponse->get('nextContinuation') ?? $driveServiceResponse->get('nextCursor');
         $driveNodeListPage->nextContinuation = is_string($nextContinuation) && $nextContinuation !== '' ? $nextContinuation : null;
         $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;

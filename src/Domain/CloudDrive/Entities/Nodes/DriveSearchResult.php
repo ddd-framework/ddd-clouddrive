@@ -39,6 +39,13 @@ class DriveSearchResult extends ValueObject
      */
     public bool $isMeaningSearchAvailable = false;
 
+    /**
+     * @var bool The service skipped the meaning (dense) part of this content search, e.g. past its own deadline for the
+     *     query's embedding (`meaningSkipped` of a drive service that sends it): the hits were found by words and names
+     *     only; false when it searched by meaning, did not search the content, or does not send the flag
+     */
+    public bool $isMeaningSkipped = false;
+
     public function __construct()
     {
         $this->items = new DriveNodeListItems();

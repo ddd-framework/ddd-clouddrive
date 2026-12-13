@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Entities\Nodes;
 
 use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Infrastructure\Base\DateTime\DateTime;
+use DDD\Infrastructure\Traits\Serializer\Attributes\HideProperty;
 
 /**
  * One file or folder as a file manager draws it: the node's facts plus what a list needs beside them — the family,
@@ -206,6 +207,39 @@ class DriveNodeListItem extends ValueObject
      *     outside a content search and from older services
      */
     public ?string $matchedBy = null;
+
+    /**
+     * @var float|null The client's rerank of a content search judged this hit ({@see \DDD\Domain\CloudDrive\Services\DriveSearchService::rerankContentHitsWhenDue()}):
+     *     1.0 = the rerank kept it, 0.0 = the rerank judged it and left it out; null = no rerank ran or it was not
+     *     judged (beyond the rerank's candidates). Set by the client, never sent by the service and never serialized
+     */
+    #[HideProperty]
+    public ?float $rerankScore = null;
+
+    /**
+     * The way the hit matched as one of {@see MATCHED_BY_VALUES} (case and spaces ignored); null for none or an unknown
+     * value
+     */
+    public function findKnownMatchedBy(): ?string
+    {
+        $matchedBy = strtoupper(trim((string)$this->matchedBy));
+        return in_array($matchedBy, self::MATCHED_BY_VALUES, true) ? $matchedBy : null;
+    }
+
+    /** Whether the hit carries a passage of the file's text */
+    public function hasPassage(): bool
+    {
+        return trim((string)$this->passage) !== '';
+    }
+
+    /**
+     * Whether a content search found the file by its facts only (path, name, description, tags; e.g. a picture by its
+     * caption): matched by words or meaning, but without a passage of its text
+     */
+    public function isFactsOnlyHit(): bool
+    {
+        return in_array($this->findKnownMatchedBy(), [self::MATCHED_BY_WORDS, self::MATCHED_BY_MEANING], true) && !$this->hasPassage();
+    }
 
     public function uniqueKey(): string
     {

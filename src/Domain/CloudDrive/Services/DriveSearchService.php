@@ -10,6 +10,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchResult;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Libs\Config;
@@ -24,8 +25,10 @@ use Throwable;
  * `isContentSearchAvailable`, each hit carries `passage`, `page`, `matchedBy`); a service without it answers
  * `inContent` as an unsupported filter. The service answers content hits in fused order (name and content hits);
  * the client reranks that page with ddd-ai's passage rerank when installed ({@see rerankContentHits()}, setting
- * `CloudDrive.settings.search.rerankContentHits`). External spaces (connected drives) are searched one by one
- * through their connection, never here.
+ * `CloudDrive.settings.search.rerankContentHits`), within a deadline (setting
+ * `CloudDrive.settings.search.rerankDeadlineMilliseconds`; past it the fused order stays). A service that skipped the
+ * meaning part of a search says so (`meaningSkipped`, {@see DriveSearchResult::$isMeaningSkipped}). External spaces
+ * (connected drives) are searched one by one through their connection, never here.
  */
 class DriveSearchService extends Service
 {
@@ -41,8 +44,23 @@ class DriveSearchService extends Service
     /** @var string The setting that switches the rerank of content hits (default true) */
     public const string SETTING_RERANK_CONTENT_HITS = 'CloudDrive.settings.search.rerankContentHits';
 
+    /** @var string The setting of the rerank's deadline in milliseconds (default {@see DEFAULT_RERANK_DEADLINE_MILLISECONDS}; 0 = none) */
+    public const string SETTING_RERANK_DEADLINE_MILLISECONDS = 'CloudDrive.settings.search.rerankDeadlineMilliseconds';
+
+    /** @var int The rerank's deadline when the setting is not given: past it the hits keep the service's (fused) order */
+    public const int DEFAULT_RERANK_DEADLINE_MILLISECONDS = 3000;
+
     /** @var string The passage rerank of ddd-ai (optional package): used only when the class exists */
     public const string PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Texts\\Rerank\\AIPassageRerankService';
+
+    /** @var string The client's passage rerank with a deadline (registered only beside ddd-ai, {@see PASSAGE_RERANK_SERVICE_CLASS}) */
+    public const string DEADLINE_PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\CloudDrive\\Services\\Search\\Rerank\\DriveSearchPassageRerankService';
+
+    /** @var float {@see DriveNodeListItem::$rerankScore} of a hit the rerank kept */
+    public const float RERANK_SCORE_KEPT = 1.0;
+
+    /** @var float {@see DriveNodeListItem::$rerankScore} of a hit the rerank judged and left out */
+    public const float RERANK_SCORE_LEFT_OUT = 0.0;
 
     /**
      * One page of hits in every readable space (or only in those of `$onlySpaceIds` the caller reads; an id the caller
@@ -80,6 +98,7 @@ class DriveSearchService extends Service
         $driveSearchResult->isCut = (bool)$driveServiceResponse->get('isCut');
         $driveSearchResult->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveSearchResult->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
+        $driveSearchResult->isMeaningSkipped = static::isMeaningSkippedInAnswer($driveServiceResponse);
         $driveSearchResult->items = $this->rerankContentHitsWhenDue(
             $driveSearchRequest->query,
             $driveSearchRequest->inContent,
@@ -88,6 +107,15 @@ class DriveSearchService extends Service
         );
         $this->getDriveActorNamesService()->fillNames([$driveSearchResult->items]);
         return $driveSearchResult;
+    }
+
+    /**
+     * Whether a search answer says the service skipped the meaning part of its content search (`meaningSkipped`, also
+     * read as `isMeaningSkipped`); false when the service does not send the flag
+     */
+    public static function isMeaningSkippedInAnswer(DriveServiceResponse $driveServiceResponse): bool
+    {
+        return (bool)($driveServiceResponse->get('meaningSkipped') ?? $driveServiceResponse->get('isMeaningSkipped') ?? false);
     }
 
     /**
@@ -114,8 +142,10 @@ class DriveSearchService extends Service
     /**
      * The whole page of content hits in the order of the passage rerank: each hit as its name, a newline and its
      * passage (the name alone without passage, {@see buildRerankPassageText()}). Hits the rerank leaves out keep their
-     * fused order after the ranked ones, so no hit is lost. Without the rerank (ddd-ai not installed) the order stays.
-     * A host overrides this to rank differently.
+     * fused order after the ranked ones, so no hit is lost (the agent's `findFiles` leaves weak ones out by
+     * {@see DriveNodeListItem::$rerankScore}, which this sets for every judged hit). Without the rerank (ddd-ai not
+     * installed), past its deadline or when it failed the order stays and no score is set. A host overrides this to
+     * rank differently.
      */
     protected function rerankContentHits(string $query, DriveNodeListItems $driveNodeListItems): DriveNodeListItems
     {
@@ -133,6 +163,12 @@ class DriveSearchService extends Service
             $objectId = spl_object_id($driveNodeListItemElements[$rankedPassageIndex]);
             $rankByObjectId[$objectId] ??= count($rankByObjectId);
         }
+        // the judged hits carry the verdict; a hit beyond the rerank's candidates was not judged and keeps null
+        $judgedPassageCount = $this->findRerankJudgedPassageCount(count($driveNodeListItemElements));
+        foreach ($driveNodeListItemElements as $fusedIndex => $driveNodeListItem) {
+            $isKept = isset($rankByObjectId[spl_object_id($driveNodeListItem)]);
+            $driveNodeListItem->rerankScore = $isKept ? static::RERANK_SCORE_KEPT : ($fusedIndex < $judgedPassageCount ? static::RERANK_SCORE_LEFT_OUT : null);
+        }
         // the hits the rerank left out follow in their fused order
         $rankCount = count($driveNodeListItemElements);
         foreach ($driveNodeListItemElements as $fusedIndex => $driveNodeListItem) {
@@ -141,6 +177,20 @@ class DriveSearchService extends Service
         $driveNodeListItems->sort(static fn(DriveNodeListItem $driveNodeListItem, DriveNodeListItem $otherDriveNodeListItem): int
             => $rankByObjectId[spl_object_id($driveNodeListItem)] <=> $rankByObjectId[spl_object_id($otherDriveNodeListItem)]);
         return $driveNodeListItems;
+    }
+
+    /**
+     * How many of the first passages the rerank judges: ddd-ai sends at most its `MAX_RERANK_CANDIDATES`; a rerank
+     * without that constant judges all of them
+     */
+    protected function findRerankJudgedPassageCount(int $passageCount): int
+    {
+        $passageRerankService = $this->getPassageRerankService();
+        $maxCandidatesConstant = $passageRerankService !== null ? get_class($passageRerankService) . '::MAX_RERANK_CANDIDATES' : null;
+        if ($maxCandidatesConstant === null || !defined($maxCandidatesConstant)) {
+            return $passageCount;
+        }
+        return min($passageCount, max(0, (int)constant($maxCandidatesConstant)));
     }
 
     /** The text of one hit for the rerank: its name, a newline and its passage; the name alone without passage */
@@ -152,7 +202,9 @@ class DriveSearchService extends Service
 
     /**
      * The indices of `$passageTexts` in reranked order (indices may be left out), from ddd-ai's
-     * `AIPassageRerankService::rerankPassageIndices()`; null when the rerank is not available
+     * `AIPassageRerankService::rerankPassageIndices()` within the deadline {@see getRerankDeadlineMilliseconds()} (the
+     * client's {@see DEADLINE_PASSAGE_RERANK_SERVICE_CLASS} gives the model call that timeout and tells a failed call
+     * apart); null when the rerank is not available, failed or answered past the deadline
      *
      * @param string[] $passageTexts
      * @return int[]|null
@@ -163,20 +215,44 @@ class DriveSearchService extends Service
         if ($passageRerankService === null || !method_exists($passageRerankService, 'rerankPassageIndices')) {
             return null;
         }
-        $rankedPassageIndices = $passageRerankService->rerankPassageIndices($query, $passageTexts);
-        return is_array($rankedPassageIndices) ? array_values($rankedPassageIndices) : null;
+        $deadlineMilliseconds = $this->getRerankDeadlineMilliseconds();
+        $startedAtNanoseconds = hrtime(true);
+        $rankedPassageIndices = method_exists($passageRerankService, 'rerankPassageIndicesWithinDeadline')
+            ? $passageRerankService->rerankPassageIndicesWithinDeadline($query, $passageTexts, $deadlineMilliseconds)
+            : $passageRerankService->rerankPassageIndices($query, $passageTexts);
+        $elapsedMilliseconds = (hrtime(true) - $startedAtNanoseconds) / 1_000_000;
+        if (!is_array($rankedPassageIndices) || ($deadlineMilliseconds > 0 && $elapsedMilliseconds > $deadlineMilliseconds)) {
+            return null;
+        }
+        return array_values($rankedPassageIndices);
     }
 
     /**
-     * ddd-ai's passage rerank service from the container; null when ddd-ai (from 4.4) is not installed. Typed `object`:
-     * the client does not require ddd-ai.
+     * ddd-ai's passage rerank service from the container (the client's subclass with a deadline when registered); null
+     * when ddd-ai (from 4.4) is not installed. Typed `object`: the client does not require ddd-ai.
      */
     protected function getPassageRerankService(): ?object
     {
         if (!class_exists(static::PASSAGE_RERANK_SERVICE_CLASS)) {
             return null;
         }
+        if (static::PASSAGE_RERANK_SERVICE_CLASS === self::PASSAGE_RERANK_SERVICE_CLASS && class_exists(static::DEADLINE_PASSAGE_RERANK_SERVICE_CLASS)) {
+            try {
+                $deadlinePassageRerankService = DDDService::instance()->getService(static::DEADLINE_PASSAGE_RERANK_SERVICE_CLASS);
+                if ($deadlinePassageRerankService !== null) {
+                    return $deadlinePassageRerankService;
+                }
+            } catch (Throwable) {
+                // not registered in this container: ddd-ai's own service, without the deadline's timeout
+            }
+        }
         return DDDService::instance()->getService(static::PASSAGE_RERANK_SERVICE_CLASS);
+    }
+
+    /** The setting {@see SETTING_RERANK_DEADLINE_MILLISECONDS} (unset = {@see DEFAULT_RERANK_DEADLINE_MILLISECONDS}, 0 = no deadline) */
+    protected function getRerankDeadlineMilliseconds(): int
+    {
+        return max(0, (int)(Config::getSetting(static::SETTING_RERANK_DEADLINE_MILLISECONDS) ?? static::DEFAULT_RERANK_DEADLINE_MILLISECONDS));
     }
 
     /** The setting {@see SETTING_RERANK_CONTENT_HITS} (unset = on) */

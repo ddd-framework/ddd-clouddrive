@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+### Host / operator
+
+- **New settings (`config/app/CloudDrive/settings.php`; a host whose file replaces the module's keeps the defaults
+  unless it sets them):** `search.rerankDeadlineMilliseconds` `3000` (the rerank of content hits answers within it or
+  the fused order stays; 0 = no deadline), `search.agentMinRerankScore` `0.5` (the agent's `findFiles` leaves out
+  content hits the rerank judged below it; 0 keeps every hit).
+- **Beside mgamadeus/ddd-ai** the module registers `DriveSearchPassageRerankService` (gated by
+  `CloudDriveModule::PASSAGE_RERANK_SERVICE_CLASS`): the rerank's model call runs with the deadline as its timeout.
+  A host that set `DriveSearchService::PASSAGE_RERANK_SERVICE_CLASS` to its own class keeps it (elapsed time is still
+  checked).
+- **Drive service:** reads `meaningSkipped` (server with the query embedding deadline) and sends call class `preview`
+  for previews; an older service sends no flag (false) and takes `preview` as interactive. No other change needed.
+- **nginx in x-accel mode:** a preview's response carries `X-Drive-Call-Class: preview`; pass it on in the internal
+  location with `proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;`, else the delivery runs as
+  interactive (as before).
+- **No new route, right, cron, command or schema step.** No public or protected signature changed;
+  `DriveContentStreamsService::createDeliveryResponse()` takes an optional third parameter `?string $callClass`.
+
+- **fix(search): the agent's `findFiles` with words answers in seconds.** Each mount searched and reranked on its own
+  (22–60 s over a few mounts on a drive still indexing). The first mount of a call now sends the searches of every
+  space of ours side by side (`AgentDriveServiceCallsService::requestSearchCallsSideBySide()`, at most 4 at once) and
+  reranks all hits ONCE; each later mount takes its page from there without a call. The rerank runs within
+  `search.rerankDeadlineMilliseconds` (screen and agent; `DriveSearchService::SETTING_RERANK_DEADLINE_MILLISECONDS`);
+  past it the fused order stays and nothing is said.
+- **fix(search): weak hits are left out for the agent.** A hit the rerank judged below `search.agentMinRerankScore`
+  (`DriveNodeListItem::$rerankScore`, never serialized), or without a rerank a WORDS hit sharing only stop words with
+  the query, is dropped; the place's line says "N weak hits left out", a mount with nothing left answers
+  "nothing found (N weak hits left out)". The screen keeps every hit.
+- **fix(search): order and match lines of the agent's hits.** Passage hits first, then name hits, then hits found by
+  their facts alone (description, tags, path), which now read `matched by its description: "…"`; descriptions of found
+  files are cut to 160 characters (a generation prompt is never printed whole). `matchedBy` is normalized (case,
+  spaces), so a MEANING hit reads `matched by meaning`. A skipped meaning search (`meaningSkipped`,
+  `DriveSearchResult::$isMeaningSkipped`, `DriveNodeListPage::$isMeaningSkipped`) is named on the place's line.
+- **feat(content): previews are delivered as call class `preview`** (`DriveServiceClient::CALL_CLASS_PREVIEW`,
+  `DriveContentStreamsService::findCallClassOfToken()`): THUMBNAIL, TILE, PREVIEW and thumbnail reads, on the delivery
+  request, the streamed read and the x-accel answer, so the service keeps them apart from downloads and tool calls.
+  A 503 for no free slot keeps its `Retry-After`.
+- **fix(agents): a path ending in a number says how to name a file by number.** When a path does not resolve and its
+  last segment is only digits (`drivespaces/<place>/1310`), the refusal adds "A file known by its number is
+  `drive/1310`." (`CloudDriveAgentDriveStoreService::appendNumberedFileHint()`; listFiles, the reads, saveFiles,
+  transfers, the Management tools, `in` of findFiles). The number is never resolved to a node.
+
 ## 2.4.0
 
 ### Host / operator

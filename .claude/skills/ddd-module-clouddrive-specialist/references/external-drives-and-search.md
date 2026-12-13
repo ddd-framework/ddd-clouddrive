@@ -273,6 +273,7 @@ and `GET /search` (C4). The answer is additive (an older service sends none of i
 | `DriveNodeListItem::$matchedBy` | the strongest way it matched: `DriveNodeListItem::MATCHED_BY_MEANING`, `DriveNodeListItem::MATCHED_BY_WORDS`, `DriveNodeListItem::MATCHED_BY_NAME` (all in `DriveNodeListItem::MATCHED_BY_VALUES`) |
 | `DriveSearchResult::$isContentSearchAvailable`, `DriveNodeListPage::$isContentSearchAvailable` (and the admin answers `DriveCrossSpaceSearchGetResponseDto`, `DriveNodesGetResponseDto`) | the service searched the content for this request |
 | `DriveSearchResult::$isMeaningSearchAvailable`, `DriveNodeListPage::$isMeaningSearchAvailable` (and the admin answers) | the meaning (dense) part answered; false = words and names only (e.g. the embedder is down) |
+| `DriveSearchResult::$isMeaningSkipped`, `DriveNodeListPage::$isMeaningSkipped` | the service skipped the meaning part for this request (its `meaningSkipped`, e.g. past its own deadline for the query's embedding; read by `DriveSearchService::isMeaningSkippedInAnswer()`); false from a service that does not send it |
 
 The service answers the hits in fused order (name and content hits) and never reranks. The client reranks the WHOLE
 page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and by both admin search
@@ -282,12 +283,60 @@ had `inContent=true`, the answer `isContentSearchAvailable`, at least 2 hits and
 on. The rerank is ddd-ai's `AIPassageRerankService::rerankPassageIndices()` (mgamadeus/ddd-ai from 4.4, only
 suggested: `DriveSearchService::PASSAGE_RERANK_SERVICE_CLASS` is checked with `class_exists` and fetched from the
 container); each hit is passed as its name, a newline and its passage (the name alone without passage). Hits the
-verdict leaves out follow the ranked ones in their fused order: no hit is lost. Without ddd-ai, with the setting off
-or on any failure the fused order stays; the path never throws.
+verdict leaves out follow the ranked ones in their fused order: no hit is lost on the screen. Without ddd-ai, with the
+setting off or on any failure the fused order stays; the path never throws.
+
+**Deadline.** The rerank runs within `CloudDrive.settings.search.rerankDeadlineMilliseconds`
+(`DriveSearchService::SETTING_RERANK_DEADLINE_MILLISECONDS`, default `DriveSearchService::DEFAULT_RERANK_DEADLINE_MILLISECONDS`
+= 3000; 0 = none). Beside ddd-ai the client registers `DriveSearchPassageRerankService` (an `AIPassageRerankService`
+whose model call gets the deadline as its timeout and which answers null for a failed or timed-out call;
+`DriveSearchService::DEADLINE_PASSAGE_RERANK_SERVICE_CLASS`, gated by `CloudDriveModule::PASSAGE_RERANK_SERVICE_CLASS`).
+Past the deadline the fused order stays and nothing is said.
+
+**Scores.** A verdict sets `DriveNodeListItem::$rerankScore` on every judged hit: `DriveSearchService::RERANK_SCORE_KEPT`
+(1.0) for a kept one, `DriveSearchService::RERANK_SCORE_LEFT_OUT` (0.0) for one the rerank left out; null for a hit
+beyond the rerank's candidates (ddd-ai's `MAX_RERANK_CANDIDATES`) or without a rerank. Never serialized. The screen
+keeps every hit; the agent's `findFiles` drops the weak ones (below).
 
 Host hooks (protected on `DriveSearchService`): `rerankContentHits()` (the whole step), `buildRerankPassageText()`,
-`findRerankedPassageIndices()`, `getPassageRerankService()`, `isContentHitRerankEnabled()`. The agent's `findFiles`
-(ddd-agents) does not send `inContent` to our spaces; the fields are on the entity for it.
+`findRerankedPassageIndices()`, `getPassageRerankService()`, `isContentHitRerankEnabled()`, `findRerankJudgedPassageCount()`,
+`getRerankDeadlineMilliseconds()`. A host with a reranker that gives real scores overrides `rerankContentHits()` and
+sets them; the agent's threshold applies to them.
+
+### The agent's `findFiles` over a content search
+
+`CloudDriveAgentDriveFileFinderService` cuts a content search to what matches before the model reads it:
+
+- **One search over every space.** ddd-agents asks the finder once per mount. When the call searches every mount by
+  words (no `in`, no place taken out of the words, the first page: `CloudDriveAgentDriveFileFinderService::isSearchOfEveryMount()`),
+  the first mount's call sends the searches of every space of ours the call mounts side by side
+  (`AgentDriveServiceCallsService::buildSearchSpaceCall()`, `AgentDriveServiceCallsService::requestSearchCallsSideBySide()`,
+  at most `AgentDriveServiceCallsService::MAX_SIDE_BY_SIDE_SEARCHES` at once, answers read by
+  `AgentDriveServiceCallsService::readSearchPage()`) and reranks the hits of all spaces ONCE (joined by turns, so the
+  rerank's candidates hold the head of every space). Each later mount of the call takes its page from there
+  (`CloudDriveAgentDriveFileFinderService::buildPrefetchKey()`), cut to the limit it asks for in the service's order,
+  the continuation then starting after its kept hits. The mounts come from `CloudDriveAgentDriveStoreService::findRememberedMountsOfCall()`
+  (what `findMountsOfCall()` answered for the same provenance object): no extra call. A failed space searches on its own.
+- **Weak hits are left out and counted** (`CloudDriveAgentDriveFileFinderService::isWeakContentHit()`): a hit the rerank
+  judged below `CloudDrive.settings.search.agentMinRerankScore` (`CloudDriveAgentDriveFileFinderService::SETTING_MIN_RERANK_SCORE`,
+  default `CloudDriveAgentDriveFileFinderService::DEFAULT_MIN_RERANK_SCORE` = 0.5: every hit ddd-ai's verdict left
+  out); a hit no rerank judged when it was found by WORDS and shares nothing with the query but stop words
+  (`CloudDriveAgentDriveFileFinderService::STOP_WORDS`, German and English; `CloudDriveAgentDriveFileFinderService::findSignificantWords()`,
+  stems by `CloudDriveAgentDriveFileFinderService::containsOneOfWords()`). Name and meaning hits without a verdict stay.
+- **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no
+  passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
+  `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.
+- **Descriptions** of found files are cut to `CloudDriveAgentDriveFileFinderService::MAX_FOUND_DESCRIPTION_CHARACTERS`
+  (a picture's caption or generation prompt is never printed whole); a facts-only hit's reads
+  `matched by its description: "…"` (`CloudDriveAgentDriveFileFinderService::FACTS_MATCH_TEXT`,
+  `CloudDriveAgentDriveFileFinderService::applyFoundDescription()`).
+- **`matchedBy`** is passed on as one of the known values, case ignored (`DriveNodeListItem::findKnownMatchedBy()`,
+  `DriveNodeListItem::hasPassage()`): a MEANING hit reads `matched by meaning`, a WORDS hit `words found`.
+- **Notes** (`CloudDriveAgentDriveFileFinderService::buildSearchNotes()`, `CloudDriveAgentDriveFileFinderService::applySearchNotes()`):
+  `N weak hits left out` and, when the service skipped its meaning part,
+  `CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE`. With hits they end the place's line; without a hit
+  the mount ends with "nothing found (…)", which ddd-agents names beside "(nothing found)" (that mount's
+  continuation is not passed on).
 
 ## Traps
 

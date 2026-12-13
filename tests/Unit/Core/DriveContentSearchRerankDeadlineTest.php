@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\CloudDrive\Unit\Core;
+
+use DDD\Domain\AI\Repo\Argus\Texts\Rerank\ArgusPassageRerank;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
+use DDD\Domain\CloudDrive\Services\Search\Rerank\DriveSearchPassageRerankService;
+use DDD\Infrastructure\Libs\Config;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The rerank of a content search within its deadline: past the deadline (or on a failed model call) the hits keep the
+ * fused order and carry no score; a verdict scores every judged hit (kept 1.0, left out 0.0) and leaves the hits beyond
+ * the rerank's candidates unjudged. The service's `meaningSkipped` is read.
+ */
+class DriveContentSearchRerankDeadlineTest extends DriveClientServicesTestCase
+{
+    protected function tearDown(): void
+    {
+        Config::resetSettingOverridesForTest();
+        parent::tearDown();
+    }
+
+    public function testAVerdictScoresTheJudgedHitsOnly(): void
+    {
+        $fakeRerankService = new class () {
+            public const int MAX_RERANK_CANDIDATES = 3;
+
+            /** @param string[] $passageTexts */
+            public function rerankPassageIndices(string $query, array $passageTexts): array
+            {
+                return [2];
+            }
+        };
+        $driveNodeListItems = $this->buildSearchService($fakeRerankService)->rerankContentHitsWhenDue('plan', true, true, static::buildItems(4));
+
+        self::assertSame([3, 1, 2, 4], static::findItemIds($driveNodeListItems), 'the kept hit first, the rest in fused order');
+        self::assertSame([1 => 0.0, 2 => 0.0, 3 => 1.0, 4 => null], static::findScoresById($driveNodeListItems), 'the 4th was beyond the candidates');
+    }
+
+    public function testPastTheDeadlineTheFusedOrderStaysAndNothingIsScored(): void
+    {
+        Config::overrideSettingForTest(DriveSearchService::SETTING_RERANK_DEADLINE_MILLISECONDS, 20);
+        $slowRerankService = new class () {
+            /** @param string[] $passageTexts */
+            public function rerankPassageIndices(string $query, array $passageTexts): array
+            {
+                usleep(60_000);
+                return [2, 1, 0];
+            }
+        };
+        $driveNodeListItems = $this->buildSearchService($slowRerankService)->rerankContentHitsWhenDue('plan', true, true, static::buildItems(3));
+
+        self::assertSame([1, 2, 3], static::findItemIds($driveNodeListItems));
+        self::assertSame([1 => null, 2 => null, 3 => null], static::findScoresById($driveNodeListItems));
+    }
+
+    public function testTheDeadlineReachesTheRerankThatTakesItAndAFailedCallKeepsTheOrder(): void
+    {
+        Config::overrideSettingForTest(DriveSearchService::SETTING_RERANK_DEADLINE_MILLISECONDS, 1500);
+        $deadlineRerankService = new class () {
+            public ?int $deadlineMilliseconds = null;
+
+            /** @param string[] $passageTexts */
+            public function rerankPassageIndices(string $query, array $passageTexts): array
+            {
+                return [2, 1, 0];
+            }
+
+            /** @param string[] $passageTexts */
+            public function rerankPassageIndicesWithinDeadline(string $query, array $passageTexts, int $deadlineMilliseconds): ?array
+            {
+                $this->deadlineMilliseconds = $deadlineMilliseconds;
+                return null;
+            }
+        };
+        $driveNodeListItems = $this->buildSearchService($deadlineRerankService)->rerankContentHitsWhenDue('plan', true, true, static::buildItems(3));
+
+        self::assertSame(1500, $deadlineRerankService->deadlineMilliseconds);
+        self::assertSame([1, 2, 3], static::findItemIds($driveNodeListItems));
+    }
+
+    public function testTheClientsRerankGivesTheModelCallTheDeadlineAndNamesAFailedCall(): void
+    {
+        foreach ([true => [1, 0], false => null] as $isReranked => $expectedIndices) {
+            $rerankService = new class () extends DriveSearchPassageRerankService {
+                public bool $answers = true;
+
+                public ?ArgusPassageRerank $modelCall = null;
+
+                public function __construct()
+                {
+                }
+
+                protected function createPassageRerank(): ArgusPassageRerank
+                {
+                    $answers = $this->answers;
+                    $this->modelCall = new class ($answers) extends ArgusPassageRerank {
+                        public function __construct(public bool $answers)
+                        {
+                        }
+
+                        public function argusLoad(bool $useArgusEntityCache = true, bool $useApiACallCache = true, bool $displayCall = false, bool $displayResponse = false, bool $autoloadCurrentObject = true, ?int $apiCallCacheLifetime = null): void
+                        {
+                            $this->reranked = $this->answers;
+                            $this->rankedIndices = [1, 0];
+                        }
+                    };
+                    return $this->prepareModelCall($this->modelCall);
+                }
+
+                protected function findCachedRerankVerdict(string $query, array $sentPassageTexts): ?array
+                {
+                    return null;
+                }
+
+                protected function storeRerankVerdict(string $query, array $sentPassageTexts, array $verdict): void
+                {
+                }
+            };
+            $rerankService->answers = (bool)$isReranked;
+
+            self::assertSame($expectedIndices, $rerankService->rerankPassageIndicesWithinDeadline('plan', ['a', 'b'], 2500));
+            self::assertSame(2.5, $rerankService->modelCall->getArgusSettings()->timeout);
+        }
+    }
+
+    public function testTheServicesMeaningSkippedIsRead(): void
+    {
+        $this->queueJson('{"items":{"elements":[{"id":1,"driveSpaceId":2,"name":"Plan.pdf","passage":"plan","matchedBy":"WORDS"}]},"isContentSearchAvailable":true,"meaningSkipped":true}');
+        $this->queueJson('{"items":{"elements":[]},"isContentSearchAvailable":true}');
+        $driveSearchService = $this->buildSearchService(null);
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = 'plan';
+        $driveSearchRequest->inContent = true;
+
+        self::assertTrue($driveSearchService->searchReadableSpaces($driveSearchRequest)->isMeaningSkipped);
+        self::assertFalse($driveSearchService->searchReadableSpaces($driveSearchRequest)->isMeaningSkipped, 'a service without the flag');
+    }
+
+    protected function buildSearchService(?object $fakeRerankService): DriveSearchService
+    {
+        $driveSearchService = new class () extends DriveSearchService {
+            public ?object $fakeRerankService = null;
+
+            protected function getPassageRerankService(): ?object
+            {
+                return $this->fakeRerankService;
+            }
+        };
+        $driveSearchService->fakeRerankService = $fakeRerankService;
+        return $driveSearchService;
+    }
+
+    protected static function buildItems(int $count): DriveNodeListItems
+    {
+        $driveNodeListItems = new DriveNodeListItems();
+        foreach (range(1, $count) as $itemId) {
+            $driveNodeListItem = new DriveNodeListItem();
+            $driveNodeListItem->id = $itemId;
+            $driveNodeListItem->name = 'file-' . $itemId . '.pdf';
+            $driveNodeListItem->passage = 'passage ' . $itemId;
+            $driveNodeListItems->add($driveNodeListItem);
+        }
+        return $driveNodeListItems;
+    }
+
+    /** @return int[] */
+    protected static function findItemIds(DriveNodeListItems $driveNodeListItems): array
+    {
+        return array_map(static fn(DriveNodeListItem $driveNodeListItem): int => $driveNodeListItem->id, array_values($driveNodeListItems->getElements()));
+    }
+
+    /** @return array<int, float|null> */
+    protected static function findScoresById(DriveNodeListItems $driveNodeListItems): array
+    {
+        $scoresById = [];
+        foreach ($driveNodeListItems->getElements() as $driveNodeListItem) {
+            $scoresById[$driveNodeListItem->id] = $driveNodeListItem->rerankScore;
+        }
+        ksort($scoresById);
+        return $scoresById;
+    }
+}
