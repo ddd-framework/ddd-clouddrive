@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 (2026-12-13)
 
 ### Agents: the file search widget reads why each hit matched
 
