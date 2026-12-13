@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.14.1 (2026-12-13)
 
 ### Preview deliveries: the nginx line and external thumbnails
 
