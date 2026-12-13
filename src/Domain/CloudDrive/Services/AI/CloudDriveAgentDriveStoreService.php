@@ -85,10 +85,26 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     public const string STORE_NAME = 'clouddrive';
 
     /**
+     * @var string Added to the refusal of a path that does not resolve when its last segment is a number
+     *     (`drivespaces/team/1310`): the model meant a file by its number, which is a reference, never a path
+     *     ({@see appendNumberedFileHint()}; `%number%` is the number)
+     */
+    /** @var string The reason a copy names when its source path is no stored file of the drive */
+    public const string MESSAGE_NO_FILE_OF_THE_DRIVE = 'no file of the drive (commit it first, or check the path)';
+
+    public const string MESSAGE_NUMBERED_FILE_HINT = 'A file known by its number is `drive/%number%`.';
+
+    /**
      * @var array<int, string|null> The scan status of a newest version that is not the current one, by version id, read
      *      in one call for a listed page ({@see prefetchScanStatusesOfNewestVersions()}); emptied after the page
      */
     protected array $prefetchedScanStatusesByVersionId = [];
+
+    /** @var AgentToolCallProvenance|null The call {@see $mountsOfLastCall} belongs to (compared by identity) */
+    protected ?AgentToolCallProvenance $lastMountsCallProvenance = null;
+
+    /** @var AgentDriveMounts|null The mounts {@see findMountsOfCall()} answered last, for {@see findRememberedMountsOfCall()} */
+    protected ?AgentDriveMounts $mountsOfLastCall = null;
 
     public function getStoreName(): string
     {
@@ -111,7 +127,34 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 $agentDriveMounts->add($externalDriveMount);
             }
         }
+        $this->lastMountsCallProvenance = $callProvenance;
+        $this->mountsOfLastCall = $agentDriveMounts;
         return $agentDriveMounts;
+    }
+
+    /**
+     * The mounts {@see findMountsOfCall()} answered for this very call (the same provenance object), without asking
+     * again; null when it was not asked for this call. `findFiles` reads them to search every space of ours of the call
+     * at once ({@see CloudDriveAgentDriveFileFinderService::findPrefetchedSearchPage()}).
+     */
+    public function findRememberedMountsOfCall(AgentToolCallProvenance $callProvenance): ?AgentDriveMounts
+    {
+        return $this->lastMountsCallProvenance === $callProvenance ? $this->mountsOfLastCall : null;
+    }
+
+    /**
+     * A refusal of a path that does not resolve, with {@see MESSAGE_NUMBERED_FILE_HINT} when the path's last segment is
+     * only digits (`drivespaces/team/1310`). The digits are never resolved to a node here: the tool keeps acting on
+     * exactly what it was given.
+     */
+    public static function appendNumberedFileHint(string $refusal, string $path): string
+    {
+        $pathSegments = explode('/', trim(str_replace('\\', '/', $path), '/'));
+        $lastSegment = (string)end($pathSegments);
+        if ($lastSegment === '' || !ctype_digit($lastSegment)) {
+            return $refusal;
+        }
+        return rtrim($refusal) . ' ' . str_replace('%number%', $lastSegment, static::MESSAGE_NUMBERED_FILE_HINT);
     }
 
     /**
@@ -240,7 +283,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $driveSpace = $this->requireSpaceOfMount($agentDriveMount);
         $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
-            throw new NotFoundException(sprintf('"%s" does not exist (or you may not read it).', $agentDrivePath->argument));
+            throw new NotFoundException(static::appendNumberedFileHint(sprintf('"%s" does not exist (or you may not read it).', $agentDrivePath->argument), $agentDrivePath->argument));
         }
         $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
         $agentDriveListing = new AgentDriveListing();
@@ -386,7 +429,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 }
                 $sourceNode = $this->findNodeOfPath($sourceSpace, $sourcePath);
                 if ($sourceNode === null || !$sourceNode->isFile() || $sourceNode->latestVersionId === null) {
-                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': no file of the drive (commit it first, or check the path)';
+                    $agentDriveSaveResult->refusedLines[] = $sourcePath->argument . ': ' . static::appendNumberedFileHint(static::MESSAGE_NO_FILE_OF_THE_DRIVE, $sourcePath->argument);
                     continue;
                 }
                 if ($sourcePath->reference !== null) {
@@ -640,7 +683,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         }
         $sourceNode = $this->findNodeOfPath($sourceSpace, $sourcePath);
         if ($sourceNode === null || !$sourceNode->isFile() || $sourceNode->latestVersionId === null) {
-            throw new NotFoundException('no file of the drive (commit it first, or check the path)');
+            throw new NotFoundException(static::appendNumberedFileHint(static::MESSAGE_NO_FILE_OF_THE_DRIVE, $sourcePath->argument));
         }
         // a file saved just now waits for its virus check: the copy waits as long as an upload does, then says so
         // (D5: the blob facts of the newest version, polled)
@@ -848,7 +891,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $this->commitUncommittedSource($callProvenance, $agentDriveMount, $driveSpace, $agentDrivePath);
         $driveNode = $this->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
-            throw new NotFoundException(sprintf('%s does not exist. Check the path with listFiles.', $agentDrivePath->getWorkspacePath()));
+            throw new NotFoundException(static::appendNumberedFileHint(sprintf('%s does not exist. Check the path with listFiles.', $agentDrivePath->getWorkspacePath()), $agentDrivePath->argument));
         }
         $agentDriveMount = $this->requireMountOfNodeOfCall($callProvenance, $agentDrivePath, $driveNode);
         if (!$driveNode->isFile()) {

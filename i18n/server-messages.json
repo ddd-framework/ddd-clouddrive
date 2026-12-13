@@ -30,6 +30,14 @@
             ]
         },
         {
+            "key": "A file known by its number is `drive/%number%`.",
+            "text": "A file known by its number is `drive/%number%`.",
+            "hint": "Sentence the server adds to the AI agent's refusal of a drive path that names no file when the path ends in a number (e.g. a file the person named by its number). %number% is that number and drive/%number% is a technical reference the agent types; keep the backticks, drive/ and the placeholder unchanged.",
+            "origins": [
+                "CloudDriveAgentDriveStoreService"
+            ]
+        },
+        {
             "key": "A folder has no content.",
             "text": "A folder has no content.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a folder of the external drive is opened as if it were a file.",
@@ -693,7 +701,7 @@
             "text": "no file of the drive (commit it first, or check the path)",
             "hint": "Short reason from the server that the agent reads when it copies a file between drives (the own drive, mounted spaces and connected drives such as a Google Drive); it is shown in the chat after 'not copied:' when the path names no stored file; 'commit' means saving a workspace file into the drive.",
             "origins": [
-                "CloudDriveAgentDriveStoreService::requireSourceBlobForTransfer"
+                "CloudDriveAgentDriveStoreService"
             ]
         },
         {

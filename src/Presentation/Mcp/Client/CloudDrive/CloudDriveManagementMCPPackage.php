@@ -1176,7 +1176,7 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         $driveSpace = $driveSpacesService->requireSpaceWithRight((int)$agentDriveMount->spaceKey, DriveScopeGrant::RIGHT_READ);
         $driveNode = $cloudDriveAgentDriveStoreService->findNodeOfPath($driveSpace, $agentDrivePath);
         if ($driveNode === null) {
-            throw new NotFoundException(sprintf('"%s" does not exist in the drive (commit a new file first, or check the path with listFiles).', $argument));
+            throw new NotFoundException(CloudDriveAgentDriveStoreService::appendNumberedFileHint(sprintf('"%s" does not exist in the drive (commit a new file first, or check the path with listFiles).', $argument), $argument));
         }
         // a reference names a node of any space: the mount of that node's space decides the write mode, never the own drive
         $agentDriveMount = $cloudDriveAgentDriveStoreService->requireMountOfNode($agentDriveMounts, $agentDrivePath, $driveNode);

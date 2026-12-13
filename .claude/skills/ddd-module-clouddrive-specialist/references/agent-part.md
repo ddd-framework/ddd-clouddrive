@@ -151,6 +151,18 @@ mount's rules, as does every call outside an evaluation. Up to 1.0.1 a writable 
 
 ## `findFiles` in the drive
 
+A content search with words is cut for the model (weak hits left out and counted, passage hits first, short
+descriptions, one search over every space of ours reranked once per call): skill reference
+[external-drives-and-search.md](external-drives-and-search.md), "The agent's `findFiles` over a content search".
+
+**A path ending in a number.** A model asked for "file 1310" may build `drivespaces/<place>/1310`. Every drive tool
+that takes `path` (listFiles, readDocument and the other reads, saveFiles, the Management tools, `in` of findFiles)
+refuses a path that does not resolve as before and, when its last segment is only digits, adds
+`CloudDriveAgentDriveStoreService::MESSAGE_NUMBERED_FILE_HINT` ("A file known by its number is `drive/1310`."):
+`CloudDriveAgentDriveStoreService::appendNumberedFileHint()`. The number is never resolved to a node: a rescan or a
+write stays scoped exactly to what the model names. The refusal of a transfer source is
+`CloudDriveAgentDriveStoreService::MESSAGE_NO_FILE_OF_THE_DRIVE` plus the hint.
+
 `CloudDriveAgentDriveFileFinderService` (port `AgentDriveFileFinder`) answers `findFiles` for our spaces through the
 service's node search (`AgentDriveServiceCallsService::searchSpace()`: name, family, change date, size, below a folder,
 the service's continuation; the kinds go to the service as `families` (`FAMILIES_BY_KIND`: the kind TEXT is the
