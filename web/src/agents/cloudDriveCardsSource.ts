@@ -1,6 +1,5 @@
 import type { DriveFileCard as AgentDriveFileCard, DriveFileCardsSource, DriveFileContent, DriveFilesRequest } from '@mgamadeus/ddd-agents';
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import { useEffect } from 'react';
 import type { InjectableBaseApi } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import { createCloudDriveApi } from '../api.ts';
 import type { DriveContentGrantResponse, DriveFileCard, DriveFileCardsResponse } from '../types.ts';
@@ -81,7 +80,7 @@ export interface CloudDriveCardsSource extends DriveFileCardsSource {
   bindDispatch: (dispatch: CloudDriveCardsDispatch) => () => void;
   /**
    * The hook the agents call wherever they read through the source (ddd-agents' `DriveFileCardsSource.useSourceBinding`):
-   * binds the store of `useStoreDispatch` while the view is mounted; does nothing without that option.
+   * binds the store of `useStoreDispatch` on its first render (once per dispatch); does nothing without that option.
    */
   useSourceBinding: () => void;
 }
@@ -243,6 +242,7 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
     };
   };
   const { useStoreDispatch } = options;
+  let dispatchBoundByHook: CloudDriveCardsDispatch | null = null;
 
   const defaultHref = (card: AgentDriveFileCard): string | null => {
     const node = nodeIdOfDriveReference(card.reference);
@@ -278,8 +278,13 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
     useSourceBinding: useStoreDispatch === undefined
       ? () => {}
       : () => {
+          // bound during the render, once per dispatch: `./agents` loads no react (no effect hook); the store's
+          // dispatch stays valid after the view unmounts, so it is never unbound here
           const dispatch = useStoreDispatch();
-          useEffect(() => bindDispatch(dispatch), [dispatch]);
+          if (dispatch !== dispatchBoundByHook) {
+            dispatchBoundByHook = dispatch;
+            bindDispatch(dispatch);
+          }
         },
   };
 };
