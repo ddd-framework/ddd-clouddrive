@@ -99,7 +99,22 @@ class DriveContentStreamsService extends Service
             $driveExternalContentToken !== null => $this->requestDeliveryOfExternalToken($driveExternalContentToken),
             default => $this->getDriveArchivesService()->requestDelivery($driveArchiveContentToken),
         };
-        return $this->createDeliveryResponse($deliveryUrl, $request, $driveContentToken !== null ? static::findCallClassOfToken($driveContentToken) : null);
+        $callClass = match (true) {
+            $driveContentToken !== null => static::findCallClassOfToken($driveContentToken),
+            $driveExternalContentToken !== null => static::findCallClassOfExternalToken($driveExternalContentToken),
+            // a ZIP download is no picture of a page
+            default => null,
+        };
+        return $this->createDeliveryResponse($deliveryUrl, $request, $callClass);
+    }
+
+    /**
+     * The call class of an external drive item's delivery: {@see DriveServiceClient::CALL_CLASS_PREVIEW} for a
+     * thumbnail read (purpose THUMBNAIL), else null (the process's own class)
+     */
+    public static function findCallClassOfExternalToken(DriveExternalContentToken $driveExternalContentToken): ?string
+    {
+        return $driveExternalContentToken->purpose === DriveContentGrant::PURPOSE_THUMBNAIL ? DriveServiceClient::CALL_CLASS_PREVIEW : null;
     }
 
     /**
@@ -120,8 +135,13 @@ class DriveContentStreamsService extends Service
      * (`x-accel`). Change the mode here and nowhere else.
      *
      * `$callClass` (`X-Drive-Call-Class`, e.g. {@see DriveServiceClient::CALL_CLASS_PREVIEW}) goes with E4 in stream mode;
-     * in x-accel mode the answer carries it for the host's nginx to pass on
-     * (`proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;` in its internal location).
+     * in x-accel mode the answer carries it for the host's nginx to pass on, copied in the rewrite phase
+     * (`set $drive_call_class $upstream_http_x_drive_call_class;` and `proxy_set_header X-Drive-Call-Class
+     * $drive_call_class;` in its internal location; the one-line form `proxy_set_header X-Drive-Call-Class
+     * $upstream_http_x_drive_call_class;` sends nothing, as inside `proxy_set_header` the variable already names the
+     * new upstream). A drive service from 3.15.0 answers a preview's delivery as `/drive-content/deliveries/preview`:
+     * the X-Accel-Redirect keeps the path after `/drive-content`, so its nginx takes the lane from the path and the
+     * header is only the fallback.
      *
      * @throws Exception E4's refusal (stream mode)
      * @throws InternalErrorException an unknown mode or a delivery path outside `/drive-content`

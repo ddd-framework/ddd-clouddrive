@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Preview deliveries: the nginx line and external thumbnails
+
+- **fix: the documented nginx line of x-accel hosts forwarded nothing.** `proxy_set_header X-Drive-Call-Class
+  $upstream_http_x_drive_call_class;` sends an empty header: inside `proxy_set_header` the variable already names the
+  new upstream of the internal location. The value is copied in the rewrite phase first (README,
+  `DriveContentStreamsService::createDeliveryResponse()`); thumbnails then go to the drive service's preview lane
+  instead of its main slots (in the field 14 of 45 tile reads answered 429 before, 0 after).
+- **fix: a connected drive's thumbnail read goes as call class `preview`** (`DriveContentStreamsService::findCallClassOfExternalToken()`);
+  it went as the process's class. ZIP downloads stay on it.
+- A drive service from 3.15.0 answers a preview's delivery as `/drive-content/deliveries/preview?token=…`; the
+  X-Accel-Redirect keeps that path (internal prefix + the path after `/drive-content`), so the lane no longer depends
+  on the header (tested).
+
+Host notes: every x-accel host replaces the one-line form in its internal location by
+`set $drive_call_class $upstream_http_x_drive_call_class;` and `proxy_set_header X-Drive-Call-Class $drive_call_class;`.
+With a drive service from 3.15.0 the lane comes from the path anyway; the header stays the fallback for older services.
+
 ## 2.14.0 (2026-12-13)
 
 ### Meaning similarities on search answers

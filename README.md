@@ -43,8 +43,13 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   from a web request, `DriveServiceClient::CALL_CLASS_BACKGROUND` from a worker or command
   (`DriveServiceClient::findCallClass()`); the deliveries of previews (THUMBNAIL, TILE, PREVIEW, a thumbnail read)
   go as `DriveServiceClient::CALL_CLASS_PREVIEW` (`DriveContentStreamsService::findCallClassOfToken()`: on the
-  delivery request, the streamed read and, in x-accel mode, as the response header `X-Drive-Call-Class` for nginx:
-  `proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;` in the internal location). A service
+  delivery request, the streamed read and, in x-accel mode, as the response header `X-Drive-Call-Class` for nginx,
+  copied in the rewrite phase in the internal location: `set $drive_call_class $upstream_http_x_drive_call_class;` and
+  `proxy_set_header X-Drive-Call-Class $drive_call_class;` (the one-line form `proxy_set_header X-Drive-Call-Class
+  $upstream_http_x_drive_call_class;` sends nothing); a thumbnail read of a connected drive's item too,
+  `DriveContentStreamsService::findCallClassOfExternalToken()`). A drive service from 3.15.0 puts the lane into the
+  delivery path (`/drive-content/deliveries/preview`), which the X-Accel-Redirect keeps, so the header is only its
+  fallback. A service
   that does not know `preview` takes it as interactive; its 503 keeps its `Retry-After`. Every
   other 4xx (401, 403, 411, 413, 415, …) is never retried. A 403 carrying the gateway's `X-Drive-Refusal: 429` / `503`
   (`DriveServiceClient::HEADER_REFUSAL`, mapped by the service's nginx; seen only past it) counts as that status

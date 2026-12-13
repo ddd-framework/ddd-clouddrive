@@ -6,6 +6,7 @@ namespace DDD\Tests\CloudDrive\Unit\Core;
 
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
 use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveCallContextSigner;
@@ -66,6 +67,32 @@ class PreviewDeliveryCallClassTest extends DriveClientServicesTestCase
 
         self::assertSame(DriveServiceClient::CALL_CLASS_PREVIEW, $previewResponse->headers->get(DriveServiceClient::HEADER_CALL_CLASS));
         self::assertNull($downloadResponse->headers->get(DriveServiceClient::HEADER_CALL_CLASS));
+    }
+
+    /**
+     * A drive service from 3.15.0 names the preview lane in the delivery path: the X-Accel-Redirect keeps it (internal
+     * prefix + the path after `/drive-content`), so the service's nginx takes the lane without the header
+     */
+    public function testTheXAccelAnswerKeepsThePreviewLanePath(): void
+    {
+        $this->getDriveContentStreamsService()->setContentSettings(['deliveryMode' => DriveContentStreamsService::DELIVERY_MODE_X_ACCEL, 'accelInternalPrefix' => '/internal/drive/']);
+        $request = Request::create('/api/public/drive/content/token');
+
+        $previewResponse = $this->getDriveContentStreamsService()->createDeliveryResponse('/drive-content/deliveries/preview?token=t.u', $request, DriveServiceClient::CALL_CLASS_PREVIEW);
+        $downloadResponse = $this->getDriveContentStreamsService()->createDeliveryResponse('/drive-content/deliveries?token=v.w', $request);
+
+        self::assertSame('/internal/drive/deliveries/preview?token=t.u', $previewResponse->headers->get('X-Accel-Redirect'));
+        self::assertSame('/internal/drive/deliveries?token=v.w', $downloadResponse->headers->get('X-Accel-Redirect'));
+    }
+
+    public function testAThumbnailOfAConnectedDriveIsCallClassPreview(): void
+    {
+        $thumbnailToken = new DriveExternalContentToken();
+        $thumbnailToken->purpose = DriveContentGrant::PURPOSE_THUMBNAIL;
+        self::assertSame(DriveServiceClient::CALL_CLASS_PREVIEW, DriveContentStreamsService::findCallClassOfExternalToken($thumbnailToken));
+        $downloadToken = new DriveExternalContentToken();
+        $downloadToken->purpose = DriveContentGrant::PURPOSE_DOWNLOAD;
+        self::assertNull(DriveContentStreamsService::findCallClassOfExternalToken($downloadToken));
     }
 
     public function testAPreviewRefusedForNoFreeSlotKeepsItsRetryAfter(): void
