@@ -36,11 +36,57 @@ class DriveHostUrlsService extends Service
     /** @var string[] File card states without content URLs */
     public const array CARD_STATES_WITHOUT_CONTENT = ['pending scan', 'blocked'];
 
+    /** @var string The previews of a list item are made ({@see DriveNodeListItem::$previewState}) */
+    public const string PREVIEW_STATE_READY = 'READY';
+
+    public const int DEFAULT_PREVIEW_URL_WINDOW_SECONDS = 3600;
+
+    /** @var int The shortest window of a preview URL (`content.previewUrlWindowSeconds`) */
+    public const int MIN_PREVIEW_URL_WINDOW_SECONDS = 120;
+
     /**
      * The host's content URL of a version (null or 0 = the current released version at fetch time) for a purpose,
      * for the signed-in account and the current audience; valid for `transfer.tokenLifetimeSeconds`
      */
     public function mintContentUrl(int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): string
+    {
+        return $this->mintContentUrlOfToken($this->buildContentToken($driveNodeId, $driveFileVersionId, $purpose, $expiresAt));
+    }
+
+    /**
+     * The host's URL of a preview of a version (`THUMBNAIL`, `TILE`, `PREVIEW`, {@see DriveContentToken::DERIVATIVE_KINDS})
+     * for the signed-in account and the current audience, valid until the end of its window
+     * ({@see findPreviewUrlExpiresAt()}): the same URL for half the window, so a browser serves it from its cache
+     */
+    public function mintPreviewUrl(int $driveNodeId, int $driveFileVersionId, string $derivativeKind, ?int $now = null): string
+    {
+        $driveContentToken = $this->buildContentToken($driveNodeId, $driveFileVersionId, DriveContentGrant::PURPOSE_THUMBNAIL, $this->findPreviewUrlExpiresAt($now));
+        $driveContentToken->derivativeKind = $derivativeKind;
+        return $this->mintContentUrlOfToken($driveContentToken);
+    }
+
+    /**
+     * The end of the window of a preview URL made now: the window (`content.previewUrlWindowSeconds`) moves in steps of
+     * half of it, and a URL lives from its step's start for the window plus one step, so it stays valid at least one
+     * window after it was made and is the same URL during its step
+     */
+    public function findPreviewUrlExpiresAt(?int $now = null): int
+    {
+        $previewUrlWindowSeconds = $this->getPreviewUrlWindowSeconds();
+        $stepSeconds = intdiv($previewUrlWindowSeconds, 2);
+        $now ??= time();
+        return intdiv($now, $stepSeconds) * $stepSeconds + $previewUrlWindowSeconds + $stepSeconds;
+    }
+
+    /** `CloudDrive.settings.content.previewUrlWindowSeconds` (default 3600, at least 120) */
+    public function getPreviewUrlWindowSeconds(): int
+    {
+        $previewUrlWindowSeconds = Config::get('CloudDrive.settings.content.previewUrlWindowSeconds');
+        return max(self::MIN_PREVIEW_URL_WINDOW_SECONDS, is_numeric($previewUrlWindowSeconds) ? (int)$previewUrlWindowSeconds : self::DEFAULT_PREVIEW_URL_WINDOW_SECONDS);
+    }
+
+    /** The token of a content URL for the signed-in account, the current audience and the acting account */
+    protected function buildContentToken(int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): DriveContentToken
     {
         $driveContentTokensService = $this->getDriveContentTokensService();
         $driveContentToken = new DriveContentToken();
@@ -55,6 +101,12 @@ class DriveHostUrlsService extends Service
         // impersonation: the staff member acts with the signed-in account's rights
         $driveContentToken->actingAccountId = $actingAccountId !== null && $actingAccountId !== $driveContentToken->accountId ? $actingAccountId : null;
         $driveContentToken->expiresAt = $expiresAt ?? (time() + $driveContentTokensService->getTokenLifetimeSeconds());
+        return $driveContentToken;
+    }
+
+    protected function mintContentUrlOfToken(DriveContentToken $driveContentToken): string
+    {
+        $driveContentTokensService = $this->getDriveContentTokensService();
         return $driveContentTokensService->buildContentUrl($driveContentTokensService->createToken($driveContentToken));
     }
 
@@ -72,7 +124,8 @@ class DriveHostUrlsService extends Service
 
     /**
      * The thumbnail URL of every list item that shows a released raster image (JPEG, PNG, GIF, WebP); the fetch checks
-     * the rights and the variant rule again
+     * the rights and the variant rule again. With READY previews ({@see applyPreviewUrlsToListItem()}) the thumbnail is
+     * the 320 px preview and `tileUrl` / `previewUrl` are set; otherwise the original as before
      */
     public function applyToListItems(?DriveNodeListItems $driveNodeListItems): void
     {
@@ -89,10 +142,36 @@ class DriveHostUrlsService extends Service
         if ($driveNodeListItem === null || ($driveNodeListItem->thumbnailUrl ?? null) !== null || $driveNodeListItem->nodeType !== DriveNode::NODE_TYPE_FILE) {
             return;
         }
+        if ($this->applyPreviewUrlsToListItem($driveNodeListItem)) {
+            return;
+        }
         if ($driveNodeListItem->scanStatus !== self::SCAN_STATUS_CLEAN || !UntrustedContentHeaders::isInlineContentType($driveNodeListItem->contentType)) {
             return;
         }
         $driveNodeListItem->thumbnailUrl = $this->mintContentUrl($driveNodeListItem->id, null, DriveContentGrant::PURPOSE_THUMBNAIL);
+    }
+
+    /**
+     * The preview URLs of a list item whose previews are READY: `thumbnailUrl` (THUMBNAIL), `tileUrl` (TILE),
+     * `previewUrl` (PREVIEW), each for the READY kinds only; false (nothing set) for any other item
+     */
+    public function applyPreviewUrlsToListItem(DriveNodeListItem $driveNodeListItem): bool
+    {
+        if ($driveNodeListItem->previewState !== self::PREVIEW_STATE_READY || $driveNodeListItem->previewVersionId === null || $driveNodeListItem->previewKinds === []) {
+            return false;
+        }
+        $now = time();
+        $previewKinds = $driveNodeListItem->previewKinds;
+        if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true)) {
+            $driveNodeListItem->thumbnailUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
+        }
+        if (in_array(DriveContentToken::DERIVATIVE_TILE, $previewKinds, true)) {
+            $driveNodeListItem->tileUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
+        }
+        if (in_array(DriveContentToken::DERIVATIVE_PREVIEW, $previewKinds, true)) {
+            $driveNodeListItem->previewUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
+        }
+        return $driveNodeListItem->thumbnailUrl !== null;
     }
 
     /** Download, inline and thumbnail URLs of every readable file card, and the deep link of every card */

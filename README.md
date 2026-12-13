@@ -246,7 +246,7 @@ collation.
    `transientRefusalRetryAfterSeconds` 5, `requestBudgetPerMinute` 600 (0 = none), `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
    `clientCertificatePath`, `clientKeyPath`), `agentFileSink` (`maxConcurrentWrites` 4, `writeSlotWaitSeconds` 60),
    `content` (`deliveryMode`,
-   `accelInternalPrefix`), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
+   `accelInternalPrefix`, `previewUrlWindowSeconds` 3600), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
    `/api/public/drive/content`), `adminLinkTemplate`, `personalFolders`, `maxImportBytes`, `maxImportSourcePixels`. Everything else of the 0.9
    file is the service's configuration now.
 4. **Host tables:** `DriveOutboxEntries` and `DriveFeedConsumerCursors` (always); with AgentConnections of ddd-agents
@@ -300,6 +300,22 @@ purpose, minted with another `APP_SECURITY_JWT_SIGNING_KEY` or before 0.14.0) 40
 |---|---|
 | `stream` (default) | calls the delivery with its credential, passes `Range`, `If-Range`, `If-None-Match`, `If-Modified-Since` (`FORWARDED_REQUEST_HEADERS`) and streams 200 / 206 / 304 / 416 with the service's headers in chunks (`streamChunkBytes`), never buffered whole |
 | `x-accel` | an empty answer with `X-Accel-Redirect: <accelInternalPrefix>/deliveries?token=…`, `Content-Type: application/octet-stream` (`DriveContentStreamsService::ACCEL_CONTENT_TYPE`; the kernel's default `text/html; charset=UTF-8` would keep its charset through nginx's internal redirect) and **no** `Cache-Control`, `Referrer-Policy` or cookie of its own (the service's headers are the ones that arrive); the host's nginx proxies its `internal` location to the service's `/drive-content/` and sets the credential |
+
+**Previews of pictures** (ddd-clouddrive-server with previews). A list item of a released picture carries
+`DriveNodeListItem::$previewState` (PENDING, RUNNING, READY — `DriveHostUrlsService::PREVIEW_STATE_READY` —, FAILED,
+NOT_APPLICABLE), `DriveNodeListItem::$previewKinds`, `DriveNodeListItem::$previewVersionId`,
+`DriveNodeListItem::$previewPlaceholder` (a 16-pixel `data:image/webp` picture) and `DriveNodeListItem::$previewWidth` /
+`DriveNodeListItem::$previewHeight`. With READY previews `DriveHostUrlsService::applyPreviewUrlsToListItem()` sets
+`thumbnailUrl` (320 px WebP), `DriveNodeListItem::$tileUrl` (960 px) and `DriveNodeListItem::$previewUrl` (2048 px) for
+the READY kinds: content URLs whose token carries the kind (`DriveContentToken::$derivativeKind`, claim `d`,
+`DriveContentToken::DERIVATIVE_KINDS`: `DriveContentToken::DERIVATIVE_THUMBNAIL`, `DriveContentToken::DERIVATIVE_TILE`,
+`DriveContentToken::DERIVATIVE_PREVIEW`) and the version, minted by `DriveHostUrlsService::mintPreviewUrl()`. Their
+window is `content.previewUrlWindowSeconds` (`DriveHostUrlsService::getPreviewUrlWindowSeconds()`,
+`DriveHostUrlsService::DEFAULT_PREVIEW_URL_WINDOW_SECONDS`, at least `DriveHostUrlsService::MIN_PREVIEW_URL_WINDOW_SECONDS`): the URL
+stays the same for half the window and is valid for at least the window (`DriveHostUrlsService::findPreviewUrlExpiresAt()`),
+so a second visit is served from the browser's cache and a tile scrolled to later still loads. The fetch asks E3 for
+the preview with `cacheUntil` = the token's end; the service answers `private, max-age, immutable`, which the stream
+passes on. Every other item (no previews yet, FAILED, an older service) keeps the thumbnail of the original as before.
 
 The nginx block for `x-accel` (internal location, credential from the host's secret, redacted log format, error log at
 `crit`, buffering off) is in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet; copy it from there. nginx resolves the

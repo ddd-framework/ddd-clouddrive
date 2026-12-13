@@ -13,6 +13,11 @@ use DDD\Domain\Base\Entities\ValueObject;
  */
 class DriveContentToken extends ValueObject
 {
+    public const string DERIVATIVE_THUMBNAIL = 'THUMBNAIL';
+    public const string DERIVATIVE_TILE = 'TILE';
+    public const string DERIVATIVE_PREVIEW = 'PREVIEW';
+    public const array DERIVATIVE_KINDS = [self::DERIVATIVE_THUMBNAIL, self::DERIVATIVE_TILE, self::DERIVATIVE_PREVIEW];
+
     public int $driveNodeId = 0;
 
     public int $driveFileVersionId = 0;
@@ -35,6 +40,12 @@ class DriveContentToken extends ValueObject
      */
     public ?int $actingAccountId = null;
 
+    /**
+     * @var string|null A preview of the file instead of its content (`THUMBNAIL`, `TILE`, `PREVIEW`: WebP, made by the
+     *     service); null = the content. One of {@see self::DERIVATIVE_KINDS}
+     */
+    public ?string $derivativeKind = null;
+
     /** @var int Unix time after which the token is refused */
     public int $expiresAt = 0;
 
@@ -45,6 +56,6 @@ class DriveContentToken extends ValueObject
 
     public function uniqueKey(): string
     {
-        return self::uniqueKeyStatic($this->driveNodeId . '-' . $this->driveFileVersionId . '-' . $this->purpose . '-' . $this->expiresAt);
+        return self::uniqueKeyStatic($this->driveNodeId . '-' . $this->driveFileVersionId . '-' . $this->purpose . '-' . ($this->derivativeKind ?? '') . '-' . $this->expiresAt);
     }
 }

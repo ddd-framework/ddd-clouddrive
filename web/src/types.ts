@@ -379,6 +379,12 @@ export type DriveScanStatus = 'UPLOADING' | 'PENDING' | 'CLEAN' | 'INFECTED' | '
 /** How AI took part in a picture (Core's `AIImageKind`); the drive answers only the two marked kinds. */
 export type DriveAIImageKind = 'GENERATED' | 'EDITED' | 'NOT_AI';
 
+/** The state of the previews of a released picture (`DriveNodeListItem.previewState`). */
+export type DrivePreviewState = 'PENDING' | 'RUNNING' | 'READY' | 'FAILED' | 'NOT_APPLICABLE';
+
+/** A preview of a picture: 320, 960 and 2048 px on the long edge, WebP. */
+export type DrivePreviewKind = 'THUMBNAIL' | 'TILE' | 'PREVIEW';
+
 /** One file or folder as the lists draw it (`DriveNodeListItem`); null values are left out of the JSON. */
 export interface DriveNodeListItem {
   id: number;
@@ -417,8 +423,29 @@ export interface DriveNodeListItem {
   aiImageKind?: DriveAIImageKind | null;
   isContentUntrusted?: boolean;
   isSystem?: boolean;
-  /** Only for released JPEG, PNG, GIF or WebP. */
+  /**
+   * Only for released JPEG, PNG, GIF or WebP; with `previewState` READY the 320 px WebP preview (also for HEIC and SVG),
+   * the same URL for half an hour and cacheable by the browser.
+   */
   thumbnailUrl?: string | null;
+  /**
+   * The previews of a released picture: PENDING / RUNNING (being made), READY, FAILED (the file gives no picture),
+   * NOT_APPLICABLE; absent for other files and from an older service.
+   */
+  previewState?: DrivePreviewState | null;
+  /** The READY preview kinds. */
+  previewKinds?: DrivePreviewKind[];
+  /** The version the previews belong to. */
+  previewVersionId?: number | null;
+  /** A tiny `data:image/webp;base64,…` picture for the tile while the thumbnail loads (blur it up). */
+  previewPlaceholder?: string | null;
+  /** Size of the largest READY preview: reserve the tile's aspect before it loads. */
+  previewWidth?: number | null;
+  previewHeight?: number | null;
+  /** The 960 px WebP preview (a large tile, a retina grid), when READY. */
+  tileUrl?: string | null;
+  /** The 2048 px WebP preview (a lightbox before the original), when READY. */
+  previewUrl?: string | null;
   /** The server renders this document as a PDF for the preview (`GET /nodes/{id}/rendition`; ddd-clouddrive ≥ 0.3.5). */
   hasPdfRendition?: boolean;
   /**

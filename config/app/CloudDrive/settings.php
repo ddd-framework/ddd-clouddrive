@@ -54,6 +54,10 @@ return [
     'content' => [
         'deliveryMode' => 'stream',
         'accelInternalPrefix' => '/internal/drive',
+        // the window of a preview URL (thumbnail, tile, preview of a picture): the URL stays the same for half the
+        // window, so a browser that saw it keeps the picture in its cache; at most the service's
+        // `derivatives.urlWindowSeconds` (3600) is cached
+        'previewUrlWindowSeconds' => 3600,
     ],
     // the host's content URL (its own token, checked on every fetch) and the download stream
     'transfer' => [

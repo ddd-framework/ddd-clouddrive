@@ -173,11 +173,17 @@ class DriveContentStreamsService extends Service
      */
     protected function requestDeliveryOfToken(DriveContentToken $driveContentToken): string
     {
-        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/deliveries', [], [
+        $deliveryRequest = [
             'driveNodeId' => $driveContentToken->driveNodeId,
             'versionId' => $driveContentToken->driveFileVersionId > 0 ? $driveContentToken->driveFileVersionId : null,
             'purpose' => $driveContentToken->purpose,
-        ], null, $this->buildCallContextOfToken($driveContentToken));
+        ];
+        if ($driveContentToken->derivativeKind !== null) {
+            // a preview: the browser may keep it until the URL's window ends (the service answers private, max-age, immutable)
+            $deliveryRequest['derivative'] = $driveContentToken->derivativeKind;
+            $deliveryRequest['cacheUntil'] = $driveContentToken->expiresAt;
+        }
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/deliveries', [], $deliveryRequest, null, $this->buildCallContextOfToken($driveContentToken));
         return $this->requireDeliveryUrl($driveServiceResponse->get('url'));
     }
 

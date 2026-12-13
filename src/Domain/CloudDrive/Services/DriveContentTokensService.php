@@ -53,7 +53,7 @@ class DriveContentTokensService extends Service
      */
     public function createToken(DriveContentToken $driveContentToken): string
     {
-        return $this->signPayload(self::PURPOSE_CONTENT, $driveContentToken->expiresAt, [
+        $claims = [
             'n' => $driveContentToken->driveNodeId,
             'v' => $driveContentToken->driveFileVersionId,
             'p' => $driveContentToken->purpose,
@@ -61,7 +61,12 @@ class DriveContentTokensService extends Service
             'u' => $driveContentToken->audience,
             'o' => $driveContentToken->onBehalfOfAccountId,
             'g' => $driveContentToken->actingAccountId,
-        ]);
+        ];
+        if ($driveContentToken->derivativeKind !== null) {
+            // a preview of the file (only then: a content token stays as before)
+            $claims['d'] = $driveContentToken->derivativeKind;
+        }
+        return $this->signPayload(self::PURPOSE_CONTENT, $driveContentToken->expiresAt, $claims);
     }
 
     /**
@@ -73,10 +78,12 @@ class DriveContentTokensService extends Service
         $decodedPayload = $this->verifyAndDecode(self::PURPOSE_CONTENT, $token);
         if ($decodedPayload === null || !is_int($decodedPayload['n'] ?? null) || !is_int($decodedPayload['v'] ?? null) || !is_int($decodedPayload['e'] ?? null)
             || !in_array($decodedPayload['p'] ?? null, DriveContentGrant::PEOPLE_PURPOSES, true)
+            || (isset($decodedPayload['d']) && !in_array($decodedPayload['d'], DriveContentToken::DERIVATIVE_KINDS, true))
         ) {
             return null;
         }
         $driveContentToken = new DriveContentToken();
+        $driveContentToken->derivativeKind = $decodedPayload['d'] ?? null;
         $driveContentToken->driveNodeId = $decodedPayload['n'];
         $driveContentToken->driveFileVersionId = $decodedPayload['v'];
         $driveContentToken->purpose = $decodedPayload['p'];

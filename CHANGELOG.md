@@ -30,6 +30,19 @@
   - The new fields need a drive service with the content index (ddd-clouddrive-server, content index phase S1);
     against an older service they stay at their defaults.
 
+- **feat: previews of pictures.** With a drive service that makes previews, a list item of a released picture carries
+  `previewState`, `previewKinds`, `previewVersionId`, `previewPlaceholder`, `previewWidth`, `previewHeight`; with READY
+  previews its `thumbnailUrl` is the 320 px WebP preview and the new `tileUrl` / `previewUrl` the 960 / 2048 px ones
+  (`DriveHostUrlsService::applyPreviewUrlsToListItem()`, `DriveHostUrlsService::mintPreviewUrl()`). A preview URL's token carries the
+  kind (`DriveContentToken::$derivativeKind`, claim `d`) and stays the same for half of `content.previewUrlWindowSeconds`
+  (default 3600), valid at least that long; the fetch sends `derivative` and `cacheUntil` to E3, so the browser keeps the
+  picture for the window. Items without READY previews keep the thumbnail of the original. Web types:
+  `DrivePreviewState`, `DrivePreviewKind` and the new fields of `DriveNodeListItem`.
+
+  **Host:** nothing to do: no new route (the content route serves the previews), no schema step. Optional setting
+  `CloudDrive.settings.content.previewUrlWindowSeconds`. A screen shows `previewPlaceholder` while the thumbnail loads
+  and reserves the tile's aspect from `previewWidth` / `previewHeight`.
+
 ## 2.3.0
 
 - **fix: the minute's request budget is told apart from no free slot, and one process cannot burn it in a loop.** A

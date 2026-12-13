@@ -95,8 +95,39 @@ class DriveNodeListItem extends ValueObject
 
     public bool $isSystem = false;
 
-    /** @var string|null A short-lived inline URL of a released JPEG, PNG, GIF or WebP */
+    /**
+     * @var string|null A short-lived inline URL of a released JPEG, PNG, GIF or WebP; with `previewState` READY the
+     *     host's URL of its THUMBNAIL preview (320 px WebP, cacheable for the URL's window) instead of the original
+     */
     public ?string $thumbnailUrl = null;
+
+    /**
+     * @var string|null The previews of a released picture (JPEG, PNG, GIF, WebP, HEIC, SVG): PENDING, RUNNING, READY,
+     *     FAILED (the file gives no picture) or NOT_APPLICABLE; null for every other file and from a service without
+     *     previews
+     */
+    public ?string $previewState = null;
+
+    /** @var string[] The READY preview kinds (THUMBNAIL, TILE, PREVIEW) */
+    public array $previewKinds = [];
+
+    /** @var int|null The version the previews belong to (the shown one) */
+    public ?int $previewVersionId = null;
+
+    /** @var string|null A tiny `data:image/webp;base64,…` picture to show while the thumbnail loads */
+    public ?string $previewPlaceholder = null;
+
+    /** @var int|null Width of the largest READY preview (its aspect is the picture's) */
+    public ?int $previewWidth = null;
+
+    /** @var int|null Height of the largest READY preview */
+    public ?int $previewHeight = null;
+
+    /** @var string|null The host's URL of the TILE preview (960 px WebP) when READY */
+    public ?string $tileUrl = null;
+
+    /** @var string|null The host's URL of the PREVIEW preview (2048 px WebP) when READY: a lightbox before the original */
+    public ?string $previewUrl = null;
 
     /** @var bool The server offers a PDF rendition of this released Office file (`GET …/nodes/{id}/rendition`) */
     public bool $hasPdfRendition = false;

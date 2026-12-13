@@ -1,0 +1,169 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\CloudDrive\Unit\Presentation;
+
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
+use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
+use DDD\Infrastructure\Libs\JWTPayload;
+use DDD\Infrastructure\Services\DDDService;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Previews of pictures on the host's side: a list item with READY previews gets the URLs of its preview kinds (the
+ * thumbnail is the 320 px preview), the URLs are the same for half their window and valid for at least the window,
+ * the token carries the kind (`d`) only for a preview, and the fetch asks E3 for the preview with `cacheUntil` = the
+ * token's end; every other item keeps the thumbnail of the original.
+ */
+class DrivePreviewUrlsUnitTest extends TestCase
+{
+    public const string SECRET = 'unit-test-host-secret-0123456789';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->getDriveContentTokensService()->setSecret(self::SECRET);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->getDriveContentTokensService()->setSecret(null);
+        parent::tearDown();
+    }
+
+    public function testAListItemWithReadyPreviewsGetsTheUrlsOfItsKinds(): void
+    {
+        $driveNodeListItem = $this->buildListItem('READY', ['THUMBNAIL', 'TILE']);
+        (new DriveHostUrlsService())->applyToListItem($driveNodeListItem);
+
+        $thumbnailToken = $this->readTokenOfUrl((string)$driveNodeListItem->thumbnailUrl);
+        $this->assertSame(DriveContentToken::DERIVATIVE_THUMBNAIL, $thumbnailToken?->derivativeKind);
+        $this->assertSame(44, $thumbnailToken?->driveFileVersionId, 'the version the previews belong to');
+        $this->assertSame(DriveContentGrant::PURPOSE_THUMBNAIL, $thumbnailToken?->purpose);
+        $this->assertSame(DriveContentToken::DERIVATIVE_TILE, $this->readTokenOfUrl((string)$driveNodeListItem->tileUrl)?->derivativeKind);
+        $this->assertNull($driveNodeListItem->previewUrl, 'PREVIEW is not READY');
+    }
+
+    public function testItemsWithoutReadyPreviewsKeepTheThumbnailOfTheOriginal(): void
+    {
+        $driveHostUrlsService = new DriveHostUrlsService();
+        foreach ([$this->buildListItem('PENDING', []), $this->buildListItem('FAILED', []), $this->buildListItem(null, [])] as $driveNodeListItem) {
+            $driveHostUrlsService->applyToListItem($driveNodeListItem);
+            $thumbnailToken = $this->readTokenOfUrl((string)$driveNodeListItem->thumbnailUrl);
+            $this->assertNotNull($thumbnailToken);
+            $this->assertNull($thumbnailToken->derivativeKind);
+            $this->assertSame(0, $thumbnailToken->driveFileVersionId);
+            $this->assertNull($driveNodeListItem->tileUrl);
+        }
+    }
+
+    public function testAPreviewUrlIsTheSameForHalfItsWindowAndValidForAtLeastTheWindow(): void
+    {
+        $driveHostUrlsService = new DriveHostUrlsService();
+        $stepStart = intdiv(time(), 1800) * 1800;
+        $firstUrl = $driveHostUrlsService->mintPreviewUrl(21, 44, DriveContentToken::DERIVATIVE_THUMBNAIL, $stepStart + 5);
+        $laterUrl = $driveHostUrlsService->mintPreviewUrl(21, 44, DriveContentToken::DERIVATIVE_THUMBNAIL, $stepStart + 1799);
+        $this->assertSame($firstUrl, $laterUrl, 'a second visit in the step asks for the cached URL');
+        $this->assertNotSame($firstUrl, $driveHostUrlsService->mintPreviewUrl(21, 44, DriveContentToken::DERIVATIVE_THUMBNAIL, $stepStart + 1800));
+        $this->assertSame($stepStart + 3600 + 1800, $driveHostUrlsService->findPreviewUrlExpiresAt($stepStart + 1799));
+        $this->assertGreaterThanOrEqual(3600, $driveHostUrlsService->findPreviewUrlExpiresAt($stepStart + 1799) - ($stepStart + 1799), 'a tile scrolled to an hour later still loads');
+    }
+
+    public function testOnlyAPreviewTokenCarriesTheKindAndAForeignKindIsRefused(): void
+    {
+        $driveContentTokensService = $this->getDriveContentTokensService();
+        $driveContentToken = new DriveContentToken();
+        $driveContentToken->driveNodeId = 5;
+        $driveContentToken->purpose = DriveContentGrant::PURPOSE_THUMBNAIL;
+        $driveContentToken->expiresAt = time() + 60;
+        $contentToken = $driveContentTokensService->createToken($driveContentToken);
+        $this->assertArrayNotHasKey('d', JWTPayload::getParametersFromJWT($contentToken, DriveContentTokensService::PURPOSE_CONTENT) ?: []);
+        $driveContentToken->derivativeKind = DriveContentToken::DERIVATIVE_PREVIEW;
+        $this->assertSame('PREVIEW', $driveContentTokensService->readToken($driveContentTokensService->createToken($driveContentToken))?->derivativeKind);
+        $foreignKindToken = JWTPayload::createJWTFromParameters(['n' => 5, 'v' => 0, 'p' => 'THUMBNAIL', 'd' => 'ORIGINAL'], 60, purpose: DriveContentTokensService::PURPOSE_CONTENT);
+        $this->assertNull($driveContentTokensService->readToken($foreignKindToken));
+    }
+
+    public function testTheFetchOfAPreviewAsksForItWithTheEndOfItsWindow(): void
+    {
+        $recordingDriveServiceClient = new class extends DriveServiceClient {
+            /** @var array<string, mixed>|null */
+            public ?array $lastBody = null;
+
+            public function requestJson(string $method, string $path, array $query = [], mixed $body = null, ?string $operationKey = null, ?DriveCallContext $driveCallContext = null, array $headers = []): DriveServiceResponse
+            {
+                $this->lastBody = $body;
+                return new DriveServiceResponse(200, [], (object)['url' => '/drive-content/deliveries?token=t']);
+            }
+        };
+        $driveContentStreamsService = new class ($recordingDriveServiceClient) extends DriveContentStreamsService {
+            public function __construct(protected DriveServiceClient $recordingDriveServiceClient)
+            {
+            }
+
+            public function requestDeliveryOfTokenForTest(DriveContentToken $driveContentToken): string
+            {
+                return $this->requestDeliveryOfToken($driveContentToken);
+            }
+
+            protected function getDriveServiceClient(): DriveServiceClient
+            {
+                return $this->recordingDriveServiceClient;
+            }
+
+            protected function buildCallContextOfToken(DriveContentToken $driveContentToken): DriveCallContext
+            {
+                return new DriveCallContext();
+            }
+        };
+        $driveContentToken = new DriveContentToken();
+        $driveContentToken->driveNodeId = 21;
+        $driveContentToken->driveFileVersionId = 44;
+        $driveContentToken->purpose = DriveContentGrant::PURPOSE_THUMBNAIL;
+        $driveContentToken->expiresAt = 1_900_000_000;
+        $driveContentStreamsService->requestDeliveryOfTokenForTest($driveContentToken);
+        $this->assertSame(['driveNodeId' => 21, 'versionId' => 44, 'purpose' => 'THUMBNAIL'], $recordingDriveServiceClient->lastBody, 'content as before');
+
+        $driveContentToken->derivativeKind = DriveContentToken::DERIVATIVE_TILE;
+        $driveContentStreamsService->requestDeliveryOfTokenForTest($driveContentToken);
+        $this->assertSame('TILE', $recordingDriveServiceClient->lastBody['derivative'] ?? null);
+        $this->assertSame(1_900_000_000, $recordingDriveServiceClient->lastBody['cacheUntil'] ?? null);
+    }
+
+    /** @param string[] $previewKinds */
+    protected function buildListItem(?string $previewState, array $previewKinds): DriveNodeListItem
+    {
+        $driveNodeListItem = new DriveNodeListItem();
+        $driveNodeListItem->id = 21;
+        $driveNodeListItem->nodeType = DriveNode::NODE_TYPE_FILE;
+        $driveNodeListItem->contentType = 'image/png';
+        $driveNodeListItem->scanStatus = DriveHostUrlsService::SCAN_STATUS_CLEAN;
+        $driveNodeListItem->previewState = $previewState;
+        $driveNodeListItem->previewKinds = $previewKinds;
+        $driveNodeListItem->previewVersionId = $previewState === null ? null : 44;
+        return $driveNodeListItem;
+    }
+
+    protected function readTokenOfUrl(string $url): ?DriveContentToken
+    {
+        $driveContentTokensService = $this->getDriveContentTokensService();
+        $prefix = $driveContentTokensService->getContentUrlPrefix() . '/';
+        return str_starts_with($url, $prefix) ? $driveContentTokensService->readToken(substr($url, strlen($prefix))) : null;
+    }
+
+    protected function getDriveContentTokensService(): DriveContentTokensService
+    {
+        /** @var DriveContentTokensService $driveContentTokensService */
+        $driveContentTokensService = DDDService::instance()->getService(DriveContentTokensService::class);
+        return $driveContentTokensService;
+    }
+}
