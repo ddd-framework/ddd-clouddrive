@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Host / operator
+
+- **The fields come with drive server 3.5.1:** a ddd-clouddrive-server 3.5.1 that runs this release answers
+  `meaningSkipped`, `meaningSkippedReason` and `matchedPart`; an older server leaves them out, the client reads them as
+  false / null and works as before. Nothing breaks, no setting, route, right or schema step.
+
 ### Fixed
 
 - **fix(search): the answer fields of a drive service's content search are declared** — `meaningSkipped` and
