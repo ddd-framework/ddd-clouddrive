@@ -11,10 +11,12 @@ use DDD\Domain\AI\Entities\Files\AgentStoredFile;
 use DDD\Domain\AI\Services\AgentSpaces\AgentSpacesService;
 use DDD\Domain\AI\Services\Files\AgentFileSink;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Entities\AI\FileSink\DriveAgentFileSinkWrite;
 use DDD\Domain\CloudDrive\Entities\AI\FileSink\DriveAgentFileSinkWriteSlot;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveNodeWriteAnswer;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService;
@@ -24,16 +26,19 @@ use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Services\DriveWorkingCopiesService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Exceptions\ServiceUnavailableException;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\Service;
 use stdClass;
+use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 
 /**
@@ -65,8 +70,16 @@ use Throwable;
  * The sandbox: a written file marks the working copy of the context's workspace (else the space's newest) for a pull
  * ({@see requestPullOfWorkingCopy()}), so the shell's next call in the same turn has it (a build script that refers to
  * the picture's path); without the mark only the next turn pulled it.
+ *
+ * Calls per file: a wave of pictures goes into one folder, so the process keeps the folder's node id
+ * ({@see FOLDER_MEMO_SECONDS}, learnt from the first lookup or the first written file) and whether the context's
+ * workspace has an eval scratch drive ({@see SCRATCH_SPACE_MEMO_SECONDS}); the state of a written file comes from the
+ * list item the metadata (else the complete) answer carries ({@see buildBlobOfWriteAnswer()}), a separate read of the
+ * blob only when that answer cannot tell (blocked or failed: the reason, an older service without the item). Both
+ * memos are emptied on a database scope switch and per worker job (`kernel.reset`). A file: free name, reserve, bytes, complete, tags,
+ * pull mark (find the working copy, mark it): seven calls, the scan reads after them.
  */
-class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
+class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, ScopeBoundServiceStateInterface, ResetInterface
 {
     /** @var string The system job of the scratch drive's calls */
     public const string SYSTEM_JOB = 'agent-file-sink';
@@ -77,8 +90,11 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
     /** @var string A file name: letters, digits, space, dot, dash, underscore, round brackets; no leading dot */
     public const string FILE_NAME_PATTERN = '/^[\p{L}\p{N}_-][\p{L}\p{N} ._()-]{0,159}$/u';
 
-    /** @var int Characters of the version comment */
-    public const int MAX_COMMENT_CHARACTERS = 500;
+    /**
+     * @var int Characters of the version comment (the service keeps 2000): the provenance of a file a tool made (an AI
+     *     picture's whole prompt, model, kind), kept with the version and not read by the drive's search
+     */
+    public const int MAX_COMMENT_CHARACTERS = 2000;
 
     /** @var int Characters of the description */
     public const int MAX_DESCRIPTION_CHARACTERS = 2000;
@@ -105,8 +121,35 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
     /** @var int The lifetime of a write slot's lock: a store holds it for its few calls only (a crashed store frees it by itself) */
     public const int WRITE_SLOT_LOCK_SECONDS = 120;
 
-    /** @var int The pause between two reads of a written file's scan state, outside the write slot */
+    /**
+     * @var int The longest pause between two reads of a written file's scan state, outside the write slot; the pauses
+     *     start at {@see FIRST_SCAN_POLL_MILLISECONDS} and double up to this one
+     */
     public const int SCAN_POLL_MILLISECONDS = 1000;
+
+    /** @var int The pause before the first read of a written file's scan state (a small picture is scanned in well under a second) */
+    public const int FIRST_SCAN_POLL_MILLISECONDS = 100;
+
+    /**
+     * @var int Seconds the process keeps the node id of a folder the sink wrote into (a wave of pictures goes into one
+     *     folder); a folder gone meanwhile is looked up again
+     */
+    public const int FOLDER_MEMO_SECONDS = 30;
+
+    /** @var int Seconds the process keeps whether a workspace key has an eval scratch drive (the sink asks it for every call context) */
+    public const int SCRATCH_SPACE_MEMO_SECONDS = 30;
+
+    /** @var array<string, int> Folder node ids by `<driveSpaceId>:<folderPath>` */
+    protected array $folderNodeIdsByFolderKey = [];
+
+    /** @var array<string, float> When a folder's node id was learnt, by `<driveSpaceId>:<folderPath>` */
+    protected array $folderNodeFoundAtByFolderKey = [];
+
+    /** @var array<string, DriveSpace|false> The scratch drive of a workspace key, false for none */
+    protected array $scratchDriveSpacesByWorkspaceKey = [];
+
+    /** @var array<string, float> When a workspace key's scratch drive was looked up */
+    protected array $scratchDriveSpaceFoundAtByWorkspaceKey = [];
 
     public function storeFile(AgentFileToStore $agentFileToStore, AgentFileSinkContext $agentFileSinkContext): AgentStoredFile
     {
@@ -129,12 +172,14 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         $writtenFileToStore->scanWaitSeconds = 0;
         $driveAgentFileSinkWriteSlot = $this->acquireWriteSlot();
         try {
-            $agentStoredFile = $this->runInSinkContext($agentFileSinkContext, $this->storeFileInSpace(...), $driveSpace, $folderPath, $writtenFileToStore);
+            /** @var DriveAgentFileSinkWrite $driveAgentFileSinkWrite */
+            $driveAgentFileSinkWrite = $this->runInSinkContext($agentFileSinkContext, $this->writeFileInSpace(...), $driveSpace, $folderPath, $writtenFileToStore);
         } finally {
             $this->releaseWriteSlot($driveAgentFileSinkWriteSlot);
         }
+        $agentStoredFile = $driveAgentFileSinkWrite->agentStoredFile;
         if ($agentStoredFile->state === AgentStoredFile::STATE_SCAN_PENDING && $agentFileToStore->scanWaitSeconds > 0 && $agentStoredFile->path !== null) {
-            $agentStoredFile = $this->runInSinkContext($agentFileSinkContext, $this->waitForScanOfStoredFile(...), $driveSpace, $agentStoredFile, $agentFileToStore->scanWaitSeconds);
+            $agentStoredFile = $this->runInSinkContext($agentFileSinkContext, $this->waitForScanOfStoredFile(...), $driveSpace, $agentStoredFile, $agentFileToStore->scanWaitSeconds, $driveAgentFileSinkWrite->writtenNode);
         }
         if ($agentStoredFile->isWritten()) {
             $this->runInSinkContext($agentFileSinkContext, $this->requestPullOfWorkingCopy(...), $driveSpace, $agentFileSinkContext);
@@ -165,15 +210,19 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
 
     /**
      * Waits up to `$scanWaitSeconds` for the drive's scan of a written file, outside the write slot: short reads of the
-     * newest version's blob every {@see SCAN_POLL_MILLISECONDS}, a busy drive read again at the next look; the state
-     * of the last read (still pending after the wait)
+     * newest version's blob, the first after {@see FIRST_SCAN_POLL_MILLISECONDS}, each pause twice the one before up to
+     * {@see SCAN_POLL_MILLISECONDS} (100, 200, 400, 800, 1000, 1000 … ms; the last one cut at the wait's end), a busy
+     * drive read again at the next look; the state of the last read (still pending after the wait). The written node
+     * (from the write) spares the lookup of its path.
      */
-    protected function waitForScanOfStoredFile(DriveSpace $driveSpace, AgentStoredFile $agentStoredFile, int $scanWaitSeconds): AgentStoredFile
+    protected function waitForScanOfStoredFile(DriveSpace $driveSpace, AgentStoredFile $agentStoredFile, int $scanWaitSeconds, ?DriveNode $writtenNode = null): AgentStoredFile
     {
         $deadline = microtime(true) + $scanWaitSeconds;
-        $writtenNode = null;
+        $pauseMilliseconds = static::FIRST_SCAN_POLL_MILLISECONDS;
         while (microtime(true) < $deadline) {
-            $this->waitForScan(static::SCAN_POLL_MILLISECONDS);
+            $remainingMilliseconds = (int)ceil(($deadline - microtime(true)) * 1000);
+            $this->waitForScan(max(1, min($pauseMilliseconds, $remainingMilliseconds)));
+            $pauseMilliseconds = min(static::SCAN_POLL_MILLISECONDS, $pauseMilliseconds * 2);
             try {
                 $writtenNode ??= $this->getDriveNodesService()->findNodeByPath($driveSpace, (string)$agentStoredFile->path);
                 if (!$writtenNode instanceof DriveNode) {
@@ -336,20 +385,35 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
      */
     protected function storeFileInSpace(DriveSpace $driveSpace, string $folderPath, AgentFileToStore $agentFileToStore): AgentStoredFile
     {
-        $driveNodesService = $this->getDriveNodesService();
-        $folderNode = $driveNodesService->findNodeByPath($driveSpace, $folderPath);
-        $folderNode = $folderNode instanceof DriveNode && !$folderNode->isTrashed() ? $folderNode : null;
-        $fileName = $driveNodesService->findFreeName($folderNode, $this->buildSafeFileName($agentFileToStore->fileName));
+        return $this->writeFileInSpace($driveSpace, $folderPath, $agentFileToStore)->agentStoredFile;
+    }
+
+    /**
+     * {@see storeFileInSpace()} with the written node: a free name in the folder (its node id kept for the next files,
+     * {@see findFreeNameInFolder()}), the upload, the description and tags; the state from the last answer's list item,
+     * read from the blob only when that cannot tell
+     *
+     * @throws InternalErrorException
+     */
+    protected function writeFileInSpace(DriveSpace $driveSpace, string $folderPath, AgentFileToStore $agentFileToStore): DriveAgentFileSinkWrite
+    {
+        $fileName = $this->findFreeNameInFolder($driveSpace, $folderPath, $this->buildSafeFileName($agentFileToStore->fileName));
         try {
-            $writtenNode = $this->writeFile($driveSpace, $folderPath, $fileName, $agentFileToStore);
+            $driveNodeWriteAnswer = $this->writeFileWithAnswer($driveSpace, $folderPath, $fileName, $agentFileToStore);
         } catch (BadRequestException|ForbiddenException $driveRefusal) {
-            return AgentStoredFile::refused('the drive refused the file: ' . mb_substr($driveRefusal->getMessage(), 0, 300));
+            return DriveAgentFileSinkWrite::create(AgentStoredFile::refused('the drive refused the file: ' . mb_substr($driveRefusal->getMessage(), 0, 300)));
         }
+        $writtenNode = $driveNodeWriteAnswer->isConflict ? null : $driveNodeWriteAnswer->driveNode;
         if (!$writtenNode instanceof DriveNode) {
-            return AgentStoredFile::refused('the drive kept another version of ' . $folderPath . '/' . $fileName);
+            // the name was taken after all (a folder kept from an earlier file may be another one now): looked up again next time
+            $this->forgetFolderNodeId($driveSpace, $folderPath);
+            return DriveAgentFileSinkWrite::create(AgentStoredFile::refused('the drive kept another version of ' . $folderPath . '/' . $fileName));
         }
-        $this->applyMetadata($writtenNode, $agentFileToStore);
-        $latestBlob = $this->findLatestBlobOfNode($writtenNode);
+        if ((int)($writtenNode->parentNodeId ?? 0) > 0) {
+            $this->keepFolderNodeId($driveSpace, $folderPath, (int)$writtenNode->parentNodeId);
+        }
+        $driveNodeWriteAnswer = $this->applyMetadataWithWriteAnswer($writtenNode, $agentFileToStore) ?? $driveNodeWriteAnswer;
+        $latestBlob = $this->buildBlobOfWriteAnswer($driveNodeWriteAnswer) ?? $this->findLatestBlobOfNode($writtenNode);
         $agentStoredFile = $this->buildStateOfBlob($latestBlob);
         // above the scan limit the file stays locked: said now, while the agent can still make it smaller
         $driveScanLimitBreach = $agentStoredFile->state === AgentStoredFile::STATE_SCAN_PENDING
@@ -364,7 +428,127 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
             $agentStoredFile->contentType = $agentFileToStore->contentType;
             $agentStoredFile->sizeBytes = $agentFileToStore->getSizeBytes();
         }
-        return $agentStoredFile;
+        return DriveAgentFileSinkWrite::create($agentStoredFile, $writtenNode);
+    }
+
+    /**
+     * The name, or `name (2).ext` … when it is taken in the folder (C17); the folder's node id from the process when an
+     * earlier file of this folder taught it ({@see FOLDER_MEMO_SECONDS}), else by its path (C6, one call; kept). A
+     * folder that does not exist yet takes the name as it is (the complete creates it); a kept folder that is gone is
+     * looked up again.
+     */
+    public function findFreeNameInFolder(DriveSpace $driveSpace, string $folderPath, string $fileName): string
+    {
+        $driveNodesService = $this->getDriveNodesService();
+        $memoizedFolderNodeId = $this->findMemoizedFolderNodeId($driveSpace, $folderPath);
+        if ($memoizedFolderNodeId !== null) {
+            try {
+                return $driveNodesService->findFreeName(static::buildFolderNodeOfId($memoizedFolderNodeId), $fileName);
+            } catch (NotFoundException) {
+                $this->forgetFolderNodeId($driveSpace, $folderPath);
+            }
+        }
+        $folderNodeId = $driveNodesService->findNodeIdByPath($driveSpace, $folderPath);
+        if ($folderNodeId === null) {
+            return $fileName;
+        }
+        $this->keepFolderNodeId($driveSpace, $folderPath, $folderNodeId);
+        return $driveNodesService->findFreeName(static::buildFolderNodeOfId($folderNodeId), $fileName);
+    }
+
+    /** A folder node carrying only its id (what the free-name call needs) */
+    public static function buildFolderNodeOfId(int $folderNodeId): DriveNode
+    {
+        $folderNode = new DriveNode();
+        $folderNode->id = $folderNodeId;
+        $folderNode->nodeType = DriveNode::NODE_TYPE_FOLDER;
+        return $folderNode;
+    }
+
+    /** The kept node id of a folder; null when none is kept or it is older than {@see FOLDER_MEMO_SECONDS} */
+    public function findMemoizedFolderNodeId(DriveSpace $driveSpace, string $folderPath): ?int
+    {
+        $folderKey = static::buildFolderKey($driveSpace, $folderPath);
+        $folderNodeId = $this->folderNodeIdsByFolderKey[$folderKey] ?? null;
+        if ($folderNodeId === null || microtime(true) - ($this->folderNodeFoundAtByFolderKey[$folderKey] ?? 0.0) >= static::FOLDER_MEMO_SECONDS) {
+            return null;
+        }
+        return $folderNodeId;
+    }
+
+    protected function keepFolderNodeId(DriveSpace $driveSpace, string $folderPath, int $folderNodeId): void
+    {
+        $folderKey = static::buildFolderKey($driveSpace, $folderPath);
+        $this->folderNodeIdsByFolderKey[$folderKey] = $folderNodeId;
+        $this->folderNodeFoundAtByFolderKey[$folderKey] = microtime(true);
+    }
+
+    protected function forgetFolderNodeId(DriveSpace $driveSpace, string $folderPath): void
+    {
+        $folderKey = static::buildFolderKey($driveSpace, $folderPath);
+        unset($this->folderNodeIdsByFolderKey[$folderKey], $this->folderNodeFoundAtByFolderKey[$folderKey]);
+    }
+
+    /** The memo key of a folder: `<driveSpaceId>:<folderPath>` */
+    public static function buildFolderKey(DriveSpace $driveSpace, string $folderPath): string
+    {
+        return (int)$driveSpace->id . ':' . trim($folderPath, '/');
+    }
+
+    /** Forgets the kept folders and scratch drives (a scope switch, a new worker job, a test) */
+    public function forgetProcessMemos(): void
+    {
+        $this->folderNodeIdsByFolderKey = [];
+        $this->folderNodeFoundAtByFolderKey = [];
+        $this->scratchDriveSpacesByWorkspaceKey = [];
+        $this->scratchDriveSpaceFoundAtByWorkspaceKey = [];
+    }
+
+    public function resetStateForScopeChange(): void
+    {
+        $this->forgetProcessMemos();
+    }
+
+    /** A new worker job or request (`kernel.reset`) looks its folders and scratch drives up again */
+    public function reset(): void
+    {
+        $this->forgetProcessMemos();
+    }
+
+    /**
+     * The blob facts of the written version from the list item of a write answer (complete, metadata), so no further
+     * read is needed: CLEAN → released, UPLOADING / PENDING → in its scan, INFECTED → blocked by malware. Null when the
+     * answer cannot tell: no item (an older service), another node, a newer version beside a current one, or a state
+     * whose reason only the blob carries (blocked by the type policy or the scan limit, failed).
+     */
+    public function buildBlobOfWriteAnswer(DriveNodeWriteAnswer $driveNodeWriteAnswer): ?DriveBlob
+    {
+        $driveNode = $driveNodeWriteAnswer->driveNode;
+        $driveNodeListItem = $driveNodeWriteAnswer->item;
+        if ($driveNode === null || $driveNodeListItem === null || (int)$driveNodeListItem->id !== (int)$driveNode->id || $driveNode->latestVersionId === null) {
+            return null;
+        }
+        // the item shows the current version, else the newest: only the newest when both are the same
+        if ($driveNode->currentVersionId !== null && (int)$driveNode->currentVersionId !== (int)$driveNode->latestVersionId) {
+            return null;
+        }
+        $driveBlob = new DriveBlob();
+        $driveBlob->sizeBytes = $driveNodeListItem->sizeBytes ?? $driveNode->sizeBytes;
+        switch ($driveNodeListItem->scanStatus) {
+            case DriveBlob::SCAN_STATUS_CLEAN:
+                $driveBlob->state = DriveBlob::STATE_RELEASED;
+                return $driveBlob;
+            case DriveBlob::SCAN_STATUS_UPLOADING:
+            case DriveBlob::SCAN_STATUS_PENDING:
+                $driveBlob->state = DriveBlob::STATE_PENDING;
+                return $driveBlob;
+            case DriveBlob::SCAN_STATUS_INFECTED:
+                $driveBlob->state = DriveBlob::STATE_BLOCKED;
+                $driveBlob->stateReasonCode = DriveBlob::STATE_REASON_CODE_SCAN_INFECTED;
+                return $driveBlob;
+            default:
+                return null;
+        }
     }
 
     /**
@@ -377,6 +561,19 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
      * @throws InternalErrorException
      */
     public function writeFile(DriveSpace $driveSpace, string $folderPath, string $fileName, AgentFileToStore $agentFileToStore): ?DriveNode
+    {
+        $driveNodeWriteAnswer = $this->writeFileWithAnswer($driveSpace, $folderPath, $fileName, $agentFileToStore);
+        return $driveNodeWriteAnswer->isConflict ? null : $driveNodeWriteAnswer->driveNode;
+    }
+
+    /**
+     * {@see writeFile()} with the complete's whole answer (the node, its list item, the conflict)
+     *
+     * @throws BadRequestException
+     * @throws ForbiddenException
+     * @throws InternalErrorException
+     */
+    public function writeFileWithAnswer(DriveSpace $driveSpace, string $folderPath, string $fileName, AgentFileToStore $agentFileToStore): DriveNodeWriteAnswer
     {
         $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
         $reservation = $agentDriveServiceCallsService->reserveUpload((int)$driveSpace->id, [
@@ -392,7 +589,7 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         if (!($reservation->isContentKnown ?? false)) {
             $this->sendContent($reservation, $agentFileToStore);
         }
-        $driveNodeWriteAnswer = $agentDriveServiceCallsService->completeUpload(
+        return $agentDriveServiceCallsService->completeUpload(
             $driveBlobId,
             $folderPath,
             $fileName,
@@ -401,7 +598,6 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
             ['origin' => DriveNode::ORIGIN_AGENT, 'isContentUntrusted' => $agentFileToStore->isContentUntrusted],
             $agentFileToStore->scanWaitSeconds > 0 ? $agentFileToStore->scanWaitSeconds : null
         );
-        return $driveNodeWriteAnswer->isConflict ? null : $driveNodeWriteAnswer->driveNode;
     }
 
     /**
@@ -451,13 +647,19 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
     /** The file's tags (beside the node's own) and description (C11) */
     protected function applyMetadata(DriveNode $driveNode, AgentFileToStore $agentFileToStore): void
     {
+        $this->applyMetadataWithWriteAnswer($driveNode, $agentFileToStore);
+    }
+
+    /** {@see applyMetadata()} with the change's answer (the node and its list item); null when there was nothing to change */
+    protected function applyMetadataWithWriteAnswer(DriveNode $driveNode, AgentFileToStore $agentFileToStore): ?DriveNodeWriteAnswer
+    {
         $tags = array_values(array_unique(array_merge($driveNode->getTagList(), array_map(static fn(string $tag): string => strtolower(trim($tag)), $agentFileToStore->tags))));
         $tags = array_values(array_filter($tags, static fn(string $tag): bool => $tag !== ''));
         $description = $agentFileToStore->description !== null ? mb_substr($agentFileToStore->description, 0, static::MAX_DESCRIPTION_CHARACTERS) : null;
         if ($tags === $driveNode->getTagList() && $description === null) {
-            return;
+            return null;
         }
-        $this->getDriveNodesService()->updateMetadata($driveNode, $tags, $description);
+        return $this->getDriveNodesService()->updateMetadataWithWriteAnswer($driveNode, $tags, $description);
     }
 
     /** The blob facts of the node's newest version (D5); null when it has none */
@@ -546,14 +748,25 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         return $driveSpaceMountResolverService->findOrCreateOwnDriveSpace($agentSpace);
     }
 
-    /** The scratch drive of the context's eval workspace; null outside an eval case */
+    /**
+     * The scratch drive of the context's eval workspace; null outside an eval case. The answer (also: none) is kept
+     * {@see SCRATCH_SPACE_MEMO_SECONDS} in the process: every store asks it for each of its call contexts, and an eval
+     * case's scratch drive exists before its first tool call.
+     */
     public function findScratchDriveSpaceOfContext(AgentFileSinkContext $agentFileSinkContext): ?DriveSpace
     {
         $workspaceKey = trim((string)($agentFileSinkContext->workspaceKey ?? ''));
         if ($workspaceKey === '') {
             return null;
         }
-        return $this->getAgentDriveServiceCallsService()->findSpaceByKey(DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey), static::SYSTEM_JOB);
+        $memoizedScratchDriveSpace = $this->scratchDriveSpacesByWorkspaceKey[$workspaceKey] ?? null;
+        if ($memoizedScratchDriveSpace !== null && microtime(true) - ($this->scratchDriveSpaceFoundAtByWorkspaceKey[$workspaceKey] ?? 0.0) < static::SCRATCH_SPACE_MEMO_SECONDS) {
+            return $memoizedScratchDriveSpace instanceof DriveSpace ? $memoizedScratchDriveSpace : null;
+        }
+        $scratchDriveSpace = $this->getAgentDriveServiceCallsService()->findSpaceByKey(DriveSpaceMountResolverService::buildScratchSpaceKey($workspaceKey), static::SYSTEM_JOB);
+        $this->scratchDriveSpacesByWorkspaceKey[$workspaceKey] = $scratchDriveSpace ?? false;
+        $this->scratchDriveSpaceFoundAtByWorkspaceKey[$workspaceKey] = microtime(true);
+        return $scratchDriveSpace;
     }
 
     /**

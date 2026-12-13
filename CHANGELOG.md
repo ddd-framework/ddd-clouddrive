@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Agents: the agent file sink is faster per picture
+
+- **perf: the scan wait reads early and backs off.** The sink slept a full second before every read of a written
+  file's scan state; it now reads after 100 ms and doubles the pause up to one second (100, 200, 400, 800, 1000 …
+  ms, `CloudDriveAgentFileSinkService::FIRST_SCAN_POLL_MILLISECONDS`), within the same `scanWaitSeconds`. A picture
+  scanned in under 0.7 s is seen at the third read at the latest instead of after one second; the written node is
+  read without a path lookup.
+- **perf: seven drive calls per picture instead of ten.** The folder's node id and whether the workspace has an eval
+  scratch drive are kept 30 s in the process (`FOLDER_MEMO_SECONDS`, `SCRATCH_SPACE_MEMO_SECONDS`; emptied on a scope
+  switch and per job), the file's state is read from the list item of the metadata answer
+  (`DriveNodeWriteAnswer::$item`, `DriveNodesService::updateMetadataWithWriteAnswer()`) instead of a blob read.
+  Measured against the reference server with 50 ms per call: 1.11 s → 0.82 s per picture in the sink.
+- **feat: the version comment holds up to 2000 characters** (`MAX_COMMENT_CHARACTERS`, was 500): ddd-agents keeps an
+  AI picture's provenance there (model, kind, whole prompt), not in the searched description.
+- **Host notes:** nothing to change.
+
 ## 2.9.0 (2026-12-13)
 
 ### Agents: the file search widget reads why each hit matched

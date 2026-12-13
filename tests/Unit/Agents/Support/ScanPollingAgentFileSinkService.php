@@ -25,9 +25,9 @@ class ScanPollingAgentFileSinkService extends CloudDriveAgentFileSinkService
     {
     }
 
-    public function callWaitForScanOfStoredFile(DriveSpace $driveSpace, AgentStoredFile $agentStoredFile, int $scanWaitSeconds): AgentStoredFile
+    public function callWaitForScanOfStoredFile(DriveSpace $driveSpace, AgentStoredFile $agentStoredFile, int $scanWaitSeconds, ?DriveNode $writtenNode = null): AgentStoredFile
     {
-        return $this->waitForScanOfStoredFile($driveSpace, $agentStoredFile, $scanWaitSeconds);
+        return $this->waitForScanOfStoredFile($driveSpace, $agentStoredFile, $scanWaitSeconds, $writtenNode);
     }
 
     public function findLatestBlobOfNode(DriveNode $driveNode): ?DriveBlob

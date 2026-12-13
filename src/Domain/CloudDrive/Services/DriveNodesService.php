@@ -24,6 +24,7 @@ use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersions;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveNodeWriteAnswer;
 use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
 use DDD\Domain\CloudDrive\Repo\Remote\Nodes\RemoteDriveNode;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
@@ -257,10 +258,27 @@ class DriveNodesService extends EntitiesService
      */
     public function updateMetadata(DriveNode $driveNode, ?array $tags, ?string $description): DriveNode
     {
-        return $this->hydrateNodeAnswer($this->writeToService('POST', '/nodes/' . (int)$driveNode->id . '/metadata', [
+        return $this->updateMetadataWithWriteAnswer($driveNode, $tags, $description)->driveNode;
+    }
+
+    /**
+     * C11 as {@see updateMetadata()}, with the node's list item of the same answer (its `scanStatus`: a caller that
+     * needs the state of the file after the change reads it here instead of another call; names and URLs not filled)
+     *
+     * @param string[]|null $tags
+     * @throws NotFoundException when the answer carries no node
+     */
+    public function updateMetadataWithWriteAnswer(DriveNode $driveNode, ?array $tags, ?string $description): DriveNodeWriteAnswer
+    {
+        $driveServiceResponse = $this->writeToService('POST', '/nodes/' . (int)$driveNode->id . '/metadata', [
             'tags' => $tags !== null ? array_values(array_map('strval', $tags)) : null,
             'description' => $description,
-        ]));
+        ]);
+        $driveNodeWriteAnswer = new DriveNodeWriteAnswer();
+        $driveNodeWriteAnswer->driveNode = $this->hydrateNodeAnswer($driveServiceResponse);
+        $driveNodeListItem = $driveServiceResponse->hydrate('item', DriveNodeListItem::class);
+        $driveNodeWriteAnswer->item = $driveNodeListItem instanceof DriveNodeListItem ? $driveNodeListItem : null;
+        return $driveNodeWriteAnswer;
     }
 
     /** C12: moves a node to the trash (409 `NODE_LOCKED_BY_TRANSFER` while a transfer holds it) */

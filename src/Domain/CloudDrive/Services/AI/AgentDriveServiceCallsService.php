@@ -9,6 +9,7 @@ use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveReleasedBlob;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveNodeWriteAnswer;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
@@ -259,7 +260,7 @@ class AgentDriveServiceCallsService extends Service
     }
 
     /**
-     * The node, the conflict flag and its reason of a write answer (F5, F7: `DriveNodeGetResponseDto`)
+     * The node, its list item, the conflict flag and its reason of a write answer (F5, F7: `DriveNodeGetResponseDto`)
      *
      */
     public static function readWriteAnswer(DriveServiceResponse $driveServiceResponse): DriveNodeWriteAnswer
@@ -268,6 +269,8 @@ class AgentDriveServiceCallsService extends Service
         $driveNode = $driveServiceResponse->hydrate('driveNode', DriveNode::class);
         $conflictReason = $driveServiceResponse->get('conflictReason');
         $driveNodeWriteAnswer->driveNode = $driveNode instanceof DriveNode ? $driveNode : null;
+        $driveNodeListItem = $driveServiceResponse->hydrate('item', DriveNodeListItem::class);
+        $driveNodeWriteAnswer->item = $driveNodeListItem instanceof DriveNodeListItem ? $driveNodeListItem : null;
         $driveNodeWriteAnswer->isConflict = (bool)$driveServiceResponse->get('isConflict');
         $driveNodeWriteAnswer->conflictReason = is_string($conflictReason) ? $conflictReason : null;
         return $driveNodeWriteAnswer;
