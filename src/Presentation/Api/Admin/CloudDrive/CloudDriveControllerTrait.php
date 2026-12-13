@@ -1413,13 +1413,18 @@ trait CloudDriveControllerTrait
         if ($driveSearchQueryTranslation->terms !== []) {
             $requestDto->translatedTerms = implode('|', $driveSearchQueryTranslation->terms);
         }
+        if ($driveSearchQueryTranslation->isPending) {
+            // the translations are not known yet: a correction would replace a real word whose translations may hit
+            // ("zahn" by "tooth"); the service offers it as `didYouMean` only, the screen's second request may correct
+            $requestDto->autoCorrect = false;
+        }
         return $driveSearchQueryTranslation;
     }
 
     /**
      * The translation's state on the answer (`queryTranslationSkippedReason`, `queryTranslationPending`); a pending
-     * translation runs after the response, of the service's correction (`correctedQuery`, `didYouMean`) when the query
-     * was misspelt
+     * translation of the typed query runs after the response. The service's correction (`correctedQuery`: the typed
+     * query and its translations found nothing) is translated under its own key; a `didYouMean` never is.
      */
     protected function applyQueryTranslationToSearchResponseDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto, DriveNodesGetResponseDto|DriveCrossSpaceSearchGetResponseDto $responseDto, ?DriveSearchQueryTranslation $driveSearchQueryTranslation): void
     {
@@ -1431,7 +1436,11 @@ trait CloudDriveControllerTrait
         if ($driveSearchQueryTranslation->isPending && !$driveSearchQueryTranslation->isInFlightElsewhere) {
             /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
             $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
-            $driveSearchQueryTranslationService->deferTranslation($requestDto->query, $responseDto->correctedQuery ?? $responseDto->didYouMean);
+            $driveSearchQueryTranslationService->deferTranslation($requestDto->query);
+        } elseif (!$driveSearchQueryTranslation->isPending && ($responseDto->correctedQuery ?? null) !== null) {
+            /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
+            $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+            $driveSearchQueryTranslationService->deferTranslationOfCorrection((string)$responseDto->correctedQuery);
         }
     }
 

@@ -114,14 +114,39 @@ class DriveSearchQueryTranslationTest extends TestCase
         $this->assertSame(DriveSearchQueryTranslationService::CACHED_FAILURE, $driveSearchQueryTranslationService->cachedValuesByKey[$driveSearchQueryTranslationService->findCacheKeyOfQuery('e-bike leasing')]);
     }
 
-    public function testAMisspeltWordIsTranslatedAsItsCorrection(): void
+    public function testACorrectionIsTranslatedUnderItsOwnKeyNeverUnderTheTypedQuery(): void
     {
         $driveSearchQueryTranslationService = $this->createService();
+        // "zahn" is a real word: its own translation, cached under "zahn"
+        $driveSearchQueryTranslationService->modelTerms = ['tooth', 'teeth'];
+        $this->assertTrue($driveSearchQueryTranslationService->translateQuery('zahn', true)->isPending);
+        $driveSearchQueryTranslationService->deferTranslation('zahn');
+        $driveSearchQueryTranslationService->terminate();
+        $this->assertSame('zahn', $driveSearchQueryTranslationService->lastModelQuery, 'the typed word is translated, not a correction');
+        $this->assertSame(['tooth', 'teeth'], $driveSearchQueryTranslationService->translateQuery('zahn')->terms);
+
+        // a correction the service applied ("lernkraten" found nothing with its translations): under "lernkarten"
         $driveSearchQueryTranslationService->modelTerms = ['flashcards', 'learning cards'];
-        $this->assertTrue($driveSearchQueryTranslationService->translateQuery('lernkraten', true)->isPending);
-        $driveSearchQueryTranslationService->deferTranslation('lernkraten', 'lernkarten');
+        $driveSearchQueryTranslationService->deferTranslationOfCorrection('lernkarten');
         $driveSearchQueryTranslationService->terminate();
         $this->assertSame('lernkarten', $driveSearchQueryTranslationService->lastModelQuery);
-        $this->assertSame(['flashcards', 'learning cards'], $driveSearchQueryTranslationService->translateQuery('lernkraten')->terms, 'cached under the typed query');
+        $this->assertSame(['flashcards', 'learning cards'], $driveSearchQueryTranslationService->translateQuery('lernkarten')->terms);
+        $this->assertArrayNotHasKey($driveSearchQueryTranslationService->findCacheKeyOfQuery('lernkraten'), $driveSearchQueryTranslationService->cachedValuesByKey, 'never under the typed query');
+        $modelCallCount = $driveSearchQueryTranslationService->modelCallCount;
+        $driveSearchQueryTranslationService->deferTranslationOfCorrection('lernkarten');
+        $driveSearchQueryTranslationService->terminate();
+        $this->assertSame($modelCallCount, $driveSearchQueryTranslationService->modelCallCount, 'a cached correction is not asked again');
+    }
+
+    public function testAnswersCachedUnderOlderRulesAreNotReadAndCachedTermsAreFilteredAgain(): void
+    {
+        $driveSearchQueryTranslationService = $this->createService();
+        $this->assertStringContainsString('.' . DriveSearchQueryTranslationService::CACHE_VERSION . '.', $driveSearchQueryTranslationService->findCacheKeyOfQuery('lernkraten'));
+        // an answer of 2.10.0 under the unversioned key: not read
+        $driveSearchQueryTranslationService->cachedValuesByKey[str_replace(DriveSearchQueryTranslationService::CACHE_VERSION . '.', '', $driveSearchQueryTranslationService->findCacheKeyOfQuery('lernkraten'))] = ['learning cards', 'Lernkarten'];
+        $this->assertTrue($driveSearchQueryTranslationService->translateQuery('lernkraten', true)->isPending);
+        // a cached term equal to the query is dropped when read
+        $driveSearchQueryTranslationService->cachedValuesByKey[$driveSearchQueryTranslationService->findCacheKeyOfQuery('e-bike leasing')] = ['E-Bike-Leasing', 'bicycle leasing'];
+        $this->assertSame(['bicycle leasing'], $driveSearchQueryTranslationService->translateQuery('e-bike leasing')->terms);
     }
 }

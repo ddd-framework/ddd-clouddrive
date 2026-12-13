@@ -40,7 +40,13 @@ class DriveSearchQueryTranslationService extends Service
 {
     public const string SETTINGS_PATH = 'CloudDrive.settings.search.queryTranslation';
 
-    public const string CACHE_KEY_PREFIX = 'clouddrive.searchQueryTranslation.';
+    /**
+     * The cache's version: raised when the rules of a cached answer change, so answers cached under the old rules are
+     * not read (v2: no correction's terms under the typed query, no term equal to the query)
+     */
+    public const string CACHE_VERSION = 'v2';
+
+    public const string CACHE_KEY_PREFIX = 'clouddrive.searchQueryTranslation.' . self::CACHE_VERSION . '.';
 
     /** The cache value of a failed or empty answer (kept `failureCacheTtlSeconds`) */
     public const string CACHED_FAILURE = 'FAILED';
@@ -108,7 +114,7 @@ class DriveSearchQueryTranslationService extends Service
             return DriveSearchQueryTranslation::create([]);
         }
         $cacheKey = $this->buildCacheKey($query);
-        $cachedTranslation = $this->findCachedTranslation($cacheKey);
+        $cachedTranslation = $this->findCachedTranslation($cacheKey, $query);
         if ($cachedTranslation !== null) {
             return $cachedTranslation;
         }
@@ -118,7 +124,7 @@ class DriveSearchQueryTranslationService extends Service
             $waitUntil = hrtime(true) + $deadlineMilliseconds * 1_000_000;
             while (hrtime(true) < $waitUntil) {
                 usleep(static::IN_FLIGHT_POLL_MILLISECONDS * 1000);
-                $cachedTranslation = $this->findCachedTranslation($cacheKey);
+                $cachedTranslation = $this->findCachedTranslation($cacheKey, $query);
                 if ($cachedTranslation !== null) {
                     return $cachedTranslation;
                 }
@@ -134,27 +140,40 @@ class DriveSearchQueryTranslationService extends Service
 
     /**
      * The model call of a pending query after the response (`kernel.terminate`: the response is sent by then): it fills
-     * the cache under `$query` with its terms or a short-lived failure. `$translatedQuery` is what the model translates:
-     * the query, or the service's correction of a misspelt one ("lernkraten" is translated as "lernkarten").
+     * the cache under `$query` with the terms of `$query` itself or a short-lived failure. A correction of the service
+     * is translated as a query of its own, under its own key ({@see deferTranslationOfCorrection()}), never under the
+     * typed query: "zahn" is a real word whose translation "tooth" finds files, "zahl" is not its translation.
      */
-    public function deferTranslation(string $query, ?string $translatedQuery = null): void
+    public function deferTranslation(string $query): void
     {
         $query = trim((string)preg_replace('/\s+/u', ' ', $query));
-        $translatedQuery = trim((string)preg_replace('/\s+/u', ' ', $translatedQuery ?? $query));
         if ($query === '') {
             return;
         }
-        $this->runAfterResponse(function () use ($query, $translatedQuery): void {
-            $this->translateAfterResponse($query, $translatedQuery !== '' ? $translatedQuery : $query);
+        $this->runAfterResponse(function () use ($query): void {
+            $this->translateAfterResponse($query);
         });
     }
 
+    /**
+     * The translation of the service's correction (`correctedQuery`), after the response and under the correction's
+     * own key: only when the typed query's translation is known and found nothing (the service corrects only then);
+     * nothing when it is cached or in flight already
+     */
+    public function deferTranslationOfCorrection(string $correctedQuery): void
+    {
+        $driveSearchQueryTranslation = $this->translateQuery($correctedQuery, true);
+        if ($driveSearchQueryTranslation->isPending && !$driveSearchQueryTranslation->isInFlightElsewhere) {
+            $this->deferTranslation($correctedQuery);
+        }
+    }
+
     /** The deferred model call itself (see {@see deferTranslation()}); never throws, clears the in-flight mark */
-    public function translateAfterResponse(string $query, string $translatedQuery): void
+    public function translateAfterResponse(string $query): void
     {
         $cacheKey = $this->buildCacheKey($query);
         try {
-            $this->translateWithModel($translatedQuery, $cacheKey);
+            $this->translateWithModel($query, $cacheKey);
         } catch (Throwable) {
         }
         $this->deleteCachedValue($cacheKey . static::IN_FLIGHT_KEY_SUFFIX);
@@ -191,9 +210,7 @@ class DriveSearchQueryTranslationService extends Service
             DDDService::instance()->getLogger()->info('[CloudDrive] query translation failed: ' . substr($throwable->getMessage(), 0, 200));
             $translatedTerms = null;
         }
-        // a term equal to the query but for case, spaces and hyphens adds nothing ("E-Bike-Leasing" for "e-bike leasing")
-        $foldedQuery = static::foldTermWithoutSeparators($query);
-        $translatedTerms = $translatedTerms === null ? [] : DriveSearchRequest::parseTranslatedTerms(implode('|', array_filter($translatedTerms, static fn (string $term): bool => static::foldTermWithoutSeparators($term) !== $foldedQuery)));
+        $translatedTerms = $translatedTerms === null ? [] : static::filterTranslatedTerms($query, $translatedTerms);
         if ($translatedTerms === []) {
             // no answer or nothing to add: kept a short while, so the next searches do not ask the model again
             $this->storeCachedValue($cacheKey, static::CACHED_FAILURE, max(1, (int)($this->readSetting('failureCacheTtlSeconds') ?? static::DEFAULT_FAILURE_CACHE_TTL_SECONDS)));
@@ -203,14 +220,31 @@ class DriveSearchQueryTranslationService extends Service
         return DriveSearchQueryTranslation::create($translatedTerms);
     }
 
-    /** The cached answer of a query: its terms, a failure kept a short while, null when nothing is cached */
-    protected function findCachedTranslation(string $cacheKey): ?DriveSearchQueryTranslation
+    /**
+     * The terms worth searching beside `$query`: parsed like the request's (`DriveSearchRequest::parseTranslatedTerms()`)
+     * and without a term equal to the query but for case, spaces and hyphens ("E-Bike-Leasing" for "e-bike leasing");
+     * applied to the model's answer and to every cached answer
+     *
+     * @param string[] $terms
+     * @return string[]
+     */
+    public static function filterTranslatedTerms(string $query, array $terms): array
+    {
+        $foldedQuery = static::foldTermWithoutSeparators($query);
+        return DriveSearchRequest::parseTranslatedTerms(implode('|', array_filter(array_map('strval', $terms), static fn (string $term): bool => static::foldTermWithoutSeparators($term) !== $foldedQuery)));
+    }
+
+    /**
+     * The cached answer of a query: its terms (filtered again by today's rules, {@see filterTranslatedTerms()}), a
+     * failure kept a short while, null when nothing is cached
+     */
+    protected function findCachedTranslation(string $cacheKey, string $query): ?DriveSearchQueryTranslation
     {
         $cachedValue = $this->readCachedValue($cacheKey);
         if ($cachedValue === static::CACHED_FAILURE) {
             return DriveSearchQueryTranslation::create([], DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED, true);
         }
-        return is_array($cachedValue) ? DriveSearchQueryTranslation::create(array_values(array_map('strval', $cachedValue)), null, true) : null;
+        return is_array($cachedValue) ? DriveSearchQueryTranslation::create(static::filterTranslatedTerms($query, array_values($cachedValue)), null, true) : null;
     }
 
     protected function buildCacheKey(string $query): string

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Query translation and corrections
+
+- **fix: no correction while the translation is pending.** A request whose translation is still pending goes without
+  `autoCorrect`: the service offers `didYouMean` only, the screen's second request (translated) corrects when the
+  query and its translations find nothing. "zahn" was searched as "zahl".
+- **fix: a correction's translation is never cached under the typed query.** Only a correction the service applied
+  (`correctedQuery`) is translated, under its own key (`DriveSearchQueryTranslationService::deferTranslationOfCorrection()`);
+  never a `didYouMean`. `deferTranslation()` and `translateAfterResponse()` take the query only (a subclass that
+  overrides `translateAfterResponse()` with two parameters must drop the second).
+- **fix: answers cached under older rules are not read** (`DriveSearchQueryTranslationService::CACHE_VERSION`, v2: the
+  cache key prefix changed, "lernkraten" -> "learning cards|Lernkarten" from 2.10.0 is gone), and cached terms are
+  filtered again when read (`DriveSearchQueryTranslationService::filterTranslatedTerms()`: no term equal to the query).
+
 ### Caption command for comparisons and backfills, search stage log
 
 - **feat: `app:clouddrive:captions:generate --output=json`** prints the whole run as one JSON object with the full
