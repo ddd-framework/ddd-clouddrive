@@ -75,7 +75,7 @@ Since: v2.4.0
 - References and READMEs updated: `references/external-drives-and-search.md` (field table `meaningSkipped`;
   "Deadline", "Scores", new section "The agent's `findFiles` over a content search"); `references/agent-part.md`
   ("`findFiles` in the drive": pointer to the content-search section, "A path ending in a number"); README "What the
-  client is" (call class `preview`, nginx header line) and "Search" (deadline, the agent's cut); CHANGELOG Host /
+  client is" (call class `preview`, nginx header line) and "External drives in the file manager" (search paragraph); CHANGELOG Host /
   operator completed in this pass (server 3.5.0 tolerated / 3.5.1 full, "No breaking change").
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the reference's "the
   agent's `findFiles` (ddd-agents) does not send `inContent` to our spaces" was removed with the feature; "no hit is
