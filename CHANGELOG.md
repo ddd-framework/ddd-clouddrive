@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.12.0 (2026-12-13)
 
 ### Query translation and corrections
 
