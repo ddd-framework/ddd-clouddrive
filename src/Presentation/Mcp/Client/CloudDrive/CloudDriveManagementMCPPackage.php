@@ -35,6 +35,9 @@ use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNode;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNodes;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItems;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -82,6 +85,9 @@ use DDD\Presentation\Mcp\Client\CloudDrive\Dtos\DriveStatusRequestDto;
 class CloudDriveManagementMCPPackage extends MCPPackage
 {
     public static ?string $name = 'cloudDrive.management';
+
+    /** @var int The versions getDriveFile lists of a file, newest first */
+    public const int LISTED_VERSIONS_OF_FILE = 20;
 
     public static ?string $description = 'The cloud drive: driveStatus and commitDriveChanges for the own drive (the workspace), getDriveFile, listDriveFileEvents and getDriveSpace without a download, organizeDriveFiles, createDriveFolder, trashDriveFiles, restoreDriveFiles, rescanDriveFileVersion and setDriveSpaceSettings in mounted spaces, showDriveFolder to open a folder beside the chat, showDriveLocation as a link.';
 
@@ -197,13 +203,19 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             $fileLines[] = 'copied from drive/' . $driveNode->copiedFromNodeId . ' (no sync afterwards)';
         }
         if ($driveNode->isFile()) {
-            foreach ($driveVersionsService->findVersionsOfNode($driveNode, 20)->getElements() as $driveFileVersion) {
+            // the newest version that is not released reads like the head line: one state, one wording
+            $newestVersionStateText = $agentDriveFile->buildStateText();
+            $listedVersions = 0;
+            foreach ($driveVersionsService->findVersionListItems($driveNode)->getElements() as $driveFileVersionListItem) {
+                if (++$listedVersions > static::LISTED_VERSIONS_OF_FILE) {
+                    break;
+                }
                 $fileLines[] = sprintf(
                     '  v%d · %s · %s%s',
-                    (int)$driveFileVersion->versionNumber,
-                    $driveFileVersion->getCreatedTime()?->format('Y-m-d H:i') ?? '',
-                    $driveFileVersion->id === $driveNode->currentVersionId ? 'current' : ((int)$driveFileVersion->id > (int)$driveNode->currentVersionId ? 'pending scan' : 'older'),
-                    $driveFileVersion->comment !== null ? ' · ' . $driveFileVersion->comment : ''
+                    $driveFileVersionListItem->versionNumber,
+                    $driveFileVersionListItem->createdAt?->format('Y-m-d H:i') ?? '',
+                    $this->buildVersionStateText($driveFileVersionListItem, $newestVersionStateText),
+                    $driveFileVersionListItem->comment !== null ? ' · ' . $driveFileVersionListItem->comment : ''
                 );
             }
         }
@@ -729,37 +741,122 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     }
 
     /**
-     * Runs the malware scan of one version again whose scan failed (SCAN_FAILED in getDriveFile): a clean result
-     * releases it, a finding blocks it. Use the version id as named, no read first.
+     * Runs the malware scan of one version of a file again whose scan failed (`scan failed` in getDriveFile): a clean
+     * result releases it, a finding blocks it. Name the file (`path` or `drive/<id>`) and the version NUMBER as
+     * getDriveFile lists it (`v3` → 3); without a number the file's newest version.
      *
      * Asks no owner consent on purpose: it changes neither content, name, place nor audience. The version was written
      * by someone with the write right (through a write tool's own gate where the agent wrote it); a clean result only
-     * ends the wait for its scan, a finding blocks it. The service checks the write right of the call.
+     * ends the wait for its scan, a finding blocks it. The version is looked up only among the versions of the named
+     * file (under the caller's read right); the service checks the write right of the call.
      *
-     * @example {"versionId": 4711}
+     * @example {"path": "drivespaces/team/Reports/plan.pdf", "versionNumber": 3}
+     * @example {"path": "drive/812"}
      */
     #[MCPTool]
     #[MCPToolEffect(MCPToolEffect::WRITE)]
     #[MCPToolSummary('Runs the malware scan of a drive file version whose scan failed again.')]
     public function rescanDriveFileVersion(
         DriveFileVersionRescanRequestDto $requestDto,
-        AgentDriveServiceCallsService $agentDriveServiceCallsService
+        AgentDriveServiceCallsService $agentDriveServiceCallsService,
+        AgentDriveStoresService $agentDriveStoresService,
+        DriveVersionsService $driveVersionsService,
+        CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
+        AgentToolCallProvenance $callProvenance
     ): DriveMcpResponseDto {
-        // D5: the version's blob state under the caller's read right; D3 checks the write right
-        $versionState = $agentDriveServiceCallsService->findVersionStates([$requestDto->versionId])[$requestDto->versionId] ?? null;
-        if ($versionState === null) {
-            throw new NotFoundException(sprintf('Version %d not found.', $requestDto->versionId));
+        if (trim($requestDto->path) === '') {
+            throw new BadRequestException('Name the file in `path` (a workspace path or `drive/<id>`) and the version number as getDriveFile lists it (`versionNumber`, v3 → 3).');
         }
-        $currentBlobState = (string)($versionState->blobState ?? '');
-        if (!in_array($currentBlobState, [DriveBlob::STATE_SCAN_FAILED, DriveBlob::STATE_FAILED], true)) {
-            return DriveMcpResponseDto::withLines([], sprintf('No change: the scan of version %d is %s, only a failed scan runs again.', $requestDto->versionId, strtolower($currentBlobState !== '' ? $currentBlobState : 'gone')));
+        $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
+        $driveNode = $driveMountedNode->driveNode;
+        if (!$driveNode->isFile()) {
+            throw new BadRequestException('`path` names a folder; name a file.');
         }
-        $blobState = $agentDriveServiceCallsService->rescanVersion($requestDto->versionId);
+        $fileLabel = static::buildFileLabel($driveNode);
+        // D1: only the versions of this file, under the caller's read right
+        $driveFileVersionListItem = $this->findVersionOfFile($driveVersionsService->findVersionListItems($driveNode), $driveNode, $requestDto, $fileLabel);
+        $versionLabel = $fileLabel . ' v' . $driveFileVersionListItem->versionNumber;
+        if ($driveFileVersionListItem->scanStatus !== DriveBlob::SCAN_STATUS_FAILED) {
+            return DriveMcpResponseDto::withLines([], sprintf('No change: %s is %s; only a failed scan runs again.', $versionLabel, $this->buildVersionStateText($driveFileVersionListItem, null)));
+        }
+        $blobState = $agentDriveServiceCallsService->rescanVersion($driveFileVersionListItem->id);
         if ($blobState === DriveBlob::STATE_PENDING) {
             // a multi-tenant drive service scans in its queue: the result comes later, not in this answer
-            return DriveMcpResponseDto::withLines([], sprintf('The scan of version %d runs again: the drive queued it and releases or blocks the version when it ran; look again later (getDriveFile).', $requestDto->versionId));
+            return DriveMcpResponseDto::withLines([], sprintf('The scan of %s runs again: the drive queued it and releases or blocks the version when it ran; look again later (getDriveFile).', $versionLabel));
         }
-        return DriveMcpResponseDto::withLines([], sprintf('Scanned version %d again: %s.', $requestDto->versionId, strtolower($blobState)));
+        return DriveMcpResponseDto::withLines([], sprintf('Scanned %s again: %s.', $versionLabel, strtolower($blobState)));
+    }
+
+    /**
+     * The version of `$driveNode` the request names, found ONLY among the file's own versions: by `versionNumber`, by
+     * an earlier `versionId` when it is one of them, else the newest. Any other number or id is refused without a
+     * word about the version it may name elsewhere.
+     *
+     * @throws BadRequestException
+     */
+    protected function findVersionOfFile(DriveFileVersionListItems $driveFileVersionListItems, DriveNode $driveNode, DriveFileVersionRescanRequestDto $requestDto, string $fileLabel): DriveFileVersionListItem
+    {
+        $newestVersionListItem = null;
+        $versionNumbers = [];
+        foreach ($driveFileVersionListItems->getElements() as $driveFileVersionListItem) {
+            if ($driveFileVersionListItem->driveNodeId !== 0 && $driveFileVersionListItem->driveNodeId !== (int)$driveNode->id) {
+                continue;
+            }
+            $versionNumbers[] = $driveFileVersionListItem->versionNumber;
+            if ($requestDto->versionNumber !== null && $driveFileVersionListItem->versionNumber === $requestDto->versionNumber) {
+                return $driveFileVersionListItem;
+            }
+            if ($requestDto->versionNumber === null && $requestDto->versionId !== null && $driveFileVersionListItem->id === $requestDto->versionId) {
+                return $driveFileVersionListItem;
+            }
+            if ($newestVersionListItem === null || $driveFileVersionListItem->versionNumber > $newestVersionListItem->versionNumber) {
+                $newestVersionListItem = $driveFileVersionListItem;
+            }
+        }
+        sort($versionNumbers);
+        $knownVersions = $versionNumbers === [] ? 'none' : 'v' . implode(', v', $versionNumbers);
+        if ($requestDto->versionNumber !== null) {
+            throw new BadRequestException(sprintf('%s has no version number %d (its versions: %s).', $fileLabel, $requestDto->versionNumber, $knownVersions));
+        }
+        if ($requestDto->versionId !== null) {
+            throw new BadRequestException(sprintf('That versionId is no version of %s. Give `versionNumber` as getDriveFile lists it (its versions: %s).', $fileLabel, $knownVersions));
+        }
+        if ($newestVersionListItem === null) {
+            throw new BadRequestException(sprintf('%s has no version to scan.', $fileLabel));
+        }
+        return $newestVersionListItem;
+    }
+
+    /** The file as an answer names it: its name (escaped, written by people) and its reference */
+    protected static function buildFileLabel(DriveNode $driveNode): string
+    {
+        return sprintf('"%s" (%s)', DriveNode::escapeUnsafeNameCharacters((string)$driveNode->name), $driveNode->buildReference());
+    }
+
+    /**
+     * A version's state in ONE wording for getDriveFile's version lines and the rescan answer: `current`, `older`, and
+     * for a version that is not released the file's own state text when it is the newest (`$newestVersionStateText`,
+     * the head line's: `pending scan, still being checked`, `blocked by the scan, will not be available`, the scan-limit
+     * sentence), else the scan's outcome in the same words; a failed scan says rescanDriveFileVersion runs it again.
+     */
+    protected function buildVersionStateText(DriveFileVersionListItem $driveFileVersionListItem, ?string $newestVersionStateText): string
+    {
+        if ($driveFileVersionListItem->isCurrent) {
+            return 'current';
+        }
+        if ($driveFileVersionListItem->scanStatus === DriveBlob::SCAN_STATUS_FAILED) {
+            return 'scan failed: rescanDriveFileVersion runs it again';
+        }
+        if ($driveFileVersionListItem->isLatest && $newestVersionStateText !== null) {
+            return $newestVersionStateText;
+        }
+        return match ($driveFileVersionListItem->scanStatus) {
+            DriveBlob::SCAN_STATUS_UPLOADING, DriveBlob::SCAN_STATUS_PENDING => AgentDriveFile::PENDING_SCAN_STATE_TEXT,
+            DriveBlob::SCAN_STATUS_INFECTED => sprintf(AgentDriveFile::REFUSED_BY_SCAN_STATE_TEXT, AgentDriveFile::STATE_QUARANTINED),
+            DriveBlob::SCAN_STATUS_BLOCKED => sprintf(AgentDriveFile::REFUSED_BY_SCAN_STATE_TEXT, AgentDriveFile::STATE_BLOCKED),
+            DriveBlob::SCAN_STATUS_PURGING => 'being removed',
+            default => 'older',
+        };
     }
 
     /**

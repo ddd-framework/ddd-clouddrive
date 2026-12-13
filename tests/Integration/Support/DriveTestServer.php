@@ -143,6 +143,16 @@ class DriveTestServer
         $pdo->prepare('UPDATE "DriveNodes" SET "currentVersionId" = NULL WHERE "id" = ?')->execute([$driveNodeId]);
     }
 
+    /** Leaves the newest version of a file with a failed scan, the version before it current (the scanner was down) */
+    public function failScanOfNewestVersion(int $driveNodeId): void
+    {
+        $pdo = $this->openDatabaseConnection();
+        $pdo->prepare('UPDATE "DriveBlobs" SET "state" = \'SCAN_FAILED\' WHERE "id" = (SELECT "version"."driveBlobId" FROM "DriveFileVersions" "version" JOIN "DriveNodes" "node" ON "node"."latestVersionId" = "version"."id" WHERE "node"."id" = ?)')
+            ->execute([$driveNodeId]);
+        $pdo->prepare('UPDATE "DriveNodes" "node" SET "currentVersionId" = (SELECT "previous"."id" FROM "DriveFileVersions" "previous" JOIN "DriveFileVersions" "newest" ON "newest"."id" = "node"."latestVersionId" WHERE "previous"."driveNodeId" = "node"."id" AND "previous"."versionNumber" = "newest"."versionNumber" - 1) WHERE "node"."id" = ?')
+            ->execute([$driveNodeId]);
+    }
+
     /** Releases the newest version of a file as a clean scan does: its blob RELEASED, the version current */
     public function releaseNewestVersion(int $driveNodeId): void
     {

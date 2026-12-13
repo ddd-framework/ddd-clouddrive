@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **fix(security)!: `rescanDriveFileVersion` acts only on a version of the file the call names.** It took a bare
+  `versionId` that getDriveFile never showed; a model passed the version NUMBER and the tool ran the scan of, and
+  answered the state of, the version with that database id of another file. It now takes the file (`path` or
+  `drive/<id>`, resolved like every file tool) and `versionNumber` (none: the newest) and finds the version only among
+  that file's versions (D1, under the caller's read right); an old `versionId` is taken only when it is one of them,
+  any other is refused without a word about it. The answer names the file and its `vN`. BREAKING for a host subclass
+  that overrides `CloudDriveManagementMCPPackage::rescanDriveFileVersion()`: the method takes
+  `AgentDriveStoresService`, `DriveVersionsService`, `CloudDriveAgentDriveStoreService` and `AgentToolCallProvenance`
+  after its two parameters.
+- **fix: one state, one wording in getDriveFile.** The version lines come from the file's version list (D1, one call
+  instead of two) and read the newest unreleased version in the head line's words (no longer `pending scan` beside
+  `blocked by the scan, will not be available`; the scan-limit sentence where that is the reason); a failed scan reads
+  `scan failed: rescanDriveFileVersion runs it again`, a blocked or quarantined older version says so.
+
 - **perf: `copyFiles` sends its Drive→Drive copies as one batch.** The copies are checked one after the other, then
   sent through `DriveServiceClient::requestJsonSideBySide()` (new, with `DriveServiceCall` / `DriveServiceCalls`) and
   the versions of their records are read in ONE call instead of two per file. Side by side only up to

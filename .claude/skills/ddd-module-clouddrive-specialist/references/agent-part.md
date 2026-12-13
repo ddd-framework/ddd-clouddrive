@@ -526,7 +526,15 @@ may write or of the quota is its own card, never one line among file writes. Wit
 `buildWriteBundleKey()` / `withBundleKey()`) the request carries no key: one card per step, as before. A same-path
 subclass decides per mount by overriding the public static `buildWriteConsentBundleKey()` (null = no bundle).
 `commitDriveChanges` writes only the own drive. `rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
-no content, place or audience; the service checks the write right.
+no content, place or audience; the service checks the write right. It takes the file (`path` or `drive/<id>`, resolved
+like every file tool: a mounted space, the read right) and the version NUMBER (`DriveFileVersionRescanRequestDto`, none:
+the newest) and finds the version ONLY among that file's versions (D1, `CloudDriveManagementMCPPackage::findVersionOfFile()`);
+an earlier `versionId` counts only when it is one of them, any other id or number is refused without a word about the
+version it may name elsewhere. The answer names the file and `vN`. getDriveFile's version lines and the rescan answer
+use one wording (`CloudDriveManagementMCPPackage::buildVersionStateText()`): the newest unreleased version reads like
+the head line (pending scan, blocked or quarantined by the scan, the scan-limit sentence), a failed scan says
+`scan failed: rescanDriveFileVersion runs it again`; at most `CloudDriveManagementMCPPackage::LISTED_VERSIONS_OF_FILE`
+versions are listed.
 
 The agent side of file sources (references in the drive tools, `viewImages`, `AI.fileSources.findTools`): the tools
 skill of ddd-agents, reference `file-sources-in-the-drive-tools.md`.

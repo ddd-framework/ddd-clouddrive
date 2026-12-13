@@ -56,8 +56,9 @@ space people outside the staff see asks the owner first: say which space and who
 the owner named, once; report what the result says.
 
 **Space settings and scans.** Whether the people a space is shared with may write, its quota and its largest file in
-megabytes (1 GB = 1024): `setDriveSpaceSettings`, only on the owner's request. A version whose scan FAILED:
-`rescanDriveFileVersion` with the version id as named, no read first.
+megabytes (1 GB = 1024): `setDriveSpaceSettings`, only on the owner's request. A version whose scan failed
+(`scan failed` in getDriveFile's version lines): `rescanDriveFileVersion` with the file (`path` or `drive/<id>`) and the
+version NUMBER as getDriveFile lists it (`v3` → `versionNumber: 3`; none: the newest), no read first.
 
 **Showing.** Files the owner should open or download: `showFiles` (cards; a file opens beside the chat, a text
 file can be edited there). A folder the owner should look through, pick from or tidy: `showDriveFolder` (it opens

@@ -168,13 +168,75 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
             $fileRequestDto = new DriveFileGetRequestDto();
             $fileRequestDto->path = 'drivespaces/team/Reports/plan.md';
             $fileDto = $this->package->getDriveFile($fileRequestDto, $this->agentDriveStoresService, $this->getService(DriveVersionsService::class), static::getStore(), $this->buildProvenance());
-            $versionId = (int)static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($this->findMountOfSpace($this->findMounts(), $this->teamSpace), 'Reports/plan.md'))?->currentVersionId;
-            self::assertGreaterThan(0, $versionId, $fileDto->toLlmMarkdown());
+            self::assertMatchesRegularExpression('/v1 · .* · current/', $fileDto->toLlmMarkdown());
             $rescanRequestDto = new DriveFileVersionRescanRequestDto();
-            $rescanRequestDto->versionId = $versionId;
-            $rescanDto = $this->package->rescanDriveFileVersion($rescanRequestDto, $this->getService(AgentDriveServiceCallsService::class));
-            self::assertStringContainsString('only a failed scan runs again', $rescanDto->toLlmMarkdown());
+            $rescanRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $rescanRequestDto->versionNumber = 1;
+            $rescanDto = $this->callRescan($rescanRequestDto);
+            self::assertStringContainsString('v1 is current; only a failed scan runs again', $rescanDto->toLlmMarkdown());
         });
+    }
+
+    /**
+     * The field case: a version NUMBER passed as `versionId` named the version with that database id of some other
+     * file. The rescan finds a version only among the versions of the named file: an id of another file is refused
+     * without a word about it, that file's failed scan stays untouched; the number runs the scan of this file only.
+     */
+    public function testTheRescanActsOnlyOnAVersionOfTheNamedFile(): void
+    {
+        $this->writeFiles($this->teamSpace, ['Reports/plan.md' => 'v2', 'Inbox/other.pdf' => '%PDF-1.4 other']);
+        $teamMount = $this->findMountOfSpace($this->findMounts(), $this->teamSpace);
+        $planNodeId = (int)$this->asAgent(fn() => static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($teamMount, 'Reports/plan.md'))?->id);
+        $otherNodeId = (int)$this->asAgent(fn() => static::getStore()->findNodeOfPath($this->teamSpace, static::buildPath($teamMount, 'Inbox/other.pdf'))?->id);
+        $this->driveTestServer->failScanOfNewestVersion($otherNodeId);
+        $this->driveTestServer->failScanOfNewestVersion($planNodeId);
+        $otherVersionId = (int)explode('@', $this->driveTestServer->findNewestVersionState($otherNodeId))[1];
+        $otherStateBefore = $this->driveTestServer->findNewestVersionState($otherNodeId);
+
+        $refusal = $this->asAgent(function () use ($otherVersionId): ?BadRequestException {
+            $rescanRequestDto = new DriveFileVersionRescanRequestDto();
+            $rescanRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $rescanRequestDto->versionId = $otherVersionId;
+            try {
+                $this->callRescan($rescanRequestDto);
+            } catch (BadRequestException $badRequestException) {
+                return $badRequestException;
+            }
+            return null;
+        });
+        self::assertNotNull($refusal, 'a version id of another file is refused');
+        self::assertStringContainsString('is no version of "plan.md"', $refusal->getMessage());
+        self::assertStringNotContainsString('other.pdf', $refusal->getMessage());
+        self::assertSame($otherStateBefore, $this->driveTestServer->findNewestVersionState($otherNodeId), 'the other file\'s version is untouched');
+
+        $fileDto = $this->asAgent(function (): object {
+            $fileRequestDto = new DriveFileGetRequestDto();
+            $fileRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            return $this->package->getDriveFile($fileRequestDto, $this->agentDriveStoresService, $this->getService(DriveVersionsService::class), static::getStore(), $this->buildProvenance());
+        });
+        self::assertMatchesRegularExpression('/v2 · .* · scan failed: rescanDriveFileVersion runs it again/', $fileDto->toLlmMarkdown());
+
+        $rescanDto = $this->asAgent(function (): object {
+            $rescanRequestDto = new DriveFileVersionRescanRequestDto();
+            $rescanRequestDto->path = 'drivespaces/team/Reports/plan.md';
+            $rescanRequestDto->versionNumber = 2;
+            return $this->callRescan($rescanRequestDto);
+        });
+        self::assertMatchesRegularExpression('/"plan\.md" \(drive\/' . $planNodeId . '\) v2/', $rescanDto->toLlmMarkdown());
+        self::assertStringStartsWith('RELEASED@', $this->driveTestServer->findNewestVersionState($planNodeId));
+        self::assertSame($otherStateBefore, $this->driveTestServer->findNewestVersionState($otherNodeId), 'only the named file was scanned');
+    }
+
+    protected function callRescan(DriveFileVersionRescanRequestDto $rescanRequestDto): object
+    {
+        return $this->package->rescanDriveFileVersion(
+            $rescanRequestDto,
+            $this->getService(AgentDriveServiceCallsService::class),
+            $this->agentDriveStoresService,
+            $this->getService(DriveVersionsService::class),
+            static::getStore(),
+            $this->buildProvenance()
+        );
     }
 
     public function testAFileWaitingForItsScanIsRenamedAndMovedAndTheScanStillDecidesIt(): void
