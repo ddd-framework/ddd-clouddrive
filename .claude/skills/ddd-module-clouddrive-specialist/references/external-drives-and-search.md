@@ -317,12 +317,14 @@ sets them; the agent's threshold applies to them.
   (`CloudDriveAgentDriveFileFinderService::buildPrefetchKey()`), cut to the limit it asks for in the service's order,
   the continuation then starting after its kept hits. The mounts come from `CloudDriveAgentDriveStoreService::findRememberedMountsOfCall()`
   (what `findMountsOfCall()` answered for the same provenance object): no extra call. A failed space searches on its own.
-- **Weak hits are left out and counted** (`CloudDriveAgentDriveFileFinderService::isWeakContentHit()`): a hit the rerank
-  judged below `CloudDrive.settings.search.agentMinRerankScore` (`CloudDriveAgentDriveFileFinderService::SETTING_MIN_RERANK_SCORE`,
-  default `CloudDriveAgentDriveFileFinderService::DEFAULT_MIN_RERANK_SCORE` = 0.5: every hit ddd-ai's verdict left
-  out); a hit no rerank judged when it was found by WORDS and shares nothing with the query but stop words
-  (`CloudDriveAgentDriveFileFinderService::STOP_WORDS`, German and English; `CloudDriveAgentDriveFileFinderService::findSignificantWords()`,
-  stems by `CloudDriveAgentDriveFileFinderService::containsOneOfWords()`). Name and meaning hits without a verdict stay.
+- **Weak hits are left out and counted** (`CloudDriveAgentDriveFileFinderService::isWeakContentHit()`): only a content
+  or description hit (WORDS, MEANING) the rerank judged below `CloudDrive.settings.search.agentMinRerankScore`
+  (`CloudDriveAgentDriveFileFinderService::SETTING_MIN_RERANK_SCORE`, default
+  `CloudDriveAgentDriveFileFinderService::DEFAULT_MIN_RERANK_SCORE` = 0.5: every hit ddd-ai's verdict left out).
+  A NAME hit is never left out (a low score only orders it lower). A hit without a rerank score is never left out:
+  no ddd-ai, the rerank off or past its deadline, a page of one hit, a hit beyond the rerank's candidates. The service
+  matched it through its stemmer, accent folding and the folder path ("Häuser" finds "Haus", "Muller" finds
+  "Müller", a file found by its path has no passage), so a literal word check in the client would drop real hits.
 - **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no
   passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
   `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.

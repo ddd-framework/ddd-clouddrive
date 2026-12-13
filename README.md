@@ -782,7 +782,8 @@ usable one itself). The screen shows a content hit's passage (with its page) und
 sends `inContent` with words, too, reranks with the same rerank (once per call, below) and shows the passage on the hit's line
 (`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`; an answer with items only gets its nodes from them, `CloudDriveAgentDriveFileFinderService::fillNodesOfItems()`).
 For the agent the spaces are searched side by side and reranked once per call, weak hits are left out and counted
-(`CloudDrive.settings.search.agentMinRerankScore`, default 0.5; without a rerank: WORDS hits sharing only stop words),
+(content hits the rerank judged below `CloudDrive.settings.search.agentMinRerankScore`, default 0.5; never a name hit,
+never a hit without a rerank score),
 passage hits come before name hits and hits found by their description alone, and a skipped meaning search is named
 (skill reference `external-drives-and-search.md`, "The agent's `findFiles` over a content search").
 

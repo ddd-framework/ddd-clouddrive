@@ -27,9 +27,11 @@
   reranks all hits ONCE; each later mount takes its page from there without a call. The rerank runs within
   `search.rerankDeadlineMilliseconds` (screen and agent; `DriveSearchService::SETTING_RERANK_DEADLINE_MILLISECONDS`);
   past it the fused order stays and nothing is said.
-- **fix(search): weak hits are left out for the agent.** A hit the rerank judged below `search.agentMinRerankScore`
-  (`DriveNodeListItem::$rerankScore`, never serialized), or without a rerank a WORDS hit sharing only stop words with
-  the query, is dropped; the place's line says "N weak hits left out", a mount with nothing left answers
+- **fix(search): weak hits are left out for the agent.** A content or description hit (WORDS, MEANING) the rerank judged
+  below `search.agentMinRerankScore` (`DriveNodeListItem::$rerankScore`, never serialized) is dropped. A NAME hit is
+  never dropped (a low score only orders it lower), and a hit without a rerank score (no ddd-ai, the rerank off or past
+  its deadline, a page of one hit, beyond the rerank's candidates) always stays: the service's stemming, accent folding
+  and path match stand; the place's line says "N weak hits left out", a mount with nothing left answers
   "nothing found (N weak hits left out)"; when that mount has more results the message adds "more results:
   <continuation> (pass it as continuation)", a findFiles continuation of that mount, so the agent can still page
   (ddd-agents drops the continuation of a mount that answers nothing found). The screen keeps every hit.

@@ -96,20 +96,6 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** @var string The note of a content search whose meaning part the service skipped */
     public const string MEANING_SKIPPED_NOTE = 'meaning search skipped, found by words and names only';
 
-    /**
-     * @var string[] Words that alone make no match (German and English function words): a content hit whose only words in
-     *     common with the query are these is left out when no rerank judged it
-     */
-    public const array STOP_WORDS = [
-        'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines', 'und', 'oder',
-        'aber', 'mit', 'ohne', 'von', 'vom', 'zu', 'zum', 'zur', 'im', 'in', 'ins', 'am', 'an', 'auf', 'aus', 'bei',
-        'für', 'über', 'unter', 'nach', 'vor', 'ist', 'sind', 'war', 'wie', 'was', 'wer', 'wo', 'als', 'auch', 'nicht',
-        'kein', 'keine', 'es', 'er', 'sie', 'wir', 'ihr', 'ich', 'du', 'man', 'sich', 'so', 'noch', 'nur', 'alle',
-        'the', 'a', 'an', 'and', 'or', 'but', 'with', 'without', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'from',
-        'about', 'is', 'are', 'was', 'were', 'be', 'it', 'its', 'this', 'that', 'these', 'those', 'as', 'not', 'no',
-        'all', 'any', 'some', 'my', 'our', 'your', 'their',
-    ];
-
     /** @var AgentToolCallProvenance|null The call whose search pages are prefetched (compared by identity) */
     protected ?AgentToolCallProvenance $prefetchCallProvenance = null;
 
@@ -224,7 +210,6 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
             $itemsByNodeId[(int)$driveNodeListItem->id] = $driveNodeListItem;
         }
-        $significantQueryWords = static::findSignificantWords($nameQuery);
         $minRerankScore = $this->getMinRerankScore();
         $weakHitCount = 0;
         $tierByFileObjectId = [];
@@ -240,7 +225,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             }
             $driveNodeListItem = $itemsByNodeId[(int)$foundNode->id] ?? null;
             if ($driveNodeListPage->isContentSearchAvailable && $driveNodeListItem !== null
-                && static::isWeakContentHit($driveNodeListItem, $foundNode, $significantQueryWords, $minRerankScore)
+                && static::isWeakContentHit($driveNodeListItem, $minRerankScore)
             ) {
                 $weakHitCount++;
                 continue;
@@ -334,58 +319,22 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     }
 
     /**
-     * Whether the agent's `findFiles` leaves a content hit out as weak: a hit the rerank judged below the setting
-     * {@see SETTING_MIN_RERANK_SCORE}; a hit no rerank judged when it was found by words and shares no word with the
-     * query but stop words ({@see STOP_WORDS}) in its name, passage, description and tags. Name and meaning hits
-     * without a rerank's verdict stay.
-     *
-     * @param string[] $significantQueryWords the query's words without stop words ({@see findSignificantWords()})
+     * Whether the agent's `findFiles` leaves a hit out as weak: only a content or description hit (WORDS, MEANING) the
+     * rerank judged below the setting {@see SETTING_MIN_RERANK_SCORE}. A hit without a rerank score (no ddd-ai, the
+     * rerank off or past its deadline, a page of one hit, a hit beyond the rerank's candidates) stays: the drive service
+     * matched it through its stemmer, accent folding and the folder path, so its verdict stands. A NAME hit stays
+     * whatever its score; the rerank only orders it lower.
      */
-    public static function isWeakContentHit(DriveNodeListItem $driveNodeListItem, DriveNode $driveNode, array $significantQueryWords, float $minRerankScore): bool
+    public static function isWeakContentHit(DriveNodeListItem $driveNodeListItem, float $minRerankScore): bool
     {
-        if ($driveNodeListItem->rerankScore !== null) {
-            return $driveNodeListItem->rerankScore < $minRerankScore;
-        }
-        if ($driveNodeListItem->findKnownMatchedBy() !== DriveNodeListItem::MATCHED_BY_WORDS || $significantQueryWords === []) {
+        if ($driveNodeListItem->rerankScore === null) {
             return false;
         }
-        $hitText = implode(' ', [(string)$driveNode->name, (string)$driveNodeListItem->passage, (string)$driveNode->description, implode(' ', $driveNode->getTagList())]);
-        return !static::containsOneOfWords($hitText, $significantQueryWords);
-    }
-
-    /**
-     * The words of a text that can make a match: lower case, letters and digits, at least 2 characters, no stop word
-     *
-     * @return string[]
-     */
-    public static function findSignificantWords(string $text): array
-    {
-        $significantWords = [];
-        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text)) ?: [] as $word) {
-            if (mb_strlen($word) >= 2 && !in_array($word, static::STOP_WORDS, true)) {
-                $significantWords[$word] = $word;
-            }
+        $matchedBy = $driveNodeListItem->findKnownMatchedBy();
+        if ($matchedBy !== DriveNodeListItem::MATCHED_BY_WORDS && $matchedBy !== DriveNodeListItem::MATCHED_BY_MEANING) {
+            return false;
         }
-        return array_values($significantWords);
-    }
-
-    /**
-     * Whether a text holds one of the words or its stem (a word of more than 4 characters without its last 3, at least
-     * 4: `Körperteilen` is found in `Körperteile`), case ignored
-     *
-     * @param string[] $words
-     */
-    public static function containsOneOfWords(string $text, array $words): bool
-    {
-        $lowerText = mb_strtolower($text);
-        foreach ($words as $word) {
-            $wordLength = mb_strlen($word);
-            $stem = $wordLength > 4 ? mb_substr($word, 0, max(4, $wordLength - 3)) : $word;
-            if ($stem !== '' && mb_strpos($lowerText, $stem) !== false) {
-                return true;
-            }
-        }
-        return false;
+        return $driveNodeListItem->rerankScore < $minRerankScore;
     }
 
     /** The order tier of a found file: 0 a passage hit, 1 a name hit or no content hit, 2 a hit by its facts alone */

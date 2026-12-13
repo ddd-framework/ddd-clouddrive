@@ -25,8 +25,8 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * What `findFiles` keeps of a content search for the agent: weak hits are left out and counted (by the rerank's
- * verdict, else by words that are only stop words), a meaning hit reads `matched by meaning`, passage hits come before
+ * What `findFiles` keeps of a content search for the agent: content hits the rerank judged weak are left out and
+ * counted (never a name hit, never a hit without a rerank score), a meaning hit reads `matched by meaning`, passage hits come before
  * name hits and hits found by their facts alone, whose description is cut and marked; a skipped meaning search is named.
  */
 class AgentDriveFinderRelevanceTest extends TestCase
@@ -78,11 +78,12 @@ class AgentDriveFinderRelevanceTest extends TestCase
             static::buildHit(2, 'menu.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'of the day', 0.0),
             static::buildHit(3, 'tickets.pdf', DriveNodeListItem::MATCHED_BY_MEANING, 'train', 0.0),
             static::buildHit(4, 'old.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'not judged by the rerank', null),
+            static::buildHit(5, 'lease end.txt', DriveNodeListItem::MATCHED_BY_NAME, null, 0.0),
         ]);
         $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('lease end'));
 
-        self::assertSame(['lease.pdf'], static::findNames($agentDriveFindResult), 'a hit beyond the rerank falls back to the word rule');
-        self::assertStringEndsWith('· 3 weak hits left out', $agentDriveFindResult->placeLine);
+        self::assertSame(['lease.pdf', 'old.pdf', 'lease end.txt'], static::findNames($agentDriveFindResult), 'a hit beyond the rerank stays; a name hit judged 0.0 stays, ordered lower');
+        self::assertStringEndsWith('· 2 weak hits left out', $agentDriveFindResult->placeLine);
     }
 
     public function testThresholdIsASetting(): void
@@ -96,17 +97,37 @@ class AgentDriveFinderRelevanceTest extends TestCase
         self::assertSame(['lease.pdf', 'menu.pdf'], static::findNames($agentDriveFindResult));
     }
 
-    public function testWithoutRerankAWordHitSharingOnlyStopWordsIsLeftOut(): void
+    public function testWithoutARerankScoreTheServicesVerdictStands(): void
     {
         $finder = static::buildFinder([
-            static::buildHit(1, 'Speisekarte.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'Pizza mit Käse und Tomaten', null),
-            static::buildHit(2, 'Vokabeln.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'Englisch für Kinder: Körperteile', null),
-            static::buildHit(3, 'Bild.png', DriveNodeListItem::MATCHED_BY_MEANING, 'feelings of children', null),
+            static::buildHit(1, 'Bauplan.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'Das Haus am See, Grundriss', null),
+            static::buildHit(2, 'Kunden.xlsx', DriveNodeListItem::MATCHED_BY_WORDS, 'Rechnung an Frau Müller', null),
+            static::buildHit(3, 'scan-0042.pdf', DriveNodeListItem::MATCHED_BY_WORDS, null, null),
+            static::buildHit(4, 'Speisekarte.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'Pizza mit Käse und Tomaten', null),
         ]);
-        $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest(static::FIELD_QUERY));
+        $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('Häuser Muller Verträge'));
 
-        self::assertSame(['Vokabeln.pdf', 'Bild.png'], static::findNames($agentDriveFindResult), 'a meaning hit is kept without a rerank');
-        self::assertStringContainsString('1 weak hit left out', $agentDriveFindResult->placeLine);
+        self::assertSame(
+            ['Bauplan.pdf', 'Kunden.xlsx', 'Speisekarte.pdf', 'scan-0042.pdf'],
+            static::findNames($agentDriveFindResult),
+            'stemmed ("Häuser" → "Haus"), accent-folded ("Muller" → "Müller") and path-only hits stay without a rerank score'
+        );
+        self::assertStringNotContainsString('weak hit', $agentDriveFindResult->placeLine);
+    }
+
+    public function testOnlyContentAndDescriptionHitsBelowTheScoreAreWeak(): void
+    {
+        $nameHit = new DriveNodeListItem();
+        $nameHit->matchedBy = DriveNodeListItem::MATCHED_BY_NAME;
+        $nameHit->rerankScore = 0.0;
+        self::assertFalse(CloudDriveAgentDriveFileFinderService::isWeakContentHit($nameHit, 0.5));
+        foreach ([DriveNodeListItem::MATCHED_BY_WORDS, DriveNodeListItem::MATCHED_BY_MEANING] as $matchedBy) {
+            $contentHit = new DriveNodeListItem();
+            $contentHit->matchedBy = $matchedBy;
+            self::assertFalse(CloudDriveAgentDriveFileFinderService::isWeakContentHit($contentHit, 0.5), 'no score, no drop');
+            $contentHit->rerankScore = 0.0;
+            self::assertTrue(CloudDriveAgentDriveFileFinderService::isWeakContentHit($contentHit, 0.5));
+        }
     }
 
     public function testAMeaningHitReadsMatchedByMeaningAndTheValueIsNormalized(): void
@@ -150,14 +171,6 @@ class AgentDriveFinderRelevanceTest extends TestCase
         $this->expectException(NotFoundException::class);
         $this->expectExceptionMessage('nothing found (' . CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE . ').');
         $emptyFinder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('lease'));
-    }
-
-    public function testStopWordsAndStemsOfTheWordRule(): void
-    {
-        $significantWords = CloudDriveAgentDriveFileFinderService::findSignificantWords(static::FIELD_QUERY);
-        self::assertSame(['englische', 'lernkarten', 'körperteilen', 'gefühlen'], $significantWords);
-        self::assertTrue(CloudDriveAgentDriveFileFinderService::containsOneOfWords('Körperteile auf Englisch', $significantWords));
-        self::assertFalse(CloudDriveAgentDriveFileFinderService::containsOneOfWords('Pizza mit Käse und Tomaten', $significantWords));
     }
 
     /**
