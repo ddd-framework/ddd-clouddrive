@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.14.0 (2026-12-13)
 
 ### Meaning similarities on search answers
 

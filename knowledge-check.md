@@ -47,11 +47,11 @@ Since: v2.13.1
   `searchSpace` sends kinds as `families`) stays true.
 - ddd-standards: no new setting, env variable, token, link or secret; `parseFamilies()` refuses foreign values with a
   400 naming them (the pattern of `parseKinds()`), the similarities are read as numbers only. Nothing to send back.
-- Finding for the maintainer (code, not knowledge): the screen's file search (`web/src/screen/cloudDriveFileSearch.ts`,
-  `driveCrossSpaceFileSearchArgOf()` and `externalDriveFileSearchArgOf()`) still sends the chosen families as `kinds`
-  on the all-areas and connected-drive requests; a family that is no kind (CODE, VIDEO, AUDIO, ARCHIVE, VECTOR, OTHER)
-  then answers 400 "Unknown kind" there. The builders take `families`; the screen's mapping was not moved. The docs
-  describe the builders, not the screen's choice.
+- Finding for the maintainer, fixed before the tag (946c29f): the screen's file search
+  (`web/src/screen/cloudDriveFileSearch.ts`, `driveCrossSpaceFileSearchArgOf()` and `externalDriveFileSearchArgOf()`)
+  sent the chosen families as `kinds`, so a family that is no kind answered 400 "Unknown kind". It now sends
+  `families` (all areas: plus the nearest kinds for a drive service before 3.15.0, which then answers wider; a
+  connected drive: families that are kinds as `kinds`, the rest in `unsupportedFilters`), as the CHANGELOG entry says.
 
 ## Trigger questions
 
