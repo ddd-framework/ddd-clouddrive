@@ -20,8 +20,8 @@
   - **A read commits its uncommitted source with one read of the entries** (`commitUncommittedSources()`, as the
     cards and copies do), not two.
 - **feat: the drive's calls are counted by route:** `DriveServiceClient::findCallCountsOfProcess()`
-  (`DriveRouteCallCounts`: sent attempts and memo hits per route since the process started). Beside the next
-  ddd-agents release the turn's `turnEnd` event carries them as `outboundCalls.clouddrive` (`CloudDriveOutboundCallCountsProviderService`),
+  (`DriveRouteCallCounts`: sent attempts and memo hits per route since the process started). With ddd-agents 2.19.0
+  or later the turn's `turnEnd` event carries them as `outboundCalls.clouddrive` (`CloudDriveOutboundCallCountsProviderService`),
   printed per turn by `app:agent:inspect <id> --outbound-calls`.
 
 ### Host / operator
@@ -30,7 +30,9 @@
   space, a node or a path another party changed is seen after at most 10 s (spaces), 3 s (nodes, paths), or at once
   after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it
   off) and `readMemoSecondsByRoute` (route template → seconds; 0 removes a route). A host that knows of a change
-  made elsewhere calls `DriveServiceClient::forgetReadMemo()`.
+  made elsewhere calls `DriveServiceClient::forgetReadMemo()`. "Elsewhere" includes the child processes in which
+  ddd-agents runs the parallel tool calls of one step (fork-join): a file a child moved, renamed or deleted can still
+  resolve to its old node in the turn worker for up to 3 s.
 - **Rights in the read memo:** a grant or right revoked by another process (another pod, the admin screen of another
   host process, the service itself) can still answer from the memo for up to 3 s (nodes, paths) or 10 s (spaces, space
   queries, space keys, working copies), and only to the same principal with the same audience and grants it was read
@@ -43,8 +45,19 @@
   tenant's drive (own drives by agent space, operator contexts and mount names by account, scan wait budgets, upload
   reservations, the call contexts and the operator behind an agent, the drive service's settings, space labels and
   offers, the agent's prefetched pages and remembered mounts); before, they could answer the next tenant's job with
-  the same ids. The same caches are emptied before each Messenger job. Classified in
+  the same ids. The same caches are emptied per Messenger job: the client's read memo, the call contexts, the own
+  drives, upload reservations, mount names and space labels before a consumed job whose handler resets the worker
+  state (`WorkerStateResetterInterface`; Core's default, an `AppMessageHandler` with `RESET_WORKER_STATE_BEFORE_JOB`
+  false keeps them), the agent's prefetched pages, remembered mounts, operator contexts and scan wait budgets after
+  every consumed message (Symfony's `kernel.reset`). Classified in
   `config/process-state-classification.php`, enforced by `tests/ProcessStateInventoryTest.php`.
+- **No floor on ddd-agents:** the provider registers only where ddd-agents' `AgentOutboundCallCountsProvider` exists
+  (`CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`, below `Services\AI\CallCounts\`); with ddd-agents
+  2.18.x (or without it) the class is neither a service nor loaded and nothing changes. `require` and `conflict` stay.
+- **No public or protected signature changed** (`git diff v2.6.0..HEAD -- src web`: additions only). Eleven services
+  gained interfaces (`ScopeBoundServiceStateInterface`, and `WorkerStateResetterInterface` or Symfony's
+  `ResetInterface`): a host subclass of one of them that declares its own `reset()`, `resetStateForScopeChange()` or
+  `resetWorkerStateForNewJob()` now has it called on a scope switch or per job; keep it idempotent and call the parent.
 - **Route template of a working copy by key:** `DriveServiceClient::buildRouteTemplate()` names
   `PUT /spaces/{id}/workingCopies/<key>` as `PUT /spaces/{id}/workingCopies/{key}` (the request budget's message and
   the counts).
