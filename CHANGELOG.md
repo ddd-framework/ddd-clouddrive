@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Owed index work of the searched places
+
+- **feat: `DriveSearchResult::$contentIndexPendingFileCount` and `DriveSearchResult::$contentWordsPendingFileCount`**
+  (also on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto`, web types): the drive service
+  (3.15.3) counts the files of the searched places whose index work is still owed, and of them those whose words are
+  not indexed yet. A file uploaded a minute ago and not found yet is explained, also when it is not among the hits
+  (`meaningPendingFileCount` covers only the page's hits). Optional, null from older services; not `#[Required]`.
+
+  Host notes: nothing to change; a screen may say "N files are still being indexed".
+
 ## 2.16.0 (2026-12-13)
 
 ### The host sets the file search box's options

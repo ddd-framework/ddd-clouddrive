@@ -258,6 +258,10 @@ export interface DriveNodesResponse {
   meaningSimilarityAtRank5?: number | null;
   /** Hits of this page whose meaning vectors are partly owed by a backlog (drive service ≥ 3.15.2). */
   meaningPendingFileCount?: number | null;
+  /** Files of the searched places whose index work is still owed, words or meaning (drive service ≥ 3.15.3). */
+  contentIndexPendingFileCount?: number | null;
+  /** Of them, files whose words are not in the index yet (drive service ≥ 3.15.3). */
+  contentWordsPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
@@ -1338,6 +1342,10 @@ export interface DriveCrossSpaceSearchResponse {
   meaningSimilarityAtRank5?: number | null;
   /** Hits of this page whose meaning vectors are partly owed by a backlog (drive service ≥ 3.15.2). */
   meaningPendingFileCount?: number | null;
+  /** Files of the searched places whose index work is still owed, words or meaning (drive service ≥ 3.15.3). */
+  contentIndexPendingFileCount?: number | null;
+  /** Of them, files whose words are not in the index yet (drive service ≥ 3.15.3). */
+  contentWordsPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */

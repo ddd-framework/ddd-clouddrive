@@ -34,7 +34,7 @@ class DriveSearchAnswerFieldsTest extends DriveClientServicesTestCase
         . '{"id":2,"driveSpaceId":2,"name":"Deck.pptx","rankClass":"ALL_WORDS","searchScore":0.02,"matchedBy":"WORDS","passage":"Lernkarten im Kurs",'
         . '"page":4,"pageKind":"SLIDE","isReadByOcr":true,"passageHighlights":{"elements":[{"start":0,"length":10}]}},'
         . '{"id":3,"driveSpaceId":2,"name":"IMG_7.jpg","rankClass":"MEANING","matchedBy":"MEANING","passage":"Karteikarten auf einem Tisch.","meaningMatchText":"Karteikarten auf einem Tisch.","line":12,"isBelowCut":true}'
-        . ']},"isContentSearchAvailable":true,"isMeaningSearchAvailable":true,"isQualityCutApplied":true,"belowCutCount":7,"unreadableFileCount":4,'
+        . ']},"isContentSearchAvailable":true,"isMeaningSearchAvailable":true,"isQualityCutApplied":true,"belowCutCount":7,"unreadableFileCount":4,"meaningPendingFileCount":1,"contentIndexPendingFileCount":3,"contentWordsPendingFileCount":2,'
         . '"scope":{"kind":"ALL_SPACES","spaceCount":3,"includesSubfolders":false}}';
 
     protected function setUp(): void
@@ -79,6 +79,7 @@ class DriveSearchAnswerFieldsTest extends DriveClientServicesTestCase
         $this->assertTrue($items[1]->isReadByOcr);
         $this->assertNull($items[0]->isReadByOcr, 'not answered: not known');
         $this->assertSame(4, $driveSearchResult->unreadableFileCount);
+        $this->assertSame([1, 3, 2], [$driveSearchResult->meaningPendingFileCount, $driveSearchResult->contentIndexPendingFileCount, $driveSearchResult->contentWordsPendingFileCount], 'owed meaning of the page, owed index work of the places');
         parse_str((string)parse_url($this->requests[0]['url'], PHP_URL_QUERY), $query);
         $this->assertSame('true', $query['includeBelowCut'] ?? null);
     }

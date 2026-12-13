@@ -139,6 +139,18 @@ class DriveSearchResult extends ValueObject
     public ?int $meaningPendingFileCount = null;
 
     /**
+     * @var int|null Files of the searched places whose index work is still owed (words or meaning: a fresh upload, a
+     *     backlog), so a file not found yet is explained; null from services before 3.15.3
+     */
+    public ?int $contentIndexPendingFileCount = null;
+
+    /**
+     * @var int|null Of {@see $contentIndexPendingFileCount}, the files whose words are not in the index yet (not found
+     *     by their words); null from services before 3.15.3
+     */
+    public ?int $contentWordsPendingFileCount = null;
+
+    /**
      * @var float|null The fifth best such similarity (the last one when fewer): how far the best stands apart from
      *     the rest; null without a meaning search and from services before 3.15.0
      */

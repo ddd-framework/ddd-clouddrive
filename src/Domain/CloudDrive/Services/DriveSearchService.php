@@ -142,6 +142,10 @@ class DriveSearchService extends Service
         $driveSearchResult->orderedBy = is_string($orderedBy) && $orderedBy !== '' ? $orderedBy : null;
         $meaningPendingFileCount = $driveServiceResponse->get('meaningPendingFileCount');
         $driveSearchResult->meaningPendingFileCount = is_numeric($meaningPendingFileCount) ? (int)$meaningPendingFileCount : null;
+        $contentIndexPendingFileCount = $driveServiceResponse->get('contentIndexPendingFileCount');
+        $driveSearchResult->contentIndexPendingFileCount = is_numeric($contentIndexPendingFileCount) ? (int)$contentIndexPendingFileCount : null;
+        $contentWordsPendingFileCount = $driveServiceResponse->get('contentWordsPendingFileCount');
+        $driveSearchResult->contentWordsPendingFileCount = is_numeric($contentWordsPendingFileCount) ? (int)$contentWordsPendingFileCount : null;
         $bestMeaningSimilarity = $driveServiceResponse->get('bestMeaningSimilarity');
         $driveSearchResult->bestMeaningSimilarity = is_numeric($bestMeaningSimilarity) ? (float)$bestMeaningSimilarity : null;
         $meaningSimilarityAtRank5 = $driveServiceResponse->get('meaningSimilarityAtRank5');
