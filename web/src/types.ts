@@ -252,6 +252,10 @@ export interface DriveNodesResponse {
   searchTimings?: string | null;
   /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
   orderedBy?: 'MODIFIED' | string | null;
+  /** The best cosine similarity of the query's meaning among the candidates (0 to 1); null without a meaning search. */
+  bestMeaningSimilarity?: number | null;
+  /** The fifth best such similarity (the last one when fewer): how far the best stands apart. */
+  meaningSimilarityAtRank5?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
@@ -642,6 +646,8 @@ export interface DriveNodeListItem {
   rankClass?: DriveSearchRankClass | string | null;
   /** The score inside the class; comparable within one answer. */
   searchScore?: number | null;
+  /** The cosine similarity of the query's meaning to the hit (0 to 1), for every hit meaning found; null otherwise. */
+  meaningSimilarity?: number | null;
   /** The words of the name holding a query word. */
   nameHighlights?: { elements?: DriveTextRange[] } | null;
   /** The words of `passage` holding a query word. */
@@ -1320,6 +1326,10 @@ export interface DriveCrossSpaceSearchResponse {
   searchTimings?: string | null;
   /** `MODIFIED`: a search without words (filters only) lists every match, newest change first; null for a ranked search. */
   orderedBy?: 'MODIFIED' | string | null;
+  /** The best cosine similarity of the query's meaning among the candidates (0 to 1); null without a meaning search. */
+  bestMeaningSimilarity?: number | null;
+  /** The fifth best such similarity (the last one when fewer): how far the best stands apart. */
+  meaningSimilarityAtRank5?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
   /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */

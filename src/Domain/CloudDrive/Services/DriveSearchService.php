@@ -139,6 +139,10 @@ class DriveSearchService extends Service
         $driveSearchResult->searchTimings = is_string($searchTimings) && $searchTimings !== '' ? $searchTimings : null;
         $orderedBy = $driveServiceResponse->get('orderedBy');
         $driveSearchResult->orderedBy = is_string($orderedBy) && $orderedBy !== '' ? $orderedBy : null;
+        $bestMeaningSimilarity = $driveServiceResponse->get('bestMeaningSimilarity');
+        $driveSearchResult->bestMeaningSimilarity = is_numeric($bestMeaningSimilarity) ? (float)$bestMeaningSimilarity : null;
+        $meaningSimilarityAtRank5 = $driveServiceResponse->get('meaningSimilarityAtRank5');
+        $driveSearchResult->meaningSimilarityAtRank5 = is_numeric($meaningSimilarityAtRank5) ? (float)$meaningSimilarityAtRank5 : null;
         $driveSearchResult->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
         $driveSearchResult->queryTranslationPending = $driveSearchQueryTranslation->isPending;
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);

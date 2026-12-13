@@ -115,6 +115,20 @@ class DriveNodesGetResponseDto extends RestResponseDto
     public ?string $orderedBy = null;
 
     /**
+     * @var float|null The best cosine similarity of the query's meaning among the search's candidates (above and
+     *     below the cut); null without a meaning search and from services before 3.14.0
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?float $bestMeaningSimilarity = null;
+
+    /**
+     * @var float|null The fifth best such similarity (the last one when fewer): how far the best stands apart from
+     *     the rest; null without a meaning search and from services before 3.14.0
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?float $meaningSimilarityAtRank5 = null;
+
+    /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
      *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending
      *     translation); null when it was translated, is pending, not short or the host does not translate

@@ -174,6 +174,32 @@ class DriveContentSearchRerankDeadlineTest extends DriveClientServicesTestCase
         }
     }
 
+    public function testTheMeaningSimilaritiesAreReadAndAnswered(): void
+    {
+        $this->queueJson('{"items":{"elements":[{"id":4,"name":"helmet.png","rankClass":"MEANING","searchScore":0.016,"meaningSimilarity":0.412}]},"isContentSearchAvailable":true,"bestMeaningSimilarity":0.412,"meaningSimilarityAtRank5":0.371}');
+        $this->queueJson('{"items":{"elements":[{"id":4,"name":"helmet.png"}]},"isContentSearchAvailable":true}');
+        $driveSearchService = $this->buildSearchService(null);
+        $driveSearchRequest = new DriveSearchRequest();
+        $driveSearchRequest->query = 'e-bike leasing';
+        $driveSearchRequest->inContent = true;
+
+        $driveSearchResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertSame(0.412, $driveSearchResult->bestMeaningSimilarity);
+        self::assertSame(0.371, $driveSearchResult->meaningSimilarityAtRank5);
+        self::assertSame(0.412, $driveSearchResult->items->first()->meaningSimilarity);
+        $olderServiceResult = $driveSearchService->searchReadableSpaces($driveSearchRequest);
+        self::assertNull($olderServiceResult->bestMeaningSimilarity);
+        self::assertNull($olderServiceResult->meaningSimilarityAtRank5);
+        self::assertNull($olderServiceResult->items->first()->meaningSimilarity);
+        foreach ([new DriveNodesGetResponseDto(), new DriveCrossSpaceSearchGetResponseDto()] as $responseDto) {
+            $responseDto->bestMeaningSimilarity = 0.5;
+            $responseDto->meaningSimilarityAtRank5 = 0.4;
+            $serialized = $responseDto->toObject();
+            self::assertSame(0.5, $serialized['bestMeaningSimilarity']);
+            self::assertSame(0.4, $serialized['meaningSimilarityAtRank5']);
+        }
+    }
+
     public function testTheServicesSkippedStagesAndTimingsAreReadAndAnswered(): void
     {
         $this->queueJson('{"items":{"elements":[]},"isContentSearchAvailable":true,"meaningSkipped":true,"skippedStages":["MEANING","FACETS"],"searchTimings":"run;dur=900, content-embed;dur=0"}');
