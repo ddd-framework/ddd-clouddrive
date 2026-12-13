@@ -300,7 +300,7 @@ read by OCR; `page` is that page), `DriveNodeListItem::$meaningMatchText` (a MEA
 machine caption that matched), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read:
 scans OCR could not read, damaged or locked documents; null when the service does not count).
 
-### Release 2 of the search (drive service 3.10 and later)
+### Release 2 of the search (drive service 3.11 and later)
 
 Asked per request (the request DTOs `DriveSearchGetRequestDto` and `DriveCrossSpaceSearchGetRequestDto` through
 `DriveSearchUnderstandingDtoTrait`, `DriveSearchRequest` in PHP, forwarded by `DriveSearchService::searchReadableSpaces()`
