@@ -160,11 +160,20 @@ class DriveNodesGetResponseDto extends RestResponseDto
 
 
     /**
-     * @var bool The query's translation is being made after this answer (the first search of a word): the screen
-     *     searches once more after about 1.5 s and gets the translated hits; false otherwise
+     * @var bool The query's translation is still owed: made after this answer (a request with `translateQuery=true`),
+     *     or waiting for a request that says the typing rested on the query (`queryTranslationRestMilliseconds` set).
+     *     The screen searches once more and gets the translated hits; false otherwise
      */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public bool $queryTranslationPending = false;
+
+    /**
+     * @var int|null Set when the model was not asked because the request did not send `translateQuery=true`: the
+     *     screen asks once more after this many milliseconds with `translateQuery=true` when the query is still the
+     *     same (setting `search.queryTranslation.restMilliseconds`); null otherwise
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?int $queryTranslationRestMilliseconds = null;
 
 
     /**

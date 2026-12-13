@@ -132,6 +132,9 @@ use Symfony\Component\HttpFoundation\Request;
  */
 trait CloudDriveControllerTrait
 {
+    /** @var string[] Search parameters the host reads itself and never sends to the drive service */
+    public const array HOST_ONLY_SEARCH_PARAMETER_NAMES = ['translateQuery'];
+
     /** An application whose rule is an account predicate, not a role, throws ForbiddenException here */
     protected function throwForbiddenUnlessCloudDriveAccessAllowed(): void
     {
@@ -653,7 +656,7 @@ trait CloudDriveControllerTrait
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
         $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
         $stageMilliseconds['translate'] = static::findSearchStageMilliseconds($startedAt);
-        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
+        $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, static::HOST_ONLY_SEARCH_PARAMETER_NAMES, $extraQuery);
         $stageMilliseconds['service'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         if ($responseDto->items !== null) {
@@ -696,7 +699,7 @@ trait CloudDriveControllerTrait
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
         $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
         $stageMilliseconds['translate'] = static::findSearchStageMilliseconds($startedAt);
-        $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
+        $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, static::HOST_ONLY_SEARCH_PARAMETER_NAMES, $extraQuery);
         $stageMilliseconds['service'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         // content hits (inContent on a service with the content index) in the service's rank order (the screen's rerank
@@ -1420,8 +1423,10 @@ trait CloudDriveControllerTrait
 
     /**
      * The host's translations of a short content query on a search request (`translatedTerms`, when the caller sent
-     * none and the host translates: `search.queryTranslation`). A word met for the first time is searched at once
-     * without them and translated after the response (pending); null when nothing is translated.
+     * none and the host translates: `search.queryTranslation`). A known translation applies at once. A word met for
+     * the first time is searched without them (pending); its model call starts only on a request with
+     * `translateQuery=true` (the typing rested on the query) and runs after the response; null when nothing is
+     * translated.
      */
     protected function applyQueryTranslationToSearchRequestDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto): ?DriveSearchQueryTranslation
     {
@@ -1429,9 +1434,8 @@ trait CloudDriveControllerTrait
         if (trim($requestDto->query) === '' || $requestDto->inContent !== true || trim((string)($requestDto->translatedTerms ?? '')) !== '' || ($requestDto->literalQuery ?? false) === true) {
             return null;
         }
-        /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
-        $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
-        $driveSearchQueryTranslation = $driveSearchQueryTranslationService->translateQuery($requestDto->query, true);
+        $driveSearchQueryTranslationService = $this->getDriveSearchQueryTranslationService();
+        $driveSearchQueryTranslation = $driveSearchQueryTranslationService->translateTypedQuery($requestDto->query, ($requestDto->translateQuery ?? false) === true);
         if ($driveSearchQueryTranslation->terms !== []) {
             $requestDto->translatedTerms = implode('|', $driveSearchQueryTranslation->terms);
         }
@@ -1444,9 +1448,10 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * The translation's state on the answer (`queryTranslationSkippedReason`, `queryTranslationPending`); a pending
-     * translation of the typed query runs after the response. The service's correction (`correctedQuery`: the typed
-     * query and its translations found nothing) is translated under its own key; a `didYouMean` never is.
+     * The translation's state on the answer (`queryTranslationSkippedReason`, `queryTranslationPending`,
+     * `queryTranslationRestMilliseconds` when it waits for `translateQuery=true`); a pending translation started by
+     * this request runs after the response. The service's correction (`correctedQuery`: the typed query's known
+     * translation found nothing) is translated under its own key; a `didYouMean` never is.
      */
     protected function applyQueryTranslationToSearchResponseDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto, DriveNodesGetResponseDto|DriveCrossSpaceSearchGetResponseDto $responseDto, ?DriveSearchQueryTranslation $driveSearchQueryTranslation): void
     {
@@ -1455,15 +1460,23 @@ trait CloudDriveControllerTrait
         }
         $responseDto->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
         $responseDto->queryTranslationPending = $driveSearchQueryTranslation->isPending;
-        if ($driveSearchQueryTranslation->isPending && !$driveSearchQueryTranslation->isInFlightElsewhere) {
-            /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
-            $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+        if ($driveSearchQueryTranslation->isAwaitingRestedQuery) {
+            $driveSearchQueryTranslationService = $this->getDriveSearchQueryTranslationService();
+            $responseDto->queryTranslationRestMilliseconds = $driveSearchQueryTranslationService->findRestMilliseconds();
+        } elseif ($driveSearchQueryTranslation->isPending && !$driveSearchQueryTranslation->isInFlightElsewhere) {
+            $driveSearchQueryTranslationService = $this->getDriveSearchQueryTranslationService();
             $driveSearchQueryTranslationService->deferTranslation($requestDto->query);
         } elseif (!$driveSearchQueryTranslation->isPending && ($responseDto->correctedQuery ?? null) !== null) {
-            /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
-            $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+            $driveSearchQueryTranslationService = $this->getDriveSearchQueryTranslationService();
             $driveSearchQueryTranslationService->deferTranslationOfCorrection((string)$responseDto->correctedQuery);
         }
+    }
+
+    protected function getDriveSearchQueryTranslationService(): DriveSearchQueryTranslationService
+    {
+        /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
+        $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+        return $driveSearchQueryTranslationService;
     }
 
     protected function getDriveSearchService(): DriveSearchService

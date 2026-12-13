@@ -5,8 +5,10 @@
 // the space (`GET /spaces/{id}/search`, `inContent`, `inFolderId`); every area of ours is one request over all of them
 // (`GET /search`); the connected drives are asked each on its own, at once, a slow or failing drive holds back nothing.
 // The answer is mapped by `cloudDriveFileSearch.ts`; fields the service leaves null hide their counter, chip or line.
-// A word met for the first time is answered before its translation (`queryTranslationPending`): the search is asked
-// once more after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS` and its answer, translated hits included, replaces the list.
+// A word met for the first time is answered before its translation (`queryTranslationPending`) and the host asks its
+// model only for a query the typing rested on: the search is asked again with `translateQuery` after the host's rest time
+// (`queryTranslationRestMilliseconds`) when the query is still the same, then once more after
+// `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS` for the model's answer; each answer, translated hits included, replaces the list.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
@@ -15,7 +17,6 @@ import type { CloudDriveApi } from '../api.ts';
 import { externalDriveNotSearchedReasonOf, searchFailureTextOf } from './cloudDriveAreaSearch.ts';
 import {
   CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE,
-  CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS,
   type CloudDriveFileSearchHit,
   type CloudDriveFileSearchPlaceResult,
   type CloudDriveFileSearchRequest,
@@ -32,7 +33,8 @@ import {
   externalDriveFileSearchHitOf,
   driveSearchSkippedCounts,
   hasOnlyFilters,
-  shouldRequeryForQueryTranslation,
+  queryTranslationRequeryOf,
+  translationRequeryArgOf,
   sortCloudDriveFileSearchHits,
 } from './cloudDriveFileSearch.ts';
 import { nextDriveListLimit } from './driveFileMapping.ts';
@@ -96,7 +98,15 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     const [growth, setGrowth] = useState({ key: '', limit: CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE });
     const limit = growth.key === requestKey ? growth.limit : CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE;
     const spaceArg = request && isSpacePlace && ownOpenSpace ? driveFileSearchArgOf(request, ownOpenSpace.rootNodeId, limit) : null;
-    const spaceQuery = api.useDriveSearchQuery(spaceArg ?? { driveSpaceId: 0, query: '' }, { skip: spaceArg === null });
+    // a pending translation: the space search again with `translateQuery` (once after the rest time, once more for the
+    // model's answer), only while the request and page size stay the same
+    const spaceRequeryKey = `${requestKey}|${limit}`;
+    const spaceRequeryKeyRef = useRef(spaceRequeryKey);
+    spaceRequeryKeyRef.current = spaceRequeryKey;
+    const [spaceTranslationRequery, setSpaceTranslationRequery] = useState({ key: '', count: 0 });
+    const spaceRequeryCount = spaceTranslationRequery.key === spaceRequeryKey ? spaceTranslationRequery.count : 0;
+    const spaceQueryArg = spaceRequeryCount > 0 ? translationRequeryArgOf(spaceArg, spaceTranslationRequery.key, spaceRequeryKey) : spaceArg;
+    const spaceQuery = api.useDriveSearchQuery(spaceQueryArg ?? { driveSpaceId: 0, query: '' }, { skip: spaceQueryArg === null });
     // the open space's folders (the manager loads them too): the folders of the place path at each hit
     const foldersQuery = api.useDriveFoldersQuery({ driveSpaceId: ownOpenSpace?.id ?? 0, includeSystem: false }, { skip: request === null || !ownOpenSpace });
     const folders = foldersQuery.data?.items.elements ?? EMPTY_FOLDERS;
@@ -107,34 +117,38 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     const countsQuery = api.useDriveSearchQuery(countsArg ?? { driveSpaceId: 0, query: '' }, { skip: countsArg === null });
     const countsAnswer = countsArg !== null ? countsQuery.currentData : undefined;
 
-    // a pending translation: the space search once more after a moment (once per request and page size)
-    const spaceRequeriedKeyRef = useRef('');
     const spaceAnswer = spaceArg !== null ? spaceQuery.currentData : undefined;
-    const spaceRequeryKey = `${requestKey}|${limit}`;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: asked again once per answer of a request
+    // biome-ignore lint/correctness/useExhaustiveDependencies: asked again per answer of a request, at most twice
     useEffect(() => {
-      if (!shouldRequeryForQueryTranslation(spaceAnswer, spaceRequeriedKeyRef.current === spaceRequeryKey)) return;
-      spaceRequeriedKeyRef.current = spaceRequeryKey;
-      const timer = setTimeout(() => void spaceQuery.refetch(), CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS);
+      const requery = queryTranslationRequeryOf(spaceAnswer, spaceRequeryCount);
+      if (!requery) return;
+      const answeredKey = spaceRequeryKey;
+      const timer = setTimeout(() => {
+        // the typing went on: the new request is asked without the flag, this one never again
+        if (spaceRequeryKeyRef.current !== answeredKey) return;
+        setSpaceTranslationRequery({ key: answeredKey, count: spaceRequeryCount + 1 });
+        // the first requery changes the arg (with `translateQuery`), the next asks the same arg again
+        if (spaceRequeryCount > 0) void spaceQuery.refetch();
+      }, requery.delayMs);
       return () => clearTimeout(timer);
-    }, [spaceAnswer, spaceRequeryKey]);
+    }, [spaceAnswer, spaceRequeryKey, spaceRequeryCount]);
 
     // every area, the connected drives and a connected drive's own folder or area: calls, each source on its own
     const [sources, setSources] = useState<{ key: string; progress: Record<string, SourceProgress> }>({ key: '', progress: {} });
     const generationRef = useRef(0);
     const callsRef = useRef<Map<string, { abort: () => void }>>(new Map());
-    const requeriedGenerationRef = useRef(0);
+    const requeryOfGenerationRef = useRef({ generation: 0, count: 0 });
     const requeryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const call = useCallback(
-      (key: string, continuation: string | null, sourceLimit: number): SourceCall | null => {
+      (key: string, continuation: string | null, sourceLimit: number, translateQuery: boolean): SourceCall | null => {
         if (!request) return null;
         const context = contextRef.current;
         if (key === OWN_KEY) {
           const ownIds = context.spaces.filter(space => !isExternalDriveSpace(space)).map(space => space.id);
           const arg = driveCrossSpaceFileSearchArgOf(request, ownIds, sourceLimit);
           if (!arg) return null;
-          const started = fetchOwn({ ...arg, ...(continuation ? { continuation } : {}) });
+          const started = fetchOwn({ ...arg, ...(continuation ? { continuation } : {}), ...(translateQuery ? { translateQuery: true } : {}) });
           return {
             abort: started.abort,
             unwrap: () => started.unwrap().then(answer => ({ own: answer.items?.elements ?? [], external: [], nextContinuation: answer.nextContinuation, answer })),
@@ -156,9 +170,9 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     );
 
     const run = useCallback(
-      (key: string, continuation: string | null, generation: number): void => {
+      (key: string, continuation: string | null, generation: number, translateQuery = false): void => {
         // a connected drive answers in short pages (each new hit is mirrored at the provider), our areas in full pages
-        const started = call(key, continuation, key === OWN_KEY ? CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE : 10);
+        const started = call(key, continuation, key === OWN_KEY ? CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE : 10, translateQuery);
         if (!started) {
           setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { status: 'done', own: [], external: [], continuation: null, isLoadingMore: false } } }));
           return;
@@ -170,12 +184,15 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         };
         started.unwrap().then(
           answer => {
-            // a pending translation: our areas once more after a moment, once per request; the answer replaces the list
-            if (key === OWN_KEY && continuation === null && shouldRequeryForQueryTranslation(answer.answer, requeriedGenerationRef.current === generation)) {
-              requeriedGenerationRef.current = generation;
+            // a pending translation: our areas again with `translateQuery` (after the rest time, then once more for the
+            // model's answer) while the request stays the same; the answer replaces the list
+            const requeryCount = requeryOfGenerationRef.current.generation === generation ? requeryOfGenerationRef.current.count : 0;
+            const requery = key === OWN_KEY && continuation === null ? queryTranslationRequeryOf(answer.answer, requeryCount) : null;
+            if (requery) {
+              requeryOfGenerationRef.current = { generation, count: requeryCount + 1 };
               requeryTimerRef.current = setTimeout(() => {
-                if (generationRef.current === generation) run(key, null, generation);
-              }, CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS);
+                if (generationRef.current === generation) run(key, null, generation, requery.translateQuery);
+              }, requery.delayMs);
             }
             update(current => {
               const append = continuation !== null && current !== undefined;
@@ -267,7 +284,8 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
 
       if (spaceArg !== null) {
         // while "Show more" loads, the shorter page stays (no list jumping); a new request starts empty
-        const listAnswer = spaceQuery.currentData ?? (spaceQuery.isFetching && limit > CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE ? spaceQuery.data : undefined);
+        // the same for the translation requery (its arg carries `translateQuery`): the untranslated hits stay meanwhile
+        const listAnswer = spaceQuery.currentData ?? (spaceQuery.isFetching && (limit > CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE || spaceRequeryCount > 0) ? spaceQuery.data : undefined);
         const answer = driveFileSearchCountsOverlayOf(listAnswer, countsAnswer);
         const items = (answer?.items?.elements ?? []).filter(item => item.nodeType === 'FILE');
         const hits = items.map(item => driveFileSearchHitOf(item, spaceById.get(item.driveSpaceId) ?? ownOpenSpace, item.driveSpaceId === ownOpenSpace?.id ? folders : undefined));
@@ -328,6 +346,6 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         },
       };
       // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
-    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
+    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, spaceRequeryCount, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
   };
 };

@@ -96,8 +96,14 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `orderedBy` and the similarities; a failure's text goes to `errorDetail` (never the screen's text), an unusable
   drive's reason stays `note`; and
   `sortCloudDriveFileSearchHits()` (best first = the service's order; changed, name, size over the loaded hits; weaker
-  hits last). An answer with `queryTranslationPending` is asked once more after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`
-  (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
+  hits last). An answer with `queryTranslationPending` is asked again with `translateQuery: true`
+  (`queryTranslationRequeryOf()`, `CloudDriveTranslationRequery`): after the host's `queryTranslationRestMilliseconds`
+  (the host asked no model yet; `CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS` 1200 when a host names none), else after
+  `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS` (1500, the model answers after the flagged request), at most
+  `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES` (2) per request; each answer replaces the list, translated hits included.
+  The flag goes only when the request is unchanged after the wait (`translationRequeryArgOf()`; a newer request
+  cancels the timer), so a prefix the typing passed through never reaches the host's model. The first request of a
+  query never carries it.
   The raw answers `DriveNodesResponse` and `DriveCrossSpaceSearchResponse` carry `skippedStages` and `searchTimings`
   from 2.13.0 (types only: the screen shows neither; an admin screen or a measurement reads them), and `orderedBy`
   from 2.13.1 (`MODIFIED`: a search without words, newest change first), and

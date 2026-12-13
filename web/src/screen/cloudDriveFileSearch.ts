@@ -150,14 +150,41 @@ export const CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE = 50;
 /** How long the screen waits before it asks a pending translation's search once more (the model answers in 0.5-1.7 s). */
 export const CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS = 1500;
 
+/** The rest time when a host answers pending without `queryTranslationRestMilliseconds` (its default setting). */
+export const CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS = 1200;
+
+/** How often one request is asked again for its translation: once after the rest time, once for the model's answer. */
+export const CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES = 2;
+
+/** The next search of a pending translation: after `delayMs`, with `translateQuery`. */
+export interface CloudDriveTranslationRequery {
+  delayMs: number;
+  translateQuery: true;
+}
+
 /**
- * Whether an answer is searched once more for its translation: the host translates the query after the answer
- * (`queryTranslationPending`), and the request was not asked again for it yet (once per request).
+ * The next search of a request whose translation is still owed (`queryTranslationPending`), null for none. An answer
+ * whose host did not ask the model (`queryTranslationRestMilliseconds`: the typing may go on) is asked again after
+ * that rest time; an answer whose host asks the model after it, after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`.
+ * Every requery sends `translateQuery` (the typing rested on the query); at most `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES`
+ * per request. The caller sends it only when the query is still the same ({@link translationRequeryArgOf}).
  */
-export const shouldRequeryForQueryTranslation = (
-  answer: Pick<DriveNodesResponse, 'queryTranslationPending'> | Pick<DriveCrossSpaceSearchResponse, 'queryTranslationPending'> | undefined,
-  isRequeried: boolean
-): boolean => answer?.queryTranslationPending === true && !isRequeried;
+export const queryTranslationRequeryOf = (
+  answer: Pick<DriveNodesResponse, 'queryTranslationPending' | 'queryTranslationRestMilliseconds'> | Pick<DriveCrossSpaceSearchResponse, 'queryTranslationPending' | 'queryTranslationRestMilliseconds'> | undefined,
+  requeryCount: number
+): CloudDriveTranslationRequery | null => {
+  if (answer?.queryTranslationPending !== true || requeryCount >= CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES) return null;
+  const restMs = answer.queryTranslationRestMilliseconds;
+  if (typeof restMs === 'number' && Number.isFinite(restMs)) return { delayMs: Math.max(0, restMs), translateQuery: true };
+  return { delayMs: CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS, translateQuery: true };
+};
+
+/**
+ * The search arg of a translation requery: `arg` with `translateQuery`, only when the request the answer belonged to
+ * (`answeredRequestKey`) is still the current one after the wait; null when the typing went on (nothing is sent).
+ */
+export const translationRequeryArgOf = <Arg extends object>(arg: Arg | null, answeredRequestKey: string, currentRequestKey: string): (Arg & { translateQuery: true }) | null =>
+  arg !== null && answeredRequestKey !== '' && answeredRequestKey === currentRequestKey ? { ...arg, translateQuery: true } : null;
 
 /** The ranges of a wire list (`{elements: [...]}`), only those that fit; null without any. */
 export const driveTextRangesOf = (wire: { elements?: DriveTextRange[] } | null | undefined): CloudDriveFileSearchTextRange[] | null => {

@@ -74,6 +74,13 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   From 2.17.0 (drive service 3.15.3) the raw answers also type `contentIndexPendingFileCount` (files of the searched
   places whose index work, words or meaning, is still owed) and `contentWordsPendingFileCount` (of them, those whose
   words are not indexed yet): a fresh upload not found yet is explained even when it is not a hit. Types only.
+- Query translation and typing: the host asks its language model only for a query the typing rested on. The first
+  search of a new query goes without `translateQuery`; an answer with `queryTranslationPending` is asked again after the
+  host's `queryTranslationRestMilliseconds` (setting `search.queryTranslation.restMilliseconds`, 1200 when the host names
+  none) with `translateQuery: true`, only while the query is unchanged, and once more after
+  `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS` for the model's answer; the translated hits then replace the list. A
+  known translation applies at once. Nothing to configure on the screen; a host without the flag simply translates
+  as before (it ignores it).
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:

@@ -363,13 +363,17 @@ second call with `limit=1`.
 The drive service has no language model; the host translates. `DriveSearchQueryTranslationService` (setting
 `CloudDrive.settings.search.queryTranslation`, `DriveSearchQueryTranslationService::SETTINGS_PATH`: `model` = an AI
 model name of ddd-ai, null = off and nothing is sent anywhere; `languages` (`DriveSearchQueryTranslationService::DEFAULT_LANGUAGES`:
-de, en); `maxQueryWords` 3; `deadlineMilliseconds` 300 (how long a search waits for a call ANOTHER request started);
+de, en); `maxQueryWords` 3; `minQueryLetters` 3 (`DriveSearchQueryTranslationService::DEFAULT_MIN_QUERY_LETTERS`: a
+query with fewer letters, digits and signs not counted, `DriveSearchQueryTranslationService::countLetters()`, is never
+translated, by no caller); `restMilliseconds` 1200 (`DriveSearchQueryTranslationService::DEFAULT_REST_MILLISECONDS`:
+how long the screen waits before it says the typing rested, see below); `deadlineMilliseconds` 300 (how long a search waits for a call ANOTHER request started);
 `modelTimeoutMilliseconds` 8000 (the model call's own timeout, `DriveSearchQueryTranslationService::DEFAULT_MODEL_TIMEOUT_MILLISECONDS`);
 `cacheTtlSeconds` 30 days; `failureCacheTtlSeconds` 300, `DriveSearchQueryTranslationService::DEFAULT_FAILURE_CACHE_TTL_SECONDS`)
 translates a content query of at most three words (a filter-only search, no words, is never translated) into the index languages and sets `translatedTerms`
 (`DriveSearchQueryTranslationService::applyToRequest()`, `DriveSearchQueryTranslationService::applyQueryTranslationToRequest()`,
 `DriveSearchQueryTranslationService::translateQuery()` → `DriveSearchQueryTranslation`: `terms`, `skippedReason`,
-`isCached`, `DriveSearchQueryTranslation::$isPending`, `DriveSearchQueryTranslation::$isInFlightElsewhere`).
+`isCached`, `DriveSearchQueryTranslation::$isPending`, `DriveSearchQueryTranslation::$isInFlightElsewhere`,
+`DriveSearchQueryTranslation::$isAwaitingRestedQuery`).
 
 No model answers within what a search may wait (field: Gemini Flash Lite 0.74-1.61 s, gpt-oss-120b 0.55-1.66 s for a
 new word; a 300 ms deadline missed every call and, aborting it, cached nothing). So a web search never waits for the
@@ -382,6 +386,19 @@ or empty answer is cached as `DriveSearchQueryTranslationService::CACHED_FAILURE
 The in-flight mark and the terms live in the framework cache: the host's web workers must share it (APCu per pod or
 Redis), else a query may be translated twice. Needs ddd-clouddrive-server 3.11.0 for the whole-word matching of the
 translated terms and their cuts; an older service ignores nothing new.
+**Only a query the typing rested on reaches the model.** A person typing "auge" with pauses would otherwise send "au",
+"aug" and "auge" to the model, each cached for 30 days, and so would the prefixes of a person's or customer's name. The
+admin search routes translate through `DriveSearchQueryTranslationService::translateTypedQuery()`: a known (cached)
+translation applies at once; a call in flight elsewhere is awaited as before; a NEW query starts the model call only on
+a request with `translateQuery=true` (`DriveSearchUnderstandingDtoTrait::$translateQuery`, read by the host only:
+`CloudDriveControllerTrait::HOST_ONLY_SEARCH_PARAMETER_NAMES`, never sent to the drive service). Without the flag the
+answer is `queryTranslationPending` true with `queryTranslationRestMilliseconds` (the setting `restMilliseconds`,
+`DriveSearchQueryTranslationService::findRestMilliseconds()`), nothing is marked in flight, cached or sent. The screen
+asks again after that rest time with `translateQuery=true` when the query is still the
+same; that request answers pending (the call runs after it) and the screen asks once more after about 1.5 s for the
+translated hits. A client that never sends the flag (an older screen) gets no model call from typing at all, by
+design. `translateQuery()` (third parameter `$mayStartModelCall`, default true), `applyToRequest()` and the agent's
+`findFiles` are not typed by a person: they translate at once as before.
 Both admin search routes do this (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`,
 `CloudDriveControllerTrait::applyQueryTranslationToSearchResponseDto()`) when the caller sent `inContent=true`, no
 `translatedTerms` of its own and no `literalQuery`. **Corrections:** while the translation is pending the request goes
@@ -398,6 +415,8 @@ service from 3.13.0 also treats a translated term within two edits of the query 
 `correctedQuery`, and leaves out of the translations a word it recognised as a filter ("Auge Bild": "image" is not
 searched).
 `DriveSearchService::searchReadableSpaces()` (the agent's path) makes the call at once with its own timeout.
+A correction the service applied (`correctedQuery`) is translated without the flag: it follows a query whose own
+translation was known, so the typing had rested on it.
 
 Not translated: a query that looks like a file name (`DriveSearchQueryTranslationService::looksLikeFileName()`: a word
 with `_`, `.` or a digit, or two or more hyphens; one hyphen is a word, "e-bike"). Dropped: a term equal to the query but
@@ -410,7 +429,7 @@ puts translation hits below the cut beside a name hit and caps them without a wo
   `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with `modelTimeoutMilliseconds` as its timeout. Both are
   registered only beside ddd-ai (`CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`).
 - A cached answer costs no call; a failed call answers `FAILED` and is not retried for `failureCacheTtlSeconds`.
-- Seams: `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `readValueFromCache()`,
+- Seams: `CloudDriveControllerTrait::getDriveSearchQueryTranslationService()` (the routes' service), `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `readValueFromCache()`,
   `storeCachedValue()`, `deleteCachedValue()`, `readSetting()` (protected). `readValueFromCache()` is the cache's own
   answer (`false` for a missing key); `readCachedValue()` turns a miss into null. An override or test double of
   `readValueFromCache()` answers a miss with `false` like the real cache (from 2.11.1; 2.11.0 read that `false` as a

@@ -117,11 +117,18 @@ return [
         // word): a new query is answered without translations (queryTranslationPending) and translated after the
         // response with modelTimeoutMilliseconds; the screen searches once more. deadlineMilliseconds: how long a
         // search waits for a call another request started. Answers cached per query for cacheTtlSeconds, a failed or
-        // empty answer for failureCacheTtlSeconds. File-name-like queries are not translated
+        // empty answer for failureCacheTtlSeconds. File-name-like queries are not translated.
+        // The screen's searches ask the model only for a query the typing rested on: the first request of a new query
+        // starts no call (pending); the screen asks again restMilliseconds later with translateQuery=true when the
+        // query is still the same, and only that request starts the call. A known translation applies at once. The
+        // agent's search and commands translate at once. minQueryLetters: a query with fewer letters (digits and signs
+        // not counted) is never translated
         'queryTranslation' => [
             'model' => null,
             'languages' => ['de', 'en'],
             'maxQueryWords' => 3,
+            'minQueryLetters' => 3,
+            'restMilliseconds' => 1200,
             'deadlineMilliseconds' => 300,
             'modelTimeoutMilliseconds' => 8000,
             'cacheTtlSeconds' => 2592000,

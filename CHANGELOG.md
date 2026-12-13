@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Query translation only for a query the typing rested on
+
+- **feat: the screen's searches ask the host's language model only for a query the typing rested on.** Before, every
+  request of a short query not yet cached started a model call after the response, so "auge" typed with pauses sent
+  "au", "aug" and "auge" to the external model (each cached for 30 days), and the prefixes of names likewise. Now the
+  first request of a query never starts a call: it answers `queryTranslationPending` with the new
+  `queryTranslationRestMilliseconds`, and only a request with the new query parameter `translateQuery=true` (sent by
+  the screen after that rest time when the query is still the same) starts it. A known (cached) translation applies
+  at once, with or without the flag. The answer of the flagged request stays pending; the screen asks once more for
+  the translated hits (`CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`).
+  PHP: `DriveSearchUnderstandingDtoTrait::$translateQuery` (host only, never sent to the drive service:
+  `CloudDriveControllerTrait::HOST_ONLY_SEARCH_PARAMETER_NAMES`), `queryTranslationRestMilliseconds` on
+  `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto`,
+  `DriveSearchQueryTranslationService::translateTypedQuery()`, `findRestMilliseconds()`, `countLetters()`, the third
+  parameter `$mayStartModelCall` of `translateQuery()` (default true), `DriveSearchQueryTranslation::$isAwaitingRestedQuery`,
+  `CloudDriveControllerTrait::getDriveSearchQueryTranslationService()`.
+  Web: `queryTranslationRequeryOf()`, `translationRequeryArgOf()`, `CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS`,
+  `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES`, type `CloudDriveTranslationRequery`, `translateQuery` on `DriveSearchArg`
+  and `DriveCrossSpaceSearchArg`, `queryTranslationRestMilliseconds` on both answers; `shouldRequeryForQueryTranslation()`
+  is gone (it was not exported).
+- **feat: settings `search.queryTranslation.minQueryLetters` (3) and `search.queryTranslation.restMilliseconds`
+  (1200).** A query with fewer letters (digits and signs not counted) is never translated, by no caller and not with
+  the flag; the rest time is how long the screen waits before it says the typing rested.
+
+  Host notes: update the Composer package and the npm package together. A screen that does not send `translateQuery`
+  (the web package before this release) gets no model call from typing at all: intended, typing alone never reaches
+  the model. The agent's `findFiles`, commands and `applyToRequest()` are not typed by a person and translate at once
+  as before. A host that overrides `applyQueryTranslationToSearchRequestDto()` calls `translateTypedQuery()` with the
+  request's flag. A query of one or two letters is no longer translated (also on the agent's path); set
+  `minQueryLetters` to 0 for the old behaviour.
+
 ## 2.17.0 (2026-12-14)
 
 ### Owed index work of the searched places

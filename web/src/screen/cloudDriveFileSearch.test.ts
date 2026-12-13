@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 
 import {
   CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS,
-  shouldRequeryForQueryTranslation,
+  CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS,
+  queryTranslationRequeryOf,
+  translationRequeryArgOf,
   type CloudDriveFileSearchHit,
   type CloudDriveFileSearchRequest,
   driveCrossSpaceFileSearchArgOf,
@@ -273,13 +275,29 @@ describe('cloudDriveFileSearch', () => {
     assert.equal(hit.meaningMatchText, 'eye');
   });
 
-  it('asks a pending translation once more, once per request', () => {
+  it('asks a pending translation again with translateQuery: after the rest time, then once for the model answer', () => {
     assert.equal(CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS, 1500);
-    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: true }, false), true);
-    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: true }, true), false, 'only once');
-    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: false }, false), false);
-    assert.equal(shouldRequeryForQueryTranslation({}, false), false, 'an older host never says pending');
-    assert.equal(shouldRequeryForQueryTranslation(undefined, false), false);
+    assert.equal(CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS, 1200);
+    // the host did not ask the model (the typing may go on): again after its rest time, now saying the typing rested
+    assert.deepEqual(queryTranslationRequeryOf({ queryTranslationPending: true, queryTranslationRestMilliseconds: 900 }, 0), { delayMs: 900, translateQuery: true });
+    // the flagged request started the call after its answer: once more for the translated hits
+    assert.deepEqual(queryTranslationRequeryOf({ queryTranslationPending: true }, 1), { delayMs: 1500, translateQuery: true });
+    assert.equal(queryTranslationRequeryOf({ queryTranslationPending: true }, 2), null, 'at most twice per request');
+    assert.equal(queryTranslationRequeryOf({ queryTranslationPending: false, queryTranslationRestMilliseconds: 900 }, 0), null);
+    assert.equal(queryTranslationRequeryOf({}, 0), null, 'a host that does not translate never says pending');
+    assert.equal(queryTranslationRequeryOf(undefined, 0), null);
+    // an older host (pending, no rest time) is asked once more after the delay, as before; it ignores the flag
+    assert.deepEqual(queryTranslationRequeryOf({ queryTranslationPending: true }, 0), { delayMs: 1500, translateQuery: true });
+  });
+
+  it('sends the flag only when the query is unchanged after the rest time', () => {
+    const arg = { query: 'auge', inContent: true, limit: 50 };
+    const typedKey = JSON.stringify({ q: 'auge' });
+    assert.deepEqual(translationRequeryArgOf(arg, typedKey, typedKey), { ...arg, translateQuery: true });
+    assert.equal(translationRequeryArgOf(arg, JSON.stringify({ q: 'aug' }), typedKey), null, 'the typing went on: "aug" is never sent with the flag');
+    assert.equal(translationRequeryArgOf(arg, '', ''), null, 'no request answered yet');
+    assert.equal(translationRequeryArgOf(null, typedKey, typedKey), null);
+    assert.equal('translateQuery' in arg, false, 'the first request never carries the flag');
   });
 
   it('keeps the service order for best first and the weaker hits last in every order', () => {

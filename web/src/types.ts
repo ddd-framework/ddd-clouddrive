@@ -264,8 +264,10 @@ export interface DriveNodesResponse {
   contentWordsPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
-  /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
+  /** The query's translation is still owed (made after this answer, or waiting for `translateQuery`): searching once more gets the translated hits. */
   queryTranslationPending?: boolean | null;
+  /** The model was not asked: search once more after this many ms with `translateQuery` when the query is unchanged. */
+  queryTranslationRestMilliseconds?: number | null;
 }
 
 /** Where a search looked (`DriveSearchScope`): a folder with its subfolders, a space, every space, a connected drive. */
@@ -440,6 +442,8 @@ export interface DriveSearchArg extends Omit<DriveListFilters, 'query' | 'recurs
   unreadable?: string;
   /** Translations of the query (`|`-separated; the admin route fills them from the host's model when it translates). */
   translatedTerms?: string;
+  /** The typing rested on the query: the host may ask its model for the translations (read by the host only, never sent to the drive service). */
+  translateQuery?: boolean;
 }
 
 export interface DriveNodeIdArg {
@@ -1292,6 +1296,8 @@ export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
   unreadable?: string;
   /** Translations of the query (`|`-separated; the admin route fills them from the host's model when it translates). */
   translatedTerms?: string;
+  /** The typing rested on the query: the host may ask its model for the translations (read by the host only, never sent to the drive service). */
+  translateQuery?: boolean;
 }
 
 /** One page of hits over our spaces, each with its `driveSpaceId`. */
@@ -1348,8 +1354,10 @@ export interface DriveCrossSpaceSearchResponse {
   contentWordsPendingFileCount?: number | null;
   /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
-  /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
+  /** The query's translation is still owed (made after this answer, or waiting for `translateQuery`): searching once more gets the translated hits. */
   queryTranslationPending?: boolean | null;
+  /** The model was not asked: search once more after this many ms with `translateQuery` when the query is unchanged. */
+  queryTranslationRestMilliseconds?: number | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */

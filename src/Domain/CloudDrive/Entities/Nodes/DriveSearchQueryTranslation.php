@@ -27,8 +27,14 @@ class DriveSearchQueryTranslation extends ValueObject
     /** Whether another request is making the model call (pending, not to be made again by this one) */
     public bool $isInFlightElsewhere = false;
 
+    /**
+     * Whether the model was not asked because the request did not say that the typing rested on the query (pending:
+     * a request with `translateQuery=true` starts the call)
+     */
+    public bool $isAwaitingRestedQuery = false;
+
     /** @param string[] $terms */
-    public static function create(array $terms, ?string $skippedReason = null, bool $isCached = false, bool $isPending = false, bool $isInFlightElsewhere = false): static
+    public static function create(array $terms, ?string $skippedReason = null, bool $isCached = false, bool $isPending = false, bool $isInFlightElsewhere = false, bool $isAwaitingRestedQuery = false): static
     {
         $driveSearchQueryTranslation = new static();
         $driveSearchQueryTranslation->terms = array_values(array_map('strval', $terms));
@@ -36,6 +42,7 @@ class DriveSearchQueryTranslation extends ValueObject
         $driveSearchQueryTranslation->isCached = $isCached;
         $driveSearchQueryTranslation->isPending = $isPending;
         $driveSearchQueryTranslation->isInFlightElsewhere = $isInFlightElsewhere;
+        $driveSearchQueryTranslation->isAwaitingRestedQuery = $isAwaitingRestedQuery;
         return $driveSearchQueryTranslation;
     }
 

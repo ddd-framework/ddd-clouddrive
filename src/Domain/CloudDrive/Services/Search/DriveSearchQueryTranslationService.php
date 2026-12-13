@@ -28,8 +28,15 @@ use Throwable;
  * A search that finds the call still running waits at most `deadlineMilliseconds` for it. Outside a web request (the
  * agent's search, a command) the call runs at once with its own timeout.
  *
+ * Typed searches ask the model only for a query the typing rested on ({@see translateTypedQuery()}): the first request
+ * of a query is answered pending without a model call, and only a request that says the typing rested
+ * (`translateQuery=true`, sent by the screen `restMilliseconds` later when the query is still the same) starts it, so
+ * the prefixes of a word typed with pauses ("au", "aug") never reach the model. A known translation applies at once.
+ *
  * Settings `CloudDrive.settings.search.queryTranslation`: `model` (an AI model name of ddd-ai; null = off, nothing is
- * sent anywhere), `languages` (the index languages, default de and en), `maxQueryWords` (3), `deadlineMilliseconds`
+ * sent anywhere), `languages` (the index languages, default de and en), `maxQueryWords` (3), `minQueryLetters` (3:
+ * a query with fewer letters, digits and signs not counted, is never translated), `restMilliseconds` (1200: how long
+ * the screen waits after a pending answer before it asks with `translateQuery=true`), `deadlineMilliseconds`
  * (300: how long a search waits for a call another request started), `modelTimeoutMilliseconds` (8000: the model
  * call's own timeout), `cacheTtlSeconds` (30 days per query, model and languages), `failureCacheTtlSeconds` (300: a
  * failed or empty answer is kept that long, so the model is not asked again on every search). The model call needs
@@ -55,6 +62,10 @@ class DriveSearchQueryTranslationService extends Service
     public const string IN_FLIGHT_KEY_SUFFIX = '.inFlight';
 
     public const int DEFAULT_MAX_QUERY_WORDS = 3;
+
+    public const int DEFAULT_MIN_QUERY_LETTERS = 3;
+
+    public const int DEFAULT_REST_MILLISECONDS = 1200;
 
     public const int DEFAULT_DEADLINE_MILLISECONDS = 300;
 
@@ -97,12 +108,34 @@ class DriveSearchQueryTranslationService extends Service
     }
 
     /**
-     * The translations of a query of at most `maxQueryWords` words: cached (a failure too, for a short time); a call
-     * in flight is awaited up to `deadlineMilliseconds`; else, with `$mayDefer`, the query is marked in flight and left
-     * pending (the caller hands it to {@see deferTranslation()}), without it the call is made at once. Empty for a longer query, without a model and without ddd-ai. Never
-     * throws.
+     * The translations of a query typed by a person (the screen's searches): a known translation applies at once, a
+     * call in flight is awaited as in {@see translateQuery()}; a new query starts the model call only when
+     * `$isTypingRested` (the request's `translateQuery=true`), marked in flight and left pending for
+     * {@see deferTranslation()}. Without it the answer is pending with `isAwaitingRestedQuery` and nothing is sent to
+     * the model. Never throws.
      */
-    public function translateQuery(string $query, bool $mayDefer = false): DriveSearchQueryTranslation
+    public function translateTypedQuery(string $query, bool $isTypingRested): DriveSearchQueryTranslation
+    {
+        return $this->translateQuery($query, true, $isTypingRested);
+    }
+
+    /**
+     * How long the screen waits after an answer pending with `isAwaitingRestedQuery` before it asks again with
+     * `translateQuery=true` (setting `restMilliseconds`)
+     */
+    public function findRestMilliseconds(): int
+    {
+        return max(0, (int)($this->readSetting('restMilliseconds') ?? static::DEFAULT_REST_MILLISECONDS));
+    }
+
+    /**
+     * The translations of a query of at most `maxQueryWords` words and at least `minQueryLetters` letters: cached (a
+     * failure too, for a short time); a call in flight is awaited up to `deadlineMilliseconds`; else, without
+     * `$mayStartModelCall`, the query is left pending with `isAwaitingRestedQuery` (no call); with `$mayDefer`, the
+     * query is marked in flight and left pending (the caller hands it to {@see deferTranslation()}), without it the
+     * call is made at once. Empty for a longer or shorter query, without a model and without ddd-ai. Never throws.
+     */
+    public function translateQuery(string $query, bool $mayDefer = false, bool $mayStartModelCall = true): DriveSearchQueryTranslation
     {
         $query = trim((string)preg_replace('/\s+/u', ' ', $query));
         $modelName = $this->readSetting('model');
@@ -111,6 +144,10 @@ class DriveSearchQueryTranslationService extends Service
         }
         $maxQueryWords = max(1, (int)($this->readSetting('maxQueryWords') ?? static::DEFAULT_MAX_QUERY_WORDS));
         if (count(explode(' ', $query)) > $maxQueryWords || mb_strlen($query) > 60 || static::looksLikeFileName($query)) {
+            return DriveSearchQueryTranslation::create([]);
+        }
+        $minQueryLetters = max(0, (int)($this->readSetting('minQueryLetters') ?? static::DEFAULT_MIN_QUERY_LETTERS));
+        if (static::countLetters($query) < $minQueryLetters) {
             return DriveSearchQueryTranslation::create([]);
         }
         $cacheKey = $this->buildCacheKey($query);
@@ -130,6 +167,10 @@ class DriveSearchQueryTranslationService extends Service
                 }
             }
             return DriveSearchQueryTranslation::create([], null, false, true, true);
+        }
+        if (!$mayStartModelCall) {
+            // typing may go on: the model is asked by the request that says the typing rested on this query
+            return DriveSearchQueryTranslation::create([], null, false, true, false, true);
         }
         if ($mayDefer) {
             $this->storeCachedValue($cacheKey . static::IN_FLIGHT_KEY_SUFFIX, true, (int)ceil($this->findModelTimeoutMilliseconds() / 1000) + 5);
@@ -200,6 +241,12 @@ class DriveSearchQueryTranslationService extends Service
             }
         }
         return false;
+    }
+
+    /** The letters of a query (`\p{L}`): digits, spaces, hyphens and other signs are not counted */
+    public static function countLetters(string $query): int
+    {
+        return (int)preg_match_all('/\p{L}/u', $query);
     }
 
     /** A term compared with the query: lower case, without spaces, hyphens and other separators */

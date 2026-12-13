@@ -58,6 +58,16 @@ trait DriveSearchUnderstandingDtoTrait
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $translatedTerms = null;
 
+    /**
+     * @var bool|null The typing rested on this query: the host may ask its language model for the query's
+     *     translations (after the answer). Without it a query whose translation is not known yet is answered with
+     *     `queryTranslationPending` and nothing is sent to the model; a known translation applies either way. The
+     *     screen sends it `queryTranslationRestMilliseconds` after a pending answer when the query is still the same.
+     *     Read by the host only, never sent to the drive service
+     */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $translateQuery = null;
+
     /** @var string|null The IANA time zone of time words and of the period counts (`Europe/Berlin`); default the service's */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $timeZone = null;
