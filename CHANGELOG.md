@@ -16,6 +16,13 @@
   answer and at least 2 hits; hits the rerank leaves out keep their fused order after the ranked ones, a failure
   keeps the fused order, nothing throws. Host hooks: `rerankContentHits()`, `buildRerankPassageText()`,
   `findRerankedPassageIndices()`, `getPassageRerankService()`, `isContentHitRerankEnabled()`.
+- feat(web): **the drive screen shows a version above the size limit of the malware check as its own state**, not as
+  "New version refused: type not allowed" with the raw English reason. `driveFileViewOf()` fills the file manager's
+  `newestVersionReasonCode` and `newestVersionScanLimitBytes` (`@mgamadeus/ddd-admin-ui` 0.18: badge "New version
+  locked: too large for the malware check", a calm sentence and "Limit of the malware check: <size>") from the list
+  item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes` when the service sends them, else from the
+  readable reason `scan limit: … (limit <n> bytes, …)` (`driveNewestVersionReasonOf()`). An older file manager ignores
+  the two fields.
 - **Host / operator:**
   - Install mgamadeus/ddd-ai >= 4.4 for the rerank (suggested, not required); without it the service's order stays.
   - New setting `search.rerankContentHits` in `config/app/CloudDrive/settings.php` (true; false keeps the service's

@@ -89,6 +89,36 @@ const extensionOfName = (name: string): string => {
 export const driveFolderIdOf = (parentNodeId: number | null | undefined, rootNodeId: number | null | undefined): number | null =>
   parentNodeId === null || parentNodeId === undefined || parentNodeId === rootNodeId ? null : parentNodeId;
 
+/** The drive's reason code of a version above the size limit of the malware check (stored and locked). */
+export const DRIVE_SCAN_LIMIT_REASON_CODE = 'SCAN_TOO_LARGE';
+
+/** The start of the drive's readable reason of a version above the scan limit (a service that sends no code). */
+export const DRIVE_SCAN_LIMIT_REASON_PREFIX = 'scan limit: ';
+
+/** Why the newest version is not current, typed, and the scan limit it was above: what the file manager shows of it. */
+export interface DriveNewestVersionReason {
+  newestVersionReasonCode: string | null;
+  newestVersionScanLimitBytes: number | null;
+}
+
+/**
+ * The typed reason of the newest version: the service's code and limit when it sends them; otherwise read from the
+ * readable reason of a version above the scan limit (`scan limit: … (limit <n> bytes, …)`); null codes otherwise.
+ */
+export const driveNewestVersionReasonOf = (
+  item: Pick<DriveNodeListItem, 'latestVersionStateReason' | 'latestVersionStateReasonCode' | 'latestVersionScanLimitBytes'>
+): DriveNewestVersionReason => {
+  const readableReason = item.latestVersionStateReason ?? '';
+  const isScanLimitReason = readableReason.startsWith(DRIVE_SCAN_LIMIT_REASON_PREFIX);
+  const reasonCode = item.latestVersionStateReasonCode ?? (isScanLimitReason ? DRIVE_SCAN_LIMIT_REASON_CODE : null);
+  const limitOfReason = isScanLimitReason ? /\blimit (\d+) bytes\b/.exec(readableReason) : null;
+  const scanLimitBytes = item.latestVersionScanLimitBytes ?? (limitOfReason ? Number(limitOfReason[1]) : null);
+  return {
+    newestVersionReasonCode: reasonCode,
+    newestVersionScanLimitBytes: reasonCode === DRIVE_SCAN_LIMIT_REASON_CODE && scanLimitBytes !== null && scanLimitBytes > 0 ? scanLimitBytes : null,
+  };
+};
+
 /** A file of the drive as a `FileView` (trash facts included when present; a trashed folder is marked `isFolder`). */
 export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | null | undefined): FileView => ({
   id: item.id,
@@ -106,6 +136,8 @@ export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | nu
   newestVersionStatus: item.latestVersionScanStatus ? driveScanStatusOf(item.latestVersionScanStatus) : null,
   newestVersionNumber: item.latestVersionNumber ?? null,
   newestVersionReason: item.latestVersionStateReason ?? null,
+  // spread: the fields of @mgamadeus/ddd-admin-ui 0.18; an older file manager ignores them
+  ...driveNewestVersionReasonOf(item),
   hasWorkingCopyChanges: item.hasWorkingCopyChanges === true,
   thumbnailUrl: item.thumbnailUrl ?? null,
   ...(item.hasPdfRendition === true ? { hasPdfRendition: true } : {}),

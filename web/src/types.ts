@@ -401,6 +401,13 @@ export interface DriveNodeListItem {
   latestVersionNumber?: number | null;
   latestVersionScanStatus?: DriveScanStatus | null;
   latestVersionStateReason?: string | null;
+  /**
+   * Why the newest version is not current, typed (`SCAN_TOO_LARGE`, `TYPE_POLICY`, …), when the service sends it; an
+   * older service sends only {@link DriveNodeListItem.latestVersionStateReason}.
+   */
+  latestVersionStateReasonCode?: string | null;
+  /** The size limit of the malware check the newest version was above (`SCAN_TOO_LARGE`), in bytes, when sent. */
+  latestVersionScanLimitBytes?: number | null;
   hasWorkingCopyChanges?: boolean;
   /**
    * The AI mark of the file's picture, read by the drive service from its bytes (`GENERATED`: made by a generative
