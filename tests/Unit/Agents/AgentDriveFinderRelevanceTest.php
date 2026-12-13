@@ -9,6 +9,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
+use DDD\Domain\AI\Services\Drives\AgentDriveFindService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
@@ -49,6 +50,25 @@ class AgentDriveFinderRelevanceTest extends TestCase
         $this->expectException(NotFoundException::class);
         $this->expectExceptionMessage('nothing found (5 weak hits left out).');
         $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest(static::FIELD_QUERY));
+    }
+
+    public function testAPageOfWeakHitsOnlyKeepsTheWayToTheNextPage(): void
+    {
+        $hits = [];
+        foreach (range(1, 3) as $nodeId) {
+            $hits[] = static::buildHit($nodeId, 'notes-' . $nodeId . '.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'mit und', 0.0);
+        }
+        $agentDriveMount = static::buildMount();
+        try {
+            static::buildFinder($hits, false, '50')->findFiles(new AgentToolCallProvenance(), $agentDriveMount, static::buildRequest(static::FIELD_QUERY));
+            self::fail('a page of weak hits only ends with nothing found');
+        } catch (NotFoundException $notFoundException) {
+            self::assertSame(1, preg_match('/^nothing found \(3 weak hits left out; more results: (\S+) \(pass it as continuation\)\)\.$/', $notFoundException->getMessage(), $matches), $notFoundException->getMessage());
+            self::assertSame([$agentDriveMount->uniqueKey() => '50'], AgentDriveFindService::decodeContinuation($matches[1]), 'a findFiles continuation of this place');
+        }
+
+        $this->expectExceptionMessage('nothing found (3 weak hits left out).');
+        static::buildFinder($hits)->findFiles(new AgentToolCallProvenance(), $agentDriveMount, static::buildRequest(static::FIELD_QUERY));
     }
 
     public function testTheKeptHitStaysAndThePlaceLineNamesTheLeftOutOnes(): void
@@ -149,11 +169,11 @@ class AgentDriveFinderRelevanceTest extends TestCase
     }
 
     /** @param array<int, array<string, mixed>> $hits */
-    protected static function buildFinder(array $hits, bool $isMeaningSkipped = false): CloudDriveAgentDriveFileFinderService
+    protected static function buildFinder(array $hits, bool $isMeaningSkipped = false, ?string $nextContinuation = null): CloudDriveAgentDriveFileFinderService
     {
-        $driveServiceCallsService = new class ($hits, $isMeaningSkipped) extends AgentDriveServiceCallsService {
+        $driveServiceCallsService = new class ($hits, $isMeaningSkipped, $nextContinuation) extends AgentDriveServiceCallsService {
             /** @param array<int, array<string, mixed>> $hits */
-            public function __construct(public array $hits, public bool $isMeaningSkipped)
+            public function __construct(public array $hits, public bool $isMeaningSkipped, public ?string $nextContinuation)
             {
             }
 
@@ -164,6 +184,7 @@ class AgentDriveFinderRelevanceTest extends TestCase
                 $driveNodeListPage->items = new DriveNodeListItems();
                 $driveNodeListPage->isContentSearchAvailable = true;
                 $driveNodeListPage->isMeaningSkipped = $this->isMeaningSkipped;
+                $driveNodeListPage->nextContinuation = $this->nextContinuation;
                 foreach ($this->hits as $hit) {
                     $driveNode = (new ReflectionClass(DriveNode::class))->newInstanceWithoutConstructor();
                     $driveNode->id = $hit['nodeId'];

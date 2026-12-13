@@ -29,7 +29,9 @@
 - **fix(search): weak hits are left out for the agent.** A hit the rerank judged below `search.agentMinRerankScore`
   (`DriveNodeListItem::$rerankScore`, never serialized), or without a rerank a WORDS hit sharing only stop words with
   the query, is dropped; the place's line says "N weak hits left out", a mount with nothing left answers
-  "nothing found (N weak hits left out)". The screen keeps every hit.
+  "nothing found (N weak hits left out)"; when that mount has more results the message adds "more results:
+  <continuation> (pass it as continuation)", a findFiles continuation of that mount, so the agent can still page
+  (ddd-agents drops the continuation of a mount that answers nothing found). The screen keeps every hit.
 - **fix(search): order and match lines of the agent's hits.** Passage hits first, then name hits, then hits found by
   their facts alone (description, tags, path), which now read `matched by its description: "…"`; descriptions of found
   files are cut to 160 characters (a generation prompt is never printed whole). `matchedBy` is normalized (case,

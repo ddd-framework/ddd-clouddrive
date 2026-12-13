@@ -335,8 +335,12 @@ sets them; the agent's threshold applies to them.
 - **Notes** (`CloudDriveAgentDriveFileFinderService::buildSearchNotes()`, `CloudDriveAgentDriveFileFinderService::applySearchNotes()`):
   `N weak hits left out` and, when the service skipped its meaning part,
   `CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE`. With hits they end the place's line; without a hit
-  the mount ends with "nothing found (…)", which ddd-agents names beside "(nothing found)" (that mount's
-  continuation is not passed on).
+  the mount ends with "nothing found (…)", which ddd-agents names beside "(nothing found)". ddd-agents drops the
+  continuation of a mount that ends so; when the mount has more results the message carries a findFiles continuation
+  of that mount alone: "N weak hits left out; more results: <continuation> (pass it as continuation)"
+  (`CloudDriveAgentDriveFileFinderService::MORE_RESULTS_NOTE`, `CloudDriveAgentDriveFileFinderService::buildPagingContinuationOfMount()`,
+  encoded like ddd-agents' `AgentDriveFindService::encodeContinuation()`,
+  `CloudDriveAgentDriveFileFinderService::AGENT_DRIVE_FIND_SERVICE_CLASS`), so the agent pages on in that place.
 
 ## Traps
 

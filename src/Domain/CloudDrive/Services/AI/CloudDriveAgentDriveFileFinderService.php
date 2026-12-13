@@ -87,6 +87,12 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** @var string How a hit found by its facts alone (name, path, description, tags; no passage) is marked */
     public const string FACTS_MATCH_TEXT = 'matched by its description';
 
+    /** @var string The note of a place left without hits that has more results; %s is a findFiles continuation */
+    public const string MORE_RESULTS_NOTE = 'more results: %s (pass it as continuation)';
+
+    /** @var string ddd-agents' search over the mounts, whose continuation encoding the paging note uses */
+    public const string AGENT_DRIVE_FIND_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveFindService';
+
     /** @var string The note of a content search whose meaning part the service skipped */
     public const string MEANING_SKIPPED_NOTE = 'meaning search skipped, found by words and names only';
 
@@ -248,7 +254,11 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         static::orderFoundFiles($agentDriveFindResult->agentDriveFiles, $tierByFileObjectId);
         $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
         $agentDriveFindResult->continuation = $nextContinuation;
-        static::applySearchNotes($agentDriveFindResult, static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped));
+        static::applySearchNotes(
+            $agentDriveFindResult,
+            static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped),
+            static::buildPagingContinuationOfMount($agentDriveMount, $nextContinuation)
+        );
         return $agentDriveFindResult;
     }
 
@@ -430,12 +440,14 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /**
      * Puts the notes where the model reads them: beside the place's line above its hits; without a hit, `findFiles`
      * names the place with the notes and answers "(nothing found)" (ddd-agents names a refused place with its message,
-     * so the search ends here with {@see NotFoundException}; the place's continuation, if any, is not passed on)
+     * so the search ends here with {@see NotFoundException}). ddd-agents drops the continuation of a place that throws:
+     * when the place has more results, the message carries a findFiles continuation of this place
+     * (`$pagingContinuation`, {@see buildPagingContinuationOfMount()}), so the agent can page on.
      *
      * @param string[] $searchNotes
      * @throws NotFoundException no hit is left, but notes are
      */
-    public static function applySearchNotes(AgentDriveFindResult $agentDriveFindResult, array $searchNotes): void
+    public static function applySearchNotes(AgentDriveFindResult $agentDriveFindResult, array $searchNotes, ?string $pagingContinuation = null): void
     {
         if ($searchNotes === []) {
             return;
@@ -444,7 +456,27 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $agentDriveFindResult->placeLine = ltrim($agentDriveFindResult->placeLine . ' · ' . implode(' · ', $searchNotes), ' ·');
             return;
         }
+        if ($pagingContinuation !== null && $pagingContinuation !== '') {
+            $searchNotes[] = sprintf(static::MORE_RESULTS_NOTE, $pagingContinuation);
+        }
         throw new NotFoundException(sprintf('nothing found (%s).', implode('; ', $searchNotes)));
+    }
+
+    /**
+     * The continuation of `findFiles` that goes on with this place alone from `$placeContinuation` (the encoding of
+     * ddd-agents' {@see \DDD\Domain\AI\Services\Drives\AgentDriveFindService::encodeContinuation()}); null when the
+     * place has no further page
+     */
+    public static function buildPagingContinuationOfMount(AgentDriveMount $agentDriveMount, ?string $placeContinuation): ?string
+    {
+        if ($placeContinuation === null || $placeContinuation === '') {
+            return null;
+        }
+        $continuationByMountKey = [$agentDriveMount->uniqueKey() => $placeContinuation];
+        if (method_exists(static::AGENT_DRIVE_FIND_SERVICE_CLASS, 'encodeContinuation')) {
+            return (static::AGENT_DRIVE_FIND_SERVICE_CLASS)::encodeContinuation($continuationByMountKey);
+        }
+        return rtrim(strtr(base64_encode((string)json_encode($continuationByMountKey, JSON_UNESCAPED_SLASHES)), '+/', '-_'), '=');
     }
 
     /** The setting {@see SETTING_MIN_RERANK_SCORE} (unset = {@see DEFAULT_MIN_RERANK_SCORE}) */
