@@ -64,6 +64,13 @@ class DriveExternalSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $kinds = null;
 
+    /**
+     * @var string|null Families as on our own spaces (comma list): those that are kinds (PDF, DOCUMENT, SPREADSHEET,
+     *     PRESENTATION, IMAGE, TEXT) are applied as kinds, the others are answered in `unsupportedFilters`
+     */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $families = null;
+
     /** @var string|null Changed on or after this day (`Y-m-d`; wins over `modifiedFrom`) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $changedSince = null;
@@ -87,6 +94,10 @@ class DriveExternalSearchGetRequestDto extends RequestDto
         $driveSearchRequest = new DriveSearchRequest();
         $driveSearchRequest->query = $this->query;
         $driveSearchRequest->kinds = DriveSearchRequest::parseKinds($this->kinds ?? implode(',', array_values(array_intersect($this->getTypeNames(), DriveSearchRequest::KINDS))));
+        $families = DriveSearchRequest::parseFamilies($this->families);
+        // a family that is a kind is the provider's kind; the others no provider knows
+        $driveSearchRequest->kinds = array_values(array_unique([...$driveSearchRequest->kinds, ...array_intersect($families, DriveSearchRequest::KINDS)]));
+        $driveSearchRequest->families = array_values(array_diff($families, DriveSearchRequest::KINDS));
         $driveSearchRequest->changedSince = DriveSearchRequest::parseDay($this->changedSince ?? $this->modifiedFrom, $this->changedSince !== null ? 'changedSince' : 'modifiedFrom');
         $driveSearchRequest->changedUntil = DriveSearchRequest::parseDay($this->changedUntil ?? $this->modifiedTo, $this->changedUntil !== null ? 'changedUntil' : 'modifiedTo');
         $driveSearchRequest->minSizeBytes = $this->minSizeBytes;
@@ -104,7 +115,7 @@ class DriveExternalSearchGetRequestDto extends RequestDto
      */
     public function requireWordsOrFilter(): void
     {
-        $filterValues = [$this->modifiedFrom, $this->modifiedTo, $this->createdFrom, $this->createdTo, $this->types, $this->minSizeBytes, $this->maxSizeBytes, $this->inFolderId, $this->kinds, $this->changedSince, $this->changedUntil];
+        $filterValues = [$this->modifiedFrom, $this->modifiedTo, $this->createdFrom, $this->createdTo, $this->types, $this->minSizeBytes, $this->maxSizeBytes, $this->inFolderId, $this->kinds, $this->families, $this->changedSince, $this->changedUntil];
         if (trim($this->query) === '' && array_filter($filterValues, static fn (mixed $value): bool => $value !== null && $value !== '') === []) {
             throw new BadRequestException(DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE);
         }

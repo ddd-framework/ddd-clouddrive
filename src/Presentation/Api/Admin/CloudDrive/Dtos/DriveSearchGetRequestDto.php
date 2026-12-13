@@ -163,6 +163,7 @@ class DriveSearchGetRequestDto extends RequestDto
         $driveSearchRequest = new DriveSearchRequest();
         $driveSearchRequest->query = $this->query;
         $driveSearchRequest->kinds = DriveSearchRequest::parseKinds($this->kinds);
+        $driveSearchRequest->families = DriveSearchRequest::parseFamilies($this->family, $this->families);
         $driveSearchRequest->changedSince = DriveSearchRequest::parseDay($this->changedSince ?? $this->modifiedFrom, $this->changedSince !== null ? 'changedSince' : 'modifiedFrom');
         $driveSearchRequest->changedUntil = DriveSearchRequest::parseDay($this->changedUntil ?? $this->modifiedTo, $this->changedUntil !== null ? 'changedUntil' : 'modifiedTo');
         $driveSearchRequest->minSizeBytes = $this->minSizeBytes;

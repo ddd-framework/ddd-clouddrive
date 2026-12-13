@@ -66,6 +66,9 @@ class DriveSearchRequest extends ValueObject
     public const array PROVIDER_ONLY_KINDS = [self::KIND_GOOGLE_DOC, self::KIND_GOOGLE_SHEET, self::KIND_GOOGLE_SLIDES];
 
     public const string FILTER_KINDS = 'kinds';
+
+    /** The families of our own files (`families`, or `family`: {@see DriveFileFamily::FAMILIES}); a connected drive applies the ones that are kinds */
+    public const string FILTER_FAMILIES = 'families';
     public const string FILTER_CHANGED_SINCE = 'changedSince';
     public const string FILTER_CHANGED_UNTIL = 'changedUntil';
     public const string FILTER_MIN_SIZE_BYTES = 'minSizeBytes';
@@ -88,6 +91,9 @@ class DriveSearchRequest extends ValueObject
 
     /** @var string[] Of KINDS; empty = every kind */
     public array $kinds = [];
+
+    /** @var string[] Of {@see DriveFileFamily::FAMILIES} (files only, CODE, VIDEO, ARCHIVE … too); empty = every family */
+    public array $families = [];
 
     /** @var Date|null Changed on or after this day */
     public ?Date $changedSince = null;
@@ -232,6 +238,7 @@ class DriveSearchRequest extends ValueObject
     {
         $values = [
             self::FILTER_KINDS => $this->kinds === [] ? null : $this->kinds,
+            self::FILTER_FAMILIES => $this->families === [] ? null : $this->families,
             self::FILTER_CHANGED_SINCE => $this->changedSince,
             self::FILTER_CHANGED_UNTIL => $this->changedUntil,
             self::FILTER_MIN_SIZE_BYTES => $this->minSizeBytes,
@@ -279,6 +286,30 @@ class DriveSearchRequest extends ValueObject
             $kinds[] = $kind;
         }
         return array_values(array_unique($kinds));
+    }
+
+    /**
+     * The families of one or more comma lists (`family` and `families` together), upper case, each once.
+     *
+     * @return string[]
+     * @throws BadRequestException an unknown family
+     */
+    public static function parseFamilies(?string ...$familiesTexts): array
+    {
+        $families = [];
+        foreach ($familiesTexts as $familiesText) {
+            foreach (explode(',', (string)$familiesText) as $family) {
+                $family = strtoupper(trim($family));
+                if ($family === '') {
+                    continue;
+                }
+                if (!in_array($family, DriveFileFamily::FAMILIES, true)) {
+                    throw new BadRequestException(sprintf('Unknown family "%s"; one of %s.', $family, implode(', ', DriveFileFamily::FAMILIES)));
+                }
+                $families[] = $family;
+            }
+        }
+        return array_values(array_unique($families));
     }
 
     /**

@@ -60,6 +60,36 @@ class DriveFilterOnlySearchUnitTest extends TestCase
         $this->assertSame([DriveSearchRequest::KIND_PDF], $requestDto->buildSearchRequest()->kinds);
     }
 
+    public function testEverySearchRouteTakesFamiliesAndKinds(): void
+    {
+        // one space: families and kinds reach the service, the request knows the families
+        $spaceDto = $this->hydrate(new DriveSearchGetRequestDto(), '/spaces/3/search?families=PDF&family=image', ['driveSpaceId' => 3]);
+        $this->assertSame(['IMAGE', 'PDF'], $spaceDto->buildSearchRequest()->families);
+        $controller = $this->buildRecordingController();
+        $controller->searchDriveNodes($spaceDto);
+        $this->assertSame('PDF', $controller->forwardedQuery['families'] ?? null);
+        // all areas: families was ignored before (and the search refused as without a filter)
+        $crossSpaceDto = $this->hydrate(new DriveCrossSpaceSearchGetRequestDto(), '/search?spaceIds=3,4&families=PDF');
+        $this->assertSame(['PDF'], $crossSpaceDto->buildSearchRequest()->families);
+        $this->assertTrue($crossSpaceDto->buildSearchRequest()->hasFilters());
+        $controller->searchDriveNodesAcrossSpaces($crossSpaceDto);
+        $this->assertSame('PDF', $controller->forwardedQuery['families'] ?? null);
+        $this->assertSame(['PDF'], DriveSearchRequest::parseKinds($this->hydrate(new DriveCrossSpaceSearchGetRequestDto(), '/search?kinds=PDF')->kinds));
+        // a connected drive: a family that is a kind is applied as a kind, the others are no provider's
+        $externalDto = $this->hydrate(new DriveExternalSearchGetRequestDto(), '/external/spaces/5/search?families=PDF,VIDEO', ['driveSpaceId' => 5]);
+        $externalDto->requireWordsOrFilter();
+        $this->assertSame([DriveSearchRequest::KIND_PDF], $externalDto->buildSearchRequest()->kinds);
+        $this->assertSame(['VIDEO'], $externalDto->buildSearchRequest()->families);
+        $this->assertContains(DriveSearchRequest::FILTER_FAMILIES, $externalDto->buildSearchRequest()->getGivenFilterNames());
+        // an unknown family is named
+        try {
+            $this->hydrate(new DriveCrossSpaceSearchGetRequestDto(), '/search?families=SCAN')->buildSearchRequest();
+            $this->fail('an unknown family answers 400');
+        } catch (BadRequestException $badRequestException) {
+            $this->assertStringContainsString('"SCAN"', $badRequestException->getMessage());
+        }
+    }
+
     public function testNoWordsAndNoFilterIsRefusedWithASentenceInEveryScope(): void
     {
         $refusals = [];

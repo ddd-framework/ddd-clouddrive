@@ -10,6 +10,15 @@
   best of the search's candidates), on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto` and the web
   types too. `searchScore` stays the fused rank score. A drive service from 3.15.0 sends them; older ones answer null.
 
+- **fix: every search route takes the type filter as `families`** (`family` adds one), as the space route did: the
+  all-areas route ignored it and answered "A search needs words or a filter" to `families=PDF`.
+  `DriveSearchRequest::$families` (`DriveSearchRequest::FILTER_FAMILIES`, `DriveSearchRequest::parseFamilies()`, an
+  unknown family answers 400 naming it) is sent to the drive service (3.15.0 applies it across spaces); on a connected
+  drive a family that is a kind (PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT) applies as that kind, the others
+  come back in `unsupportedFilters`. `families` is the name of the docs and the web requests (`crossSpaceSearch` and
+  `externalSearch` take `families` like `search`); `kinds` stays accepted on every route (folders, the kinds of
+  connected drives).
+
 Host notes: nothing to change; a screen or a tuning script may read the values.
 
 ## 2.13.1 (2026-12-13)

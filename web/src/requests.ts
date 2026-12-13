@@ -225,11 +225,11 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
     }),
     externalFolders: ({ driveSpaceId }: DriveSpaceIdArg): CloudDriveRequest => ({ url: `${external}/spaces/${idOf(driveSpaceId)}/folders` }),
     // includeSystem always sent (absent = false): the service shows system nodes to a manager when it is absent
-    crossSpaceSearch: ({ query, continuation, limit, includeSystem, ...filters }: DriveCrossSpaceSearchArg): CloudDriveRequest => ({
-      url: `${prefix}/search${driveQueryStringOf({ query, continuation, limit, ...filters, includeSystem: includeSystem ?? false })}`,
+    crossSpaceSearch: ({ query, continuation, limit, includeSystem, families, ...filters }: DriveCrossSpaceSearchArg): CloudDriveRequest => ({
+      url: `${prefix}/search${driveQueryStringOf({ query, continuation, limit, families: familiesParamOf(families), ...filters, includeSystem: includeSystem ?? false })}`,
     }),
-    externalSearch: ({ driveSpaceId, query, continuation, limit, ...filters }: DriveExternalSearchArg): CloudDriveRequest => ({
-      url: `${external}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({ query, continuation, limit, ...filters })}`,
+    externalSearch: ({ driveSpaceId, query, continuation, limit, families, ...filters }: DriveExternalSearchArg): CloudDriveRequest => ({
+      url: `${external}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({ query, continuation, limit, families: familiesParamOf(families), ...filters })}`,
     }),
     externalItem: ({ driveExternalItemId }: DriveExternalItemIdArg): CloudDriveRequest => ({ url: `${external}/items/${idOf(driveExternalItemId)}` }),
     externalContent: ({ driveExternalItemId, ...body }: DriveExternalContentArg): CloudDriveRequest => ({

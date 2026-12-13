@@ -100,6 +100,7 @@ class DriveSearchService extends Service
         $driveServiceResponse = $this->readFromService('GET', '/search', [
             'query' => $driveSearchRequest->query,
             'kinds' => $driveSearchRequest->kinds !== [] ? implode(',', $driveSearchRequest->kinds) : null,
+            'families' => $driveSearchRequest->families !== [] ? implode(',', $driveSearchRequest->families) : null,
             'changedSince' => $driveSearchRequest->changedSince?->format('Y-m-d'),
             'changedUntil' => $driveSearchRequest->changedUntil?->format('Y-m-d'),
             'minSizeBytes' => $driveSearchRequest->minSizeBytes,

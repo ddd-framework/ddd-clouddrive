@@ -1245,7 +1245,9 @@ export interface DriveExternalSearchResponse {
  */
 export interface DriveSearchFilters {
   query: string;
-  /** Comma list: FILE, FOLDER, PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT, GOOGLE_DOC, GOOGLE_SHEET, GOOGLE_SLIDES. */
+  /** The type filter, the name every search route takes (as on one space): files of these families (PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE, TEXT, IMAGE, VECTOR, VIDEO, AUDIO, ARCHIVE, OTHER). A connected drive applies those that are kinds. */
+  families?: readonly string[];
+  /** Comma list: FILE, FOLDER, PDF, DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, TEXT, GOOGLE_DOC, GOOGLE_SHEET, GOOGLE_SLIDES (folders and the kinds of connected drives). */
   kinds?: string;
   changedSince?: string;
   changedUntil?: string;
@@ -1391,6 +1393,8 @@ export interface DriveExternalSearchArg {
   inFolderId?: number;
   /** The unified names (`DriveSearchFilters`); the server takes both. */
   kinds?: string;
+  /** Families as on our spaces: those that are kinds apply, the others come back in `unsupportedFilters`. */
+  families?: readonly string[];
   changedSince?: string;
   changedUntil?: string;
   inContent?: boolean;

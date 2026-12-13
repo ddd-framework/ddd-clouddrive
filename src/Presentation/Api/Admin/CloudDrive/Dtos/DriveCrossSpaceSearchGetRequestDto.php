@@ -22,6 +22,17 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $kinds = null;
 
+    /**
+     * @var string|null Files of any of these families, comma-separated: PDF, SPREADSHEET, DOCUMENT, PRESENTATION, CODE,
+     *     TEXT, IMAGE, VECTOR, VIDEO, AUDIO, ARCHIVE, OTHER (the name every search route takes, as on one space)
+     */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $families = null;
+
+    /** @var string|null One family (adds to `families`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $family = null;
+
     /** @var string|null Changed on or after this day (`Y-m-d`) */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $changedSince = null;
@@ -73,6 +84,7 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
         $driveSearchRequest = new DriveSearchRequest();
         $driveSearchRequest->query = $this->query;
         $driveSearchRequest->kinds = DriveSearchRequest::parseKinds($this->kinds);
+        $driveSearchRequest->families = DriveSearchRequest::parseFamilies($this->family, $this->families);
         $driveSearchRequest->changedSince = DriveSearchRequest::parseDay($this->changedSince, 'changedSince');
         $driveSearchRequest->changedUntil = DriveSearchRequest::parseDay($this->changedUntil, 'changedUntil');
         $driveSearchRequest->minSizeBytes = $this->minSizeBytes;
