@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- test: `DriveWritesUnderLoadTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also
+  from a shutdown function; they outlived every run before.
+
 ## 2.7.0
 
 ### Agent step drive calls

@@ -31,11 +31,26 @@ class DriveWritesUnderLoadTest extends TestCase
 
     protected function tearDown(): void
     {
-        if (is_resource($this->serverProcess)) {
-            proc_terminate($this->serverProcess);
-            proc_close($this->serverProcess);
-        }
+        $this->stopServer();
         exec('rm -rf ' . escapeshellarg($this->directory));
+    }
+
+    /**
+     * Stops the busy drive with its workers: `php -S` with PHP_CLI_SERVER_WORKERS forks worker processes that outlive a
+     * terminated parent, so the workers are ended first (while they are still its children), then the parent
+     */
+    protected function stopServer(): void
+    {
+        if (!is_resource($this->serverProcess)) {
+            return;
+        }
+        $serverProcessId = (int)(proc_get_status($this->serverProcess)['pid'] ?? 0);
+        if ($serverProcessId > 0) {
+            exec('pkill -TERM -P ' . $serverProcessId . ' 2>/dev/null');
+        }
+        proc_terminate($this->serverProcess);
+        proc_close($this->serverProcess);
+        $this->serverProcess = null;
     }
 
     public function testAWaveOfThirtyFourWritersSharesTheDefaultWriteSlots(): void
@@ -69,6 +84,8 @@ class DriveWritesUnderLoadTest extends TestCase
         $environment = getenv() + ['PHP_CLI_SERVER_WORKERS' => '24', 'DRIVE_TEST_STATE' => $stateFile, 'DRIVE_TEST_SLOTS' => '4', 'DRIVE_TEST_HOLD_MS' => '300'];
         $environment['PHP_CLI_SERVER_WORKERS'] = '24';
         $this->serverProcess = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, __DIR__ . '/bin/busy-drive-router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $environment);
+        // a fatal error or an abort skips tearDown()
+        register_shutdown_function(fn() => $this->stopServer());
         $this->waitForPort($port);
 
         $callerCount = 20;
