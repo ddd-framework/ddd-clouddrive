@@ -389,6 +389,11 @@ puts translation hits below the cut beside a name hit and caps them without a wo
   answer (`false` for a missing key); `readCachedValue()` turns a miss into null. An override or test double of
   `readValueFromCache()` answers a miss with `false` like the real cache (from 2.11.1; 2.11.0 read that `false` as a
   call in flight elsewhere, so the translation never started).
+- `DriveSearchQueryTranslationService::deferTranslation()` and `DriveSearchQueryTranslationService::translateAfterResponse()`
+  translate the typed query itself (from 2.12.0). Their second parameter `$translatedQuery` is deprecated and ignored,
+  kept only so existing overrides still match; a correction goes through `deferTranslationOfCorrection()`.
+  `DriveSearchQueryTranslationService::CACHE_KEY_PREFIX` carries `CACHE_VERSION` (`clouddrive.searchQueryTranslation.v2.`):
+  a host that reads or clears the cache by key uses the constant, never the literal.
 
 A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
 
@@ -400,7 +405,8 @@ and the screen pays no model call. The agent's search keeps the rerank below.
 **Slow searches.** A screen search of `DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS` (1000) or more logs its
 stages as a warning (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`); the
 `service` stage is the drive service, which answers its own stages as the header `Server-Timing` and logs them past
-1 s (drive service docs, `operations.md` › Content index › Search latency).
+1 s (ddd-clouddrive-server 3.12.0, its `operations.md` › Content index › Search latency; an older service sends no
+header and the host's log line stands alone).
 
 The rerank (agent path, or the screen with the setting on) takes the WHOLE
 page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and, through

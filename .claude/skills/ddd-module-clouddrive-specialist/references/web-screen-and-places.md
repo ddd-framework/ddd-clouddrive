@@ -77,7 +77,7 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `driveFileSearchHitOf()` (rank class, `searchScore`, name / passage highlights, page / slide / sheet / line,
   `meaningMatchText` (a translated hit: its `translatedTerm`), `furtherMatches`, `isBelowCut`; the folders of the place
   path from the service's `folderNames`, else from the open space's folder list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,
-  `driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()` (ours ask `recognizeFilters`, `autoCorrect`,
+  `driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()` (ours ask `recognizeFilters`, `autoCorrect` (the host's admin route drops it while the query's translation is pending, from 2.12.0),
   `placeCounts`, `facets`, the reader's `timeZone` (`readerTimeZoneOf()`) and the declined filters:
   `driveSearchUnderstandingOf()`; a type or time filter without words lists its files), the answer
   `driveFileSearchAnswerOf()` (the tab's count from the service's `placeCounts` of its own place, else only for a

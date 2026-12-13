@@ -25,7 +25,7 @@
   process gives its pictures FAILED with its error output.
 - **feat: a screen search of `DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS` (1000) or more logs its stages**
   (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`); the drive service answers
-  its own stages as `Server-Timing` (the drive service release after 3.11.x).
+  its own stages as `Server-Timing` (ddd-clouddrive-server 3.12.0).
 
 Host notes: no action needed. A large caption backfill fills the drive service's CHANGE lane of the content index
 (every caption queues its files at change priority): fresh uploads wait behind it. Run backfills off-hours or at a low
