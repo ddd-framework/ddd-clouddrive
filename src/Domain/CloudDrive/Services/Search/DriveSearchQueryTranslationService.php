@@ -116,7 +116,7 @@ class DriveSearchQueryTranslationService extends Service
      */
     public function translateTypedQuery(string $query, bool $isTypingRested): DriveSearchQueryTranslation
     {
-        return $this->translateQuery($query, true, $isTypingRested);
+        return $this->translateQueryWithModelCallDecision($query, true, $isTypingRested);
     }
 
     /**
@@ -130,12 +130,21 @@ class DriveSearchQueryTranslationService extends Service
 
     /**
      * The translations of a query of at most `maxQueryWords` words and at least `minQueryLetters` letters: cached (a
-     * failure too, for a short time); a call in flight is awaited up to `deadlineMilliseconds`; else, without
-     * `$mayStartModelCall`, the query is left pending with `isAwaitingRestedQuery` (no call); with `$mayDefer`, the
-     * query is marked in flight and left pending (the caller hands it to {@see deferTranslation()}), without it the
-     * call is made at once. Empty for a longer or shorter query, without a model and without ddd-ai. Never throws.
+     * failure too, for a short time); a call in flight is awaited up to `deadlineMilliseconds`; else, with `$mayDefer`,
+     * the query is marked in flight and left pending (the caller hands it to {@see deferTranslation()}), without it
+     * the call is made at once. Empty for a longer or shorter query, without a model and without ddd-ai. Never throws.
      */
-    public function translateQuery(string $query, bool $mayDefer = false, bool $mayStartModelCall = true): DriveSearchQueryTranslation
+    public function translateQuery(string $query, bool $mayDefer = false): DriveSearchQueryTranslation
+    {
+        return $this->translateQueryWithModelCallDecision($query, $mayDefer, true);
+    }
+
+    /**
+     * {@see translateQuery()} with the decision whether this request may start the model call: without
+     * `$mayStartModelCall` a query neither cached nor in flight is left pending with `isAwaitingRestedQuery` (no call,
+     * nothing marked). The logic of both {@see translateQuery()} and {@see translateTypedQuery()}.
+     */
+    protected function translateQueryWithModelCallDecision(string $query, bool $mayDefer, bool $mayStartModelCall): DriveSearchQueryTranslation
     {
         $query = trim((string)preg_replace('/\s+/u', ' ', $query));
         $modelName = $this->readSetting('model');

@@ -398,11 +398,12 @@ answer is `queryTranslationPending` true with `queryTranslationRestMilliseconds`
 asks again after that rest time with `translateQuery=true` when the query is still the
 same; that request answers pending (the call runs after it) and the screen asks once more after about 1.5 s for the
 translated hits. A client that never sends the flag (an older screen) gets no model call from typing at all, by
-design. `translateQuery()` (third parameter `$mayStartModelCall`, default true), `applyToRequest()` and the agent's
+design. `translateQuery()` (unchanged signature), `applyToRequest()` and the agent's
 `findFiles` are not typed by a person: they translate at once as before (but `minQueryLetters` applies to them too:
 a one- or two-letter query is no longer translated on the agent's path; `minQueryLetters` 0 restores it).
-A host subclass that overrides `translateQuery()` must declare the third parameter `bool $mayStartModelCall = true`
-(PHP refuses an override with fewer parameters); one that overrides
+Both `translateQuery()` and `translateTypedQuery()` run the protected `DriveSearchQueryTranslationService::translateQueryWithModelCallDecision()`
+(`$mayStartModelCall`: false only for a typed query without the flag); an override of `translateQuery()` stays
+valid. A host that overrides
 `CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()` calls `translateTypedQuery()` with the request's
 `translateQuery`.
 Both admin search routes do this (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`,
