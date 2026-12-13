@@ -50,7 +50,13 @@ class DriveHostUrlsService extends Service
      */
     public function mintContentUrl(int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): string
     {
-        return $this->mintContentUrlOfToken($this->buildContentToken($driveNodeId, $driveFileVersionId, $purpose, $expiresAt));
+        return $this->mintContentUrlWithPrincipals($this->buildContentTokenPrincipals(), $driveNodeId, $driveFileVersionId, $purpose, $expiresAt);
+    }
+
+    /** {@see mintContentUrl()} for the principals of a whole list ({@see buildContentTokenPrincipals()}) */
+    protected function mintContentUrlWithPrincipals(DriveContentToken $contentTokenPrincipals, int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): string
+    {
+        return $this->mintContentUrlOfToken($this->buildContentTokenWithPrincipals($contentTokenPrincipals, $driveNodeId, $driveFileVersionId, $purpose, $expiresAt));
     }
 
     /**
@@ -60,7 +66,13 @@ class DriveHostUrlsService extends Service
      */
     public function mintPreviewUrl(int $driveNodeId, int $driveFileVersionId, string $derivativeKind, ?int $now = null): string
     {
-        $driveContentToken = $this->buildContentToken($driveNodeId, $driveFileVersionId, DriveContentGrant::PURPOSE_THUMBNAIL, $this->findPreviewUrlExpiresAt($now));
+        return $this->mintPreviewUrlWithPrincipals($this->buildContentTokenPrincipals(), $driveNodeId, $driveFileVersionId, $derivativeKind, $now);
+    }
+
+    /** {@see mintPreviewUrl()} for the principals of a whole list ({@see buildContentTokenPrincipals()}) */
+    protected function mintPreviewUrlWithPrincipals(DriveContentToken $contentTokenPrincipals, int $driveNodeId, int $driveFileVersionId, string $derivativeKind, ?int $now = null): string
+    {
+        $driveContentToken = $this->buildContentTokenWithPrincipals($contentTokenPrincipals, $driveNodeId, $driveFileVersionId, DriveContentGrant::PURPOSE_THUMBNAIL, $this->findPreviewUrlExpiresAt($now));
         $driveContentToken->derivativeKind = $derivativeKind;
         return $this->mintContentUrlOfToken($driveContentToken);
     }
@@ -88,19 +100,40 @@ class DriveHostUrlsService extends Service
     /** The token of a content URL for the signed-in account, the current audience and the acting account */
     protected function buildContentToken(int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): DriveContentToken
     {
-        $driveContentTokensService = $this->getDriveContentTokensService();
+        return $this->buildContentTokenWithPrincipals($this->buildContentTokenPrincipals(), $driveNodeId, $driveFileVersionId, $purpose, $expiresAt);
+    }
+
+    /**
+     * Who the host's content tokens of this call are for: the signed-in account, the current audience, the account it
+     * acts on behalf of and the acting account (a token without node, version and purpose). Each of them builds the
+     * host's call context ({@see \DDD\Domain\CloudDrive\Services\DriveCallContextProvider::buildCallContext()}), so a list resolves them once for all
+     * its URLs ({@see applyToListItems()}, {@see applyToFileCards()}) instead of once per URL.
+     */
+    protected function buildContentTokenPrincipals(): DriveContentToken
+    {
+        $driveCallContextsService = $this->getDriveCallContextsService();
+        $contentTokenPrincipals = new DriveContentToken();
+        $contentTokenPrincipals->accountId = $this->findCurrentAccountId();
+        $contentTokenPrincipals->audience = $driveCallContextsService->getCurrentAudience();
+        $contentTokenPrincipals->onBehalfOfAccountId = DriveCallContext::accountIdOfPrincipalKey($driveCallContextsService->findOnBehalfOfPrincipalKey());
+        $actingAccountId = DriveCallContext::accountIdOfPrincipalKey($driveCallContextsService->findActingPrincipalKey());
+        // impersonation: the staff member acts with the signed-in account's rights
+        $contentTokenPrincipals->actingAccountId = $actingAccountId !== null && $actingAccountId !== $contentTokenPrincipals->accountId ? $actingAccountId : null;
+        return $contentTokenPrincipals;
+    }
+
+    /** {@see buildContentToken()} for principals resolved before ({@see buildContentTokenPrincipals()}) */
+    protected function buildContentTokenWithPrincipals(DriveContentToken $contentTokenPrincipals, int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): DriveContentToken
+    {
         $driveContentToken = new DriveContentToken();
         $driveContentToken->driveNodeId = $driveNodeId;
         $driveContentToken->driveFileVersionId = $driveFileVersionId ?? 0;
         $driveContentToken->purpose = $purpose;
-        $driveCallContextsService = $this->getDriveCallContextsService();
-        $driveContentToken->accountId = $this->findCurrentAccountId();
-        $driveContentToken->audience = $driveCallContextsService->getCurrentAudience();
-        $driveContentToken->onBehalfOfAccountId = DriveCallContext::accountIdOfPrincipalKey($driveCallContextsService->findOnBehalfOfPrincipalKey());
-        $actingAccountId = DriveCallContext::accountIdOfPrincipalKey($driveCallContextsService->findActingPrincipalKey());
-        // impersonation: the staff member acts with the signed-in account's rights
-        $driveContentToken->actingAccountId = $actingAccountId !== null && $actingAccountId !== $driveContentToken->accountId ? $actingAccountId : null;
-        $driveContentToken->expiresAt = $expiresAt ?? (time() + $driveContentTokensService->getTokenLifetimeSeconds());
+        $driveContentToken->accountId = $contentTokenPrincipals->accountId;
+        $driveContentToken->audience = $contentTokenPrincipals->audience;
+        $driveContentToken->onBehalfOfAccountId = $contentTokenPrincipals->onBehalfOfAccountId;
+        $driveContentToken->actingAccountId = $contentTokenPrincipals->actingAccountId;
+        $driveContentToken->expiresAt = $expiresAt ?? (time() + $this->getDriveContentTokensService()->getTokenLifetimeSeconds());
         return $driveContentToken;
     }
 
@@ -125,30 +158,50 @@ class DriveHostUrlsService extends Service
     /**
      * The thumbnail URL of every list item that shows a released raster image (JPEG, PNG, GIF, WebP); the fetch checks
      * the rights and the variant rule again. With READY previews ({@see applyPreviewUrlsToListItem()}) the thumbnail is
-     * the 320 px preview and `tileUrl` / `previewUrl` are set; otherwise the original as before
+     * the 320 px preview and `tileUrl` / `previewUrl` are set; otherwise the original as before. Who the tokens are for
+     * is resolved once for the list ({@see buildContentTokenPrincipals()})
      */
     public function applyToListItems(?DriveNodeListItems $driveNodeListItems): void
     {
         if ($driveNodeListItems === null) {
             return;
         }
+        $contentTokenPrincipals = null;
         foreach ($driveNodeListItems->getElements() as $driveNodeListItem) {
-            $this->applyToListItem($driveNodeListItem);
+            if (!static::isListItemWithoutUrls($driveNodeListItem)) {
+                $contentTokenPrincipals ??= $this->buildContentTokenPrincipals();
+                $this->applyToListItemWithPrincipals($driveNodeListItem, $contentTokenPrincipals);
+            }
         }
     }
 
     public function applyToListItem(?DriveNodeListItem $driveNodeListItem): void
     {
-        if ($driveNodeListItem === null || ($driveNodeListItem->thumbnailUrl ?? null) !== null || $driveNodeListItem->nodeType !== DriveNode::NODE_TYPE_FILE) {
+        if ($driveNodeListItem === null || static::isListItemWithoutUrls($driveNodeListItem)) {
             return;
         }
-        if ($this->applyPreviewUrlsToListItem($driveNodeListItem)) {
+        $this->applyToListItemWithPrincipals($driveNodeListItem, $this->buildContentTokenPrincipals());
+    }
+
+    /** {@see applyToListItem()} for principals resolved before ({@see buildContentTokenPrincipals()}) */
+    protected function applyToListItemWithPrincipals(DriveNodeListItem $driveNodeListItem, DriveContentToken $contentTokenPrincipals): void
+    {
+        if (static::isListItemWithoutUrls($driveNodeListItem)) {
+            return;
+        }
+        if ($this->applyPreviewUrlsToListItemWithPrincipals($driveNodeListItem, $contentTokenPrincipals)) {
             return;
         }
         if ($driveNodeListItem->scanStatus !== self::SCAN_STATUS_CLEAN || !UntrustedContentHeaders::isInlineContentType($driveNodeListItem->contentType)) {
             return;
         }
-        $driveNodeListItem->thumbnailUrl = $this->mintContentUrl($driveNodeListItem->id, null, DriveContentGrant::PURPOSE_THUMBNAIL);
+        $driveNodeListItem->thumbnailUrl = $this->mintContentUrlWithPrincipals($contentTokenPrincipals, $driveNodeListItem->id, null, DriveContentGrant::PURPOSE_THUMBNAIL);
+    }
+
+    /** A folder, or a file whose thumbnail URL is set already: the list item gets no URL */
+    protected static function isListItemWithoutUrls(DriveNodeListItem $driveNodeListItem): bool
+    {
+        return ($driveNodeListItem->thumbnailUrl ?? null) !== null || $driveNodeListItem->nodeType !== DriveNode::NODE_TYPE_FILE;
     }
 
     /**
@@ -159,21 +212,40 @@ class DriveHostUrlsService extends Service
      */
     public function applyPreviewUrlsToListItem(DriveNodeListItem $driveNodeListItem): bool
     {
-        if ($driveNodeListItem->previewState !== self::PREVIEW_STATE_READY || $driveNodeListItem->previewVersionId === null || $driveNodeListItem->previewKinds === []) {
+        if (!static::hasReadyPreviews($driveNodeListItem->previewState, $driveNodeListItem->previewVersionId, $driveNodeListItem->previewKinds)) {
+            return false;
+        }
+        return $this->applyPreviewUrlsToListItemWithPrincipals($driveNodeListItem, $this->buildContentTokenPrincipals());
+    }
+
+    /** {@see applyPreviewUrlsToListItem()} for principals resolved before ({@see buildContentTokenPrincipals()}) */
+    protected function applyPreviewUrlsToListItemWithPrincipals(DriveNodeListItem $driveNodeListItem, DriveContentToken $contentTokenPrincipals): bool
+    {
+        if (!static::hasReadyPreviews($driveNodeListItem->previewState, $driveNodeListItem->previewVersionId, $driveNodeListItem->previewKinds)) {
             return false;
         }
         $now = time();
         $previewKinds = $driveNodeListItem->previewKinds;
         if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true) && UntrustedContentHeaders::isInlineContentType($driveNodeListItem->contentType)) {
-            $driveNodeListItem->thumbnailUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
+            $driveNodeListItem->thumbnailUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
         }
         if (in_array(DriveContentToken::DERIVATIVE_TILE, $previewKinds, true)) {
-            $driveNodeListItem->tileUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
+            $driveNodeListItem->tileUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
         }
         if (in_array(DriveContentToken::DERIVATIVE_PREVIEW, $previewKinds, true)) {
-            $driveNodeListItem->previewUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
+            $driveNodeListItem->previewUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
         }
         return ($driveNodeListItem->thumbnailUrl ?? null) !== null;
+    }
+
+    /**
+     * Whether an item's previews are made: READY, with the version they belong to and at least one kind
+     *
+     * @param string[]|null $previewKinds
+     */
+    protected static function hasReadyPreviews(?string $previewState, ?int $previewVersionId, ?array $previewKinds): bool
+    {
+        return $previewState === self::PREVIEW_STATE_READY && $previewVersionId !== null && $previewKinds !== null && $previewKinds !== [];
     }
 
     /** Download, inline and thumbnail URLs of every readable file card, and the deep link of every card */
@@ -182,29 +254,54 @@ class DriveHostUrlsService extends Service
         if ($driveFileCards === null) {
             return;
         }
+        $contentTokenPrincipals = null;
         foreach ($driveFileCards->getElements() as $driveFileCard) {
-            $this->applyToFileCard($driveFileCard);
+            $contentTokenPrincipals ??= static::isFileCardWithContentUrls($driveFileCard) ? $this->buildContentTokenPrincipals() : null;
+            $this->applyToFileCardWithPrincipals($driveFileCard, $contentTokenPrincipals);
         }
     }
 
     public function applyToFileCard(DriveFileCard $driveFileCard): void
     {
-        $driveNodeId = preg_match('#^drive/(\d+)$#', $driveFileCard->reference, $referenceMatches) === 1 ? (int)$referenceMatches[1] : null;
+        $this->applyToFileCardWithPrincipals($driveFileCard, static::isFileCardWithContentUrls($driveFileCard) ? $this->buildContentTokenPrincipals() : null);
+    }
+
+    /**
+     * {@see applyToFileCard()} for principals resolved before ({@see buildContentTokenPrincipals()}); null: resolved here
+     * when the card gets content URLs
+     */
+    protected function applyToFileCardWithPrincipals(DriveFileCard $driveFileCard, ?DriveContentToken $contentTokenPrincipals): void
+    {
+        $driveNodeId = static::findNodeIdOfFileCard($driveFileCard);
         if ($driveNodeId === null) {
             return;
         }
         $driveFileCard->adminLink ??= $this->buildAdminLink($driveFileCard->driveSpaceId, $driveNodeId, $driveFileCard->isFolder ? $driveNodeId : null, $driveFileCard->path);
-        if ($driveFileCard->isFolder || in_array($driveFileCard->state, self::CARD_STATES_WITHOUT_CONTENT, true) || $driveFileCard->downloadUrl !== null) {
+        if (!static::isFileCardWithContentUrls($driveFileCard)) {
             return;
         }
+        $contentTokenPrincipals ??= $this->buildContentTokenPrincipals();
         $expiresAt = time() + $this->getDriveContentTokensService()->getTokenLifetimeSeconds();
-        $driveFileCard->downloadUrl = $this->mintContentUrl($driveNodeId, null, DriveContentGrant::PURPOSE_DOWNLOAD, $expiresAt);
-        $driveFileCard->inlineUrl = $this->mintContentUrl($driveNodeId, null, DriveContentGrant::PURPOSE_INLINE, $expiresAt);
+        $driveFileCard->downloadUrl = $this->mintContentUrlWithPrincipals($contentTokenPrincipals, $driveNodeId, null, DriveContentGrant::PURPOSE_DOWNLOAD, $expiresAt);
+        $driveFileCard->inlineUrl = $this->mintContentUrlWithPrincipals($contentTokenPrincipals, $driveNodeId, null, DriveContentGrant::PURPOSE_INLINE, $expiresAt);
         $driveFileCard->urlsExpireAt = DateTime::fromTimestamp($expiresAt);
         if (UntrustedContentHeaders::isInlineContentType($driveFileCard->contentType)) {
             $driveFileCard->thumbnailUrl = $driveFileCard->inlineUrl;
         }
-        $this->applyPreviewUrlsToFileCard($driveFileCard, $driveNodeId);
+        $this->applyPreviewUrlsToFileCardWithPrincipals($driveFileCard, $driveNodeId, $contentTokenPrincipals);
+    }
+
+    /** The node id of a card's reference `drive/<id>`; null for any other reference */
+    protected static function findNodeIdOfFileCard(DriveFileCard $driveFileCard): ?int
+    {
+        return preg_match('#^drive/(\d+)$#', $driveFileCard->reference, $referenceMatches) === 1 ? (int)$referenceMatches[1] : null;
+    }
+
+    /** A readable file card of the drive without its URLs yet: it gets download, inline and preview URLs */
+    protected static function isFileCardWithContentUrls(DriveFileCard $driveFileCard): bool
+    {
+        return static::findNodeIdOfFileCard($driveFileCard) !== null && !$driveFileCard->isFolder
+            && !in_array($driveFileCard->state, self::CARD_STATES_WITHOUT_CONTENT, true) && $driveFileCard->downloadUrl === null;
     }
 
     /**
@@ -213,19 +310,28 @@ class DriveHostUrlsService extends Service
      */
     public function applyPreviewUrlsToFileCard(DriveFileCard $driveFileCard, int $driveNodeId): void
     {
-        if ($driveFileCard->previewState !== self::PREVIEW_STATE_READY || $driveFileCard->previewVersionId === null || $driveFileCard->previewKinds === []) {
+        if (!static::hasReadyPreviews($driveFileCard->previewState, $driveFileCard->previewVersionId, $driveFileCard->previewKinds)) {
+            return;
+        }
+        $this->applyPreviewUrlsToFileCardWithPrincipals($driveFileCard, $driveNodeId, $this->buildContentTokenPrincipals());
+    }
+
+    /** {@see applyPreviewUrlsToFileCard()} for principals resolved before ({@see buildContentTokenPrincipals()}) */
+    protected function applyPreviewUrlsToFileCardWithPrincipals(DriveFileCard $driveFileCard, int $driveNodeId, DriveContentToken $contentTokenPrincipals): void
+    {
+        if (!static::hasReadyPreviews($driveFileCard->previewState, $driveFileCard->previewVersionId, $driveFileCard->previewKinds)) {
             return;
         }
         $now = time();
         $previewKinds = $driveFileCard->previewKinds;
         if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true) && UntrustedContentHeaders::isInlineContentType($driveFileCard->contentType)) {
-            $driveFileCard->thumbnailUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
+            $driveFileCard->thumbnailUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
         }
         if (in_array(DriveContentToken::DERIVATIVE_TILE, $previewKinds, true)) {
-            $driveFileCard->tileUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
+            $driveFileCard->tileUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_TILE, $now);
         }
         if (in_array(DriveContentToken::DERIVATIVE_PREVIEW, $previewKinds, true)) {
-            $driveFileCard->previewUrl = $this->mintPreviewUrl($driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
+            $driveFileCard->previewUrl = $this->mintPreviewUrlWithPrincipals($contentTokenPrincipals, $driveNodeId, $driveFileCard->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
         }
     }
 

@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace DDD\Tests\CloudDrive\Unit\Presentation;
 
+use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCards;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Services\DriveCallContextProvider;
+use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
@@ -203,6 +208,92 @@ class DrivePreviewUrlsUnitTest extends TestCase
     }
 
     /** @param string[] $previewKinds */
+    public function testAListOfSixtyPicturesResolvesWhoItsUrlsAreForOnce(): void
+    {
+        $countingProvider = new class implements DriveCallContextProvider {
+            public int $buildCount = 0;
+
+            public function buildCallContext(?Account $authAccount): DriveCallContext
+            {
+                $this->buildCount++;
+                $driveCallContext = new DriveCallContext();
+                $driveCallContext->audience = DriveCallContext::AUDIENCE_SHARED;
+                $driveCallContext->principalKey = DriveCallContext::principalKeyOfAccount(9);
+                $driveCallContext->onBehalfOfPrincipalKey = DriveCallContext::principalKeyOfAccount(5);
+                return $driveCallContext;
+            }
+
+            public function buildOwnDriveScopeKey(int $ownerAccountId): string
+            {
+                return 'agentDrive:account:' . $ownerAccountId;
+            }
+        };
+        $driveCallContextsService = new class ($countingProvider) extends DriveCallContextsService {
+            public function __construct(protected DriveCallContextProvider $testProvider)
+            {
+            }
+
+            public function getDriveCallContextProvider(): DriveCallContextProvider
+            {
+                return $this->testProvider;
+            }
+        };
+        $driveHostUrlsService = new class ($driveCallContextsService) extends DriveHostUrlsService {
+            public function __construct(protected DriveCallContextsService $testContexts)
+            {
+            }
+
+            protected function getDriveCallContextsService(): DriveCallContextsService
+            {
+                return $this->testContexts;
+            }
+
+            protected function findCurrentAccountId(): ?int
+            {
+                return 5;
+            }
+        };
+        $driveNodeListItems = new DriveNodeListItems();
+        for ($itemNumber = 1; $itemNumber <= 60; $itemNumber++) {
+            $driveNodeListItem = $this->buildListItem('READY', ['THUMBNAIL', 'TILE', 'PREVIEW']);
+            $driveNodeListItem->id = $itemNumber;
+            $driveNodeListItems->add($driveNodeListItem);
+        }
+        $driveFileCards = new DriveFileCards();
+        for ($cardNumber = 1; $cardNumber <= 20; $cardNumber++) {
+            $driveFileCard = new DriveFileCard();
+            $driveFileCard->reference = 'drive/' . $cardNumber;
+            $driveFileCard->contentType = 'image/jpeg';
+            $driveFileCards->add($driveFileCard);
+        }
+
+        $driveHostUrlsService->applyToListItems($driveNodeListItems);
+        $this->assertSame(3, $countingProvider->buildCount, 'account, on behalf of and acting account: once for the list, not once per URL');
+        $driveHostUrlsService->applyToFileCards($driveFileCards);
+        $this->assertSame(6, $countingProvider->buildCount, 'once for the cards');
+
+        foreach ($driveNodeListItems->getElements() as $driveNodeListItem) {
+            foreach ([$driveNodeListItem->thumbnailUrl, $driveNodeListItem->tileUrl, $driveNodeListItem->previewUrl] as $previewUrl) {
+                $driveContentToken = $this->readTokenOfUrl((string)$previewUrl);
+                $this->assertSame($driveNodeListItem->id, $driveContentToken?->driveNodeId);
+                $this->assertSame([5, DriveCallContext::AUDIENCE_SHARED, 5, 9], [$driveContentToken->accountId, $driveContentToken->audience, $driveContentToken->onBehalfOfAccountId, $driveContentToken->actingAccountId]);
+            }
+        }
+        foreach ($driveFileCards->getElements() as $driveFileCard) {
+            $driveContentToken = $this->readTokenOfUrl((string)$driveFileCard->downloadUrl);
+            $this->assertSame('drive/' . $driveContentToken?->driveNodeId, $driveFileCard->reference);
+            $this->assertSame([5, DriveCallContext::AUDIENCE_SHARED, 5, 9], [$driveContentToken->accountId, $driveContentToken->audience, $driveContentToken->onBehalfOfAccountId, $driveContentToken->actingAccountId]);
+        }
+
+        $foldersOnly = new DriveNodeListItems();
+        $folderListItem = new DriveNodeListItem();
+        $folderListItem->id = 99;
+        $folderListItem->nodeType = DriveNode::NODE_TYPE_FOLDER;
+        $foldersOnly->add($folderListItem);
+        $driveHostUrlsService->applyToListItems($foldersOnly);
+        $this->assertSame(6, $countingProvider->buildCount, 'a list without files resolves nobody');
+    }
+
     protected function buildListItem(?string $previewState, array $previewKinds): DriveNodeListItem
     {
         $driveNodeListItem = new DriveNodeListItem();

@@ -17,6 +17,15 @@
   `srcset`, so a tile of up to about 320 px at pixel density 1 takes the 320 px thumbnail instead of the 960 px tile.
 - test: the host's content route keeps the service's `Cache-Control: private, max-age, immutable` and `ETag` of a
   preview and answers its 304.
+- **fix: a folder of pictures lists without a call context per URL.** `DriveHostUrlsService::applyToListItems()` and
+  `applyToFileCards()` minted every content and preview URL with its own lookup of who it is for (account, audience,
+  on behalf of, acting account), and each lookup built the host's call context
+  (`DriveCallContextProvider::buildCallContext()`): 3 per URL, 542 for a page of 60 pictures with THUMBNAIL, TILE and
+  PREVIEW. A host whose provider reads the account's roles and grants paid that on every children call (about 2.8 s
+  for one folder). The principals are now resolved once per list (3 builds, 5 for the whole children call); the tokens
+  carry the same claims as before. Measured through the host's route with a 5 ms provider: 3.4 s before, 0.16 s after.
+  A subclass that overrides `buildContentToken()` is still used for single URLs (`mintContentUrl()`, a grant, one list
+  item); for lists override `buildContentTokenPrincipals()` / `buildContentTokenWithPrincipals()`.
 
 ### Document previews
 

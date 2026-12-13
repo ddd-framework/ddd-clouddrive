@@ -300,7 +300,10 @@ their purpose.
 
 **Downloads.** A grant, file card or list item carries the host's content URL
 (`<contentUrlPrefix>/<jwt>`, `DriveContentTokensService`, lifetime `transfer.tokenLifetimeSeconds`, a purpose JWT of
-Core's `JWTPayload` with a key derived from `APP_SECURITY_JWT_SIGNING_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`). It needs no cookie
+Core's `JWTPayload` with a key derived from `APP_SECURITY_JWT_SIGNING_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`;
+a list's URLs by `DriveHostUrlsService::applyToListItems()` / `applyToFileCards()`, which resolve who the tokens are for —
+account, audience, on behalf of, acting account: three builds of the host's call context — once for the list,
+`buildContentTokenPrincipals()`, not once per URL). It needs no cookie
 or `Authorization`, so it works in `<img>`, `<video>` and links. On **every** request, every range request included,
 `DriveContentStreamsService::createContentStreamResponse()` reads the token, builds the token account's current call
 context and asks the service for a fresh 60-second delivery (a right withdrawn since the URL was made refuses the next
