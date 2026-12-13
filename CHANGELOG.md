@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### `isReadByOcr` is not known past the passage limit
+
+- **fix: `DriveNodeListItem::$isReadByOcr` is `?bool`, null by default**: false said "not read by OCR" also for a hit
+  whose text the service did not read (past its passage limit), so a scan found by OCR words showed as no scan. null
+  is "not known"; false only when the service read the text. The web type was `boolean | null` already.
+
+  Host notes: code reading `isReadByOcr === false` as "no scan" treats null as not known.
+
 ### File search screen: release 2 fields, skipped counts, filter-only drives
 
 - The screen hook passes the search answer's `originalQueryHadNoHits`, `orderedBy`, `bestMeaningSimilarity` /

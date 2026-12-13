@@ -660,7 +660,7 @@ export interface DriveNodeListItem {
   isBelowCut?: boolean | null;
   /** The part of a picture's machine caption the query matched (foreign text: show as text). */
   meaningMatchText?: string | null;
-  /** The passage's page was read by OCR (may hold reading errors). */
+  /** The passage's page was read by OCR (may hold reading errors); null: not known (a hit past the passage limit). */
   isReadByOcr?: boolean | null;
   /** Which part a content hit matched: PASSAGE or DESCRIPTION (name, path, description, tags); null for name hits. */
   matchedPart?: 'PASSAGE' | 'DESCRIPTION' | string | null;

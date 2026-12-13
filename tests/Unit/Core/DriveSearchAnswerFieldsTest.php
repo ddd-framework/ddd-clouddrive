@@ -77,7 +77,7 @@ class DriveSearchAnswerFieldsTest extends DriveClientServicesTestCase
         $this->assertTrue($items[2]->isBelowCut);
         $this->assertSame('Karteikarten auf einem Tisch.', $items[2]->meaningMatchText, 'the matched part of a picture\'s caption');
         $this->assertTrue($items[1]->isReadByOcr);
-        $this->assertFalse($items[0]->isReadByOcr);
+        $this->assertNull($items[0]->isReadByOcr, 'not answered: not known');
         $this->assertSame(4, $driveSearchResult->unreadableFileCount);
         parse_str((string)parse_url($this->requests[0]['url'], PHP_URL_QUERY), $query);
         $this->assertSame('true', $query['includeBelowCut'] ?? null);

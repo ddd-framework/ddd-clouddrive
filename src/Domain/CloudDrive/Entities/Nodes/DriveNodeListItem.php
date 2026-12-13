@@ -280,10 +280,11 @@ class DriveNodeListItem extends ValueObject
     public ?string $meaningMatchText = null;
 
     /**
-     * @var bool The passage's page was read by OCR (a scanned page without text layer): its words may hold reading
-     *     errors; false for every other hit and from services without OCR
+     * @var bool|null The passage's page was read by OCR (a scanned page without text layer): its words may hold reading
+     *     errors; false when the service read the hit's text and it was no OCR; null when not known (a hit past the
+     *     service's passage limit, whose text was not read; a listing; a service without OCR)
      */
-    public bool $isReadByOcr = false;
+    public ?bool $isReadByOcr = null;
 
     /**
      * @var DriveTextRange|null Where {@see $meaningMatchText} lies in {@see $passage} (UTF-16 code units: the indices of

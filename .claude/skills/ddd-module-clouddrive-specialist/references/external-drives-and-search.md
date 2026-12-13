@@ -313,7 +313,8 @@ Every content search looks at names, words and meaning; the scope only says wher
 
 **Read by OCR, matched captions, unreadable files** (filled by drive services with OCR and captions; an older service
 leaves them at their defaults): `DriveNodeListItem::$isReadByOcr` (the passage comes from a scanned page the service
-read by OCR; `page` is that page), `DriveNodeListItem::$meaningMatchText` (a MEANING hit of a picture: the part of its
+read by OCR; `page` is that page; false: its text was read and was no OCR; null: not known, e.g. a hit past the
+service's passage limit, whose text the service did not read), `DriveNodeListItem::$meaningMatchText` (a MEANING hit of a picture: the part of its
 machine caption that matched), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read:
 scans OCR could not read, damaged or locked documents; null when the service does not count).
 
