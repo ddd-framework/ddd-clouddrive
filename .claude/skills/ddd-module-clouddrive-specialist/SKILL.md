@@ -87,7 +87,10 @@ type policies, space kinds, retention, the object store, the drive's tables and 
    authentication, `transfer.contentUrlPrefix`); with AgentConnections `CloudDriveExternalControllerTrait`
    (`#[Route('/common/cloudDrive/external')]`).
 6. **x-accel only:** the internal nginx location described in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet: it proxies
-   to the service's `/drive-content/`, sets the credential, redacts the token in its log.
+   to the service's `/drive-content/`, sets the credential, redacts the token in its log, and passes the call class
+   copied in the rewrite phase: `set $drive_call_class $upstream_http_x_drive_call_class;` then
+   `proxy_set_header X-Drive-Call-Class $drive_call_class;` (the one-line form sends nothing; troubleshooting row
+   "thumbnails of a folder page answer 429").
 7. **Personal folders:** `CloudDrive.settings.personalFolders` names the root folders with people's own data.
 8. **Frontend** (npm `@mgamadeus/ddd-clouddrive`, same version; `@mgamadeus/ddd-admin-ui` 0.15, for `./canvas`
    `@mgamadeus/ddd-agents` 0.17 up to 2.x): `.` `createCloudDriveApi({ …, externalApiPrefix })`, `./screen` `CloudDriveScreen`,
