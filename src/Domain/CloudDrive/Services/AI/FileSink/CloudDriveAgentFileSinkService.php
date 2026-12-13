@@ -11,6 +11,7 @@ use DDD\Domain\AI\Entities\Files\AgentStoredFile;
 use DDD\Domain\AI\Services\AgentSpaces\AgentSpacesService;
 use DDD\Domain\AI\Services\Files\AgentFileSink;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Entities\AI\FileSink\DriveAgentFileSinkWriteSlot;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -20,11 +21,13 @@ use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\AccountsService;
+use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\Service;
 use stdClass;
 use Throwable;
@@ -44,6 +47,14 @@ use Throwable;
  * Rights: USER as the context's operator (the host provider's context of that account; never as nobody); the scratch
  * drive of an eval case runs SYSTEM `system:agent-file-sink`. A file the drive refuses (type policy, quota, largest
  * file, a conflict) is a refused answer; a drive that fails throws.
+ *
+ * Write slots: a wave of tool runs (up to `AI.concurrency.maxConcurrentToolRuns` of ddd-agents, 12) storing pictures
+ * at once would hold most of the drive service's slots — the complete waits for the scan inside the call — and leave
+ * none for the agent's shell and the person's reads. A store therefore takes one of the host's
+ * `CloudDrive.settings.agentFileSink.maxConcurrentWrites` write slots first (default
+ * {@see DEFAULT_MAX_CONCURRENT_WRITES}; cache locks, across the host's processes), waiting up to `writeSlotWaitSeconds`
+ * (default {@see DEFAULT_WRITE_SLOT_WAIT_SECONDS}) for one; after that wait, or without a cache that holds locks, it
+ * writes without a slot (the client waits for a busy drive itself, `DriveServiceClient`).
  */
 class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
 {
@@ -62,6 +73,18 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
     /** @var int Characters of the description */
     public const int MAX_DESCRIPTION_CHARACTERS = 2000;
 
+    /** @var int Stores of the host that write to the drive at once (`agentFileSink.maxConcurrentWrites`; 0 = no limit) */
+    public const int DEFAULT_MAX_CONCURRENT_WRITES = 4;
+
+    /** @var int The longest wait of a store for a write slot (`agentFileSink.writeSlotWaitSeconds`) */
+    public const int DEFAULT_WRITE_SLOT_WAIT_SECONDS = 60;
+
+    /** @var string The lock key prefix of the write slots (`<prefix><index>`) */
+    public const string WRITE_SLOT_LOCK_KEY_PREFIX = 'clouddrive_agent_file_sink_write_slot_';
+
+    /** @var int The pause between two looks for a free write slot, in milliseconds (with jitter) */
+    public const int WRITE_SLOT_POLL_MILLISECONDS = 250;
+
     public function storeFile(AgentFileToStore $agentFileToStore, AgentFileSinkContext $agentFileSinkContext): AgentStoredFile
     {
         if ((int)($agentFileSinkContext->agentSpaceId ?? 0) <= 0 && trim((string)($agentFileSinkContext->workspaceKey ?? '')) === '') {
@@ -78,7 +101,98 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink
         if ($driveSpace === null) {
             return AgentStoredFile::refused('the agent space has no drive to keep the file in');
         }
-        return $this->runInSinkContext($agentFileSinkContext, $this->storeFileInSpace(...), $driveSpace, $folderPath, $agentFileToStore);
+        $driveAgentFileSinkWriteSlot = $this->acquireWriteSlot(max(0, $agentFileToStore->scanWaitSeconds));
+        try {
+            return $this->runInSinkContext($agentFileSinkContext, $this->storeFileInSpace(...), $driveSpace, $folderPath, $agentFileToStore);
+        } finally {
+            $this->releaseWriteSlot($driveAgentFileSinkWriteSlot);
+        }
+    }
+
+    /** The stores of the host that write to the drive at once (`CloudDrive.settings.agentFileSink.maxConcurrentWrites`); 0 = no limit */
+    public function getMaxConcurrentWrites(): int
+    {
+        return max(0, (int)($this->getAgentFileSinkSetting('maxConcurrentWrites') ?? static::DEFAULT_MAX_CONCURRENT_WRITES));
+    }
+
+    /** The longest wait of a store for a write slot in milliseconds (`CloudDrive.settings.agentFileSink.writeSlotWaitSeconds`) */
+    public function getWriteSlotWaitMilliseconds(): int
+    {
+        return (int)max(0.0, (float)($this->getAgentFileSinkSetting('writeSlotWaitSeconds') ?? static::DEFAULT_WRITE_SLOT_WAIT_SECONDS) * 1000);
+    }
+
+    /** A value of `CloudDrive.settings.agentFileSink`; null when it is not set */
+    protected function getAgentFileSinkSetting(string $name): mixed
+    {
+        $agentFileSinkSettings = Config::get('CloudDrive.settings.agentFileSink');
+        return is_array($agentFileSinkSettings) ? ($agentFileSinkSettings[$name] ?? null) : null;
+    }
+
+    /**
+     * One of the host's write slots: the first free of `maxConcurrentWrites` cache locks, looked for again every
+     * {@see WRITE_SLOT_POLL_MILLISECONDS} up to `writeSlotWaitSeconds`; the lock lives the store's scan wait plus two
+     * minutes (a crashed store frees its slot by itself). Null = the store writes without a slot: no limit set, no
+     * cache that holds locks, or the wait ran out (logged as a warning).
+     */
+    public function acquireWriteSlot(int $scanWaitSeconds = 0): ?DriveAgentFileSinkWriteSlot
+    {
+        $maxConcurrentWrites = $this->getMaxConcurrentWrites();
+        $lockCache = $maxConcurrentWrites > 0 ? $this->getWriteSlotLockCache() : null;
+        if ($lockCache === null || (method_exists($lockCache, 'canHoldLocks') && !$lockCache->canHoldLocks())) {
+            return null;
+        }
+        $lockSeconds = $scanWaitSeconds + 120;
+        $waitMilliseconds = $this->getWriteSlotWaitMilliseconds();
+        $waitedMilliseconds = 0;
+        $firstSlotIndex = random_int(0, $maxConcurrentWrites - 1);
+        while (true) {
+            for ($offset = 0; $offset < $maxConcurrentWrites; $offset++) {
+                $lockKey = static::WRITE_SLOT_LOCK_KEY_PREFIX . (($firstSlotIndex + $offset) % $maxConcurrentWrites);
+                $lockToken = $lockCache->acquireLock($lockKey, $lockSeconds);
+                if ($lockToken !== null) {
+                    return DriveAgentFileSinkWriteSlot::create($lockKey, $lockToken);
+                }
+            }
+            if ($waitedMilliseconds >= $waitMilliseconds) {
+                DDDService::instance()->getLogger()->warning('[CloudDrive] agent file sink: no free write slot after the wait; the file is written without one', [
+                    'maxConcurrentWrites' => $maxConcurrentWrites,
+                    'waitedMilliseconds' => $waitedMilliseconds,
+                ]);
+                return null;
+            }
+            $pauseMilliseconds = min($waitMilliseconds - $waitedMilliseconds, (int)round(static::WRITE_SLOT_POLL_MILLISECONDS * (0.5 + mt_rand(0, 1000) / 1000)));
+            $this->waitForWriteSlot(max(1, $pauseMilliseconds));
+            $waitedMilliseconds += max(1, $pauseMilliseconds);
+        }
+    }
+
+    /** Frees a write slot with its own token (a slot another store took after its lock ran out stays); never throws */
+    public function releaseWriteSlot(?DriveAgentFileSinkWriteSlot $driveAgentFileSinkWriteSlot): void
+    {
+        if ($driveAgentFileSinkWriteSlot === null) {
+            return;
+        }
+        try {
+            $this->getWriteSlotLockCache()?->releaseLock($driveAgentFileSinkWriteSlot->lockKey, $driveAgentFileSinkWriteSlot->lockToken);
+        } catch (Throwable $releaseFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] agent file sink: a write slot could not be released (its lock runs out by itself)', ['reason' => mb_substr($releaseFailure->getMessage(), 0, 300)]);
+        }
+    }
+
+    /** The cache that holds the write slots (Redis across hosts, APCu on one; a test hands in its own); null = none */
+    protected function getWriteSlotLockCache(): ?Cache
+    {
+        try {
+            return Cache::instance(Cache::isGroupConfigured(Cache::CACHE_GROUP_REDIS) ? Cache::CACHE_GROUP_REDIS : Cache::CACHE_GROUP_APC);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** The pause before the next look for a free write slot (a test records it) */
+    protected function waitForWriteSlot(int $pauseMilliseconds): void
+    {
+        usleep($pauseMilliseconds * 1000);
     }
 
     /**

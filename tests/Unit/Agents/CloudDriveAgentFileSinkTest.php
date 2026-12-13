@@ -10,6 +10,8 @@ use DDD\Domain\AI\Entities\Files\AgentStoredFile;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Services\AI\FileSink\CloudDriveAgentFileSinkService;
 use DDD\Modules\CloudDrive\CloudDriveModule;
+use DDD\Tests\CloudDrive\Unit\Agents\Support\SlotLimitedAgentFileSinkService;
+use DDD\Tests\CloudDrive\Unit\Feed\Fakes\InMemoryLockCache;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -31,6 +33,40 @@ class CloudDriveAgentFileSinkTest extends TestCase
         $namespacesRequiringClasses = CloudDriveModule::getNamespacesRequiringClasses();
         $this->assertSame(CloudDriveModule::AGENT_FILE_SINK_CLASS, $namespacesRequiringClasses['DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\'] ?? null);
         $this->assertTrue(interface_exists(CloudDriveModule::AGENT_FILE_SINK_CLASS));
+    }
+
+    public function testAWaveOfStoresSharesTheHostsWriteSlots(): void
+    {
+        $inMemoryLockCache = new InMemoryLockCache();
+        $sink = new SlotLimitedAgentFileSinkService($inMemoryLockCache);
+        $firstSlot = $sink->acquireWriteSlot(30);
+        $secondSlot = $sink->acquireWriteSlot();
+        $this->assertNotNull($firstSlot);
+        $this->assertNotNull($secondSlot);
+        $this->assertNotSame($firstSlot->lockKey, $secondSlot->lockKey);
+        $this->assertCount(2, $inMemoryLockCache->lockTokensByKey);
+
+        // a third store waits up to writeSlotWaitSeconds, then writes without a slot (the client waits for a busy drive)
+        $this->assertNull($sink->acquireWriteSlot());
+        $this->assertNotEmpty($sink->writeSlotPauses);
+        $this->assertSame(1000, array_sum($sink->writeSlotPauses), 'the wait ends at writeSlotWaitSeconds');
+
+        $sink->releaseWriteSlot($firstSlot);
+        $this->assertCount(1, $inMemoryLockCache->lockTokensByKey);
+        $thirdSlot = $sink->acquireWriteSlot();
+        $this->assertSame($firstSlot->lockKey, $thirdSlot?->lockKey, 'a released slot is taken again');
+        $sink->releaseWriteSlot(null);
+    }
+
+    public function testWithoutALimitOrALockCacheAStoreTakesNoSlot(): void
+    {
+        $inMemoryLockCache = new InMemoryLockCache();
+        $this->assertNull((new SlotLimitedAgentFileSinkService($inMemoryLockCache, 0))->acquireWriteSlot());
+        $inMemoryLockCache->isLockCapable = false;
+        $this->assertNull((new SlotLimitedAgentFileSinkService($inMemoryLockCache))->acquireWriteSlot());
+        $this->assertSame([], $inMemoryLockCache->lockTokensByKey);
+        $this->assertSame(CloudDriveAgentFileSinkService::DEFAULT_MAX_CONCURRENT_WRITES, (new SlotLimitedAgentFileSinkService($inMemoryLockCache, null))->getMaxConcurrentWrites());
+        $this->assertLessThan(14 - 3, CloudDriveAgentFileSinkService::DEFAULT_MAX_CONCURRENT_WRITES, 'below the background slots of one drive pod');
     }
 
     public function testOnlyPlainVisibleFoldersAreAccepted(): void

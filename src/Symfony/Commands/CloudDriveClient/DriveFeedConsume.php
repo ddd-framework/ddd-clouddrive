@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Symfony\Commands\CloudDriveClient;
 
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveTenantUnavailableException;
 use DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService;
 use DDD\Infrastructure\Cache\Cache;
@@ -26,7 +27,11 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * says so once and looks again every `--haltedSleepSeconds` — a reset lets it go on without a restart, and a process
  * manager never sees a crash loop. A multi-tenant service's 503 `TENANT_UNAVAILABLE` (the host's tenant is out there for
  * a while) is the same for a while: a single run ends with failure and says so; a worker says so once, waits
- * (`Retry-After`, at least {@see MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS}) and reads on; the cursor never moves.
+ * (`Retry-After`, at least {@see MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS}) and reads on; the cursor never moves. A busy
+ * or restarting service (no free slot, 502/503/504 after the client's own wait,
+ * {@see DriveServiceUnavailableException::isTransientRefusal()}) is a warning, never a CRITICAL crash: a single run
+ * ends with failure and says so, a worker says so once and waits with a growing pause
+ * ({@see computeBusyServicePauseSeconds()}).
  *
  * Shutdown ({@see StopsOnShutdownSignalTrait}): on SIGTERM, SIGQUIT, SIGINT or SIGHUP the run finishes the current page, reads
  * no further page and releases its lock with its own token, so the next pod's run takes over at once. A cache that
@@ -53,6 +58,12 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
      *     `Retry-After` asks for it, at most {@see getMaxPauseSeconds()})
      */
     public const int MIN_TENANT_UNAVAILABLE_SLEEP_SECONDS = 15;
+
+    /** @var int A worker's first pause after a busy service (doubled per refusal in a row, at most {@see MAX_BUSY_SERVICE_SLEEP_SECONDS}) */
+    public const int MIN_BUSY_SERVICE_SLEEP_SECONDS = 2;
+
+    /** @var int A worker's longest pause after a busy service */
+    public const int MAX_BUSY_SERVICE_SLEEP_SECONDS = 60;
 
     protected string $lockKey = '';
 
@@ -89,6 +100,7 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
             $loopEndsAt = time() + max(0, (int)$input->getOption('loopSeconds'));
             $isHaltReported = false;
             $isTenantUnavailableReported = false;
+            $busyServiceRefusalsInARow = 0;
             do {
                 try {
                     $driveFeedConsumeResult = $driveFeedConsumerService->consume($consumerName, (int)$input->getOption('pageSize'), (int)$input->getOption('maxPages'), $this->continueAfterPage(...));
@@ -111,6 +123,33 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
                     }
                     $this->sleepWhileTenantUnavailable(static::computeTenantUnavailablePauseSeconds($driveTenantUnavailableException->retryAfterSeconds, $loopEndsAt - time()));
                     continue;
+                } catch (DriveServiceUnavailableException $driveServiceUnavailableException) {
+                    if (!$driveServiceUnavailableException->isTransientRefusal()) {
+                        throw $driveServiceUnavailableException;
+                    }
+                    // busy or restarting: the cursor stays where the last handled event left it; a warning, no crash
+                    $busyServiceRefusalsInARow++;
+                    if ($busyServiceRefusalsInARow === 1) {
+                        $symfonyStyle->warning(sprintf(
+                            'Consumer "%s": the drive service is busy right now (%s); the cursor stays.%s',
+                            $consumerName,
+                            mb_substr($driveServiceUnavailableException->getMessage(), 0, 300),
+                            $isWorker ? ' The worker waits and reads on.' : ''
+                        ));
+                    }
+                    if (!$isWorker) {
+                        return Command::FAILURE;
+                    }
+                    if (!$this->refreshLock()) {
+                        $symfonyStyle->warning(sprintf('The lock of consumer "%s" was lost; this run stops.', $consumerName));
+                        return Command::SUCCESS;
+                    }
+                    $this->sleepWhileServiceBusy(static::computeBusyServicePauseSeconds($driveServiceUnavailableException->retryAfterSeconds, $busyServiceRefusalsInARow, $loopEndsAt - time()));
+                    continue;
+                }
+                if ($busyServiceRefusalsInARow > 0) {
+                    $symfonyStyle->text(sprintf('Consumer "%s": the drive service answers again; it reads on.', $consumerName));
+                    $busyServiceRefusalsInARow = 0;
                 }
                 if ($isTenantUnavailableReported) {
                     $symfonyStyle->success(sprintf('Consumer "%s": the drive service takes the tenant again; it reads on.', $consumerName));
@@ -267,6 +306,28 @@ class DriveFeedConsume extends Command implements SignalableCommandInterface
             $remainingLoopSeconds,
             static::getMaxPauseSeconds()
         ));
+    }
+
+    /**
+     * The pause of a worker after a busy service: {@see MIN_BUSY_SERVICE_SLEEP_SECONDS} doubled per refusal in a row,
+     * at least the `Retry-After`, at most {@see MAX_BUSY_SERVICE_SLEEP_SECONDS}, the rest of the loop and
+     * {@see getMaxPauseSeconds()}
+     */
+    public static function computeBusyServicePauseSeconds(?int $retryAfterSeconds, int $refusalsInARow, int $remainingLoopSeconds): int
+    {
+        $backoffSeconds = static::MIN_BUSY_SERVICE_SLEEP_SECONDS * (2 ** min(10, max(0, $refusalsInARow - 1)));
+        return max(1, min(
+            max($backoffSeconds, (int)$retryAfterSeconds),
+            static::MAX_BUSY_SERVICE_SLEEP_SECONDS,
+            $remainingLoopSeconds,
+            static::getMaxPauseSeconds()
+        ));
+    }
+
+    /** The pause of a worker while the drive service is busy (a test shortens it) */
+    protected function sleepWhileServiceBusy(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     /** The pause of a worker while the service answers 503 `TENANT_UNAVAILABLE` (a test shortens it) */

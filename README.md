@@ -21,9 +21,24 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   `DriveServiceClient::MAX_RETRY_DELAY_MILLISECONDS`, 10 s) on `DriveServiceClient::RETRYABLE_STATUS_CODES` — 429 and 408
   of the service's web gateway (a rate or admission refusal, a body too slow), 502, 503, 504 — and on 409
   `OPERATION_IN_PROGRESS`, only for a call that may be sent again: GET, HEAD, a call with an operation key, a PUT of a
-  body in memory; never a streamed body (a resource or an iterable is read once: a streamed upload fails at its first
-  refusal, the browser file sink rewinds its stream and sends the part again on 429, 408, 5xx and no answer,
-  `CloudDriveBrowserFileSinkService::RETRYABLE_GATEWAY_STATUSES`). Every
+  body in memory or in a seekable stream (sent again from where it started, `DriveServiceClient::findRewindPositionOfContent()`);
+  never an iterable body (read once: it fails at its first refusal; the browser file sink sends its parts again on 429,
+  408, 5xx and no answer, `CloudDriveBrowserFileSinkService::RETRYABLE_GATEWAY_STATUSES`). A busy or restarting service
+  (`DriveServiceClient::WAIT_BUDGET_STATUS_CODES`: 429, 502, 503 but `TENANT_UNAVAILABLE`, 504) is waited for past
+  `maxAttempts` with the doubled pause and jitter (`DriveServiceClient::computeTransientRefusalDelayMilliseconds()`) up
+  to `transientRefusalWaitSeconds` (20) in a worker or command, `transientRefusalWaitSecondsInWebRequest` (2) in a web
+  request (`DriveServiceClient::getTransientRefusalWaitBudgetMilliseconds()`); then the refusal says "busy, nothing was
+  changed, retry in N s" and carries the hint (`DriveServiceUnavailableException::isTransientRefusal()`). Which refusals:
+  `DriveServiceClient::isWaitedForPastMaxAttempts()`, `DriveServiceClient::isTransientRefusalAnswer()` (also 408),
+  `DriveServiceClient::isGatewayRefusalAnswer()` (429 and 503 `DriveServiceClient::REASON_GATEWAY_UNAVAILABLE`: nothing
+  was changed; `DriveServiceClient::REASON_TOO_MANY_REQUESTS` is the gateway's 429). Defaults:
+  `DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS`,
+  `DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS_IN_WEB_REQUEST`,
+  `DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS` (the hint when the service sent none,
+  `DriveServiceClient::getTransientRefusalRetryAfterSeconds()`). Every call names its class for the gateway's slot
+  reserves: `DriveServiceClient::HEADER_CALL_CLASS` (`X-Drive-Call-Class`), `DriveServiceClient::CALL_CLASS_INTERACTIVE`
+  from a web request, `DriveServiceClient::CALL_CLASS_BACKGROUND` from a worker or command
+  (`DriveServiceClient::findCallClass()`). Every
   other 4xx (401, 403, 411, 413, 415, …) is never retried. A 403 carrying the gateway's `X-Drive-Refusal: 429` / `503`
   (`DriveServiceClient::HEADER_REFUSAL`, mapped by the service's nginx; seen only past it) counts as that status
   (`DriveServiceClient::findEffectiveStatusCode()`). Refusals come back as
@@ -227,8 +242,10 @@ collation.
 3. **Settings** (`config/app/CloudDrive/settings.php`; the host's file replaces the module's, copy the keys you keep):
    `service` (`url`, `credential`, `hostId`, `contextKeyId`, `contextSigningKey`, `timeoutSeconds` 30 (idle and
    connect timeout of one call), `maxDurationSeconds` 0 (total time of one call, 0 = unlimited), `maxAttempts`
-   3, `retryBaseDelayMilliseconds` 200, `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
-   `clientCertificatePath`, `clientKeyPath`), `content` (`deliveryMode`,
+   3, `retryBaseDelayMilliseconds` 200, `transientRefusalWaitSeconds` 20, `transientRefusalWaitSecondsInWebRequest` 2,
+   `transientRefusalRetryAfterSeconds` 5, `contextLifetimeSeconds` 30, at most 60, `runnerBaseUrl`, `extraHeaders`,
+   `clientCertificatePath`, `clientKeyPath`), `agentFileSink` (`maxConcurrentWrites` 4, `writeSlotWaitSeconds` 60),
+   `content` (`deliveryMode`,
    `accelInternalPrefix`), `transfer` (`tokenLifetimeSeconds` 600, `streamChunkBytes` 1 MB, `contentUrlPrefix`
    `/api/public/drive/content`), `adminLinkTemplate`, `personalFolders`, `maxImportBytes`, `maxImportSourcePixels`. Everything else of the 0.9
    file is the service's configuration now.

@@ -61,6 +61,17 @@ class DriveServiceClient extends Service
     /** @var string The refusal of the web gateway's admission (`429`, `503`) beside a 403; nginx maps it to that status */
     public const string HEADER_REFUSAL = 'X-Drive-Refusal';
 
+    /**
+     * @var string The class of a call for the service's web gateway (ddd-clouddrive-server 3.3.0+): `interactive` from a
+     *     web request (a person waits), `background` from a worker or command; each class keeps a reserve of the
+     *     service's slots the other class cannot take ({@see self::findCallClass()})
+     */
+    public const string HEADER_CALL_CLASS = 'X-Drive-Call-Class';
+
+    public const string CALL_CLASS_INTERACTIVE = 'interactive';
+
+    public const string CALL_CLASS_BACKGROUND = 'background';
+
     public const string API_PREFIX = '/api/drive';
     public const string CONTENT_PREFIX = '/drive-content';
 
@@ -81,6 +92,28 @@ class DriveServiceClient extends Service
 
     /** @var int The longest wait before a retry, also for a longer `Retry-After` */
     public const int MAX_RETRY_DELAY_MILLISECONDS = 10000;
+
+    /**
+     * @var int[] Statuses of a refusal that is sent again past `maxAttempts`, while the wait budget lasts
+     *     ({@see self::getTransientRefusalWaitBudgetMilliseconds()}): 429 (over a limit, no free slot), 502, 503 (not
+     *     `TENANT_UNAVAILABLE`), 504 — the service is busy or restarting, the call itself is fine
+     */
+    public const array WAIT_BUDGET_STATUS_CODES = [429, 502, 503, 504];
+
+    /** @var string The `reasonCode` of the web gateway's 429 (over a limit or no free slot) */
+    public const string REASON_TOO_MANY_REQUESTS = 'TOO_MANY_REQUESTS';
+
+    /** @var string The `reasonCode` of the web gateway's 503 (its admission is not available) */
+    public const string REASON_GATEWAY_UNAVAILABLE = 'GATEWAY_UNAVAILABLE';
+
+    /** @var int The wait budget of a refusal in a worker or command (`transientRefusalWaitSeconds`) */
+    public const int DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS = 20;
+
+    /** @var int The wait budget of a refusal in a web request (`transientRefusalWaitSecondsInWebRequest`): a person waits */
+    public const int DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS_IN_WEB_REQUEST = 2;
+
+    /** @var int The `Retry-After` a transient refusal carries when the service sent none (`transientRefusalRetryAfterSeconds`) */
+    public const int DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS = 5;
 
     /**
      * @var string[] Value of {@see self::getSetting()} → the environment variable it is read from (a secret or a
@@ -230,13 +263,19 @@ class DriveServiceClient extends Service
         if ($withContext) {
             $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
         }
-        // a streamed body (a resource, an iterable) is read once: it is never sent again
-        $isBodyRepeatable = $content === null || is_string($content);
+        // an iterable body is read once and never sent again; a seekable stream is sent again from where it started
+        $contentStartPosition = static::findRewindPositionOfContent($content);
+        $isBodyRepeatable = $content === null || is_string($content) || $contentStartPosition !== null;
         $isRetryable = $isBodyRepeatable && ($operationKey !== null || in_array($method, ['GET', 'HEAD'], true) || $method === 'PUT');
         $maxAttempts = $isRetryable ? max(1, (int)$this->getSetting('maxAttempts', 3)) : 1;
-        $lastThrowable = null;
-        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        $waitBudgetMilliseconds = $isRetryable ? $this->getTransientRefusalWaitBudgetMilliseconds() : 0;
+        $waitedMilliseconds = 0;
+        for ($attempt = 1; ; $attempt++) {
+            if ($attempt > 1 && $contentStartPosition !== null) {
+                fseek($content, $contentStartPosition);
+            }
             $requestHeaders = $headers;
+            $requestHeaders[self::HEADER_CALL_CLASS] ??= $this->findCallClass();
             $requestHeaders['Authorization'] = 'Bearer ' . $this->getCredential();
             if ($operationKey !== null) {
                 $requestHeaders[self::HEADER_OPERATION_KEY] = $operationKey;
@@ -255,13 +294,15 @@ class DriveServiceClient extends Service
                 ]);
                 $statusCode = $response->getStatusCode();
             } catch (TransportExceptionInterface $transportException) {
-                $lastThrowable = $transportException;
                 if ($attempt < $maxAttempts) {
                     $this->waitBeforeRetry($attempt, null);
                     continue;
                 }
                 // the transport's message names the URL (a token in its query): only the cleaned text, nothing chained
-                throw DriveServiceUnavailableException::fromServiceAnswer(0, sprintf('The drive service is not reachable (%s %s): %s', $method, strtok($servicePath, '?'), static::removeUrlsFromMessage($transportException->getMessage())), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
+                $unreachableException = DriveServiceUnavailableException::fromServiceAnswer(0, sprintf('The drive service is not reachable (%s %s): %s', $method, strtok($servicePath, '?'), static::removeUrlsFromMessage($transportException->getMessage())), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
+                // no answer: the caller may try again later
+                $unreachableException->retryAfterSeconds = $this->getTransientRefusalRetryAfterSeconds();
+                throw $unreachableException;
             }
             if ($statusCode < 300 || ($passStatuses !== null && in_array($statusCode, $passStatuses, true))) {
                 return $response;
@@ -272,11 +313,154 @@ class DriveServiceClient extends Service
             $retryAfter = $response->getHeaders(false)['retry-after'][0] ?? null;
             if ($this->isRetriedWithinTheCall($statusCode, $reasonCode) && $attempt < $maxAttempts) {
                 $this->waitBeforeRetry($attempt, $retryAfter);
+                $waitedMilliseconds += $this->computeRetryDelayMilliseconds($attempt, $retryAfter);
                 continue;
             }
-            throw $this->buildExceptionOfAnswer($response, $statusCode, $errorBody, $reasonCode);
+            if ($attempt >= $maxAttempts && $this->isWaitedForPastMaxAttempts($statusCode, $reasonCode)) {
+                // the service is busy (no free slot) or restarting: wait with a growing pause while the budget lasts
+                $delayMilliseconds = min(
+                    $this->computeTransientRefusalDelayMilliseconds($attempt, $retryAfter),
+                    $waitBudgetMilliseconds - $waitedMilliseconds
+                );
+                if ($delayMilliseconds > 0) {
+                    $this->waitMillisecondsForTransientRefusal($delayMilliseconds);
+                    $waitedMilliseconds += $delayMilliseconds;
+                    continue;
+                }
+            }
+            if ($this->isTransientRefusalAnswer($statusCode, $reasonCode)) {
+                $errorBody = $this->describeTransientRefusalForCaller($errorBody, $statusCode, $reasonCode, $retryAfter, $waitedMilliseconds);
+            }
+            $exception = $this->buildExceptionOfAnswer($response, $statusCode, $errorBody, $reasonCode);
+            if ($exception instanceof DriveServiceUnavailableException && $exception->retryAfterSeconds === null && $this->isTransientRefusalAnswer($statusCode, $reasonCode)) {
+                $exception->retryAfterSeconds = $this->getTransientRefusalRetryAfterSeconds();
+            }
+            throw $exception;
         }
-        throw DriveServiceUnavailableException::fromServiceAnswer(0, 'The drive service did not answer: ' . static::removeUrlsFromMessage($lastThrowable?->getMessage() ?? 'no attempt'), DriveServiceUnavailableException::REASON_SERVICE_UNREACHABLE);
+    }
+
+    /**
+     * Where a stream body starts, to send it again from there on a retry; null for every other body (a string, an
+     * iterable, a stream that cannot seek)
+     */
+    public static function findRewindPositionOfContent(mixed $content): ?int
+    {
+        if (!is_resource($content) || get_resource_type($content) !== 'stream' || !(stream_get_meta_data($content)['seekable'] ?? false)) {
+            return null;
+        }
+        $position = ftell($content);
+        return $position === false ? null : $position;
+    }
+
+    /**
+     * Whether a refusal is sent again after `maxAttempts`, while the wait budget lasts: a status of
+     * {@see self::WAIT_BUDGET_STATUS_CODES}, never a 503 `TENANT_UNAVAILABLE` (the service probes the tenant itself)
+     */
+    public function isWaitedForPastMaxAttempts(int $statusCode, ?string $reasonCode): bool
+    {
+        return in_array($statusCode, static::WAIT_BUDGET_STATUS_CODES, true) && !static::isTenantUnavailableAnswer($statusCode, $reasonCode);
+    }
+
+    /**
+     * Whether a refusal says "busy, try again soon" (the caller may repeat the same call later): the statuses of
+     * {@see self::WAIT_BUDGET_STATUS_CODES} and a 408 of a body too slow; never a 503 `TENANT_UNAVAILABLE` (out for a
+     * while, its own exception) and never a refusal that stays the same however often it is sent (401, 411, 415, a
+     * transfer credential). Such a refusal carries a `Retry-After` ({@see DriveServiceUnavailableException::$retryAfterSeconds}).
+     */
+    public function isTransientRefusalAnswer(int $statusCode, ?string $reasonCode): bool
+    {
+        return $statusCode === 408 || $this->isWaitedForPastMaxAttempts($statusCode, $reasonCode);
+    }
+
+    /**
+     * Whether the refusal came from the web gateway before the service read the call: 429 (over a limit, no free slot)
+     * and 503 `GATEWAY_UNAVAILABLE`. Such a refusal changed nothing; a 502, 504 or another 503 may have come after the
+     * service acted.
+     */
+    public static function isGatewayRefusalAnswer(int $statusCode, ?string $reasonCode): bool
+    {
+        return $statusCode === 429 || ($statusCode === 503 && $reasonCode === self::REASON_GATEWAY_UNAVAILABLE);
+    }
+
+    /**
+     * The milliseconds a call may wait in all for a busy service past `maxAttempts`: `transientRefusalWaitSeconds`
+     * (default {@see self::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS}) in a worker or command, the shorter
+     * `transientRefusalWaitSecondsInWebRequest` (default {@see self::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS_IN_WEB_REQUEST})
+     * in a web request; 0 = never past `maxAttempts`
+     */
+    public function getTransientRefusalWaitBudgetMilliseconds(): int
+    {
+        $waitSeconds = $this->isWebRequest()
+            ? $this->getSetting('transientRefusalWaitSecondsInWebRequest', static::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS_IN_WEB_REQUEST)
+            : $this->getSetting('transientRefusalWaitSeconds', static::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS);
+        return (int)max(0.0, min(300.0, (float)$waitSeconds) * 1000);
+    }
+
+    /**
+     * The class of this process's calls ({@see self::HEADER_CALL_CLASS}): `interactive` in a web request, `background`
+     * in a worker or command (an agent's tool run included); a caller's own header wins
+     */
+    public function findCallClass(): string
+    {
+        return $this->isWebRequest() ? self::CALL_CLASS_INTERACTIVE : self::CALL_CLASS_BACKGROUND;
+    }
+
+    /** Whether this process answers a web request (a person waits) rather than running a worker or a command */
+    protected function isWebRequest(): bool
+    {
+        return PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg';
+    }
+
+    /**
+     * The `Retry-After` in seconds a transient refusal carries when the service sent none:
+     * `transientRefusalRetryAfterSeconds` (default {@see self::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS}), at least 1
+     */
+    public function getTransientRefusalRetryAfterSeconds(): int
+    {
+        return max(1, (int)$this->getSetting('transientRefusalRetryAfterSeconds', static::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS));
+    }
+
+    /**
+     * The pause before attempt `$attempt + 1` past `maxAttempts`: the doubled backoff
+     * ({@see self::computeRetryDelayMilliseconds()} without `Retry-After`), at least the service's `Retry-After`, with
+     * ±20 % jitter so that parallel callers do not come back at the same instant; at most
+     * {@see self::MAX_RETRY_DELAY_MILLISECONDS}
+     */
+    public function computeTransientRefusalDelayMilliseconds(int $attempt, ?string $retryAfter): int
+    {
+        $delayMilliseconds = max($this->computeRetryDelayMilliseconds($attempt, null), $retryAfter !== null && is_numeric(trim($retryAfter)) ? $this->computeRetryDelayMilliseconds($attempt, $retryAfter) : 0);
+        $jitteredDelayMilliseconds = (int)round($delayMilliseconds * (0.8 + mt_rand(0, 400) / 1000));
+        return max(1, min(static::MAX_RETRY_DELAY_MILLISECONDS, $jitteredDelayMilliseconds));
+    }
+
+    /** The pause before a retry past `maxAttempts` (a test records it) */
+    protected function waitMillisecondsForTransientRefusal(int $delayMilliseconds): void
+    {
+        usleep($delayMilliseconds * 1000);
+    }
+
+    /**
+     * The error body of a transient refusal as its caller (a person, an agent's tool) reads it: what refused the call,
+     * that a refusal of the gateway (429, 503 `GATEWAY_UNAVAILABLE`, 408) changed nothing, and when to try again. A 502,
+     * 504 or another 503 keeps the service's own text (it may come after the service acted) and gets the hint.
+     */
+    protected function describeTransientRefusalForCaller(stdClass $errorBody, int $statusCode, ?string $reasonCode, ?string $retryAfter, int $waitedMilliseconds): stdClass
+    {
+        $retryAfterSeconds = static::parseRetryAfterSeconds($retryAfter) ?? $this->getTransientRefusalRetryAfterSeconds();
+        $waitedText = $waitedMilliseconds >= 1000 ? sprintf(', still after waiting %d s', intdiv($waitedMilliseconds, 1000)) : '';
+        $describedErrorBody = clone $errorBody;
+        if ($statusCode === 429) {
+            $describedErrorBody->error = sprintf('The drive is busy right now (no free slot for this call%s); nothing was changed. Retry this call in about %d s.', $waitedText, max(1, $retryAfterSeconds));
+        } elseif (static::isGatewayRefusalAnswer($statusCode, $reasonCode)) {
+            $describedErrorBody->error = sprintf('The drive cannot take calls right now (its admission is unavailable%s); nothing was changed. Retry this call in about %d s.', $waitedText, max(1, $retryAfterSeconds));
+        } elseif ($statusCode === 408) {
+            $describedErrorBody->error = sprintf('The drive refused the call because its body arrived too slowly; nothing was changed. Retry this call in about %d s.', max(1, $retryAfterSeconds));
+        } else {
+            // a 502, 504 or another 503 may come after the service acted: its own text stays, the hint follows
+            $serviceText = isset($errorBody->error) && is_string($errorBody->error) && trim($errorBody->error) !== '' ? rtrim(trim($errorBody->error), '.') . '.' : sprintf('The drive service is unavailable right now (it answered %d).', $statusCode);
+            $describedErrorBody->error = sprintf('%s Retry this call in about %d s%s.', $serviceText, max(1, $retryAfterSeconds), $waitedText !== '' ? ' (refused' . $waitedText . ')' : '');
+        }
+        return $describedErrorBody;
     }
 
     /** @return array<string, string> `X-Drive-Context`, or `X-Drive-Context-Id` after registering a large context (A1) */
@@ -287,7 +471,7 @@ class DriveServiceClient extends Service
             return [self::HEADER_CONTEXT => $jws];
         }
         $response = $this->getHttpClient()->request('POST', $this->buildUrl(self::API_PREFIX . '/contexts', []), [
-            'headers' => ['Authorization' => 'Bearer ' . $this->getCredential(), 'Content-Type' => 'application/json', 'Accept' => 'application/json'],
+            'headers' => ['Authorization' => 'Bearer ' . $this->getCredential(), 'Content-Type' => 'application/json', 'Accept' => 'application/json', self::HEADER_CALL_CLASS => $this->findCallClass()],
             'body' => (string)json_encode(['context' => $jws]),
             'timeout' => (float)$this->getSetting('timeoutSeconds', 30),
         ]);

@@ -35,7 +35,7 @@ class RecordingDriveService
             'hostId' => 'unit-test',
             'contextKeyId' => 'unit-key',
             'contextSigningKey' => base64_encode(sodium_crypto_sign_secretkey($signingKeyPair)),
-            'maxAttempts' => 1,
+            'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0,
             'timeoutSeconds' => 5,
         ]);
         $driveServiceClient->setHttpClient(new MockHttpClient(function (string $method, string $url, array $options): MockResponse {

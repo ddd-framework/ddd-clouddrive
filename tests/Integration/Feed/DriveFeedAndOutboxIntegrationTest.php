@@ -148,7 +148,7 @@ class DriveFeedAndOutboxIntegrationTest extends DriveServerTestCase
         $driveOutboxEntry = $driveOutboxService->enqueueSpaceErase((int)$externalSpace->id, ExternalDriveBlobsService::SYSTEM_JOB);
 
         $workingSettings = $this->driveTestServer->buildClientSettings();
-        static::getDriveServiceClient()->setSettings(['url' => 'http://127.0.0.1:' . $this->findClosedPort(), 'maxAttempts' => 1, 'retryBaseDelayMilliseconds' => 1] + $workingSettings);
+        static::getDriveServiceClient()->setSettings(['url' => 'http://127.0.0.1:' . $this->findClosedPort(), 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0, 'retryBaseDelayMilliseconds' => 1] + $workingSettings);
         $driveOutboxSendResult = $driveOutboxService->sendDueEntries();
         self::assertSame(1, $driveOutboxSendResult->retryCount, 'a closed port is tried again later');
         self::assertSame(DriveOutboxEntry::STATE_PENDING, $driveOutboxEntry->state);

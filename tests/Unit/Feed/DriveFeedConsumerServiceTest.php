@@ -224,6 +224,36 @@ class DriveFeedConsumerServiceTest extends DriveClientServicesTestCase
         self::assertNull($this->driveFeedConsumerService->cursorRowsByConsumerName['host']->failingEventCursor);
     }
 
+    public function testABusyDriveServiceCountsNoAttemptAndNeverDeadLettersTheEvent(): void
+    {
+        $this->driveFeedConsumerService->storeCursorOfConsumer('host', '5:1');
+        $page = $this->buildPage([
+            ['eventType' => 'TRANSFER_PREPARED', 'driveSpaceId' => 5, 'txid' => 7, 'id' => 3, 'payload' => ['driveTransferId' => 4, 'sourceDriveSpaceId' => 5, 'targetDriveSpaceId' => 6, 'transferredNodes' => [['sourceDriveNodeId' => 1, 'targetDriveNodeId' => 2]]]],
+        ], '7:3');
+        $this->transferListener->isFailing = true;
+        $busyRefusal = \DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException::fromServiceAnswer(429, 'The drive is busy right now (no free slot for this call); nothing was changed. Retry this call in about 5 s.', 'TOO_MANY_REQUESTS');
+        $busyRefusal->retryAfterSeconds = 5;
+        $this->transferListener->failure = $busyRefusal;
+        for ($run = 1; $run <= DriveFeedConsumerService::MAX_EVENT_ATTEMPTS + 2; $run++) {
+            $this->queueJson($page);
+            try {
+                $this->driveFeedConsumerService->consumePage('host');
+                self::fail('run ' . $run . ' passed the refused event over');
+            } catch (\DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException $exception) {
+                self::assertTrue($exception->isTransientRefusal());
+            }
+            self::assertSame('5:1', $this->driveFeedConsumerService->findCursorOfConsumer('host'));
+            self::assertSame(0, (int)$this->driveFeedConsumerService->cursorRowsByConsumerName['host']->failedAttempts, 'a busy drive is no failed attempt');
+        }
+        self::assertSame([], $this->issuesLogService->recordedThrowables, 'never dead-lettered for a busy drive');
+
+        $this->transferListener->isFailing = false;
+        $this->queueJson($page);
+        $this->driveFeedConsumerService->consumePage('host');
+        self::assertSame('7:3', $this->driveFeedConsumerService->findCursorOfConsumer('host'));
+        self::assertSame(['5->6 1:2'], $this->transferListener->transferCalls);
+    }
+
     public function testAPurgeListenerThatFailsRunsInItsOwnSavepointAndFailsTheEvent(): void
     {
         $calls = [];

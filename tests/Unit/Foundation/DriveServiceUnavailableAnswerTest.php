@@ -121,11 +121,12 @@ class DriveServiceUnavailableAnswerTest extends TestCase
             [503, '{"error":"The tenant is not available right now.","reasonCode":"TENANT_UNAVAILABLE"}', '30', DriveTenantUnavailableException::class, ['Retry-After' => '30']],
             [503, '', '7', DriveServiceUnavailableException::class, ['Retry-After' => '7']],
             [429, '{"error":"Too many requests.","reasonCode":"TOO_MANY_REQUESTS"}', '12', DriveServiceUnavailableException::class, ['Retry-After' => '12']],
-            [502, '', '5', DriveServiceUnavailableException::class, []],
+            // a busy or restarting service without its own Retry-After: the client's default hint
+            [502, '', 'soon', DriveServiceUnavailableException::class, ['Retry-After' => (string)DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS]],
             [403, '{"error":"Transfer credential.","reasonCode":"TRANSFER_CREDENTIAL"}', '5', DriveServiceUnavailableException::class, []],
         ] as [$statusCode, $body, $retryAfter, $exceptionClass, $expectedHeaders]) {
             $driveServiceClient = new DriveServiceClient();
-            $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'retryBaseDelayMilliseconds' => 1]);
+            $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0, 'retryBaseDelayMilliseconds' => 1]);
             $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
             $driveServiceClient->setHttpClient(new MockHttpClient(new MockResponse($body, ['http_code' => $statusCode, 'response_headers' => ['Retry-After' => $retryAfter, 'Content-Type' => 'application/json']])));
             try {

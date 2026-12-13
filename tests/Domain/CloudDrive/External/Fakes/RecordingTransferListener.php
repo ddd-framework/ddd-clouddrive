@@ -19,6 +19,9 @@ class RecordingTransferListener implements DriveSpaceTransferListener
 
     public bool $isFailing = false;
 
+    /** @var \Throwable|null Thrown instead of the failure above (e.g. a busy drive service) */
+    public ?\Throwable $failure = null;
+
     public function findLinksLostOnTransfer(DriveNodes $driveNodes, DriveSpace $targetDriveSpace): DriveTransferLostLinks
     {
         return new DriveTransferLostLinks();
@@ -27,7 +30,7 @@ class RecordingTransferListener implements DriveSpaceTransferListener
     public function onNodesTransferred(DriveNodes $driveNodes, DriveSpace $sourceDriveSpace, DriveSpace $targetDriveSpace, DriveTransferredNodes $driveTransferredNodes): void
     {
         if ($this->isFailing) {
-            throw new RuntimeException('the host could not re-link');
+            throw $this->failure ?? new RuntimeException('the host could not re-link');
         }
         $pairs = [];
         foreach ($driveTransferredNodes->getElements() as $driveTransferredNode) {

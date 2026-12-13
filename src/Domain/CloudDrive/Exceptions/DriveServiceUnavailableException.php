@@ -41,6 +41,17 @@ class DriveServiceUnavailableException extends ServiceUnavailableException
      */
     public ?int $retryAfterSeconds = null;
 
+    /**
+     * Whether the service is busy or restarting and the same call may succeed in a moment (a 429 for no free slot, a
+     * 502/503/504, a 408, no answer): the client set a retry hint ({@see self::$retryAfterSeconds}). False for a
+     * refusal that stays the same however often it is sent (missing configuration, a transfer credential, 401, 411,
+     * 415): it needs a fix, not time.
+     */
+    public function isTransientRefusal(): bool
+    {
+        return $this->retryAfterSeconds !== null && !$this->isServiceNotConfigured() && $this->reasonCode !== self::REASON_TRANSFER_CREDENTIAL;
+    }
+
     /** Whether this host's configuration of the client is missing (a setup step, nothing was sent) */
     public function isServiceNotConfigured(): bool
     {

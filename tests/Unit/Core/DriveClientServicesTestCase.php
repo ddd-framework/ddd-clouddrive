@@ -31,7 +31,7 @@ abstract class DriveClientServicesTestCase extends TestCase
         $this->requests = [];
         $this->responseQueue = [];
         $driveServiceClient = static::getDriveServiceClient();
-        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'retryBaseDelayMilliseconds' => 1]);
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0, 'retryBaseDelayMilliseconds' => 1]);
         $driveServiceClient->setHttpClient(new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
             $headers = [];
             foreach ($options['headers'] ?? [] as $headerLine) {

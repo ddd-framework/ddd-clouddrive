@@ -22,6 +22,22 @@ that account); an operator that does not resolve is refused (`buildOperatorConte
 never writes as nobody. Only an eval case's scratch drive runs SYSTEM `system:agent-file-sink`
 (`CloudDriveAgentFileSinkService::SYSTEM_JOB`).
 
+## Write slots
+
+A wave of tool runs (ddd-agents' `AI.concurrency.maxConcurrentToolRuns`, 12) storing at once would hold most of the
+drive service's slots: the complete waits for the scan inside the call. A store therefore takes one of the host's
+`CloudDrive.settings.agentFileSink.maxConcurrentWrites` write slots first (default
+`CloudDriveAgentFileSinkService::DEFAULT_MAX_CONCURRENT_WRITES`, 4; 0 = no limit): cache locks
+`CloudDriveAgentFileSinkService::WRITE_SLOT_LOCK_KEY_PREFIX<index>` across the host's processes (Redis, else APCu),
+living the scan wait plus two minutes (`CloudDriveAgentFileSinkService::acquireWriteSlot()`,
+`CloudDriveAgentFileSinkService::releaseWriteSlot()`, `DriveAgentFileSinkWriteSlot`; the settings as read:
+`CloudDriveAgentFileSinkService::getMaxConcurrentWrites()`, `CloudDriveAgentFileSinkService::getWriteSlotWaitMilliseconds()`;
+a look for a free slot every `CloudDriveAgentFileSinkService::WRITE_SLOT_POLL_MILLISECONDS` with jitter). It
+waits up to `agentFileSink.writeSlotWaitSeconds` (`CloudDriveAgentFileSinkService::DEFAULT_WRITE_SLOT_WAIT_SECONDS`, 60) for one, then writes without a slot (warning); without a cache
+that holds locks there is no limit. Keep it well below the service's background slots (14 per pod − 3 kept for
+interactive reads): the agent's shell needs slots too. A store that still meets a busy drive waits inside the client
+(`service.transientRefusalWaitSeconds`); when that runs out the tool gets the refusal with its retry hint.
+
 ## The write
 
 Reserve, one PUT of the bytes (unless the space holds them released already), complete with origin AGENT, the file's

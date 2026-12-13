@@ -40,7 +40,7 @@ class DriveServiceClientTest extends TestCase
         $this->requests = [];
         $queue = $responses;
         $driveServiceClient = new DriveServiceClient();
-        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 3, 'retryBaseDelayMilliseconds' => 1]);
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 3, 'transientRefusalWaitSeconds' => 0, 'retryBaseDelayMilliseconds' => 1]);
         $driveServiceClient->setHttpClient(new MockHttpClient(function (string $method, string $url, array $options) use (&$queue): MockResponse {
             $headers = [];
             foreach ($options['headers'] ?? [] as $headerLine) {
@@ -254,19 +254,173 @@ class DriveServiceClientTest extends TestCase
             $this->assertCount(1, $this->requests, $statusCode . ' of a POST without operation key is not sent again');
 
             $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => $statusCode]), new MockResponse('{}', ['http_code' => 200]));
-            $contentStream = fopen('php://temp', 'r+');
-            fwrite($contentStream, 'hello');
-            rewind($contentStream);
+            $contentChunks = (static function (): \Generator {
+                yield 'hel';
+                yield 'lo';
+            })();
             try {
-                $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/content', $contentStream, 'upload-token', 5);
+                $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/content', $contentChunks, 'upload-token', 5);
                 $this->fail($statusCode . ' of a streamed upload was passed over.');
             } catch (DriveServiceUnavailableException $exception) {
                 $this->assertSame($statusCode, $exception->serviceStatus);
-            } finally {
-                fclose($contentStream);
             }
-            $this->assertCount(1, $this->requests, 'a streamed body is read once: ' . $statusCode . ' is not sent again');
+            $this->assertCount(1, $this->requests, 'an iterable body is read once: ' . $statusCode . ' is not sent again');
         }
+    }
+
+    public function testASeekableStreamIsSentAgainFromWhereItStarted(): void
+    {
+        $sentBodies = [];
+        $queue = [new MockResponse('{"error":"The service has no free slot for this call; retry later.","reasonCode":"TOO_MANY_REQUESTS"}', ['http_code' => 429]), new MockResponse('{}', ['http_code' => 200])];
+        $driveServiceClient = $this->buildClient();
+        $driveServiceClient->setHttpClient(new MockHttpClient(static function (string $method, string $url, array $options) use (&$queue, &$sentBodies): MockResponse {
+            $body = $options['body'] ?? '';
+            $sentBody = '';
+            if (is_callable($body)) {
+                while (($chunk = $body(8192)) !== '') {
+                    $sentBody .= $chunk;
+                }
+            } else {
+                $sentBody = is_resource($body) ? (string)stream_get_contents($body) : (string)$body;
+            }
+            $sentBodies[] = $sentBody;
+            return array_shift($queue) ?? new MockResponse('{}', ['http_code' => 200]);
+        }));
+        $contentStream = fopen('php://temp', 'r+');
+        fwrite($contentStream, 'skip-hello');
+        fseek($contentStream, 5);
+        try {
+            $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/content', $contentStream, 'upload-token', 5);
+        } finally {
+            fclose($contentStream);
+        }
+        $this->assertSame(['hello', 'hello'], $sentBodies, 'the refused PUT is sent again with the whole body from its start');
+        $this->assertSame(5, DriveServiceClient::findRewindPositionOfContent((function () {
+            $stream = fopen('php://memory', 'r+');
+            fwrite($stream, '0123456789');
+            fseek($stream, 5);
+            return $stream;
+        })()));
+        $this->assertNull(DriveServiceClient::findRewindPositionOfContent('bytes'));
+        $this->assertNull(DriveServiceClient::findRewindPositionOfContent((static fn(): \Generator => yield 'x')()));
+    }
+
+    public function testABusyServiceIsWaitedForPastMaxAttemptsWithinTheBudget(): void
+    {
+        $noSlotAnswer = '{"error":"The service has no free slot for this call; retry later.","reasonCode":"TOO_MANY_REQUESTS"}';
+        $driveServiceClient = new WaitRecordingDriveServiceClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 2, 'retryBaseDelayMilliseconds' => 200, 'transientRefusalWaitSeconds' => 3]);
+        $queue = array_merge(array_fill(0, 4, new MockResponse($noSlotAnswer, ['http_code' => 429])), [new MockResponse('{"ok":true}', ['http_code' => 200])]);
+        $requestCount = 0;
+        $driveServiceClient->setHttpClient(new MockHttpClient(static function () use (&$queue, &$requestCount): MockResponse {
+            $requestCount++;
+            return array_shift($queue);
+        }));
+        $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
+
+        $this->assertTrue($driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'))->get('ok'));
+        $this->assertSame(5, $requestCount, 'past maxAttempts while the budget lasts');
+        $this->assertCount(3, $driveServiceClient->transientRefusalWaits);
+        $this->assertLessThanOrEqual(3000, array_sum($driveServiceClient->transientRefusalWaits));
+        foreach ($driveServiceClient->transientRefusalWaits as $waitIndex => $waitMilliseconds) {
+            $backoffMilliseconds = 200 * (2 ** ($waitIndex + 1));
+            $this->assertGreaterThanOrEqual((int)floor($backoffMilliseconds * 0.8), $waitMilliseconds, 'a growing pause with jitter');
+            $this->assertLessThanOrEqual((int)ceil($backoffMilliseconds * 1.2), $waitMilliseconds);
+        }
+
+        // the budget runs out: the refusal says what happened, that nothing was changed and when to try again
+        $driveServiceClient = new WaitRecordingDriveServiceClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'retryBaseDelayMilliseconds' => 1000, 'transientRefusalWaitSeconds' => 2]);
+        $driveServiceClient->setHttpClient(new MockHttpClient(static fn(): MockResponse => new MockResponse($noSlotAnswer, ['http_code' => 429])));
+        $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
+        try {
+            $driveServiceClient->requestJson('POST', '/uploads/5/complete', [], ['name' => 'a.png'], DriveServiceClient::OPERATION_KEY_AUTO, DriveCallContext::forSystem('test'));
+            $this->fail('The refusal must be thrown once the budget is spent.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame(429, $exception->serviceStatus);
+            $this->assertSame(2000, array_sum($driveServiceClient->transientRefusalWaits), 'the last pause is cut to the budget');
+            $this->assertSame(DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS, $exception->retryAfterSeconds, 'a hint when the service sent none');
+            $this->assertSame(DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_RETRY_AFTER_SECONDS, $exception->getRetryAfterSeconds());
+            $this->assertStringStartsWith('The drive is busy right now (no free slot for this call, still after waiting 2 s); nothing was changed. Retry this call in about 5 s.', $exception->getMessage());
+        }
+
+        // a POST without operation key is never sent again; a tenant out of service is not waited for
+        foreach ([[429, $noSlotAnswer, 'POST', null], [503, '{"error":"out","reasonCode":"TENANT_UNAVAILABLE"}', 'GET', null]] as [$statusCode, $answer, $method, $operationKey]) {
+            $driveServiceClient = new WaitRecordingDriveServiceClient();
+            $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 20]);
+            $driveServiceClient->setHttpClient(new MockHttpClient(static fn(): MockResponse => new MockResponse($answer, ['http_code' => $statusCode])));
+            $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
+            try {
+                $driveServiceClient->requestJson($method, '/cards', [], $method === 'POST' ? [] : null, $operationKey, DriveCallContext::forSystem('test'));
+                $this->fail($statusCode . ' must be thrown.');
+            } catch (DriveServiceUnavailableException) {
+            }
+            $this->assertSame([], $driveServiceClient->transientRefusalWaits, $statusCode . ' ' . $method . ' is not waited for');
+        }
+    }
+
+    public function testOnlyABusyOrRestartingServiceCountsAsATransientRefusal(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        foreach ([429, 408, 502, 503, 504] as $statusCode) {
+            $this->assertTrue($driveServiceClient->isTransientRefusalAnswer($statusCode, null), (string)$statusCode);
+        }
+        foreach ([401, 403, 411, 415, 500] as $statusCode) {
+            $this->assertFalse($driveServiceClient->isTransientRefusalAnswer($statusCode, null), (string)$statusCode);
+        }
+        $this->assertFalse($driveServiceClient->isTransientRefusalAnswer(503, 'TENANT_UNAVAILABLE'), 'out for a while: its own exception');
+        $this->assertTrue(DriveServiceClient::isGatewayRefusalAnswer(429, 'TOO_MANY_REQUESTS'));
+        $this->assertTrue(DriveServiceClient::isGatewayRefusalAnswer(503, 'GATEWAY_UNAVAILABLE'));
+        $this->assertFalse(DriveServiceClient::isGatewayRefusalAnswer(503, null), 'a 503 of the service may come after it acted');
+
+        // a refusal that stays the same carries no retry hint
+        $driveServiceClient = $this->buildClient(new MockResponse('', ['http_code' => 401]));
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('401 must be thrown.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertNull($exception->getRetryAfterSeconds());
+        }
+        // a 503 of the service keeps its own text and gets the hint
+        $driveServiceClient = new WaitRecordingDriveServiceClient();
+        $driveServiceClient->setSettings(['url' => 'http://drive.test', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0]);
+        $driveServiceClient->setHttpClient(new MockHttpClient(new MockResponse('{"error":"The database is restarting."}', ['http_code' => 503, 'response_headers' => ['Retry-After' => '3']])));
+        $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair())));
+        try {
+            $driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'));
+            $this->fail('503 must be thrown.');
+        } catch (DriveServiceUnavailableException $exception) {
+            $this->assertSame(3, $exception->getRetryAfterSeconds());
+            $this->assertStringStartsWith('The database is restarting. Retry this call in about 3 s.', $exception->getMessage());
+        }
+    }
+
+    public function testEveryCallNamesItsClassForTheGateway(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        $driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'));
+        $driveServiceClient->sendBytes('PUT', '/drive-content/uploads/content', 'hello', 'upload-token');
+        $this->assertSame([DriveServiceClient::CALL_CLASS_BACKGROUND, DriveServiceClient::CALL_CLASS_BACKGROUND], array_map(static fn(array $request): string => $request['headers']['x-drive-call-class'], $this->requests), 'a command or worker is background');
+        $webRequestDriveServiceClient = new WaitRecordingDriveServiceClient();
+        $webRequestDriveServiceClient->isWebRequestForTest = true;
+        $this->assertSame(DriveServiceClient::CALL_CLASS_INTERACTIVE, $webRequestDriveServiceClient->findCallClass(), 'a person waits');
+        $driveServiceClient->requestJson('GET', '/spaces/12', [], null, null, DriveCallContext::forSystem('test'), [DriveServiceClient::HEADER_CALL_CLASS => DriveServiceClient::CALL_CLASS_INTERACTIVE]);
+        $this->assertSame(DriveServiceClient::CALL_CLASS_INTERACTIVE, $this->requests[2]['headers']['x-drive-call-class'], 'a caller\'s own header wins');
+    }
+
+    public function testAWebRequestWaitsBrieflyAndAWorkerLonger(): void
+    {
+        $driveServiceClient = new DriveServiceClient();
+        $driveServiceClient->setSettings([]);
+        $this->assertSame(DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS * 1000, $driveServiceClient->getTransientRefusalWaitBudgetMilliseconds(), 'the CLI is a worker or command');
+        $webRequestDriveServiceClient = new WaitRecordingDriveServiceClient();
+        $webRequestDriveServiceClient->isWebRequestForTest = true;
+        $webRequestDriveServiceClient->setSettings([]);
+        $this->assertSame(DriveServiceClient::DEFAULT_TRANSIENT_REFUSAL_WAIT_SECONDS_IN_WEB_REQUEST * 1000, $webRequestDriveServiceClient->getTransientRefusalWaitBudgetMilliseconds());
+        $webRequestDriveServiceClient->setSettings(['transientRefusalWaitSecondsInWebRequest' => 0]);
+        $this->assertSame(0, $webRequestDriveServiceClient->getTransientRefusalWaitBudgetMilliseconds());
+        $driveServiceClient->setSettings(['transientRefusalWaitSeconds' => 9999]);
+        $this->assertSame(300000, $driveServiceClient->getTransientRefusalWaitBudgetMilliseconds(), 'capped at five minutes');
     }
 
     public function testAPermanentClientErrorIsNotRetriedEvenOnARead(): void
@@ -523,7 +677,7 @@ class DriveServiceClientTest extends TestCase
     public function testAServiceUrlBelowABasePathGoesBackToTheServiceWithTheBaseOnce(): void
     {
         $driveServiceClient = $this->buildClient(new MockResponse('{}', ['http_code' => 200]), new MockResponse('{}', ['http_code' => 200]), new MockResponse('{}', ['http_code' => 200]));
-        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc/', 'credential' => 'secret-credential', 'maxAttempts' => 1]);
+        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc/', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0]);
         $keyPair = sodium_crypto_sign_keypair();
         $driveServiceClient->setDriveCallContextSigner(new DriveCallContextSigner('host-1', 'key-1', sodium_crypto_sign_secretkey($keyPair)));
         $runnerUrl = $driveServiceClient->buildRunnerUrl('/drive-content/workingCopies/blobs/5/content');
@@ -541,7 +695,7 @@ class DriveServiceClientTest extends TestCase
     public function testRunnerUrlsUseTheRunnerBaseAndComeBackToTheServiceBase(): void
     {
         $driveServiceClient = $this->buildClient(new MockResponse('{}', ['http_code' => 200]));
-        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc', 'runnerBaseUrl' => 'http://drive-gateway.sandbox.internal/drive', 'credential' => 'secret-credential', 'maxAttempts' => 1]);
+        $driveServiceClient->setSettings(['url' => 'https://rc.test/drive-svc', 'runnerBaseUrl' => 'http://drive-gateway.sandbox.internal/drive', 'credential' => 'secret-credential', 'maxAttempts' => 1, 'transientRefusalWaitSeconds' => 0]);
         $this->assertSame('http://drive-gateway.sandbox.internal/drive', $driveServiceClient->getRunnerBaseUrl());
         $runnerUrl = $driveServiceClient->buildRunnerUrl('/drive-content/workingCopies/blobs/5/complete');
         $this->assertSame('http://drive-gateway.sandbox.internal/drive/drive-content/workingCopies/blobs/5/complete', $runnerUrl);

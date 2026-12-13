@@ -21,6 +21,7 @@ import {
   hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
 } from './cloudDriveFileCanvas.ts';
+import { thumbnailRetryDelayMsOf } from './thumbnailRetry.ts';
 import { buildDriveFolderCardCountsText, type DriveFolderCardTranslate, selectDriveFolderCardTranslate } from './driveFolderCardTexts.ts';
 import {
   buildDriveFolderFactsLoaderInput,
@@ -150,6 +151,41 @@ const useThumbnailUrls = (api: CloudDriveApi | null | undefined, facts: DriveFol
   return thumbnailUrlsByReference;
 };
 
+/**
+ * A thumbnail picture that is loaded again when it failed (a busy drive answers 503 for a while): the file's type in
+ * its place while it waits, the type for good after the last try ({@link thumbnailRetryDelayMsOf}).
+ */
+const RetryingThumbnailPicture = ({ thumbnailUrl, fallback }: { thumbnailUrl: string; fallback: ReactNode }) => {
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [isWaiting, setIsWaiting] = useState(false);
+  useEffect(() => {
+    setFailedAttempts(0);
+    setIsWaiting(false);
+  }, [thumbnailUrl]);
+  useEffect(() => {
+    if (!isWaiting) return undefined;
+    const delayMs = thumbnailRetryDelayMsOf(failedAttempts);
+    if (delayMs === null) return undefined;
+    const timer = setTimeout(() => setIsWaiting(false), delayMs);
+    return () => clearTimeout(timer);
+  }, [isWaiting, failedAttempts]);
+  if (isWaiting) return <>{fallback}</>;
+  return (
+    <img
+      key={failedAttempts}
+      src={thumbnailUrl}
+      alt=""
+      className={styles.picture}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => {
+        setFailedAttempts(attempts => attempts + 1);
+        setIsWaiting(true);
+      }}
+    />
+  );
+};
+
 /** The package's thumbnail row: a picture where the cards route gave one, else the file's type; `+N` for the rest. */
 const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolderThumbnailRowProps) => {
   const hiddenEntryCount = hiddenDriveFolderEntryCountOf(facts);
@@ -161,7 +197,10 @@ const DriveFolderThumbnailRow = ({ facts, thumbnailUrlsByReference }: DriveFolde
         return (
           <span key={thumbnail.reference} title={thumbnail.name} className={styles.thumbnail} data-slot="drive-folder-thumbnail">
             {thumbnailUrl ? (
-              <img src={thumbnailUrl} alt="" className={styles.picture} loading="lazy" referrerPolicy="no-referrer" />
+              <RetryingThumbnailPicture
+                thumbnailUrl={thumbnailUrl}
+                fallback={<FileFamilyIcon family={fileFamilyOfContentType(thumbnail.contentType) ?? 'OTHER'} size="sm" />}
+              />
             ) : (
               <FileFamilyIcon family={fileFamilyOfContentType(thumbnail.contentType) ?? 'OTHER'} size="sm" />
             )}

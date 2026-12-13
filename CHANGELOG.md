@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+- **fix: a busy drive is waited for, and its refusal reads as "busy, retry in N s", not as an internal error.** A wave
+  of an agent's tool runs storing pictures (12 at once) beside the person's tile reads used up the drive service's
+  slots; the agent's shell then failed three times as "an internal error occurred … will most likely fail again", the
+  model gave up, and `app:clouddrive:feed:consume` logged CRITICAL for two minutes.
+  - `DriveServiceClient` waits for a busy or restarting service past `maxAttempts` (429 no free slot, 502, 503 but
+    `TENANT_UNAVAILABLE`, 504: `DriveServiceClient::WAIT_BUDGET_STATUS_CODES`, `isWaitedForPastMaxAttempts()`) with the
+    doubled pause, at least the service's `Retry-After`, ±20 % jitter (`computeTransientRefusalDelayMilliseconds()`),
+    up to `service.transientRefusalWaitSeconds` (20) in a worker or command and `transientRefusalWaitSecondsInWebRequest`
+    (2) in a web request (`getTransientRefusalWaitBudgetMilliseconds()`). A seekable stream body is sent again from
+    where it started (`findRewindPositionOfContent()`): the agent file sink's PUT is retried now; an iterable still is
+    not.
+  - A transient refusal (`isTransientRefusalAnswer()`, `isGatewayRefusalAnswer()`) always carries a retry hint
+    (`DriveServiceUnavailableException::$retryAfterSeconds`; the service's `Retry-After`, else
+    `service.transientRefusalRetryAfterSeconds`, 5; also when the service is not reachable) and says so to its caller:
+    "The drive is busy right now (no free slot for this call, still after waiting 20 s); nothing was changed. Retry
+    this call in about 5 s." (`describeTransientRefusalForCaller()`); a 502/504/other 503 keeps the service's text and
+    gets the hint. `DriveServiceUnavailableException::isTransientRefusal()` tells it from a refusal that needs a fix
+    (not configured, transfer credential, 401, 411, 415: no hint). The host's routes answer it as 503 with
+    `Retry-After`; ddd-agents answers a tool call that ends in it as a temporary refusal with that hint (ddd-agents'
+    own change).
+  - Every call names its class for the service's gateway: `X-Drive-Call-Class: interactive` from a web request,
+    `background` from a worker or command (`DriveServiceClient::HEADER_CALL_CLASS`, `findCallClass()`); with
+    ddd-clouddrive-server 3.3.0+ each class keeps a reserve of the slots the other class cannot take, so tool runs and
+    the person's tile reads never starve each other. An older server ignores the header.
+  - The agent file sink takes one of the host's write slots before it writes
+    (`agentFileSink.maxConcurrentWrites`, 4; waits up to `agentFileSink.writeSlotWaitSeconds`, 60, then writes without
+    one; cache locks across the host's processes: `CloudDriveAgentFileSinkService::acquireWriteSlot()`,
+    `releaseWriteSlot()`, `DriveAgentFileSinkWriteSlot`): a store holds a service slot while the drive scans the file,
+    and a picture wave no longer holds most of them.
+  - `app:clouddrive:feed:consume`: a busy service is a warning, no uncaught exception (the console logged CRITICAL): a
+    single run fails and says so, a worker says so once and waits with a growing pause
+    (`DriveFeedConsume::computeBusyServicePauseSeconds()`, `MIN_BUSY_SERVICE_SLEEP_SECONDS`,
+    `MAX_BUSY_SERVICE_SLEEP_SECONDS`). An event whose handler meets a busy drive counts no attempt and is never
+    dead-lettered for it.
+  - web: a folder card's thumbnail that failed to load is tried again after 2, 5 and 10 s, its file type shown meanwhile
+    (`THUMBNAIL_RETRY_DELAYS_MS`, `thumbnailRetryDelayMsOf()`).
+  - Host steps: none. A host whose settings file replaces the module's keeps the defaults of the new keys
+    (`service.transientRefusalWaitSeconds`, `transientRefusalWaitSecondsInWebRequest`,
+    `transientRefusalRetryAfterSeconds`, `agentFileSink`) unless it sets them; `transientRefusalWaitSeconds` 0 restores
+    the old retries (`maxAttempts` only).
+
 ## 2.1.0
 
 - **feat: the drive's sink of files the agent's tools make** (`CloudDriveAgentFileSinkService`, ddd-agents'

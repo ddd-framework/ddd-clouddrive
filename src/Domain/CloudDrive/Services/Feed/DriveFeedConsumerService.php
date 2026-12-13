@@ -26,6 +26,7 @@ use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceUnavailableException;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\DDDService;
@@ -141,7 +142,9 @@ class DriveFeedConsumerService extends EntitiesService
      * Every event (a run of PURGED events: one unit, handed on per space) runs in its own savepoint. When one fails,
      * the events before it stay, the cursor is stored right before it with its error count, the transaction commits and
      * the error is thrown: the next run reads from that event. When the same event failed
-     * {@see self::MAX_EVENT_ATTEMPTS} times it is dead-lettered (issue log) and the page goes on after it.
+     * {@see self::MAX_EVENT_ATTEMPTS} times it is dead-lettered (issue log) and the page goes on after it. A busy or
+     * restarting drive service ({@see DriveServiceUnavailableException::isTransientRefusal()}) stops the page the same
+     * way but counts no attempt: the event is fine, it is never dead-lettered for it.
      *
      * Epoch: the cursor row keeps the feed's `epoch` and sends it with every page; a row without one
      * (the first page after the update, or after a reset) takes the page's. A 409 `CURSOR_FROM_OTHER_EPOCH` (a restored
@@ -223,6 +226,12 @@ class DriveFeedConsumerService extends EntitiesService
             try {
                 $driveFeedConsumeResult->handledEvents += (int)$this->getDriveHostTransactionsService()->runInSavepoint($this->handleEvents(...), $unitEvents);
             } catch (Throwable $throwable) {
+                if ($throwable instanceof DriveServiceUnavailableException && $throwable->isTransientRefusal()) {
+                    // the drive is busy, the event is fine: no attempt is counted, the next run reads from it
+                    $cursorAfter = $driveFeedEventUnit->firstIndex > 0 ? (static::buildEventCursor($events[$driveFeedEventUnit->firstIndex - 1]) ?? $cursorBefore) : $cursorBefore;
+                    $eventFailure = $throwable;
+                    break;
+                }
                 $attempts = ($cursorRow->failingEventCursor === $unitKey ? (int)$cursorRow->failedAttempts : 0) + 1;
                 if ($attempts < static::MAX_EVENT_ATTEMPTS) {
                     // the events before this one stay; the next run reads from it

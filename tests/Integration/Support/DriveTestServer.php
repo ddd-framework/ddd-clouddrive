@@ -264,7 +264,7 @@ class DriveTestServer
             'contextKeyId' => self::KEY_ID,
             'contextSigningKey' => base64_encode($this->signingSecretKey),
             'timeoutSeconds' => 30,
-            'maxAttempts' => 3,
+            'maxAttempts' => 3, 'transientRefusalWaitSeconds' => 0,
             'retryBaseDelayMilliseconds' => 50,
         ];
     }

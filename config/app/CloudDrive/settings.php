@@ -27,6 +27,14 @@ return [
         'maxAttempts' => 3,
         // the first retry waits this long, every further one twice as long (a `Retry-After` of the service wins)
         'retryBaseDelayMilliseconds' => 200,
+        // a busy or restarting service (429 no free slot, 502, 503 but TENANT_UNAVAILABLE, 504) is waited for past
+        // maxAttempts, with the doubled pause (±20 % jitter), this many seconds in all: in a worker or command …
+        'transientRefusalWaitSeconds' => 20,
+        // … and in a web request (a person waits; a tile or preview shows its placeholder and the screen tries again)
+        'transientRefusalWaitSecondsInWebRequest' => 2,
+        // the Retry-After a transient refusal carries when the service sent none (the host's 503 and an agent's tool
+        // result name it)
+        'transientRefusalRetryAfterSeconds' => 5,
         // lifetime of a call context (at most 60 s, a limit of the service)
         'contextLifetimeSeconds' => 30,
         // headers on every call to the service, for a gateway in front of it: name → value (never a secret here).
@@ -59,6 +67,14 @@ return [
     // root folders whose files are a person's own data (audience PERSONAL of the file source `drive`: never copied into
     // another store, never kept for a model); none by default, a host names its own (e.g. ['customer-files'])
     'personalFolders' => [],
+    // the drive's sink of files the agent's tools make (generated pictures): the stores of the host that write at once
+    // (cache locks across its processes; 0 = no limit) and how long a store waits for a slot before it writes without
+    // one. Keep maxConcurrentWrites well below the service's background slots (14 per pod − 3 kept for interactive
+    // reads): a store holds its slot while the drive scans the file, and the agent's shell needs slots too
+    'agentFileSink' => [
+        'maxConcurrentWrites' => 4,
+        'writeSlotWaitSeconds' => 60,
+    ],
     // the largest file DriveImportsService copies in from another file source; null = the default of 50 MB
     'maxImportBytes' => null,
     // the most pixels of a picture an import decodes (to remove its metadata), refused before the read from the source's
