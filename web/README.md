@@ -48,6 +48,14 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   the pasted files into the open folder; a dropped folder and "Upload folder" bring its subfolders along. Folders are
   created with the adapter's `createFolder` (`useCreateDriveFolderMutation`), files through the normal upload; no new
   route. Folders are refused in a link tab, in a filtered list and beyond `maxFolderDepth`.
+- A content search (a drive service with its content index): the search shows a hit's passage as its snippet
+  (`p. 3: …` when the page is known, `contentSnippetOf()`), the hit carries `passage`, `page` and `matchedBy`
+  (`DriveNodeMatchedBy`).
+- A newest version above the size limit of the malware check reads as its own state, never the raw reason:
+  `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
+  list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason
+  (`driveNewestVersionReasonOf()`). Pictures with READY previews hand `tileUrl` / `previewUrl` (`DrivePreviewState`)
+  on to the file manager. A file manager that does not read these fields yet ignores them.
 - A partner mount: `createCloudDriveApi({ baseApi, apiPrefix: <partner prefix>, audience: 'shared' })`.
 - Since 0.10 the backend is the client of the drive service: answers name people by principal keys
   (`createdByPrincipalKey`, `authorPrincipalKey`, `onBehalfOfPrincipalKey`, … as `account:<id>` / `system:<job>`)

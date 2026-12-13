@@ -115,7 +115,9 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   `DriveAgentVersionLocksService::noteLockedVersionsOfEvents()` (before the page's transaction, never failing it): each
   root conversation whose recorded file changes name the version
   (`DriveAgentVersionLocksService::findConversationIdsThatWroteVersion()`) gets ONE signal `CloudDriveConversationSignalSource::DRIVE_VERSION_LOCKED`
-  (owes work, a running turn takes it over, idle it starts one) built by
+  (owes work; a running turn takes it over, `CloudDriveConversationSignalSource::isPickedUpByRunningTurn()`; idle it
+  starts one; each locked version waits in its own row, `CloudDriveConversationSignalSource::keepsEachTextWhileWaiting()`
+  with ddd-agents 2.13, so a second version locked during a turn never replaces the first one's note) built by
   `DriveAgentVersionLocksService::buildLockedVersionNote()`: file, version, why (scan limit with both sizes, type rules,
   malware), what the owner keeps seeing, the repair. Exactly once per conversation and version through the marker
   `DriveAgentVersionLocksService::buildVersionMarker()` (`DriveAgentVersionLocksService::hasNoteOfVersion()`); a

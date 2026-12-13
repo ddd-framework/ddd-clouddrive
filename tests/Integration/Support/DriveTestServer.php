@@ -276,6 +276,8 @@ class DriveTestServer
             'timeoutSeconds' => 30,
             'maxAttempts' => 3, 'transientRefusalWaitSeconds' => 0,
             'retryBaseDelayMilliseconds' => 50,
+            // the whole suite is one process and sends far more than a production minute's budget (600) of calls
+            'requestBudgetPerMinute' => 0,
         ];
     }
 }

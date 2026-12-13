@@ -57,6 +57,9 @@ abstract class DriveServerTestCase extends TestCase
         if (isset($this->driveTestServer)) {
             static::getDriveCallContextsService()->reset();
             static::getDriveServiceClient()->setSettings($this->driveTestServer->buildClientSettings());
+            // the suite is one process: the calls counted here must not use up the budget of a later test that sets
+            // its own settings (and with them the default `requestBudgetPerMinute`)
+            (new ReflectionProperty(DriveServiceClient::class, 'requestCountsByRoute'))->setValue(static::getDriveServiceClient(), []);
         }
         parent::tearDown();
     }

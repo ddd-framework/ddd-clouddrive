@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Host / operator
+
+- **Floors:** `mgamadeus/ddd` `^4.4` (was `^4.3.1`); `mgamadeus/ddd-agents` `^2.13` (dev and suggest; conflict
+  `<2.13.0`, was `<0.46.0`): the agent part needs `AgentDriveFile::$matchedPassage` and the match line for content
+  hits, `AgentDriveFile::STATE_ABOVE_SCAN_LIMIT` and `ConversationSignalSource::keepsEachTextWhileWaiting()`. A host
+  with ddd-agents moves it to 2.13 with this release. `mgamadeus/ddd-ai` `^4.4` stays suggested (the rerank of content
+  hits; without it the service's order stays).
+- **Drive service:** the content search (`inContent`, passages, `isContentSearchAvailable`), the previews and
+  `maxScannableFileBytes` come with ddd-clouddrive-server 3.4.0 (its content index switched on); four copies side by
+  side need the release after 3.4.0 (the folder lock of writes into one folder; content search below a folder too).
+  Against an older service every new field stays at its default, `inContent` lands in `unsupportedFilters`, and
+  `copyFiles` degrades to one copy at a time after a deadlock 500; or set `agentCopies.maxSideBySideCopies` to 1.
+- **New settings (`config/app/CloudDrive/settings.php`, a host whose file replaces the module's keeps the defaults
+  unless it sets them):** `agentCopies.maxSideBySideCopies` `4` (1 to 8; 1 = one copy after the other),
+  `search.rerankContentHits` `true` (false keeps the service's order), `content.previewUrlWindowSeconds` `3600`.
+- **No new route, right, cron, command or schema step.** The search routes take `inContent=true` and answer
+  `isContentSearchAvailable` / `isMeaningSearchAvailable` and the hit fields `passage`, `page`, `matchedBy`; list items
+  and file cards carry the preview fields, `tileUrl`, `previewUrl`, `latestVersionStateReasonCode` and
+  `latestVersionScanLimitBytes` (the content route serves the previews). `DRIVE_VERSION_LOCKED` reaches the
+  conversations only while the host runs the feed consumer, as before.
+- **Breaking for direct callers of the tool:** `rescanDriveFileVersion` takes the file (`path`, a workspace path or
+  `drive/<id>`) and `versionNumber`; a call with only `versionId` is refused, a `versionId` is taken only when it is a
+  version of that file. `DriveFileVersionRescanRequestDto::$versionId` is now `?int` (was `int`, required), `$path` is
+  required; the method `rescanDriveFileVersion()` keeps its parameters and runs only inside an agent tool call
+  (`findRunningToolCallProvenance()`). No other public or protected signature changed;
+  `CloudDriveAgentDriveStoreService::commitUncommittedSource()` is deprecated (kept for subclasses).
+- **Web:** no peer change. The scan-limit state and the tile / preview pictures of the file manager need a release of
+  `@mgamadeus/ddd-admin-ui` that reads `newestVersionReasonCode`, `newestVersionScanLimitBytes`, `tileUrl` and
+  `previewUrl` (not in 0.17.0); an older one ignores them.
+
 - **fix: a file the agent file sink writes reaches the sandbox in the same turn.** The sink (pictures of a single
   `generateImages` with `folder`, other tool-made files) never marked the sandbox's working copy for a pull, so only
   the next turn pulled them: a build script of the same turn failed with "missing picture" (a set's pictures came
@@ -17,15 +47,12 @@
   `isMeaningSearchAvailable`. A service without the index answers by name as before. The web types carry `passage`,
   `page`, `matchedBy` (`DriveNodeMatchedBy`) on `DriveNodeListItem` and the two flags on the search answers; the
   search screen shows the passage (`p. 3: …`) as the hit's snippet (`contentSnippetOf()`, i18n key `p. %page%: %passage%`).
-- **Host / operator:** nothing to configure; the content search needs a drive service with its content index.
 - **perf: `copyFiles` sends up to 4 copies side by side by default** (`agentCopies.maxSideBySideCopies` 1 → 4,
   `CloudDriveAgentDriveStoreService::DEFAULT_SIDE_BY_SIDE_COPIES`). Needs the drive server whose writes into one folder
   lock the folder first and retry a lost deadlock (ddd-clouddrive-server, the release after 3.4.0): an older server
   answers the losing copy of parallel writes into one folder with a deadlock 500. Against it the client degrades: a
   first attempt answered 500 is sent again alone and the rest of the call goes one at a time
   (`DriveServiceClient::SIDE_BY_SIDE_DEGRADE_STATUS_CODE`).
-- **Host / operator:** with an older drive server set `CloudDrive.settings.agentCopies.maxSideBySideCopies` to 1, or
-  update the server; nothing to do otherwise.
 
 - **fix(security): `rescanDriveFileVersion` acts only on a version of the file the call names.** It took a bare
   `versionId` that getDriveFile never showed; a model passed the version NUMBER and the tool ran the scan of, and
@@ -43,11 +70,11 @@
 - **perf: `copyFiles` sends its Drive→Drive copies as one batch.** The copies are checked one after the other, then
   sent through `DriveServiceClient::requestJsonSideBySide()` (new, with `DriveServiceCall` / `DriveServiceCalls`) and
   the versions of their records are read in ONE call instead of two per file. Side by side only up to
-  `CloudDrive.settings.agentCopies.maxSideBySideCopies` (default 1), each copy holding a write slot of the agent file
+  `CloudDrive.settings.agentCopies.maxSideBySideCopies` (default 4 since the entry above), each copy holding a write slot of the agent file
   sink (`CloudDriveAgentFileSinkService::acquireFreeWriteSlot()`). Measured against the test server, 12 files: 104 → 81
   drive calls, 9.2 s → 6.5 s; 33 files: 272 → 207 calls. Parallel copies into one folder deadlock in the current drive
-  service (PostgreSQL 40P01 on the folder's row, answered 500): keep the setting at 1 until the service retries it.
-- **Host / operator:** new setting `CloudDrive.settings.agentCopies.maxSideBySideCopies` (1 to 8, default 1).
+  service before its folder lock (PostgreSQL 40P01 on the folder's row, answered 500): the client then degrades to one
+  copy at a time (see the entry above).
 - **feat: a version above the drive's scan limit is named at save.** With a service that sends `maxScannableFileBytes`
   on `/settings`, a commit lists `lockedLines` (`path vN: 66.6 MB is above the scan limit of 25 MB: this version stays
   locked and the owner keeps seeing v1. Make the file smaller …`, also in `buildSummaryLine()`), the agent file sink
@@ -58,7 +85,9 @@
 - **feat: a locked version reaches the conversation that wrote it.** The feed's `BLOCKED` event becomes one signal
   `DRIVE_VERSION_LOCKED` (owes work) in each conversation whose file changes name the version, exactly once per
   conversation and version (`DriveAgentVersionLocksService`). Host: nothing to do beyond running the feed consumer;
-  `DRIVE_VERSION_LOCKED` is NOT in `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK`.
+  `DRIVE_VERSION_LOCKED` is NOT in `CLOUD_DRIVE_SIGNAL_SOURCES_THAT_OWE_NO_WORK`. Each locked version waits in its own
+  row while a turn runs (`CloudDriveConversationSignalSource::keepsEachTextWhileWaiting()`, ddd-agents 2.13): before,
+  a second version locked during a turn replaced the first one's note, which then never reached the model.
 
 - **perf: `showFiles` and `copyFiles` commit the sandbox's saved changes once per call.** `findDriveFiles()` and
   `saveDriveFiles()` flushed the live sandbox and committed once per own-drive path (two flushes and a commit per
@@ -89,13 +118,6 @@
   item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes` when the service sends them, else from the
   readable reason `scan limit: … (limit <n> bytes, …)` (`driveNewestVersionReasonOf()`). An older file manager ignores
   the two fields.
-- **Host / operator:**
-  - Install mgamadeus/ddd-ai >= 4.4 for the rerank (suggested, not required); without it the service's order stays.
-  - New setting `search.rerankContentHits` in `config/app/CloudDrive/settings.php` (true; false keeps the service's
-    order). A host whose settings file replaces the module's keeps the default unless it sets it.
-  - The new fields need a drive service with the content index (ddd-clouddrive-server, content index phase S1);
-    against an older service they stay at their defaults.
-
 - **feat: previews of pictures.** With a drive service that makes previews, a list item of a released picture carries
   `previewState`, `previewKinds`, `previewVersionId`, `previewPlaceholder`, `previewWidth`, `previewHeight`; with READY
   previews its `thumbnailUrl` is the 320 px WebP preview (JPEG, PNG, GIF, WebP; a HEIC or SVG picture gets no thumbnail,
@@ -111,9 +133,8 @@
   manager (`@mgamadeus/ddd-admin-ui` with tile and preview pictures draws them), to the agents' `DriveFiles` cards, to
   the folder card's thumbnail row and to the file canvas.
 
-  **Host:** nothing to do: no new route (the content route serves the previews), no schema step. Optional setting
-  `CloudDrive.settings.content.previewUrlWindowSeconds`. A screen shows `previewPlaceholder` while the thumbnail loads
-  and reserves the tile's aspect from `previewWidth` / `previewHeight`.
+  A screen shows `previewPlaceholder` while the thumbnail loads and reserves the tile's aspect from `previewWidth` /
+  `previewHeight`.
 
 ## 2.3.0
 

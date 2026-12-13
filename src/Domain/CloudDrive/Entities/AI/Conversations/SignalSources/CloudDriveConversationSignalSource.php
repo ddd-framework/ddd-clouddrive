@@ -48,6 +48,15 @@ enum CloudDriveConversationSignalSource: string implements ConversationSignalSou
         return $this === self::DRIVE_VERSION_LOCKED;
     }
 
+    /**
+     * Each locked version is a fact of its own: while a turn runs, a second locked version waits in its own row instead
+     * of replacing the first one's note (ddd-agents 2.13 on), so every version reaches the model and keeps its marker.
+     */
+    public function keepsEachTextWhileWaiting(): bool
+    {
+        return $this === self::DRIVE_VERSION_LOCKED;
+    }
+
     /** The file changed although no tool of the conversation wrote it: a read of it before the note no longer holds. */
     public function invalidatesEarlierReads(): bool
     {

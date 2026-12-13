@@ -67,6 +67,11 @@ class DriveAgentVersionLocksTest extends TestCase
     {
         self::assertTrue(CloudDriveConversationSignalSource::DRIVE_VERSION_LOCKED->owesWork());
         self::assertTrue(CloudDriveConversationSignalSource::DRIVE_VERSION_LOCKED->isPickedUpByRunningTurn());
+        self::assertTrue(
+            CloudDriveConversationSignalSource::DRIVE_VERSION_LOCKED->keepsEachTextWhileWaiting(),
+            'a second locked version waits in its own row, never replaces the first one\'s note'
+        );
+        self::assertFalse(CloudDriveConversationSignalSource::DRIVE_FILE_CHANGED_BY_PERSON->keepsEachTextWhileWaiting());
         self::assertFalse(CloudDriveConversationSignalSource::DRIVE_FILE_CHANGED_BY_PERSON->owesWork(), 'a person\'s edit stays a note');
     }
 
