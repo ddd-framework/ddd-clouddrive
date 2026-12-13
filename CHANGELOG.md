@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
 
 - **fix: the minute's request budget is told apart from no free slot, and one process cannot burn it in a loop.** A
   sandbox claim that read a blob and a grant per file sent about 20 calls a second for minutes and used up the
