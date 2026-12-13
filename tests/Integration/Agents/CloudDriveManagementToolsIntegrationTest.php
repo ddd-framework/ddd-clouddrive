@@ -264,8 +264,10 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
         self::assertStringContainsString('drivespaces/team/Reports/scan-2026.pdf', $organizeDto->toLlmMarkdown());
         self::assertStringContainsString('pending scan', $organizeDto->toLlmMarkdown());
         self::assertSame($versionStateBefore, $this->driveTestServer->findNewestVersionState($driveNodeId));
-        // the scan's release applies to the file under its new name and place
+        // the scan's release applies to the file under its new name and place; the scan releases it outside this process,
+        // and the agent reads it at its next step: the step start empties the client's read memo, as ddd-agents does
         $this->driveTestServer->releaseNewestVersion($driveNodeId);
+        static::getDriveServiceClient()->forgetReadMemo();
         $fileDto = $this->asAgent(function (): object {
             $fileRequestDto = new DriveFileGetRequestDto();
             $fileRequestDto->path = 'drivespaces/team/Reports/scan-2026.pdf';
