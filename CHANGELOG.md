@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Host / operator
+
+- **Needs `mgamadeus/ddd` 4.6:** the floor is `^4.6` (Core's `ReadyImagePreviewFileSourceInterface`); move Core with
+  this release (`composer update mgamadeus/ddd-clouddrive mgamadeus/ddd -W`).
+- **Chat pictures now come from the drive's derivatives:** every picture Core's file route serves for a `drive/<id>`
+  reference with `variant=THUMBNAIL`, `TILE` or `PREVIEW` (the agents' image gallery, the attached files of a message,
+  the viewer) is the service's READY WebP of the current released version, no longer a picture the host renders from
+  the original on each request. While a derivative is pending, failed or larger than 4 MB, the host renders as before.
+- **The call class `preview` needs drive server 3.5.1 for its own lane:** these reads go as `X-Drive-Call-Class:
+  preview`; a drive service before 3.5.1 takes them as interactive (no own slot reserve), which works unchanged.
+- **Nothing breaks:** no setting, route, right, env value or schema step; the bytes route and the drive's own preview
+  URLs are unchanged.
+
 ### Added
 
 - **The drive's previews for Core's file route:** the file source `drive` implements Core's

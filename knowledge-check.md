@@ -1,50 +1,47 @@
-# Knowledge check 2.5.1
+# Knowledge check 2.6.0
 
-Version: 2.5.1
-Since: v2.5.0
+Version: 2.6.0
+Since: v2.5.1
 
 ## Changelog entries
 
-- **fix(search): the answer fields of a drive service's content search are declared** — `meaningSkipped` and `meaningSkippedReason` on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto`, `matchedPart` on `DriveNodeListItem` (`MATCHED_PART_PASSAGE`, `MATCHED_PART_DESCRIPTION`), `DriveSearchResult::$meaningSkippedReason` (`MEANING_SKIPPED_REASON_DEADLINE`, `MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE`) read from the service's answer. A drive service serialises through these classes, so it answers the fields only with this release installed. All optional, false / null by default: an older service still works, nothing to change. — `ddd-module-clouddrive-specialist` › `references/external-drives-and-search.md` › "Content search of our spaces" (field table: `DriveNodeListItem::$matchedPart` with `MATCHED_PART_*`, `DriveSearchResult::$meaningSkippedReason` with `MEANING_SKIPPED_REASON_*`, the answer DTOs' `meaningSkipped` / `meaningSkippedReason`); CHANGELOG › Unreleased › "Host / operator" (with drive server 3.5.1; older servers leave them out, nothing breaks)
+- **The drive's previews for Core's file route:** the file source `drive` implements Core's `ReadyImagePreviewFileSourceInterface` (needs `mgamadeus/ddd` ^4.6, the floor is raised). `variant=THUMBNAIL`, `TILE` and `PREVIEW` of `/{source}/{id}/content` now answer the service's READY WebP derivative of the file's current released version (read through E3 and the delivery as call class `preview`, same rights and release checks as the bytes) instead of a picture Core renders from the original on every request; while a derivative is pending or absent, Core renders as before. `DriveContentStreamsService::readDerivativeContent()`. Nothing to do for a host beyond `composer update`. — `ddd-module-clouddrive-specialist` › SKILL.md, paragraph "Ready pictures" below the file source facts (`findReadyImagePreview()`, `DriveContentStreamsService::readDerivativeContent()`, `CloudDriveFileSourceService::READY_PREVIEW_MAX_BYTES`, `CloudDriveFileSourceService::READY_PREVIEW_CACHE_SECONDS`, the file route variants); README › "The drive is the file source `drive`" (pictures are the READY derivatives, Core renders while pending) and README › call classes (previews go as `CALL_CLASS_PREVIEW`, an older service takes it as interactive); Core's side: `ddd-files-specialist` (ready pictures of a source via `ReadyImagePreviewFileSourceInterface`, ddd 4.6); CHANGELOG › Unreleased › "Host / operator" (ddd 4.6 required, chat pictures from the derivatives, call class `preview` needs drive server 3.5.1 for its own lane, nothing breaks)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `DriveCrossSpaceSearchGetResponseDto::$meaningSkipped` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCrossSpaceSearchGetResponseDto::$meaningSkippedReason` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveNodeListItem::$matchedPart` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveNodeListItem::MATCHED_PART_DESCRIPTION` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveNodeListItem::MATCHED_PART_PASSAGE` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveNodesGetResponseDto::$meaningSkipped` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveNodesGetResponseDto::$meaningSkippedReason` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchResult::$meaningSkippedReason` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchResult::MEANING_SKIPPED_REASON_DEADLINE` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchResult::MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `CloudDriveFileSourceService::READY_PREVIEW_CACHE_SECONDS` | src/Domain/CloudDrive/Services/Files/CloudDriveFileSourceService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `CloudDriveFileSourceService::READY_PREVIEW_MAX_BYTES` | src/Domain/CloudDrive/Services/Files/CloudDriveFileSourceService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveContentStreamsService::readDerivativeContent()` | src/Domain/CloudDrive/Services/DriveContentStreamsService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist` unchanged
-  in its `description`: "content search of our spaces" already routes questions about the search answer's fields
-  (trigger questions below); the change adds fields to an existing answer, no new capability to surface.
-- References and READMEs updated: `references/external-drives-and-search.md` field table (three new rows:
-  `DriveNodeListItem::$matchedPart`, `DriveSearchResult::$meaningSkippedReason`, the answer DTOs' `meaningSkipped` /
-  `meaningSkippedReason`). README needs no change: its search paragraph names the older fields only as examples and
-  points to the reference. CHANGELOG: "Host / operator" added in this pass (fields with drive server 3.5.1, older
-  servers leave them out, nothing breaks).
+- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist` gained the
+  "Ready pictures" paragraph; its `description` is unchanged and already names "picture facts and previews", which
+  routes questions about the pictures of drive files. The Core side (the interface, the drop rules, the file route)
+  is taught by Core's `ddd-files-specialist`, whose description names "ready pictures of a source via
+  ReadyImagePreviewFileSourceInterface".
+- References and READMEs updated: README › file source `drive` (pictures = READY derivatives, Core renders while
+  pending) in the change; CHANGELOG "Host / operator" added in this pass. The README's call-class paragraph already
+  said that preview deliveries go as `preview` and that a service without it takes them as interactive: still true.
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found. No symbol
-  renamed or removed since v2.5.0; the reference's "the answer is additive (an older service sends none of it)" still
-  holds; the 2.5.0 entry "works … fully with 3.5.1" is now backed by these declarations. The host's admin search
-  routes (`CloudDriveControllerTrait::searchDriveNodes()`, `searchDriveNodesAcrossSpaces()`) hydrate the answer into
-  the two DTOs, so the new fields pass to the screen without further code. `ddd-standards`: nothing concerned (no
-  token, link, secret or setting).
+  renamed or removed since v2.5.1. `readFileContent()` now shares `requireReadableFileNode()` /
+  `requireReadableSpaceOfNode()` with the new method; its behaviour (404 for an unknown or unreadable file) is
+  unchanged and the README text on it still holds. `ddd-standards`: nothing concerned (no token format, link, secret
+  or setting of its own; the delivery goes through the existing E3 flow).
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "Why did the drive search skip the meaning part, and where does the admin answer say so?" →
-    `ddd-module-clouddrive-specialist` (`external-drives-and-search.md` field table: `meaningSkipped`,
-    `meaningSkippedReason` `DEADLINE` / `EMBEDDER_UNAVAILABLE`).
-  - "How do I tell a hit found in a file's text from one found by its description?" →
-    `ddd-module-clouddrive-specialist` (`DriveNodeListItem::$matchedPart`, `PASSAGE` / `DESCRIPTION`).
-- Review findings of this pass (code, not knowledge; reported to the maintainer):
-  - A drive service answers these fields only when its own installed ddd-clouddrive is 2.5.1 or later: the drive
-    server's committed `composer.lock` must move to 2.5.1 before its 3.5.1 image is built, else the image answers none
-    of them (see the knowledge pass of ddd-clouddrive-server 3.5.1).
+  - "The chat gallery shows drive pictures slowly; does the host render them from the original every time?" →
+    `ddd-module-clouddrive-specialist` ("Ready pictures": the READY derivative is served, Core renders only while it is
+    pending, absent or over 4 MB).
+  - "How do I make my own file source answer pictures its store already rendered?" → `ddd-files-specialist`
+    (`ReadyImagePreviewFileSourceInterface`), with the drive source as the worked example in
+    `ddd-module-clouddrive-specialist`.
+- Review of the change (code, not knowledge): the read right and the release checks (`requireReadableFileNode()`:
+  live file with a released current version; `requireReadableSpaceOfNode()`: read right on the space) run before any
+  call to the service; the derivative is asked for `currentVersionId` (the released one), never `latestVersionId`, so a
+  newer version waiting for its scan is never served (covered by the test with current 7 / latest 8); the 4 MB cap is
+  enforced while streaming (the read is cancelled as soon as the buffer passes the cap, at most one chunk over),
+  not after an unbounded read, and Core caps the answer again at its own 8 MB. No bug found. Two small observations:
+  no unit test covers the over-cap path, and a 403 or 503 of the service propagates instead of falling back to Core's
+  own render (the original would be refused the same way, so no picture is lost).
