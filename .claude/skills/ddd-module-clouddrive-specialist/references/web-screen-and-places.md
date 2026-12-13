@@ -69,7 +69,7 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   why and its next step (`externalDriveNotSearchedReasonOf()`). Helpers `cloudDriveSearchPlanOf()`,
   `cloudDriveSearchGroupsOf()`, `driveSearchFiltersOf()`.
 - **File search** (`createCloudDriveFileSearchHook(api, contextRef)`, passed as `FileManagerProps.search` of an
-  admin-ui with `FileSearch`; an older admin-ui keeps the search over every place above): one field over names,
+  admin-ui 0.21.0+ with `FileSearch`; an older admin-ui keeps the search over every place above): one field over names,
   content and meaning, the place as tabs. Only the place of the list is asked: the open folder with its subfolders and
   the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive

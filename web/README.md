@@ -57,6 +57,13 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   folder below it: `driveContentSearchArgOf()` builds `GET /spaces/{id}/search?inContent=true&inFolderId=…` (the
   space's root: the whole space), ranked by the service, paged by continuation; filters without words keep listing
   `/children`.
+- The file search (with `@mgamadeus/ddd-admin-ui` 0.21.0+, `FileManagerProps.search`): the screen passes
+  `createCloudDriveFileSearchHook(api, contextRef)` as `search`; one field over names, content and meaning, the place
+  as tabs (this folder with subfolders, the area, every area, each connected drive), one list best first. From drive
+  service 3.9 a hit also carries `isReadByOcr` (a scanned page read by OCR; typed, the file search draws no mark for
+  it yet), `meaningMatchText` (the matched part of a picture's machine caption) and the answer `unreadableFileCount`.
+  An older admin-ui ignores `search` and keeps the search above. Mapping helpers in `cloudDriveFileSearch.ts` (skill
+  reference `web-screen-and-places.md`).
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
   list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason

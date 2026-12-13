@@ -27,8 +27,15 @@
 - Trigger for new pictures: run `app:clouddrive:captions:generate` as a cron every few minutes (per tenant on
   multi-tenant hosts). Backfill and comparisons: `--limit`, `--dryRun`, `--model`, `--input=TILE|PREVIEW`,
   `--nodes=1,2`, `--sample=100` (a stable sample, captioned ones again; a re-run replaces the caption).
-- Needs a drive service with captions (K19/K20) and the ddd-ai release with `AIImageCaptionService`; without that
-  class neither service nor command exists.
+- Needs mgamadeus/ddd-clouddrive-server 3.9.0+ (K19/K20) and mgamadeus/ddd-ai 4.5.0+ (`AIImageCaptionService`); with an
+  older ddd-ai neither service nor command exists (no floor and no conflict: ddd-ai stays optional, the part is gated by
+  that class).
+- **Steps, in order:** (1) set the vision model in your config (`AI.vision.defaultModel`, a model of `AI.models` with
+  `hasVisionCapabilities`; the package fixes none) or leave it unset to keep captions off; (2) decide per tenant and
+  switch off where pictures must not leave (`contentIndex.captions.enabled` false at the drive service); (3)
+  `app:clouddrive:captions:generate --dryRun` lists what the first run would send, without a model call; (4) the
+  backfill: the command with `--limit` in steps; (5) register the cron (e.g. `app:crons:upsert`, every 5 minutes), per
+  tenant on multi-tenant hosts.
 
 ### Search
 
@@ -59,7 +66,8 @@
 
 ### Host / operator
 
-- **Nothing to change.** With an admin-ui that has the file search, the drive screen switches to it by itself;
+- **Nothing to change.** With `@mgamadeus/ddd-admin-ui` 0.21.0+ (the file search, `FileManagerProps.search`) the drive
+  screen switches to it by itself (the peer range `>=0.15.0 <1` already admits it);
   `areaSearch` stays for older ones. The place path at an own hit names its folders in the open space (other spaces
   show the space only: the answer carries no path); the other places' tabs show no counter (one place is asked).
 

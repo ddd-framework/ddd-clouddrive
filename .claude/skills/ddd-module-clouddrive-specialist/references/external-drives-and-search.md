@@ -395,6 +395,9 @@ sets them; the agent's threshold applies to them.
 Pictures without a description are found by what they show: the host captions them with its vision model and the
 drive service indexes the caption with the file's facts (a MEANING hit names the matched part in `meaningMatchText`).
 
+> **Privacy: pictures go to the configured vision provider.** Decide per tenant before the first run; start with
+> `--dryRun` (lists, sends nothing).
+
 **On by default wherever a vision model resolves.** Every picture without a description is then sent (its TILE, about
 960 px) to the provider of the configured vision model (mgamadeus/ddd-ai: `AI.imageCaption.model`, else
 `AI.vision.defaultModel`; no model = no captions, the reason is named). Off switches, no release needed: the host
@@ -428,7 +431,7 @@ again), `--sample=N` (a stable sample: the same N pictures on every run, caption
 and inputs; a re-run replaces the caption). **Trigger for new pictures:** run it as a cron every few minutes (a picture
 appears in K19 once its TILE is READY); multi-tenant hosts run it per tenant like their other drive commands.
 
-Gated by `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` (ddd-ai with image captions): without it neither the
+Gated by `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` (ddd-ai 4.5.0+; the drive service 3.9.0+ for K19/K20): without it neither the
 service nor the command exists. Settings `CloudDrive.settings.captions` (`DriveCaptionsService::SETTING_INPUT_KIND`,
 `SETTING_SECOND_PASS`, `SETTING_LANGUAGE_CODE`, `SETTING_LIMIT`). Seams for hosts and tests (protected):
 `findCandidatesPage()`, `readPictureOfCandidate()`, `writeCaption()`, `captionCandidate()`, `captionPictureOfCandidate()`.
