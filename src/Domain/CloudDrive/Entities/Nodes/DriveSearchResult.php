@@ -121,13 +121,13 @@ class DriveSearchResult extends ValueObject
 
     /**
      * @var float|null The best cosine similarity of the query's meaning among the search's candidates (above and
-     *     below the cut); null without a meaning search and from services before 3.14.0
+     *     below the cut); null without a meaning search and from services before 3.15.0
      */
     public ?float $bestMeaningSimilarity = null;
 
     /**
      * @var float|null The fifth best such similarity (the last one when fewer): how far the best stands apart from
-     *     the rest; null without a meaning search and from services before 3.14.0
+     *     the rest; null without a meaning search and from services before 3.15.0
      */
     public ?float $meaningSimilarityAtRank5 = null;
 

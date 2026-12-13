@@ -8,7 +8,7 @@
   on each hit the meaning search found (a MEANING hit, and any other hit that also matched by meaning), and
   `DriveSearchResult::$bestMeaningSimilarity` / `DriveSearchResult::$meaningSimilarityAtRank5` (the best and the fifth
   best of the search's candidates), on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto` and the web
-  types too. `searchScore` stays the fused rank score. A drive service from 3.14.0 sends them; older ones answer null.
+  types too. `searchScore` stays the fused rank score. A drive service from 3.15.0 sends them; older ones answer null.
 
 Host notes: nothing to change; a screen or a tuning script may read the values.
 

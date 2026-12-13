@@ -338,7 +338,7 @@ class DriveNodeListItem extends ValueObject
     /**
      * @var float|null The cosine similarity of the query's meaning to the hit's best matching part (0 to 1; higher =
      *     closer), for every hit the meaning search found, whatever its class; null when meaning did not find it,
-     *     outside a content search and from services before 3.14.0
+     *     outside a content search and from services before 3.15.0
      */
     public ?float $meaningSimilarity = null;
 
