@@ -211,6 +211,12 @@ export interface DriveNodesResponse {
   /** The same nodes as list items (ddd-clouddrive ≥ 0.1.0-rc.10). */
   items?: { elements?: DriveNodeListItem[] } | null;
   nextCursor?: string | null;
+  /** The continuation of a search (`GET /spaces/{id}/search`); absent at the end. */
+  nextContinuation?: string | null;
+  /** The content (`inContent`) was searched: the drive service has its content index for this tenant. */
+  isContentSearchAvailable?: boolean | null;
+  /** The content was searched by meaning, too (the embedder answered); false: by words only. */
+  isMeaningSearchAvailable?: boolean | null;
 }
 
 export interface DriveNodeResponse {
@@ -488,7 +494,19 @@ export interface DriveNodeListItem {
   trashedByPrincipalKey?: string | null;
   trashedByName?: string | null;
   purgeAfter?: string | null;
+  /**
+   * A content search's hit (`inContent`, a drive service with its content index): the passage of the file's text
+   * around the hit (foreign text, show it as plain text); null for a name hit and outside a content search.
+   */
+  passage?: string | null;
+  /** The 1-based page of `passage` in a document with pages (PDF); null otherwise. */
+  page?: number | null;
+  /** How a content search found the file; null outside a content search. */
+  matchedBy?: DriveNodeMatchedBy | string | null;
 }
+
+/** How a content search found a file (`DriveNodeListItem::MATCHED_BY_*`): its meaning, its words, its name. */
+export type DriveNodeMatchedBy = "MEANING" | "WORDS" | "NAME";
 
 /** What a space holds and allows (`DriveSpaceQuota`). */
 export interface DriveSpaceQuota {
@@ -1085,6 +1103,10 @@ export interface DriveCrossSpaceSearchResponse {
   unsupportedFilters?: string[] | null;
   /** Not every readable space was searched. */
   isCut?: boolean | null;
+  /** The content (`inContent`) was searched: the drive service has its content index for this tenant. */
+  isContentSearchAvailable?: boolean | null;
+  /** The content was searched by meaning, too (the embedder answered); false: by words only. */
+  isMeaningSearchAvailable?: boolean | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */

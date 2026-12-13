@@ -6,6 +6,7 @@ namespace DDD\Domain\CloudDrive\Services\AI;
 
 use DDD\Domain\AI\Entities\Conversations\Agent\AgentToolCallProvenance;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
@@ -13,11 +14,14 @@ use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
@@ -26,8 +30,10 @@ use DDD\Infrastructure\Services\Service;
 
 /**
  * `findFiles` in the mounts of the drive store: a space of ours through the service's node search (C3: name, family,
- * change date, size, below a folder, the service's continuation; kinds and tags filtered here, the stem matches of a
- * name merged here; system folders `work/` and `.agent/` only when `in` names a folder inside one, see
+ * change date, size, below a folder, the service's continuation; words search the content too where the service
+ * has its content index (`inContent`: by the words and by their meaning, hits reranked like the screen's, each with
+ * its passage, page and how it matched, see {@see applyContentMatches()}); kinds and tags filtered here, the stem
+ * matches of a name merged here; system folders `work/` and `.agent/` only when `in` names a folder inside one, see
  * {@see includesSystemNodesBelow()}), an
  * external mount through {@see ExternalDriveAgentStoreService::findFiles()} (the provider's name and content search
  * inside the space's root).
@@ -133,14 +139,22 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $searchParameters['includeSystem'] = static::includesSystemNodesBelow($inFolderNode);
         $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
         $searchParameters['continuation'] = $continuation;
+        // words search the files' text, too: a service without content index answers by name and says so
+        // (`isContentSearchAvailable` false), an older service ignores the parameter
+        $searchParameters['inContent'] = $nameQuery !== '' ? true : null;
         $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
         $driveNodeListPage = $agentDriveServiceCallsService->searchSpace((int)$driveSpace->id, $searchParameters);
+        $this->rerankContentHits($nameQuery, $driveNodeListPage);
         $foundNodes = $driveNodeListPage->driveNodes;
         $nextContinuation = $driveNodeListPage->nextContinuation;
         $hitNodes = $foundNodes;
         $driveNameQuery = DriveNameQuery::fromQuery($nameQuery);
-        if ($continuation === null && $foundNodes->count() < $limit && $driveNameQuery->hasStemWord()) {
+        if ($continuation === null && $foundNodes->count() < $limit && $driveNameQuery->hasStemWord() && !$driveNodeListPage->isContentSearchAvailable) {
             $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates((int)$driveSpace->id, $searchParameters, $driveNameQuery), $driveNameQuery, $limit);
+        }
+        $itemsByNodeId = [];
+        foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
+            $itemsByNodeId[(int)$driveNodeListItem->id] = $driveNodeListItem;
         }
         foreach ($hitNodes->getElements() as $foundNode) {
             if (!static::matchesKinds($foundNode, $requestedKinds)) {
@@ -153,11 +167,42 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
                 continue;
             }
             $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
+            static::applyContentMatches($agentDriveFile, $itemsByNodeId[(int)$foundNode->id] ?? null);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
         $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
         $agentDriveFindResult->continuation = $nextContinuation;
         return $agentDriveFindResult;
+    }
+
+    /**
+     * A content search's hits in the order of the screen's rerank ({@see DriveSearchService::rerankContentHitsWhenDue()}:
+     * only when the service searched the content and the setting is on; the service's fused order otherwise), the
+     * nodes ordered like their items. Never throws.
+     */
+    protected function rerankContentHits(string $query, DriveNodeListPage $driveNodeListPage): void
+    {
+        if (!$driveNodeListPage->isContentSearchAvailable || $driveNodeListPage->items->count() < 2) {
+            return;
+        }
+        /** @var DriveSearchService $driveSearchService */
+        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
+        $driveNodeListPage->items = $driveSearchService->rerankContentHitsWhenDue($query, true, true, $driveNodeListPage->items);
+        $driveSearchService->orderNodesLikeItems($driveNodeListPage->driveNodes, $driveNodeListPage->items);
+    }
+
+    /**
+     * How a content search found the file, from its item: `matchedBy`, the passage and its page (ddd-agents with
+     * `AgentDriveFile::$matchedPassage`; with an older one, and for an item without them, nothing is set)
+     */
+    public static function applyContentMatches(AgentDriveFile $agentDriveFile, ?DriveNodeListItem $driveNodeListItem): void
+    {
+        if ($driveNodeListItem === null || $driveNodeListItem->matchedBy === null || !property_exists($agentDriveFile, 'matchedPassage')) {
+            return;
+        }
+        $agentDriveFile->matchedBy = $driveNodeListItem->matchedBy;
+        $agentDriveFile->matchedPassage = $driveNodeListItem->passage;
+        $agentDriveFile->matchedPage = $driveNodeListItem->page;
     }
 
     /**
@@ -170,6 +215,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     protected function findStemCandidates(int $driveSpaceId, array $searchParameters, DriveNameQuery $driveNameQuery): DriveNodes
     {
         $searchParameters['query'] = $driveNameQuery->findStemPrefilter();
+        $searchParameters['inContent'] = null;
         $searchParameters['continuation'] = null;
         $searchParameters['limit'] = static::STEM_CANDIDATE_LIMIT;
         $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveSpaceId, $searchParameters);

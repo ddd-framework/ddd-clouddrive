@@ -1857,6 +1857,14 @@
       "hint": "Drive screen of the admin (places navigator / overview with own spaces and connected drives such as Google Drive): second line of a place of an expired connection. German: „nicht erreichbar“."
     },
     {
+      "key": "p. %page%: %passage%",
+      "text": "p. %page%: %passage%",
+      "files": [
+        "screen/cloudDriveAreaSearch.ts"
+      ],
+      "hint": "Search results, under a file found by its content: the page of the document and the passage where it was found (%passage% is text from the file). German: „S. %page%: %passage%“"
+    },
+    {
       "key": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
       "text": "{count, plural, one {# file copied to %space%.} other {# files copied to %space%.}}",
       "files": [

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **feat: the agent's findFiles searches the content of our spaces.** With words it sends `inContent`; on a drive
+  service with its content index the hits come by name, words and meaning, reranked like the screen's
+  (`DriveSearchService::rerankContentHitsWhenDue()`), each hit's line ending with how it matched, its page and passage
+  (`CloudDriveAgentDriveFileFinderService::applyContentMatches()`; ddd-agents with `AgentDriveFile::$matchedPassage`).
+  `AgentDriveServiceCallsService::searchSpace()` reads the items and the flags `isContentSearchAvailable` /
+  `isMeaningSearchAvailable`. A service without the index answers by name as before. The web types carry `passage`,
+  `page`, `matchedBy` (`DriveNodeMatchedBy`) on `DriveNodeListItem` and the two flags on the search answers; the
+  search screen shows the passage (`p. 3: …`) as the hit's snippet (`contentSnippetOf()`, i18n key `p. %page%: %passage%`).
+- **Host / operator:** nothing to configure; the content search needs a drive service with its content index.
 - **fix(security): `rescanDriveFileVersion` acts only on a version of the file the call names.** It took a bare
   `versionId` that getDriveFile never showed; a model passed the version NUMBER and the tool ran the scan of, and
   answered the state of, the version with that database id of another file. It now takes the file (`path` or

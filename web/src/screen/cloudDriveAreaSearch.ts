@@ -146,13 +146,29 @@ export const externalDriveHitFolderOf = (agentPath: string | null | undefined): 
   return folders.join(' / ');
 };
 
+const PAGE_SNIPPET = m('p. %page%: %passage%');
+
+/**
+ * Where a content search found the file, as the hit's snippet (plain text): the passage, with its page in a document
+ * with pages; null for a name hit and outside a content search.
+ */
+export const contentSnippetOf = (item: DriveNodeListItem, translate: CloudDriveSearchGroupContext['translate']): string | null => {
+  const passage = (item.passage ?? '').replace(/\s+/g, ' ').trim();
+  if (passage === '' || item.matchedBy === 'NAME') return null;
+  return typeof item.page === 'number' && item.page > 0
+    ? translate(PAGE_SNIPPET, { replacements: { page: item.page, passage } })
+    : passage;
+};
+
 const ownHitOf = (item: DriveNodeListItem, space: DriveSpaceListItem | undefined, context: CloudDriveSearchGroupContext, hit: CloudDriveSearchHit): FileAreaSearchHitView => {
   const rootNodeId = space?.rootNodeId ?? null;
   const parent = item.parentNodeId ?? null;
+  const snippet = contentSnippetOf(item, context.translate);
   return {
     file: driveFileViewOf(item, rootNodeId),
     folderPath: '',
     folderParam: parent === null || parent === rootNodeId ? '/' : String(parent),
+    ...(snippet !== null ? { snippet } : {}),
     ...(context.download ? { onDownload: () => context.download?.(hit) } : {}),
   };
 };

@@ -9,6 +9,7 @@ use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveReleasedBlob;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveNodeWriteAnswer;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
@@ -124,7 +125,8 @@ class AgentDriveServiceCallsService extends Service
 
     /**
      * C3: the nodes of a space matching a search (name query and filters of `DriveSearchGetRequestDto`; `driveNodes`),
-     * and the continuation of the next page (`nextContinuation` = `nextCursor`, null on the last)
+     * their items (a content search's `passage`, `page` and `matchedBy` on them), whether the content and the meaning
+     * were searched, and the continuation of the next page (`nextContinuation` = `nextCursor`, null on the last)
      *
      * @param array<string, mixed> $searchParameters
      */
@@ -137,6 +139,12 @@ class AgentDriveServiceCallsService extends Service
         if ($driveNodes instanceof DriveNodes) {
             $driveNodeListPage->driveNodes = $driveNodes;
         }
+        $driveNodeListItems = $driveServiceResponse->hydrate('items', DriveNodeListItems::class);
+        if ($driveNodeListItems instanceof DriveNodeListItems) {
+            $driveNodeListPage->items = $driveNodeListItems;
+        }
+        $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
+        $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $nextContinuation = $driveServiceResponse->get('nextContinuation') ?? $driveServiceResponse->get('nextCursor');
         $driveNodeListPage->nextContinuation = is_string($nextContinuation) && $nextContinuation !== '' ? $nextContinuation : null;
         $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;

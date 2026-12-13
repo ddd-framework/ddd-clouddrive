@@ -6,6 +6,7 @@ import {
   type CloudDriveSearchHit,
   cloudDriveSearchGroupsOf,
   cloudDriveSearchPlanOf,
+  contentSnippetOf,
   driveSearchFiltersOf,
   externalDriveHitFolderOf,
   externalDriveNotSearchedReasonOf,
@@ -112,5 +113,20 @@ describe('search over every place', () => {
     assert.match(externalDriveNotSearchedReasonOf('GRANT_REVOKED'), /revoked at the provider/);
     assert.match(externalDriveNotSearchedReasonOf('EXPIRED'), /expired/);
     assert.equal(searchFailureTextOf({ data: { error: 'Provider down' } }), 'Provider down');
+  });
+
+  it('shows where a content search found a file as its snippet, with the page; a name hit has none', () => {
+    const meaningHit: DriveNodeListItem = { ...node(4, 1, 100), passage: 'notice period\n of three months', page: 3, matchedBy: 'MEANING' };
+    const wordsHit: DriveNodeListItem = { ...node(5, 1, 100), passage: 'Kündigungsfrist', matchedBy: 'WORDS' };
+    const nameHit: DriveNodeListItem = { ...node(6, 1, 100), passage: 'ignored', matchedBy: 'NAME' };
+    assert.equal(contentSnippetOf(meaningHit, translate), 'p. 3: notice period of three months');
+    assert.equal(contentSnippetOf(wordsHit, translate), 'Kündigungsfrist');
+    assert.equal(contentSnippetOf(nameHit, translate), null);
+    assert.equal(contentSnippetOf(node(7, 1, 100), translate), null);
+    const hits: CloudDriveSearchHit[] = [meaningHit, nameHit].map(item => ({ source: 'own' as const, item }));
+    const state = new Map([[CLOUD_DRIVE_OWN_SEARCH_KEY, { status: 'done' as const, hits, continuation: null, isLoadingMore: false, unsupportedFilters: [], isCut: false, reason: null }]]);
+    const groups = cloudDriveSearchGroupsOf(state, { spaces: [own(1)], ownLabel: 'Ours', translate, loadMore: () => undefined });
+    assert.equal(groups[0]?.hits[0]?.snippet, 'p. 3: notice period of three months');
+    assert.equal(groups[0]?.hits[1]?.snippet, undefined);
   });
 });
