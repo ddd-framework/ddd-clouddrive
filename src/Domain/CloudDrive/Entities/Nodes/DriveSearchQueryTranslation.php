@@ -21,13 +21,21 @@ class DriveSearchQueryTranslation extends ValueObject
     /** Whether the answer came from the cache (no model call) */
     public bool $isCached = false;
 
+    /** Whether the model call runs after this response: the next search of the query is translated */
+    public bool $isPending = false;
+
+    /** Whether another request is making the model call (pending, not to be made again by this one) */
+    public bool $isInFlightElsewhere = false;
+
     /** @param string[] $terms */
-    public static function create(array $terms, ?string $skippedReason = null, bool $isCached = false): static
+    public static function create(array $terms, ?string $skippedReason = null, bool $isCached = false, bool $isPending = false, bool $isInFlightElsewhere = false): static
     {
         $driveSearchQueryTranslation = new static();
         $driveSearchQueryTranslation->terms = array_values(array_map('strval', $terms));
         $driveSearchQueryTranslation->skippedReason = $skippedReason;
         $driveSearchQueryTranslation->isCached = $isCached;
+        $driveSearchQueryTranslation->isPending = $isPending;
+        $driveSearchQueryTranslation->isInFlightElsewhere = $isInFlightElsewhere;
         return $driveSearchQueryTranslation;
     }
 

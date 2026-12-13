@@ -12,8 +12,11 @@ class RecordingDriveSearchQueryTranslationService extends DriveSearchQueryTransl
     /** @var array<string, mixed> */
     public array $settings = [];
 
-    /** @var array<string, string[]> */
-    public array $cachedTermsByKey = [];
+    /** @var array<string, mixed> cache key => value */
+    public array $cachedValuesByKey = [];
+
+    /** @var array<string, int> cache key => ttl seconds */
+    public array $cacheTtlsByKey = [];
 
     /** @var string[]|null What the model answers (null: failed) */
     public ?array $modelTerms = [];
@@ -26,28 +29,64 @@ class RecordingDriveSearchQueryTranslationService extends DriveSearchQueryTransl
     /** @var string[] */
     public array $lastLanguages = [];
 
-    protected function requestTranslatedTerms(string $query, array $languages, string $modelName, int $deadlineMilliseconds): ?array
+    public ?string $lastModelQuery = null;
+
+    public ?int $lastTimeoutMilliseconds = null;
+
+    /** @var callable[] the calls registered to run after the response */
+    public array $callbacksAfterResponse = [];
+
+    protected function runAfterResponse(callable $callback): void
+    {
+        $this->callbacksAfterResponse[] = $callback;
+    }
+
+    /** What kernel.terminate does: runs the calls registered after the response */
+    public function terminate(): void
+    {
+        $callbacksAfterResponse = $this->callbacksAfterResponse;
+        $this->callbacksAfterResponse = [];
+        foreach ($callbacksAfterResponse as $callbackAfterResponse) {
+            $callbackAfterResponse();
+        }
+    }
+
+    protected function requestTranslatedTerms(string $query, array $languages, string $modelName, int $timeoutMilliseconds): ?array
     {
         ++$this->modelCallCount;
         $this->lastLanguages = $languages;
+        $this->lastModelQuery = $query;
+        $this->lastTimeoutMilliseconds = $timeoutMilliseconds;
         if ($this->modelDelayMilliseconds > 0) {
             usleep($this->modelDelayMilliseconds * 1000);
         }
-        return $this->modelDelayMilliseconds >= $deadlineMilliseconds ? null : $this->modelTerms;
+        return $this->modelDelayMilliseconds >= $timeoutMilliseconds ? null : $this->modelTerms;
     }
 
-    protected function readCachedTerms(string $cacheKey): ?array
+    protected function readCachedValue(string $cacheKey): mixed
     {
-        return $this->cachedTermsByKey[$cacheKey] ?? null;
+        return $this->cachedValuesByKey[$cacheKey] ?? null;
     }
 
-    protected function storeCachedTerms(string $cacheKey, array $translatedTerms): void
+    protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): void
     {
-        $this->cachedTermsByKey[$cacheKey] = $translatedTerms;
+        $this->cachedValuesByKey[$cacheKey] = $value;
+        $this->cacheTtlsByKey[$cacheKey] = $ttlSeconds;
+    }
+
+    protected function deleteCachedValue(string $cacheKey): void
+    {
+        unset($this->cachedValuesByKey[$cacheKey], $this->cacheTtlsByKey[$cacheKey]);
     }
 
     protected function readSetting(string $name): mixed
     {
         return $this->settings[$name] ?? null;
+    }
+
+    /** The cache key of a query, as the service builds it */
+    public function findCacheKeyOfQuery(string $query): string
+    {
+        return $this->buildCacheKey($query);
     }
 }

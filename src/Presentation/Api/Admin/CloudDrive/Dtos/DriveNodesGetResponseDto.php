@@ -92,11 +92,19 @@ class DriveNodesGetResponseDto extends RestResponseDto
 
     /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
-     *     DEADLINE (the language model did not answer in time), FAILED; null when it was translated, not short or the
-     *     host does not translate
+     *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending
+     *     translation); null when it was translated, is pending, not short or the host does not translate
      */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?string $queryTranslationSkippedReason = null;
+
+
+    /**
+     * @var bool The query's translation is being made after this answer (the first search of a word): the screen
+     *     searches once more after about 1.5 s and gets the translated hits; false otherwise
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $queryTranslationPending = false;
 
 
     /**

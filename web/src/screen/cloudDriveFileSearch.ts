@@ -131,6 +131,18 @@ export interface CloudDriveFileSearchState {
 /** The page size of a search answer ("Show more" grows it, as the file list does). */
 export const CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE = 50;
 
+/** How long the screen waits before it asks a pending translation's search once more (the model answers in 0.5-1.7 s). */
+export const CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS = 1500;
+
+/**
+ * Whether an answer is searched once more for its translation: the host translates the query after the answer
+ * (`queryTranslationPending`), and the request was not asked again for it yet (once per request).
+ */
+export const shouldRequeryForQueryTranslation = (
+  answer: Pick<DriveNodesResponse, 'queryTranslationPending'> | Pick<DriveCrossSpaceSearchResponse, 'queryTranslationPending'> | undefined,
+  isRequeried: boolean
+): boolean => answer?.queryTranslationPending === true && !isRequeried;
+
 /** The ranges of a wire list (`{elements: [...]}`), only those that fit; null without any. */
 export const driveTextRangesOf = (wire: { elements?: DriveTextRange[] } | null | undefined): CloudDriveFileSearchTextRange[] | null => {
   const ranges = (wire?.elements ?? []).filter(range => Number.isInteger(range.start) && Number.isInteger(range.length) && range.start >= 0 && range.length > 0);

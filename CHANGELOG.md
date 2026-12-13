@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Query translation after the response
+
+- **fix: a search no longer waits for the translation model.** 2.10.0 bounded the model call by
+  `deadlineMilliseconds` (300) and aborted it: in the field no model answered within it (0.55 to 1.7 s for a new
+  word), so nothing was ever translated or cached; the claim that 300 ms suffices was wrong. Now a query met for the
+  first time is searched at once without translations and the answer says `queryTranslationPending: true`
+  (`DriveSearchResult`, both admin search responses, `web/` types); the model call runs after the response
+  (`kernel.terminate`) with its own timeout `modelTimeoutMilliseconds` (8000) and fills the cache.
+  `deadlineMilliseconds` now bounds only the wait for a call another request started. The agent's search makes the
+  call at once.
+- **feat: the screen asks a pending translation once more** after 1.5 s (`useCloudDriveFileSearch`,
+  `shouldRequeryForQueryTranslation()`, `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`); the second answer holds the
+  translated hits.
+- **fix: a failed or empty answer is cached for `failureCacheTtlSeconds` (300)**, so the model is not asked on every
+  search.
+- **fix: no translation of file-name-like queries** (`english-body-emotion-cards`, `report_2024`, `notes.md`; one
+  hyphen stays a word), **no term equal to the query but for case, spaces and hyphens** (`E-Bike-Leasing`), and **a
+  misspelt query is translated as the service's correction** (`lernkraten` as `lernkarten`).
+
+Host notes: no action needed; a host that set `deadlineMilliseconds` to 2000 as a workaround may set it back (it now
+only bounds the wait for a call in flight). The cache must be shared by the host's web workers (APCu per pod or
+Redis) for the in-flight mark to save calls; without it a query may be translated twice. Needs ddd-clouddrive-server
+3.11.0 for the whole-word translation matching and the cuts; an older service ignores nothing new.
+
 ## 2.10.0 (2026-12-13)
 
 ### Search release 2: the fields of the new file search, query translation by the host

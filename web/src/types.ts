@@ -246,8 +246,10 @@ export interface DriveNodesResponse {
   placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
-  /** Why the host did not translate the short query (`DEADLINE`, `FAILED`); null when it did or does not translate. */
+  /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
+  /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
+  queryTranslationPending?: boolean | null;
 }
 
 /** Where a search looked (`DriveSearchScope`): a folder with its subfolders, a space, every space, a connected drive. */
@@ -1306,8 +1308,10 @@ export interface DriveCrossSpaceSearchResponse {
   placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
   /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
   isMeaningUncertain?: boolean | null;
-  /** Why the host did not translate the short query (`DEADLINE`, `FAILED`); null when it did or does not translate. */
+  /** Why the host did not translate the short query (`FAILED`; `DEADLINE` from older hosts); null when it did, is pending or does not translate. */
   queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
+  /** The query's translation is made after this answer: searching once more after about 1.5 s gets the translated hits. */
+  queryTranslationPending?: boolean | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */

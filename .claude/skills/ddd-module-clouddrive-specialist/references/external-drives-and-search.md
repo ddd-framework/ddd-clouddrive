@@ -322,8 +322,10 @@ file, with page and highlights), `DriveNodeListItem::$meaningMatchText` with `Dr
 (the sentence of the passage closest to the query, its range in UTF-16 code units),
 `DriveSearchResult::$isMeaningUncertain` (only meaning hits, too close together to tell a match from noise: all lie
 below the cut, `belowCutCount` names them: "nothing certain found, show N weak hits") and
-`DriveSearchResult::$queryTranslationSkippedReason` (`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE`,
-`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED`: the host should have translated and could not).
+`DriveSearchResult::$queryTranslationSkippedReason` (`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED`: the host
+should have translated and could not; `DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE` only from releases before
+the pending translation) and `DriveSearchResult::$queryTranslationPending` (the translation is being made: the next
+search of the query is translated).
 
 Two more rank classes: `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS` (below the literal classes, above meaning) and
 `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (the words only in the description or tags, not in the name, the
@@ -341,21 +343,41 @@ second call with `limit=1`.
 The drive service has no language model; the host translates. `DriveSearchQueryTranslationService` (setting
 `CloudDrive.settings.search.queryTranslation`, `DriveSearchQueryTranslationService::SETTINGS_PATH`: `model` = an AI
 model name of ddd-ai, null = off and nothing is sent anywhere; `languages` (`DriveSearchQueryTranslationService::DEFAULT_LANGUAGES`:
-de, en); `maxQueryWords` 3; `deadlineMilliseconds` 300; `cacheTtlSeconds` 30 days) translates a content query of at
-most three words into the index languages and sets `translatedTerms` (`DriveSearchQueryTranslationService::applyToRequest()`,
+de, en); `maxQueryWords` 3; `deadlineMilliseconds` 300 (how long a search waits for a call ANOTHER request started);
+`modelTimeoutMilliseconds` 8000 (the model call's own timeout, `DriveSearchQueryTranslationService::DEFAULT_MODEL_TIMEOUT_MILLISECONDS`);
+`cacheTtlSeconds` 30 days; `failureCacheTtlSeconds` 300, `DriveSearchQueryTranslationService::DEFAULT_FAILURE_CACHE_TTL_SECONDS`)
+translates a content query of at most three words into the index languages and sets `translatedTerms`
+(`DriveSearchQueryTranslationService::applyToRequest()`, `DriveSearchQueryTranslationService::applyQueryTranslationToRequest()`,
 `DriveSearchQueryTranslationService::translateQuery()` → `DriveSearchQueryTranslation`: `terms`, `skippedReason`,
-`isCached`). Both admin search routes call it (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`)
-when the caller sent `inContent=true`, no `translatedTerms` of its own and no `literalQuery`, and answer
-`queryTranslationSkippedReason`; `DriveSearchService::searchReadableSpaces()` (the agent's path) does the same.
+`isCached`, `DriveSearchQueryTranslation::$isPending`, `DriveSearchQueryTranslation::$isInFlightElsewhere`).
+
+No model answers within what a search may wait (field: Gemini Flash Lite 0.74-1.61 s, gpt-oss-120b 0.55-1.66 s for a
+new word; a 300 ms deadline missed every call and, aborting it, cached nothing). So a web search never waits for the
+model: a query met for the first time is searched at once without translations and answers `queryTranslationPending`
+true; the model call runs after the response (`DriveSearchQueryTranslationService::deferTranslation()` on
+`kernel.terminate`, then `DriveSearchQueryTranslationService::translateAfterResponse()`; the in-flight mark
+`DriveSearchQueryTranslationService::IN_FLIGHT_KEY_SUFFIX` keeps other requests from asking again; they look into the cache every `DriveSearchQueryTranslationService::IN_FLIGHT_POLL_MILLISECONDS`) and fills the
+cache; the screen asks once more after about 1.5 s and gets the translated hits. Names and words show at once. A failed
+or empty answer is cached as `DriveSearchQueryTranslationService::CACHED_FAILURE` for `failureCacheTtlSeconds`.
+Both admin search routes do this (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`,
+`CloudDriveControllerTrait::applyQueryTranslationToSearchResponseDto()`) when the caller sent `inContent=true`, no
+`translatedTerms` of its own and no `literalQuery`; when the service answers a correction (`correctedQuery`,
+`didYouMean`), the correction is translated, cached under the typed query ("lernkraten" as "lernkarten").
+`DriveSearchService::searchReadableSpaces()` (the agent's path) makes the call at once with its own timeout.
+
+Not translated: a query that looks like a file name (`DriveSearchQueryTranslationService::looksLikeFileName()`: a word
+with `_`, `.` or a digit, or two or more hyphens; one hyphen is a word, "e-bike"). Dropped: a term equal to the query but
+for case, spaces and hyphens (`DriveSearchQueryTranslationService::foldTermWithoutSeparators()`). The drive service
+puts translation hits below the cut beside a name hit and caps them without a word hit.
 
 - The model call is `ArgusDriveQueryTranslation` (prompt `CloudDrive.Search.QueryTranslation`,
   `config/app/AI/Prompts/CloudDrive/Search/QueryTranslation.md`; usage scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION` in
   the AI usage log, never capped by an account's budget, routed to the fastest provider) through
-  `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with the deadline as its timeout. Both are
+  `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with `modelTimeoutMilliseconds` as its timeout. Both are
   registered only beside ddd-ai (`CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`).
-- Names never wait: past the deadline the search runs without translations (`DEADLINE`); a failed call answers `FAILED`.
-  A cached answer costs no call; a failure is not cached.
-- Seams: `requestTranslatedTerms()`, `readCachedTerms()`, `storeCachedTerms()`, `readSetting()` (protected).
+- A cached answer costs no call; a failed call answers `FAILED` and is not retried for `failureCacheTtlSeconds`.
+- Seams: `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `storeCachedValue()`,
+  `deleteCachedValue()`, `readSetting()` (protected).
 
 A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
 

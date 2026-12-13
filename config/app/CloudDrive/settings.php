@@ -113,14 +113,19 @@ return [
         'agentMinRerankScore' => 0.5,
         // translations of short content queries (at most maxQueryWords words) into the index languages by a cheap text
         // model of ddd-ai, sent to the drive service as translatedTerms (rank class TRANSLATED_WORDS: "auge" finds
-        // "body-eye.png"). model null = off (no call); the search waits at most deadlineMilliseconds for the model (past
-        // it: no translations, queryTranslationSkippedReason DEADLINE); answers cached per query for cacheTtlSeconds
+        // "body-eye.png"). model null = off (no call). A search never waits for the model (0.5 to 1.7 s for a new
+        // word): a new query is answered without translations (queryTranslationPending) and translated after the
+        // response with modelTimeoutMilliseconds; the screen searches once more. deadlineMilliseconds: how long a
+        // search waits for a call another request started. Answers cached per query for cacheTtlSeconds, a failed or
+        // empty answer for failureCacheTtlSeconds. File-name-like queries are not translated
         'queryTranslation' => [
             'model' => null,
             'languages' => ['de', 'en'],
             'maxQueryWords' => 3,
             'deadlineMilliseconds' => 300,
+            'modelTimeoutMilliseconds' => 8000,
             'cacheTtlSeconds' => 2592000,
+            'failureCacheTtlSeconds' => 300,
         ],
     ],
     // machine captions of pictures without description (DriveCaptionsService, app:clouddrive:captions:generate; needs

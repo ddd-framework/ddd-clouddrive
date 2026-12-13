@@ -86,10 +86,16 @@ class DriveSearchResult extends ValueObject
 
     /**
      * @var string|null Why the query was searched without translations although the host translates short queries:
-     *     DEADLINE (the language model did not answer in time), FAILED; null when it was translated, not short or the
-     *     host does not translate
+     *     FAILED (the language model gave no answer; kept a short while), DEADLINE (from releases before the pending
+     *     translation); null when it was translated, is pending, not short or the host does not translate
      */
     public ?string $queryTranslationSkippedReason = null;
+
+    /**
+     * @var bool The query's translation is being made (another request asks the model): the next search of the query
+     *     is translated; false otherwise
+     */
+    public bool $queryTranslationPending = false;
 
 
     /**

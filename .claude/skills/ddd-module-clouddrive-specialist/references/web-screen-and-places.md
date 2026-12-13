@@ -87,7 +87,9 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   year), `unreadableFiles` as the unreadable split: null hides the counter, chip or line), the other places' counters
   `driveFileSearchOtherPlacesOf()` (`DRIVE_SEARCH_PLACES_BY_SCOPE_KIND`; a lower bound is no counter) and
   `sortCloudDriveFileSearchHits()` (best first = the service's order; changed, name, size over the loaded hits; weaker
-  hits last). Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
+  hits last). An answer with `queryTranslationPending` is asked once more after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`
+  (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
+  Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
   (`CloudDriveFileSearchRequest`, `CloudDriveFileSearchHit`, `CloudDriveFileSearchPassage`,
   `CloudDriveFileSearchTextRange`, `CloudDriveFileSearchRecognizedFilter`, `CloudDriveFileSearchPlaceResult`,
   `CloudDriveFileSearchState`, `CloudDriveFileSearchPlace`, `CloudDriveFileSearchContext`) mirror the manager's

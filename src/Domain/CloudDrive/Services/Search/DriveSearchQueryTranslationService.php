@@ -12,6 +12,8 @@ use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Throwable;
 
 /**
@@ -19,10 +21,18 @@ use Throwable;
  * service has none): "auge" finds the picture named "body-eye.png". The terms go to the service as `translatedTerms`
  * and rank as TRANSLATED_WORDS there (below the literal classes, above meaning).
  *
+ * No model answers within the time a search may wait (measured: 0.55 to 1.7 s for a new word), so a search never waits
+ * for one. A query met for the first time is searched at once without translations (`queryTranslationPending`), and
+ * the model call runs AFTER the response (`kernel.terminate`, after the response is sent: {@see deferTranslation()})
+ * with its own timeout and fills the cache; the screen asks once more after about 1.5 s and gets the translated hits.
+ * A search that finds the call still running waits at most `deadlineMilliseconds` for it. Outside a web request (the
+ * agent's search, a command) the call runs at once with its own timeout.
+ *
  * Settings `CloudDrive.settings.search.queryTranslation`: `model` (an AI model name of ddd-ai; null = off, nothing is
  * sent anywhere), `languages` (the index languages, default de and en), `maxQueryWords` (3), `deadlineMilliseconds`
- * (300: the search waits at most this long for the model; past it the query is searched without translations and the
- * answer says DEADLINE), `cacheTtlSeconds` (30 days per query, model and languages). The model call needs
+ * (300: how long a search waits for a call another request started), `modelTimeoutMilliseconds` (8000: the model
+ * call's own timeout), `cacheTtlSeconds` (30 days per query, model and languages), `failureCacheTtlSeconds` (300: a
+ * failed or empty answer is kept that long, so the model is not asked again on every search). The model call needs
  * mgamadeus/ddd-ai ({@see DriveSearchQueryTranslationModelService}); its usage is recorded under
  * `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`.
  */
@@ -32,11 +42,24 @@ class DriveSearchQueryTranslationService extends Service
 
     public const string CACHE_KEY_PREFIX = 'clouddrive.searchQueryTranslation.';
 
+    /** The cache value of a failed or empty answer (kept `failureCacheTtlSeconds`) */
+    public const string CACHED_FAILURE = 'FAILED';
+
+    /** The suffix of the cache key that marks a model call in flight */
+    public const string IN_FLIGHT_KEY_SUFFIX = '.inFlight';
+
     public const int DEFAULT_MAX_QUERY_WORDS = 3;
 
     public const int DEFAULT_DEADLINE_MILLISECONDS = 300;
 
+    public const int DEFAULT_MODEL_TIMEOUT_MILLISECONDS = 8000;
+
     public const int DEFAULT_CACHE_TTL_SECONDS = 2592000;
+
+    public const int DEFAULT_FAILURE_CACHE_TTL_SECONDS = 300;
+
+    /** How often a search looks into the cache while it waits for a call in flight */
+    public const int IN_FLIGHT_POLL_MILLISECONDS = 50;
 
     /** @var string[] */
     public const array DEFAULT_LANGUAGES = ['de', 'en'];
@@ -44,23 +67,36 @@ class DriveSearchQueryTranslationService extends Service
     /**
      * The request's translations for a content search: set on `translatedTerms` when the host translates and the query
      * is short; the answer's `queryTranslationSkippedReason` when it should have and could not. A request that names
-     * its own terms keeps them.
+     * its own terms keeps them. The model call runs at once (the agent's search, commands);
+     * {@see applyQueryTranslationToRequest()} lets a web request answer first.
      */
     public function applyToRequest(DriveSearchRequest $driveSearchRequest): ?string
     {
-        if ($driveSearchRequest->inContent !== true || $driveSearchRequest->translatedTerms !== [] || $driveSearchRequest->literalQuery) {
-            return null;
-        }
-        $driveSearchQueryTranslation = $this->translateQuery($driveSearchRequest->query);
-        $driveSearchRequest->translatedTerms = $driveSearchQueryTranslation->terms;
-        return $driveSearchQueryTranslation->skippedReason;
+        return $this->applyQueryTranslationToRequest($driveSearchRequest, false)->skippedReason;
     }
 
     /**
-     * The translations of a query of at most `maxQueryWords` words: cached, else asked from the model within the
-     * deadline; empty for a longer query, without a model and without ddd-ai. Never throws.
+     * The request's translations for a content search (`translatedTerms`), the translation with its skipped reason and
+     * whether it is still pending. `$mayDefer`: a query met for the first time is left pending; the caller then hands
+     * it to {@see deferTranslation()}.
      */
-    public function translateQuery(string $query): DriveSearchQueryTranslation
+    public function applyQueryTranslationToRequest(DriveSearchRequest $driveSearchRequest, bool $mayDefer): DriveSearchQueryTranslation
+    {
+        if ($driveSearchRequest->inContent !== true || $driveSearchRequest->translatedTerms !== [] || $driveSearchRequest->literalQuery) {
+            return DriveSearchQueryTranslation::create([]);
+        }
+        $driveSearchQueryTranslation = $this->translateQuery($driveSearchRequest->query, $mayDefer);
+        $driveSearchRequest->translatedTerms = $driveSearchQueryTranslation->terms;
+        return $driveSearchQueryTranslation;
+    }
+
+    /**
+     * The translations of a query of at most `maxQueryWords` words: cached (a failure too, for a short time); a call
+     * in flight is awaited up to `deadlineMilliseconds`; else, with `$mayDefer`, the query is marked in flight and left
+     * pending (the caller hands it to {@see deferTranslation()}), without it the call is made at once. Empty for a longer query, without a model and without ddd-ai. Never
+     * throws.
+     */
+    public function translateQuery(string $query, bool $mayDefer = false): DriveSearchQueryTranslation
     {
         $query = trim((string)preg_replace('/\s+/u', ' ', $query));
         $modelName = $this->readSetting('model');
@@ -68,64 +104,188 @@ class DriveSearchQueryTranslationService extends Service
             return DriveSearchQueryTranslation::create([]);
         }
         $maxQueryWords = max(1, (int)($this->readSetting('maxQueryWords') ?? static::DEFAULT_MAX_QUERY_WORDS));
-        if (count(explode(' ', $query)) > $maxQueryWords || mb_strlen($query) > 60) {
+        if (count(explode(' ', $query)) > $maxQueryWords || mb_strlen($query) > 60 || static::looksLikeFileName($query)) {
             return DriveSearchQueryTranslation::create([]);
         }
-        $languages = array_values(array_filter(array_map('strval', (array)($this->readSetting('languages') ?? static::DEFAULT_LANGUAGES)), static fn (string $language): bool => preg_match('/^[a-z]{2}$/', $language) === 1));
-        $languages = $languages !== [] ? $languages : static::DEFAULT_LANGUAGES;
-        $cacheKey = static::CACHE_KEY_PREFIX . hash('sha256', (string)json_encode([mb_strtolower($query), trim($modelName), $languages]));
-        $cachedTerms = $this->readCachedTerms($cacheKey);
-        if ($cachedTerms !== null) {
-            return DriveSearchQueryTranslation::create($cachedTerms, null, true);
+        $cacheKey = $this->buildCacheKey($query);
+        $cachedTranslation = $this->findCachedTranslation($cacheKey);
+        if ($cachedTranslation !== null) {
+            return $cachedTranslation;
         }
-        $deadlineMilliseconds = max(50, (int)($this->readSetting('deadlineMilliseconds') ?? static::DEFAULT_DEADLINE_MILLISECONDS));
-        $startedAt = hrtime(true);
+        if ($this->readCachedValue($cacheKey . static::IN_FLIGHT_KEY_SUFFIX) !== null) {
+            // another request asks the model: wait for its answer a short while, never for the call itself
+            $deadlineMilliseconds = max(0, (int)($this->readSetting('deadlineMilliseconds') ?? static::DEFAULT_DEADLINE_MILLISECONDS));
+            $waitUntil = hrtime(true) + $deadlineMilliseconds * 1_000_000;
+            while (hrtime(true) < $waitUntil) {
+                usleep(static::IN_FLIGHT_POLL_MILLISECONDS * 1000);
+                $cachedTranslation = $this->findCachedTranslation($cacheKey);
+                if ($cachedTranslation !== null) {
+                    return $cachedTranslation;
+                }
+            }
+            return DriveSearchQueryTranslation::create([], null, false, true, true);
+        }
+        if ($mayDefer) {
+            $this->storeCachedValue($cacheKey . static::IN_FLIGHT_KEY_SUFFIX, true, (int)ceil($this->findModelTimeoutMilliseconds() / 1000) + 5);
+            return DriveSearchQueryTranslation::create([], null, false, true);
+        }
+        return $this->translateWithModel($query, $cacheKey);
+    }
+
+    /**
+     * The model call of a pending query after the response (`kernel.terminate`: the response is sent by then): it fills
+     * the cache under `$query` with its terms or a short-lived failure. `$translatedQuery` is what the model translates:
+     * the query, or the service's correction of a misspelt one ("lernkraten" is translated as "lernkarten").
+     */
+    public function deferTranslation(string $query, ?string $translatedQuery = null): void
+    {
+        $query = trim((string)preg_replace('/\s+/u', ' ', $query));
+        $translatedQuery = trim((string)preg_replace('/\s+/u', ' ', $translatedQuery ?? $query));
+        if ($query === '') {
+            return;
+        }
+        $this->runAfterResponse(function () use ($query, $translatedQuery): void {
+            $this->translateAfterResponse($query, $translatedQuery !== '' ? $translatedQuery : $query);
+        });
+    }
+
+    /** The deferred model call itself (see {@see deferTranslation()}); never throws, clears the in-flight mark */
+    public function translateAfterResponse(string $query, string $translatedQuery): void
+    {
+        $cacheKey = $this->buildCacheKey($query);
         try {
-            $translatedTerms = $this->requestTranslatedTerms($query, $languages, trim($modelName), $deadlineMilliseconds);
+            $this->translateWithModel($translatedQuery, $cacheKey);
+        } catch (Throwable) {
+        }
+        $this->deleteCachedValue($cacheKey . static::IN_FLIGHT_KEY_SUFFIX);
+    }
+
+    /**
+     * Whether a query looks like a file name, not words to translate: a word with an underscore, a dot or a digit, or
+     * joined by two or more hyphens ("english-body-emotion-cards", "report_2024", "notes.md"); one hyphen is a word
+     * ("e-bike")
+     */
+    public static function looksLikeFileName(string $query): bool
+    {
+        foreach (explode(' ', trim($query)) as $word) {
+            if (preg_match('/[_.\p{N}]/u', $word) === 1 || substr_count($word, '-') >= 2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A term compared with the query: lower case, without spaces, hyphens and other separators */
+    public static function foldTermWithoutSeparators(string $term): string
+    {
+        return (string)preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($term));
+    }
+
+    /** One model call with its own timeout; its terms (or a failure) cached */
+    protected function translateWithModel(string $query, string $cacheKey): DriveSearchQueryTranslation
+    {
+        $modelName = trim((string)$this->readSetting('model'));
+        try {
+            $translatedTerms = $this->requestTranslatedTerms($query, $this->findLanguages(), $modelName, $this->findModelTimeoutMilliseconds());
         } catch (Throwable $throwable) {
             DDDService::instance()->getLogger()->info('[CloudDrive] query translation failed: ' . substr($throwable->getMessage(), 0, 200));
             $translatedTerms = null;
         }
-        if ($translatedTerms === null) {
-            $elapsedMilliseconds = (hrtime(true) - $startedAt) / 1_000_000;
-            return DriveSearchQueryTranslation::create([], $elapsedMilliseconds >= $deadlineMilliseconds ? DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE : DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED);
+        // a term equal to the query but for case, spaces and hyphens adds nothing ("E-Bike-Leasing" for "e-bike leasing")
+        $foldedQuery = static::foldTermWithoutSeparators($query);
+        $translatedTerms = $translatedTerms === null ? [] : DriveSearchRequest::parseTranslatedTerms(implode('|', array_filter($translatedTerms, static fn (string $term): bool => static::foldTermWithoutSeparators($term) !== $foldedQuery)));
+        if ($translatedTerms === []) {
+            // no answer or nothing to add: kept a short while, so the next searches do not ask the model again
+            $this->storeCachedValue($cacheKey, static::CACHED_FAILURE, max(1, (int)($this->readSetting('failureCacheTtlSeconds') ?? static::DEFAULT_FAILURE_CACHE_TTL_SECONDS)));
+            return DriveSearchQueryTranslation::create([], DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED);
         }
-        $translatedTerms = DriveSearchRequest::parseTranslatedTerms(implode('|', array_filter($translatedTerms, static fn (string $term): bool => mb_strtolower(trim($term)) !== mb_strtolower($query))));
-        $this->storeCachedTerms($cacheKey, $translatedTerms);
+        $this->storeCachedValue($cacheKey, $translatedTerms, max(60, (int)($this->readSetting('cacheTtlSeconds') ?? static::DEFAULT_CACHE_TTL_SECONDS)));
         return DriveSearchQueryTranslation::create($translatedTerms);
     }
 
+    /** The cached answer of a query: its terms, a failure kept a short while, null when nothing is cached */
+    protected function findCachedTranslation(string $cacheKey): ?DriveSearchQueryTranslation
+    {
+        $cachedValue = $this->readCachedValue($cacheKey);
+        if ($cachedValue === static::CACHED_FAILURE) {
+            return DriveSearchQueryTranslation::create([], DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED, true);
+        }
+        return is_array($cachedValue) ? DriveSearchQueryTranslation::create(array_values(array_map('strval', $cachedValue)), null, true) : null;
+    }
+
+    protected function buildCacheKey(string $query): string
+    {
+        return static::CACHE_KEY_PREFIX . hash('sha256', (string)json_encode([mb_strtolower($query), trim((string)$this->readSetting('model')), $this->findLanguages()]));
+    }
+
+    /** @return string[] */
+    protected function findLanguages(): array
+    {
+        $languages = array_values(array_filter(array_map('strval', (array)($this->readSetting('languages') ?? static::DEFAULT_LANGUAGES)), static fn (string $language): bool => preg_match('/^[a-z]{2}$/', $language) === 1));
+        return $languages !== [] ? $languages : static::DEFAULT_LANGUAGES;
+    }
+
+    protected function findModelTimeoutMilliseconds(): int
+    {
+        return max(100, (int)($this->readSetting('modelTimeoutMilliseconds') ?? static::DEFAULT_MODEL_TIMEOUT_MILLISECONDS));
+    }
+
     /**
-     * The model's terms for a query, null when the call failed or ran past the deadline (the seam a test replaces)
+     * Runs a call after the response: on `kernel.terminate` (after the response is sent), or at the end of the process
+     * without an event dispatcher (the seam a test replaces)
+     */
+    protected function runAfterResponse(callable $callback): void
+    {
+        try {
+            $eventDispatcher = DDDService::instance()->getService('event_dispatcher');
+        } catch (Throwable) {
+            $eventDispatcher = null;
+        }
+        if ($eventDispatcher instanceof EventDispatcherInterface) {
+            $eventDispatcher->addListener(KernelEvents::TERMINATE, static function () use ($callback): void {
+                $callback();
+            });
+            return;
+        }
+        register_shutdown_function($callback);
+    }
+
+    /**
+     * The model's terms for a query, null when the call failed or timed out (the seam a test replaces)
      *
      * @param string[] $languages
      * @return string[]|null
      */
-    protected function requestTranslatedTerms(string $query, array $languages, string $modelName, int $deadlineMilliseconds): ?array
+    protected function requestTranslatedTerms(string $query, array $languages, string $modelName, int $timeoutMilliseconds): ?array
     {
         /** @var DriveSearchQueryTranslationModelService $driveSearchQueryTranslationModelService */
         $driveSearchQueryTranslationModelService = DDDService::instance()->getService(DriveSearchQueryTranslationModelService::class);
-        return $driveSearchQueryTranslationModelService->translateQueryWithinDeadline($query, $languages, $modelName, $deadlineMilliseconds);
+        return $driveSearchQueryTranslationModelService->translateQueryWithinDeadline($query, $languages, $modelName, $timeoutMilliseconds);
     }
 
-    /** @return string[]|null */
-    protected function readCachedTerms(string $cacheKey): ?array
+    protected function readCachedValue(string $cacheKey): mixed
     {
         try {
-            $cachedTerms = Cache::instance()->get($cacheKey);
+            return Cache::instance()->get($cacheKey);
         } catch (Throwable) {
             return null;
         }
-        return is_array($cachedTerms) ? array_values(array_map('strval', $cachedTerms)) : null;
     }
 
-    /** @param string[] $translatedTerms */
-    protected function storeCachedTerms(string $cacheKey, array $translatedTerms): void
+    protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): void
     {
         try {
-            Cache::instance()->set($cacheKey, $translatedTerms, max(60, (int)($this->readSetting('cacheTtlSeconds') ?? static::DEFAULT_CACHE_TTL_SECONDS)));
+            Cache::instance()->set($cacheKey, $value, $ttlSeconds);
         } catch (Throwable) {
             // no cache: the next search asks the model again
+        }
+    }
+
+    protected function deleteCachedValue(string $cacheKey): void
+    {
+        try {
+            Cache::instance()->delete($cacheKey);
+        } catch (Throwable) {
         }
     }
 

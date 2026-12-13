@@ -92,7 +92,7 @@ class DriveSearchService extends Service
         static::parseContinuation($driveSearchRequest->continuation);
         /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
         $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
-        $queryTranslationSkippedReason = $driveSearchQueryTranslationService->applyToRequest($driveSearchRequest);
+        $driveSearchQueryTranslation = $driveSearchQueryTranslationService->applyQueryTranslationToRequest($driveSearchRequest, false);
         $onlySpaceIds = array_values(array_unique(array_filter(array_map('intval', $onlySpaceIds))));
         $driveServiceResponse = $this->readFromService('GET', '/search', [
             'query' => $driveSearchRequest->query,
@@ -131,7 +131,8 @@ class DriveSearchService extends Service
         $driveSearchResult->isQualityCutApplied = (bool)$driveServiceResponse->get('isQualityCutApplied');
         $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchResult->isMeaningUncertain = (bool)$driveServiceResponse->get('isMeaningUncertain');
-        $driveSearchResult->queryTranslationSkippedReason = $queryTranslationSkippedReason;
+        $driveSearchResult->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
+        $driveSearchResult->queryTranslationPending = $driveSearchQueryTranslation->isPending;
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
         $unreadableFileCount = $driveServiceResponse->get('unreadableFileCount');
         $driveSearchResult->unreadableFileCount = is_numeric($unreadableFileCount) ? max(0, (int)$unreadableFileCount) : null;

@@ -37,6 +37,7 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchQueryTranslation;
 use DDD\Domain\CloudDrive\Services\Search\DriveSearchQueryTranslationService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChangeEventsGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChildrenGetRequestDto;
@@ -647,9 +648,9 @@ trait CloudDriveControllerTrait
         // system nodes only when asked for (not given: hidden, as the client's searches); always sent, so the service's
         // own rule (shown to a manager) never applies
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
-        $queryTranslationSkippedReason = $this->applyQueryTranslationToSearchRequestDto($requestDto);
+        $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
         $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
-        $responseDto->queryTranslationSkippedReason = $queryTranslationSkippedReason;
+        $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         if ($responseDto->items !== null) {
             // content hits (inContent on a service with the content index) in the service's rank order (the screen's
             // rerank only when switched on), the nodes alike
@@ -682,9 +683,9 @@ trait CloudDriveControllerTrait
         // system nodes only when asked for (not given: hidden); always sent, so the service's own rule (shown to a
         // manager when the parameter is absent) never applies
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
-        $queryTranslationSkippedReason = $this->applyQueryTranslationToSearchRequestDto($requestDto);
+        $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
         $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
-        $responseDto->queryTranslationSkippedReason = $queryTranslationSkippedReason;
+        $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         // content hits (inContent on a service with the content index) in the service's rank order (the screen's rerank
         // only when switched on)
         $responseDto->items = $this->getDriveSearchService()->rankScreenContentHits($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
@@ -1358,20 +1359,40 @@ trait CloudDriveControllerTrait
 
     /**
      * The host's translations of a short content query on a search request (`translatedTerms`, when the caller sent
-     * none and the host translates: `search.queryTranslation`); the skipped reason for the answer
+     * none and the host translates: `search.queryTranslation`). A word met for the first time is searched at once
+     * without them and translated after the response (pending); null when nothing is translated.
      */
-    protected function applyQueryTranslationToSearchRequestDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto): ?string
+    protected function applyQueryTranslationToSearchRequestDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto): ?DriveSearchQueryTranslation
     {
         if ($requestDto->inContent !== true || trim((string)($requestDto->translatedTerms ?? '')) !== '' || ($requestDto->literalQuery ?? false) === true) {
             return null;
         }
         /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
         $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
-        $driveSearchQueryTranslation = $driveSearchQueryTranslationService->translateQuery($requestDto->query);
+        $driveSearchQueryTranslation = $driveSearchQueryTranslationService->translateQuery($requestDto->query, true);
         if ($driveSearchQueryTranslation->terms !== []) {
             $requestDto->translatedTerms = implode('|', $driveSearchQueryTranslation->terms);
         }
-        return $driveSearchQueryTranslation->skippedReason;
+        return $driveSearchQueryTranslation;
+    }
+
+    /**
+     * The translation's state on the answer (`queryTranslationSkippedReason`, `queryTranslationPending`); a pending
+     * translation runs after the response, of the service's correction (`correctedQuery`, `didYouMean`) when the query
+     * was misspelt
+     */
+    protected function applyQueryTranslationToSearchResponseDto(DriveSearchGetRequestDto|DriveCrossSpaceSearchGetRequestDto $requestDto, DriveNodesGetResponseDto|DriveCrossSpaceSearchGetResponseDto $responseDto, ?DriveSearchQueryTranslation $driveSearchQueryTranslation): void
+    {
+        if ($driveSearchQueryTranslation === null) {
+            return;
+        }
+        $responseDto->queryTranslationSkippedReason = $driveSearchQueryTranslation->skippedReason;
+        $responseDto->queryTranslationPending = $driveSearchQueryTranslation->isPending;
+        if ($driveSearchQueryTranslation->isPending && !$driveSearchQueryTranslation->isInFlightElsewhere) {
+            /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
+            $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+            $driveSearchQueryTranslationService->deferTranslation($requestDto->query, $responseDto->correctedQuery ?? $responseDto->didYouMean);
+        }
     }
 
     protected function getDriveSearchService(): DriveSearchService

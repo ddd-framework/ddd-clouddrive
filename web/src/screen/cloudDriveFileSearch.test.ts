@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS,
+  shouldRequeryForQueryTranslation,
   type CloudDriveFileSearchHit,
   type CloudDriveFileSearchRequest,
   driveCrossSpaceFileSearchArgOf,
@@ -227,6 +229,15 @@ describe('cloudDriveFileSearch', () => {
     const hit = driveFileSearchHitOf(item(1, { folderNames: ['Team', 'assets'], translatedTerm: 'eye', rankClass: 'TRANSLATED_WORDS', matchedBy: 'TRANSLATION' }), space);
     assert.deepEqual(hit.folderNames, ['Team', 'assets'], "the service's folders win over the screen's folder list");
     assert.equal(hit.meaningMatchText, 'eye');
+  });
+
+  it('asks a pending translation once more, once per request', () => {
+    assert.equal(CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS, 1500);
+    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: true }, false), true);
+    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: true }, true), false, 'only once');
+    assert.equal(shouldRequeryForQueryTranslation({ queryTranslationPending: false }, false), false);
+    assert.equal(shouldRequeryForQueryTranslation({}, false), false, 'an older host never says pending');
+    assert.equal(shouldRequeryForQueryTranslation(undefined, false), false);
   });
 
   it('keeps the service order for best first and the weaker hits last in every order', () => {
