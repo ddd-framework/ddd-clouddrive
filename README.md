@@ -779,7 +779,7 @@ rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, d
 `CloudDrive.settings.search.rerankDeadlineMilliseconds`, default 3000, else the fused order stays); a service without the
 index names `inContent` in `unsupportedFilters`. `GET /search` never covers connected drives (the screen asks each
 usable one itself). The screen shows a content hit's passage (with its page) under the file; the agent's `findFiles`
-sends `inContent` with words, too, reranks the same way and shows the passage on the hit's line
+sends `inContent` with words, too, reranks with the same rerank (once per call, below) and shows the passage on the hit's line
 (`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`; an answer with items only gets its nodes from them, `CloudDriveAgentDriveFileFinderService::fillNodesOfItems()`).
 For the agent the spaces are searched side by side and reranked once per call, weak hits are left out and counted
 (`CloudDrive.settings.search.agentMinRerankScore`, default 0.5; without a rerank: WORDS hits sharing only stop words),

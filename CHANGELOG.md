@@ -12,12 +12,13 @@
   `CloudDriveModule::PASSAGE_RERANK_SERVICE_CLASS`): the rerank's model call runs with the deadline as its timeout.
   A host that set `DriveSearchService::PASSAGE_RERANK_SERVICE_CLASS` to its own class keeps it (elapsed time is still
   checked).
-- **Drive service:** reads `meaningSkipped` (server with the query embedding deadline) and sends call class `preview`
-  for previews; an older service sends no flag (false) and takes `preview` as interactive. No other change needed.
+- **Drive service:** works with ddd-clouddrive-server 3.5.0 and fully with 3.5.1. The client reads `meaningSkipped`
+  and sends call class `preview` for previews; 3.5.0 knows neither: it sends no flag (read as false) and takes
+  `preview` as interactive, both tolerated. No other change needed.
 - **nginx in x-accel mode:** a preview's response carries `X-Drive-Call-Class: preview`; pass it on in the internal
   location with `proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;`, else the delivery runs as
   interactive (as before).
-- **No new route, right, cron, command or schema step.** No public or protected signature changed;
+- **No breaking change. No new route, right, cron, command or schema step.** No public or protected signature changed;
   `DriveContentStreamsService::createDeliveryResponse()` takes an optional third parameter `?string $callClass`.
 
 - **fix(search): the agent's `findFiles` with words answers in seconds.** Each mount searched and reranked on its own
