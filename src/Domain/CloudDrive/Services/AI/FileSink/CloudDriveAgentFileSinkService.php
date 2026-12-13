@@ -51,7 +51,7 @@ use Throwable;
  * the file's untrusted flag, the drive's scan waited for inside the complete up to the file's `scanWaitSeconds`; then
  * the description and the tags (C11). A failed send gives the upload up (F8). The AI mark is the file's bytes' own
  * (XMP the drive reads at the ingest, `DriveNode::$aiImageKind`); a picture that carries a provider's C2PA manifest
- * keeps it and is marked by its tags and description.
+ * keeps it and is marked by its tags and version comment (the description holds only its subject).
  *
  * Rights: USER as the context's operator (the host provider's context of that account; never as nobody); the scratch
  * drive of an eval case runs SYSTEM `system:agent-file-sink`. A file the drive refuses (type policy, quota, largest
