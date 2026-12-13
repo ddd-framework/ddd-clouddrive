@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### File search screen: release 2 fields, skipped counts, filter-only drives
+
+- The screen hook passes the search answer's `originalQueryHadNoHits`, `orderedBy`, `bestMeaningSimilarity` /
+  `meaningSimilarityAtRank5`, and each hit's `translatedTerm` and `meaningSimilarity` (the file manager draws
+  "Showing results for X · Search for Y instead", "Newest first" and "via translation: eye" from admin-ui 0.22.0).
+- `literalQuery` on the request ("Search for X instead") sends `literalQuery` without `recognizeFilters` and with
+  `autoCorrect=false`.
+- Counts the service skipped under load (`skippedStages` PLACE_COUNTS / FACETS) are never shown; the hook asks them
+  once more quietly (one hit) and lays them over the answer (`driveSearchSkipped()`, `driveSearchSkippedCounts()`,
+  `driveFileSearchCountsArgOf()`, `driveFileSearchCountsOverlayOf()`). A lower bound of another place is now a
+  counter with `countIsAtLeast` (`50+`).
+- A type or time filter without words is asked on the connected drives too (`query=`); before, that tab never
+  answered.
+- A failed search's text goes to `errorDetail` (shown only behind an admin's "Details"), no longer to `note`.
+
 ## 2.14.1 (2026-12-13)
 
 ### Preview deliveries: the nginx line and external thumbnails

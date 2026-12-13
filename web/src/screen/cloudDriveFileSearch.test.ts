@@ -9,10 +9,14 @@ import {
   driveCrossSpaceFileSearchArgOf,
   driveFileSearchAnswerOf,
   driveFileSearchArgOf,
+  driveFileSearchCountsArgOf,
+  driveFileSearchCountsOverlayOf,
   driveFileSearchHitOf,
   driveFileSearchOtherPlacesOf,
   driveFolderNamesOf,
   driveKindOfFamily,
+  driveSearchSkippedCounts,
+  driveSearchUnderstandingOf,
   driveTextRangesOf,
   externalDriveFileSearchArgOf,
   externalDriveFileSearchHitOf,
@@ -218,6 +222,10 @@ describe('cloudDriveFileSearch', () => {
       unreadable: { total: 2 },
       correctedQuery: null,
       isMeaningUncertain: false,
+      originalQueryHadNoHits: null,
+      orderedBy: null,
+      bestMeaningSimilarity: null,
+      meaningSimilarityAtRank5: null,
     });
     const paged = driveFileSearchAnswerOf({ driveNodes: {}, nextContinuation: 'x', belowCutCount: 0 }, hits);
     assert.equal(paged.count, null);
@@ -254,7 +262,11 @@ describe('cloudDriveFileSearch', () => {
     assert.deepEqual(fields.unreadable, { total: 3, scannedPdfs: 1, picturesWithoutDescription: 2 });
     assert.equal(fields.correctedQuery, 'offers');
     assert.equal(fields.isMeaningUncertain, true);
-    assert.deepEqual(driveFileSearchOtherPlacesOf(answer, 'folder'), { area: { status: 'done', hits: [], count: 40 } }, 'a lower bound is no counter');
+    assert.deepEqual(
+      driveFileSearchOtherPlacesOf(answer, 'folder'),
+      { area: { status: 'done', hits: [], count: 40 }, all: { status: 'done', hits: [], count: 50, countIsAtLeast: true } },
+      'a lower bound is a counter with a plus (50+)'
+    );
 
     const hit = driveFileSearchHitOf(item(1, { folderNames: ['Team', 'assets'], translatedTerm: 'eye', rankClass: 'TRANSLATED_WORDS', matchedBy: 'TRANSLATION' }), space);
     assert.deepEqual(hit.folderNames, ['Team', 'assets'], "the service's folders win over the screen's folder list");
@@ -283,3 +295,62 @@ describe('cloudDriveFileSearch', () => {
     assert.deepEqual(ids(sortCloudDriveFileSearchHits(hits, 'changed')), [5, 2, 9]);
   });
 });
+
+describe('cloudDriveFileSearch: search release 2 on the screen', () => {
+  it('a filter without words is asked in every place, connected drives included (query=); empty words and no filter ask nothing', () => {
+    const onlyPdf = request({ q: '', families: ['PDF'] });
+    assert.equal(driveFileSearchArgOf(onlyPdf, 300, 50, undefined)?.query, '');
+    assert.equal(driveCrossSpaceFileSearchArgOf({ ...onlyPdf, place: 'all' }, [3], 50, undefined)?.query, '');
+    assert.deepEqual(externalDriveFileSearchArgOf({ ...onlyPdf, place: 'drives' }, 9, 10), { driveSpaceId: 9, query: '', limit: 10, kinds: 'PDF' });
+    assert.equal(externalDriveFileSearchArgOf(request({ q: '  ', place: 'drives' }), 9, 10), null);
+    assert.equal(driveFileSearchArgOf(request({ q: '' }), 300, 50, undefined), null);
+  });
+  it('"Search for X instead": the words as typed, no correction, no recognition', () => {
+    const literal: Record<string, unknown> = driveSearchUnderstandingOf(request({ literalQuery: true }), undefined);
+    assert.equal(literal.literalQuery, true);
+    assert.equal(literal.autoCorrect, false);
+    assert.equal('recognizeFilters' in literal, false);
+    assert.equal(driveSearchUnderstandingOf(request(), undefined).autoCorrect, true);
+  });
+  it('passes the correction, the order, the translated term and the similarities through', () => {
+    const answer = {
+      items: { elements: [] },
+      correctedQuery: 'lernkarten',
+      originalQueryHadNoHits: true,
+      orderedBy: 'MODIFIED',
+      bestMeaningSimilarity: 0.61,
+      meaningSimilarityAtRank5: 0.55,
+    } as never;
+    const fields = driveFileSearchAnswerOf(answer, []);
+    assert.equal(fields.correctedQuery, 'lernkarten');
+    assert.equal(fields.originalQueryHadNoHits, true);
+    assert.equal(fields.orderedBy, 'MODIFIED');
+    assert.equal(fields.bestMeaningSimilarity, 0.61);
+    const hit = driveFileSearchHitOf(item(1, { rankClass: 'TRANSLATED_WORDS', translatedTerm: 'eye', meaningSimilarity: 0.7 } as never), space);
+    assert.equal(hit.translatedTerm, 'eye');
+    assert.equal(hit.meaningSimilarity, 0.7);
+  });
+  it('skipped counts are never shown: no other-place counts, no type counts; a counts-only answer fills them in', () => {
+    const skipped = {
+      items: { elements: [] },
+      scope: { kind: 'FOLDER' },
+      skippedStages: ['PLACE_COUNTS', 'FACETS'],
+      placeCounts: { elements: [{ kind: 'SPACE', count: 3 }] },
+      facets: { families: { elements: [{ value: 'PDF', count: 2 }] } },
+    } as never;
+    assert.equal(driveSearchSkippedCounts(skipped), true);
+    assert.deepEqual(driveFileSearchOtherPlacesOf(skipped, 'folder'), {});
+    assert.equal(driveFileSearchAnswerOf(skipped, []).familyCounts, null);
+    const counts = { items: { elements: [] }, placeCounts: { elements: [{ kind: 'SPACE', count: 14 }, { kind: 'ALL_SPACES', count: 40, isAtLeast: true }] }, facets: { families: { elements: [{ value: 'PDF', count: 9 }] } } } as never;
+    const merged = driveFileSearchCountsOverlayOf(skipped, counts);
+    assert.deepEqual(driveFileSearchOtherPlacesOf(merged, 'folder'), {
+      area: { status: 'done', hits: [], count: 14 },
+      all: { status: 'done', hits: [], count: 40, countIsAtLeast: true },
+    });
+    assert.deepEqual(driveFileSearchAnswerOf(merged, []).familyCounts, { PDF: 9 });
+    // the counts request skipped them too: they stay unshown
+    assert.deepEqual(driveFileSearchOtherPlacesOf(driveFileSearchCountsOverlayOf(skipped, skipped), 'folder'), {});
+    assert.equal(driveFileSearchCountsArgOf({ driveSpaceId: 3, query: 'x', limit: 50, includeBelowCut: true }).limit, 1);
+  });
+});
+

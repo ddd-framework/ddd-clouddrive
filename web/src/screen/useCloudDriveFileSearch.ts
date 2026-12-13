@@ -23,11 +23,15 @@ import {
   driveCrossSpaceFileSearchArgOf,
   driveFileSearchAnswerOf,
   driveFileSearchArgOf,
+  driveFileSearchCountsArgOf,
+  driveFileSearchCountsOverlayOf,
   driveFileSearchHitOf,
   driveFileSearchOtherPlacesOf,
   driveSpaceNameOf,
   externalDriveFileSearchArgOf,
   externalDriveFileSearchHitOf,
+  driveSearchSkippedCounts,
+  hasOnlyFilters,
   shouldRequeryForQueryTranslation,
   sortCloudDriveFileSearchHits,
 } from './cloudDriveFileSearch.ts';
@@ -96,6 +100,12 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     // the open space's folders (the manager loads them too): the folders of the place path at each hit
     const foldersQuery = api.useDriveFoldersQuery({ driveSpaceId: ownOpenSpace?.id ?? 0, includeSystem: false }, { skip: request === null || !ownOpenSpace });
     const folders = foldersQuery.data?.items.elements ?? EMPTY_FOLDERS;
+
+    // counts the answer skipped under load (other places, types, periods): asked once more on their own, one hit, quietly
+    const skippedCountsAnswer = spaceArg !== null ? spaceQuery.currentData : undefined;
+    const countsArg = spaceArg !== null && driveSearchSkippedCounts(skippedCountsAnswer) ? driveFileSearchCountsArgOf(spaceArg) : null;
+    const countsQuery = api.useDriveSearchQuery(countsArg ?? { driveSpaceId: 0, query: '' }, { skip: countsArg === null });
+    const countsAnswer = countsArg !== null ? countsQuery.currentData : undefined;
 
     // a pending translation: the space search once more after a moment (once per request and page size)
     const spaceRequeriedKeyRef = useRef('');
@@ -197,7 +207,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     const sourceKeys = useMemo((): { asked: string[]; unusable: DriveExternalSpaceListItem[] } => {
       if (!request) return { asked: [], unusable: [] };
       if (request.place === 'all') return { asked: [OWN_KEY], unusable: [] };
-      if (request.q.trim() === '') return { asked: [], unusable: [] };
+      if (request.q.trim() === '' && !hasOnlyFilters(request)) return { asked: [], unusable: [] };
       if (request.place === 'drives') {
         const { usable, unusable } = connectedPlacesOf(spaces);
         return { asked: usable.map(space => String(space.id)), unusable };
@@ -257,7 +267,8 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
 
       if (spaceArg !== null) {
         // while "Show more" loads, the shorter page stays (no list jumping); a new request starts empty
-        const answer = spaceQuery.currentData ?? (spaceQuery.isFetching && limit > CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE ? spaceQuery.data : undefined);
+        const listAnswer = spaceQuery.currentData ?? (spaceQuery.isFetching && limit > CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE ? spaceQuery.data : undefined);
+        const answer = driveFileSearchCountsOverlayOf(listAnswer, countsAnswer);
         const items = (answer?.items?.elements ?? []).filter(item => item.nodeType === 'FILE');
         const hits = items.map(item => driveFileSearchHitOf(item, spaceById.get(item.driveSpaceId) ?? ownOpenSpace, item.driveSpaceId === ownOpenSpace?.id ? folders : undefined));
         const fields = driveFileSearchAnswerOf(answer, hits);
@@ -268,7 +279,8 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
           hasMore: fields.hasMore === true && nextLimit !== null,
           isLoadingMore: spaceQuery.isFetching && answer !== undefined,
           onLoadMore: loadMoreSpace,
-          ...(spaceQuery.isError ? { note: t(searchFailureTextOf(spaceQuery.error)), onRetry: () => void spaceQuery.refetch() } : {}),
+          // the failure's text only behind an admin's "Details"; the screen says a plain sentence
+          ...(spaceQuery.isError ? { errorDetail: t(searchFailureTextOf(spaceQuery.error)), onRetry: () => void spaceQuery.refetch() } : {}),
         };
         return { places: { ...driveFileSearchOtherPlacesOf(answer, request.place), [request.place]: result } };
       }
@@ -278,6 +290,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
       if (entries.length === 0) return { places: { [request.place]: { status: 'done', hits: [], count: 0 } } };
       const hits: CloudDriveFileSearchHit[] = [];
       const notes: string[] = [];
+      const failures: string[] = [];
       let answer: DriveCrossSpaceSearchResponse | undefined;
       for (const [key, progress] of entries) {
         if (key === OWN_KEY) {
@@ -286,9 +299,12 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         } else {
           const place = spaceById.get(Number(key));
           if (place && isExternalDriveSpace(place)) for (const item of progress.external) hits.push(externalDriveFileSearchHitOf(item, place));
-          if (progress.reason) notes.push(entries.length > 1 && place && isExternalDriveSpace(place) ? `${place.external.rootName || driveSpaceNameOf(place)}: ${progress.reason}` : progress.reason);
+          if (progress.reason) {
+            const text = entries.length > 1 && place && isExternalDriveSpace(place) ? `${place.external.rootName || driveSpaceNameOf(place)}: ${progress.reason}` : progress.reason;
+            (progress.status === 'unavailable' ? notes : failures).push(text);
+          }
         }
-        if (key === OWN_KEY && progress.reason) notes.push(progress.reason);
+        if (key === OWN_KEY && progress.reason) failures.push(progress.reason);
       }
       const statuses = entries.map(([, progress]) => progress.status);
       const status = statuses.includes('searching') ? 'searching' : statuses.every(value => value === 'unavailable') ? 'unavailable' : statuses.every(value => value === 'error' || value === 'unavailable') ? 'error' : 'done';
@@ -306,11 +322,12 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
             isLoadingMore: entries.some(([, progress]) => progress.isLoadingMore),
             onLoadMore: loadMoreSources,
             note: notes.length > 0 ? notes.join(' ') : null,
+            errorDetail: failures.length > 0 ? failures.join(' ') : null,
             ...(statuses.includes('error') ? { onRetry: retrySources } : {}),
           },
         },
       };
       // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
-    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, folders, sources, planKey, limit, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
+    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
   };
 };

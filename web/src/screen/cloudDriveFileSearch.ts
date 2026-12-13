@@ -40,6 +40,8 @@ export interface CloudDriveFileSearchRequest {
   includeBelowCut: boolean;
   /** Recognised filters the reader took back (`filterName:value`): their words search as text again. */
   declinedRecognizedFilters?: readonly string[];
+  /** "Search for X instead" after a correction: the words exactly as typed (no recognition, spelling or translation). */
+  literalQuery?: boolean;
 }
 
 export interface CloudDriveFileSearchTextRange {
@@ -72,6 +74,10 @@ export interface CloudDriveFileSearchHit {
   pageKind?: string | null;
   line?: number | null;
   meaningMatchText?: string | null;
+  /** The query word as the service translated it (rank class `TRANSLATED_WORDS`: "via translation: eye"). */
+  translatedTerm?: string | null;
+  /** How close the hit's meaning is to the query (0–1); carried, not shown. */
+  meaningSimilarity?: number | null;
   furtherMatches?: readonly CloudDriveFileSearchPassage[] | null;
   isBelowCut?: boolean;
 }
@@ -105,6 +111,8 @@ export interface CloudDriveFileSearchPlaceResult {
   status: 'searching' | 'done' | 'error' | 'unavailable';
   hits: readonly CloudDriveFileSearchHit[];
   count?: number | null;
+  /** `count` is a floor (`40+`). */
+  countIsAtLeast?: boolean | null;
   belowCutCount?: number | null;
   hasMore?: boolean;
   isLoadingMore?: boolean;
@@ -118,6 +126,14 @@ export interface CloudDriveFileSearchPlaceResult {
   correctedQuery?: string | null;
   /** Only meaning hits too close together to tell a match from noise: all below the cut ("nothing certain found"). */
   isMeaningUncertain?: boolean;
+  /** The typed words found nothing (with `correctedQuery`). */
+  originalQueryHadNoHits?: boolean | null;
+  /** `MODIFIED`: an answer without words, newest change first (no reason marks). */
+  orderedBy?: string | null;
+  bestMeaningSimilarity?: number | null;
+  meaningSimilarityAtRank5?: number | null;
+  /** A failure's raw text: never the screen's text, only behind an admin's "Details". */
+  errorDetail?: string | null;
   note?: string | null;
   onRetry?: () => void;
   durationMs?: number | null;
@@ -201,6 +217,8 @@ export const driveFileSearchHitOf = (item: DriveNodeListItem, space: DriveSpaceL
     line: item.line ?? null,
     // a hit found by a translation of the query shows the translated term (the „auge" ≈ „eye" of the row)
     meaningMatchText: item.meaningMatchText ?? (item.translatedTerm ? item.translatedTerm : null),
+    translatedTerm: item.translatedTerm || null,
+    ...(typeof item.meaningSimilarity === 'number' ? { meaningSimilarity: item.meaningSimilarity } : {}),
     furtherMatches: further.length > 0 ? further : null,
     ...(item.isBelowCut === true ? { isBelowCut: true } : {}),
   };
@@ -232,16 +250,16 @@ export const readerTimeZoneOf = (): string | undefined => {
  * the other places' counts, facets and the reader's time zone.
  */
 export const driveSearchUnderstandingOf = (request: CloudDriveFileSearchRequest, timeZone: string | undefined = readerTimeZoneOf()) => ({
-  recognizeFilters: true,
+  ...(request.literalQuery ? { literalQuery: true } : { recognizeFilters: true }),
   ...(request.declinedRecognizedFilters && request.declinedRecognizedFilters.length > 0 ? { declinedRecognizedFilters: request.declinedRecognizedFilters.join(',') } : {}),
-  autoCorrect: true,
+  autoCorrect: !request.literalQuery,
   placeCounts: true,
   facets: true,
   ...(timeZone ? { timeZone } : {}),
 });
 
-/** A request with no words but a type or a time filter: the files of the filters, newest first. */
-const hasOnlyFilters = (request: CloudDriveFileSearchRequest): boolean =>
+/** A request with no words but a type or a time filter: the files of the filters, newest first (every place, `query=`). */
+export const hasOnlyFilters = (request: CloudDriveFileSearchRequest): boolean =>
   request.q.trim() === '' && (request.families.length > 0 || Boolean(request.changedFrom) || Boolean(request.changedTo));
 
 /** The search of the folder place (`inFolderId`; the root = the whole space) or the area place, ranked by the service. */
@@ -309,7 +327,8 @@ export const driveCrossSpaceFileSearchArgOf = (
 /** The search of one connected drive (the provider's search inside the released folder). */
 export const externalDriveFileSearchArgOf = (request: CloudDriveFileSearchRequest, driveSpaceId: number, limit: number): DriveExternalSearchArg | null => {
   const q = request.q.trim();
-  if (q === '') return null;
+  // a filter without words is asked too (`query=`; a host from 2.13.1 lists the files of the filters)
+  if (q === '' && !hasOnlyFilters(request)) return null;
   const families = driveFamiliesOf(request.families) ?? [];
   // as the host does: the families that are kinds go as kinds, the others as families (no provider applies them: the
   // answer names them in `unsupportedFilters`; a host before 2.14.0 ignores them)
@@ -336,15 +355,31 @@ export const driveFileSearchAnswerOf = (
   hits: readonly CloudDriveFileSearchHit[]
 ): Pick<
   CloudDriveFileSearchPlaceResult,
-  'count' | 'belowCutCount' | 'hasMore' | 'didYouMean' | 'recognizedFilters' | 'familyCounts' | 'periodCounts' | 'unreadable' | 'correctedQuery' | 'isMeaningUncertain'
+  | 'count'
+  | 'belowCutCount'
+  | 'hasMore'
+  | 'didYouMean'
+  | 'recognizedFilters'
+  | 'familyCounts'
+  | 'periodCounts'
+  | 'unreadable'
+  | 'correctedQuery'
+  | 'isMeaningUncertain'
+  | 'originalQueryHadNoHits'
+  | 'orderedBy'
+  | 'bestMeaningSimilarity'
+  | 'meaningSimilarityAtRank5'
 > => {
   const hasMore = Boolean(answer?.nextContinuation);
+  // a stage the service skipped under load (`skippedStages`) leaves its counts out: never zeros, never stale numbers
+  const facetsSkipped = driveSearchSkipped(answer, 'FACETS');
+  const placeCountsSkipped = driveSearchSkipped(answer, 'PLACE_COUNTS');
   const familyCounts: Record<string, number> = {};
-  for (const facet of answer?.facets?.families?.elements ?? []) {
+  for (const facet of facetsSkipped ? [] : (answer?.facets?.families?.elements ?? [])) {
     if (typeof facet.value === 'string' && facet.value !== '' && Number.isFinite(facet.count)) familyCounts[facet.value] = facet.count;
   }
   const periodCounts: Partial<Record<CloudDriveFileSearchPeriod, number>> = {};
-  const recentPeriods = answer?.facets?.recentPeriods?.elements ?? [];
+  const recentPeriods = facetsSkipped ? [] : (answer?.facets?.recentPeriods?.elements ?? []);
   for (const [period, value] of Object.entries(DRIVE_SEARCH_PERIODS_BY_FILE_SEARCH_PERIOD) as [CloudDriveFileSearchPeriod, string][]) {
     const facet = recentPeriods.find(candidate => candidate.value === value);
     if (facet && Number.isFinite(facet.count)) periodCounts[period] = facet.count;
@@ -354,7 +389,9 @@ export const driveFileSearchAnswerOf = (
   const unreadable = unreadableFiles?.totalCount ?? answer?.unreadableFileCount;
   // the place's own count from the service when it counted it (a page with more hits than shown); else the hits above the cut
   const ownPlaceKind = answer?.scope?.kind;
-  const ownPlaceCount = (answer?.placeCounts?.elements ?? []).find(placeCount => placeCount.kind === ownPlaceKind && typeof placeCount.count === 'number');
+  const ownPlaceCount = placeCountsSkipped
+    ? undefined
+    : (answer?.placeCounts?.elements ?? []).find(placeCount => placeCount.kind === ownPlaceKind && typeof placeCount.count === 'number' && placeCount.isAtLeast !== true);
   return {
     count: typeof ownPlaceCount?.count === 'number' ? ownPlaceCount.count : hasMore ? null : hits.filter(hit => hit.isBelowCut !== true).length,
     belowCutCount: answer?.isQualityCutApplied === true && typeof answer.belowCutCount === 'number' ? answer.belowCutCount : null,
@@ -369,6 +406,36 @@ export const driveFileSearchAnswerOf = (
         : null,
     correctedQuery: answer?.correctedQuery || null,
     isMeaningUncertain: answer?.isMeaningUncertain === true,
+    originalQueryHadNoHits: answer?.originalQueryHadNoHits ?? null,
+    orderedBy: answer?.orderedBy ?? null,
+    bestMeaningSimilarity: answer?.bestMeaningSimilarity ?? null,
+    meaningSimilarityAtRank5: answer?.meaningSimilarityAtRank5 ?? null,
+  };
+};
+
+/** Whether the service skipped a stage of this answer under load (`skippedStages`: PLACE_COUNTS, FACETS, MEANING, …). */
+export const driveSearchSkipped = (answer: Pick<DriveNodesResponse, 'skippedStages'> | Pick<DriveCrossSpaceSearchResponse, 'skippedStages'> | undefined, stage: string): boolean =>
+  Array.isArray(answer?.skippedStages) && answer.skippedStages.includes(stage);
+
+/**
+ * Whether an answer left out counts the screen shows (the other places' counts, the type and period counts): the
+ * screen asks them once more on their own (`driveFileSearchCountsArgOf`).
+ */
+export const driveSearchSkippedCounts = (answer: Pick<DriveNodesResponse, 'skippedStages'> | Pick<DriveCrossSpaceSearchResponse, 'skippedStages'> | undefined): boolean =>
+  driveSearchSkipped(answer, 'PLACE_COUNTS') || driveSearchSkipped(answer, 'FACETS');
+
+/** The quiet second request for the counts an answer skipped: the same search, one hit, counts and facets only. */
+export const driveFileSearchCountsArgOf = (arg: DriveSearchArg): DriveSearchArg => ({ ...arg, limit: 1, includeBelowCut: false });
+
+/** The counts of a counts-only answer laid over the list's answer (the list's hits and fields stay). */
+export const driveFileSearchCountsOverlayOf = <Answer extends DriveNodesResponse | DriveCrossSpaceSearchResponse>(answer: Answer | undefined, counts: Answer | undefined): Answer | undefined => {
+  if (!answer || !counts || !driveSearchSkippedCounts(answer)) return answer;
+  const stillSkipped = (answer.skippedStages ?? []).filter(stage => (stage === 'PLACE_COUNTS' || stage === 'FACETS') && driveSearchSkipped(counts, stage));
+  return {
+    ...answer,
+    ...(driveSearchSkipped(answer, 'PLACE_COUNTS') && !driveSearchSkipped(counts, 'PLACE_COUNTS') ? { placeCounts: counts.placeCounts } : {}),
+    ...(driveSearchSkipped(answer, 'FACETS') && !driveSearchSkipped(counts, 'FACETS') ? { facets: counts.facets } : {}),
+    skippedStages: [...(answer.skippedStages ?? []).filter(stage => stage !== 'PLACE_COUNTS' && stage !== 'FACETS'), ...stillSkipped],
   };
 };
 
@@ -381,10 +448,11 @@ export const driveFileSearchOtherPlacesOf = (
   listPlace: CloudDriveFileSearchPlace
 ): Partial<Record<CloudDriveFileSearchPlace, CloudDriveFileSearchPlaceResult>> => {
   const places: Partial<Record<CloudDriveFileSearchPlace, CloudDriveFileSearchPlaceResult>> = {};
+  if (driveSearchSkipped(answer, 'PLACE_COUNTS')) return places;
   for (const placeCount of answer?.placeCounts?.elements ?? []) {
     const place = DRIVE_SEARCH_PLACES_BY_SCOPE_KIND[placeCount.kind];
-    if (!place || place === listPlace || typeof placeCount.count !== 'number' || placeCount.isAtLeast === true) continue;
-    places[place] = { status: 'done', hits: [], count: placeCount.count };
+    if (!place || place === listPlace || typeof placeCount.count !== 'number') continue;
+    places[place] = { status: 'done', hits: [], count: placeCount.count, ...(placeCount.isAtLeast === true ? { countIsAtLeast: true } : {}) };
   }
   return places;
 };

@@ -85,7 +85,15 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `recognizedFilters`, `facets.families` as `familyCounts`, `facets.recentPeriods` as `periodCounts`
   (`DRIVE_SEARCH_PERIODS_BY_FILE_SEARCH_PERIOD`: TODAY → today, LAST_7_DAYS → week, LAST_30_DAYS → month, THIS_YEAR →
   year), `unreadableFiles` as the unreadable split: null hides the counter, chip or line), the other places' counters
-  `driveFileSearchOtherPlacesOf()` (`DRIVE_SEARCH_PLACES_BY_SCOPE_KIND`; a lower bound is no counter) and
+  `driveFileSearchOtherPlacesOf()` (`DRIVE_SEARCH_PLACES_BY_SCOPE_KIND`; a lower bound is a counter with `countIsAtLeast`, `50+`) and
+  counts the service skipped under load (`skippedStages` PLACE_COUNTS / FACETS, `driveSearchSkipped()`,
+  `driveSearchSkippedCounts()`) are never shown — no other-place counters, no type or period counts — and the hook asks
+  them once more quietly (`driveFileSearchCountsArgOf()`: the same search, one hit) and lays them over the list's answer
+  (`driveFileSearchCountsOverlayOf()`); `literalQuery` on the request ("Search for X instead") sends `literalQuery`
+  without `recognizeFilters` / `autoCorrect`; a filter without words is asked in every place, connected drives
+  included (`query=`); each hit carries `translatedTerm` and `meaningSimilarity`, each answer `originalQueryHadNoHits`,
+  `orderedBy` and the similarities; a failure's text goes to `errorDetail` (never the screen's text), an unusable
+  drive's reason stays `note`; and
   `sortCloudDriveFileSearchHits()` (best first = the service's order; changed, name, size over the loaded hits; weaker
   hits last). An answer with `queryTranslationPending` is asked once more after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`
   (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
