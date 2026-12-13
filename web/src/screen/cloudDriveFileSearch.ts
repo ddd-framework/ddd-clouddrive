@@ -1,0 +1,279 @@
+// The drive's answer as the file search of the file manager reads it (`FileManagerProps.search` of
+// @mgamadeus/ddd-admin-ui ≥ the version with `FileSearch`): the request of each place, each hit as a
+// `FileSearchHitView`, each answer as a `FileSearchPlaceResult`. Pure functions, no React, no request.
+//
+// The shapes below mirror the manager's contract (`FileSearchRequest`, `FileSearchHitView`, `FileSearchPlaceResult`,
+// `FileSearchState`) structurally, so this package builds against every admin-ui of its peer range; the hook built
+// from them is assignable to `FileSearchOptions.useFileSearch`.
+import type { FileAreaKey, FileView } from '@mgamadeus/ddd-admin-ui/files';
+import { driveFamiliesOf, driveFileViewOf } from './driveFileMapping.ts';
+import { externalDriveFileViewOf } from './externalDriveMapping.ts';
+import { externalDriveHitFolderOf } from './cloudDriveAreaSearch.ts';
+import type {
+  DriveCrossSpaceSearchArg,
+  DriveCrossSpaceSearchResponse,
+  DriveExternalItem,
+  DriveExternalSearchArg,
+  DriveExternalSpaceListItem,
+  DriveNodeListItem,
+  DriveNodesResponse,
+  DriveSearchArg,
+  DriveSearchPassage,
+  DriveSpaceListItem,
+  DriveTextRange,
+} from '../types.ts';
+
+/** The places of the file search: the open folder with its subfolders, its area, every area, the connected drives. */
+export type CloudDriveFileSearchPlace = 'folder' | 'area' | 'all' | 'drives';
+
+/** The request of the manager's search (`FileSearchRequest`), as far as the drive reads it. */
+export interface CloudDriveFileSearchRequest {
+  q: string;
+  place: CloudDriveFileSearchPlace;
+  areaKey: FileAreaKey | null;
+  folderId: string | number | null;
+  families: readonly string[];
+  changedFrom?: string;
+  changedTo?: string;
+  /** `best` (the service's order), `changed`, `name`, `size`. */
+  sort: string;
+  includeBelowCut: boolean;
+  /** Not sent: the service has no parameter for it yet. */
+  declinedRecognizedFilters?: readonly string[];
+}
+
+export interface CloudDriveFileSearchTextRange {
+  start: number;
+  length: number;
+}
+
+export interface CloudDriveFileSearchPassage {
+  passage: string;
+  highlights?: readonly CloudDriveFileSearchTextRange[] | null;
+  page?: number | null;
+  pageKind?: string | null;
+  line?: number | null;
+}
+
+/** One hit (`FileSearchHitView`). */
+export interface CloudDriveFileSearchHit {
+  file: FileView;
+  areaKey: FileAreaKey;
+  areaName: string;
+  folderNames: readonly string[];
+  folderParam: string;
+  score?: number | null;
+  rankClass?: string | null;
+  matchedBy?: string | null;
+  nameHighlights?: readonly CloudDriveFileSearchTextRange[] | null;
+  passage?: string | null;
+  passageHighlights?: readonly CloudDriveFileSearchTextRange[] | null;
+  page?: number | null;
+  pageKind?: string | null;
+  line?: number | null;
+  meaningMatchText?: string | null;
+  furtherMatches?: readonly CloudDriveFileSearchPassage[] | null;
+  isBelowCut?: boolean;
+}
+
+export interface CloudDriveFileSearchRecognizedFilter {
+  filterName: string;
+  value: string;
+  queryText: string;
+}
+
+/** The answer of one place (`FileSearchPlaceResult`). */
+export interface CloudDriveFileSearchPlaceResult {
+  status: 'searching' | 'done' | 'error' | 'unavailable';
+  hits: readonly CloudDriveFileSearchHit[];
+  count?: number | null;
+  belowCutCount?: number | null;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
+  didYouMean?: string | null;
+  recognizedFilters?: readonly CloudDriveFileSearchRecognizedFilter[] | null;
+  familyCounts?: Readonly<Record<string, number>> | null;
+  unreadable?: { total: number } | null;
+  note?: string | null;
+  onRetry?: () => void;
+  durationMs?: number | null;
+}
+
+/** What the hook answers (`FileSearchState`). */
+export interface CloudDriveFileSearchState {
+  places: Partial<Record<CloudDriveFileSearchPlace, CloudDriveFileSearchPlaceResult>>;
+}
+
+/** The page size of a search answer ("Show more" grows it, as the file list does). */
+export const CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE = 50;
+
+/** The ranges of a wire list (`{elements: [...]}`), only those that fit; null without any. */
+export const driveTextRangesOf = (wire: { elements?: DriveTextRange[] } | null | undefined): CloudDriveFileSearchTextRange[] | null => {
+  const ranges = (wire?.elements ?? []).filter(range => Number.isInteger(range.start) && Number.isInteger(range.length) && range.start >= 0 && range.length > 0);
+  return ranges.length > 0 ? ranges.map(range => ({ start: range.start, length: range.length })) : null;
+};
+
+const passageOf = (wire: DriveSearchPassage): CloudDriveFileSearchPassage => ({
+  passage: wire.passage,
+  highlights: driveTextRangesOf(wire.highlights),
+  page: wire.page ?? null,
+  pageKind: wire.pageKind ?? null,
+  line: wire.line ?? null,
+});
+
+/** The folder of a parent node as the manager's URL names it: `/` for the root, else the node id. */
+const folderParamOf = (parentNodeId: number | null | undefined, rootNodeId: number | null | undefined): string =>
+  parentNodeId === null || parentNodeId === undefined || parentNodeId === rootNodeId ? '/' : String(parentNodeId);
+
+/**
+ * The folder names from the space's root down to `parentNodeId`, from the space's folder list (`/folders`); empty for
+ * the root and when the folder is not in the list (another space, a truncated list).
+ */
+export const driveFolderNamesOf = (parentNodeId: number | null | undefined, rootNodeId: number | null | undefined, folders: readonly DriveNodeListItem[] | undefined): string[] => {
+  if (!folders || parentNodeId === null || parentNodeId === undefined || parentNodeId === rootNodeId) return [];
+  const byId = new Map(folders.map(folder => [folder.id, folder]));
+  const names: string[] = [];
+  let current = byId.get(parentNodeId);
+  while (current && current.id !== rootNodeId && names.length < 64) {
+    names.unshift(current.name);
+    current = current.parentNodeId === null || current.parentNodeId === undefined ? undefined : byId.get(current.parentNodeId);
+  }
+  return names;
+};
+
+/** The name of a space as a place path starts with it. */
+export const driveSpaceNameOf = (space: DriveSpaceListItem): string => space.displayName || space.title || `#${space.id}`;
+
+/** A hit of our drive. `folders`: the space's folder list when the screen has it (the place path's folders). */
+export const driveFileSearchHitOf = (item: DriveNodeListItem, space: DriveSpaceListItem | undefined, folders?: readonly DriveNodeListItem[]): CloudDriveFileSearchHit => {
+  const rootNodeId = space?.rootNodeId ?? null;
+  const further = (item.furtherMatches?.elements ?? []).filter(match => typeof match.passage === 'string' && match.passage !== '').map(passageOf);
+  return {
+    file: driveFileViewOf(item, rootNodeId),
+    areaKey: item.driveSpaceId,
+    areaName: space ? driveSpaceNameOf(space) : `#${item.driveSpaceId}`,
+    folderNames: driveFolderNamesOf(item.parentNodeId, rootNodeId, folders),
+    folderParam: folderParamOf(item.parentNodeId, rootNodeId),
+    score: item.searchScore ?? null,
+    rankClass: item.rankClass ?? null,
+    matchedBy: item.matchedBy ?? null,
+    nameHighlights: driveTextRangesOf(item.nameHighlights),
+    passage: item.passage ?? null,
+    passageHighlights: driveTextRangesOf(item.passageHighlights),
+    page: item.page ?? null,
+    pageKind: item.pageKind ?? null,
+    line: item.line ?? null,
+    meaningMatchText: item.meaningMatchText ?? null,
+    furtherMatches: further.length > 0 ? further : null,
+    ...(item.isBelowCut === true ? { isBelowCut: true } : {}),
+  };
+};
+
+/** A hit of a connected drive: found by the provider's search (no rank class, no passage), its folders from its path. */
+export const externalDriveFileSearchHitOf = (item: DriveExternalItem, place: DriveExternalSpaceListItem): CloudDriveFileSearchHit => {
+  const folder = externalDriveHitFolderOf(item.agentPath);
+  return {
+    file: externalDriveFileViewOf(item, place.rootNodeId),
+    areaKey: place.id,
+    areaName: place.external.rootName || driveSpaceNameOf(place),
+    folderNames: folder === '' ? [] : folder.split(' / '),
+    folderParam: folderParamOf(item.parentNodeId, place.rootNodeId),
+  };
+};
+
+/** The search of the folder place (`inFolderId`; the root = the whole space) or the area place, ranked by the service. */
+export const driveFileSearchArgOf = (request: CloudDriveFileSearchRequest, rootNodeId: number | null | undefined, limit: number): DriveSearchArg | null => {
+  const q = request.q.trim();
+  const driveSpaceId = Number(request.areaKey);
+  if (q === '' || request.areaKey === null || !Number.isFinite(driveSpaceId) || driveSpaceId <= 0) return null;
+  const folderNodeId = request.place === 'folder' && request.folderId !== null && request.folderId !== 'root' ? Number(request.folderId) : null;
+  return {
+    driveSpaceId,
+    query: q,
+    inContent: true,
+    ...(folderNodeId !== null && Number.isFinite(folderNodeId) && folderNodeId !== rootNodeId ? { inFolderId: folderNodeId } : {}),
+    ...(driveFamiliesOf(request.families) ? { families: driveFamiliesOf(request.families) } : {}),
+    ...(request.changedFrom ? { updatedFrom: request.changedFrom } : {}),
+    ...(request.changedTo ? { updatedTo: request.changedTo } : {}),
+    ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
+    limit,
+    includeSystem: false,
+  };
+};
+
+/** The search of every area of ours (`GET /search`, one request for all of them). */
+export const driveCrossSpaceFileSearchArgOf = (request: CloudDriveFileSearchRequest, ownSpaceIds: readonly number[], limit: number): DriveCrossSpaceSearchArg | null => {
+  const q = request.q.trim();
+  if (q === '' || ownSpaceIds.length === 0) return null;
+  const families = driveFamiliesOf(request.families);
+  return {
+    query: q,
+    spaceIds: ownSpaceIds.join(','),
+    inContent: true,
+    ...(families ? { kinds: families.join(',') } : {}),
+    ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
+    ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
+    ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
+    limit,
+    includeSystem: false,
+  };
+};
+
+/** The search of one connected drive (the provider's search inside the released folder). */
+export const externalDriveFileSearchArgOf = (request: CloudDriveFileSearchRequest, driveSpaceId: number, limit: number): DriveExternalSearchArg | null => {
+  const q = request.q.trim();
+  if (q === '') return null;
+  const families = driveFamiliesOf(request.families);
+  return {
+    driveSpaceId,
+    query: q,
+    limit,
+    ...(families ? { kinds: families.join(',') } : {}),
+    ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
+    ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
+  };
+};
+
+/**
+ * The answer fields of a place beside its hits: the hits above the cut as the tab's count (only when the answer is
+ * complete; with a next page the total is unknown), the weaker hits, and the reserved fields where the service sends
+ * them (a null field hides its counter, chip or line).
+ */
+export const driveFileSearchAnswerOf = (
+  answer: DriveNodesResponse | DriveCrossSpaceSearchResponse | undefined,
+  hits: readonly CloudDriveFileSearchHit[]
+): Pick<CloudDriveFileSearchPlaceResult, 'count' | 'belowCutCount' | 'hasMore' | 'didYouMean' | 'recognizedFilters' | 'familyCounts' | 'unreadable'> => {
+  const hasMore = Boolean(answer?.nextContinuation);
+  const familyCounts: Record<string, number> = {};
+  for (const facet of answer?.facets?.families?.elements ?? []) {
+    if (typeof facet.value === 'string' && facet.value !== '' && Number.isFinite(facet.count)) familyCounts[facet.value] = facet.count;
+  }
+  const recognized = (answer?.recognizedFilters?.elements ?? []).filter(filter => filter.filterName !== '' && filter.queryText !== '');
+  const unreadable = answer?.unreadableFileCount;
+  return {
+    count: hasMore ? null : hits.filter(hit => hit.isBelowCut !== true).length,
+    belowCutCount: answer?.isQualityCutApplied === true && typeof answer.belowCutCount === 'number' ? answer.belowCutCount : null,
+    hasMore,
+    didYouMean: answer?.didYouMean || null,
+    recognizedFilters: recognized.length > 0 ? recognized.map(({ filterName, value, queryText }) => ({ filterName, value, queryText })) : null,
+    familyCounts: Object.keys(familyCounts).length > 0 ? familyCounts : null,
+    unreadable: typeof unreadable === 'number' && unreadable > 0 ? { total: unreadable } : null,
+  };
+};
+
+const changedOf = (hit: CloudDriveFileSearchHit): string => hit.file.updatedAt ?? hit.file.createdAt ?? '';
+
+/**
+ * The hits in the reader's order: `best` keeps the service's order; `changed` (newest first), `name` and `size`
+ * (largest first) order the loaded hits in the browser. Hits below the cut stay after the others.
+ */
+export const sortCloudDriveFileSearchHits = (hits: readonly CloudDriveFileSearchHit[], sort: string): CloudDriveFileSearchHit[] => {
+  if (sort !== 'changed' && sort !== 'name' && sort !== 'size') return [...hits];
+  const compare = (a: CloudDriveFileSearchHit, b: CloudDriveFileSearchHit): number => {
+    if (sort === 'changed') return changedOf(b).localeCompare(changedOf(a));
+    if (sort === 'size') return (b.file.sizeBytes ?? 0) - (a.file.sizeBytes ?? 0);
+    return a.file.name.localeCompare(b.file.name, undefined, { sensitivity: 'base', numeric: true });
+  };
+  return [...hits.filter(hit => hit.isBelowCut !== true).sort(compare), ...hits.filter(hit => hit.isBelowCut === true).sort(compare)];
+};

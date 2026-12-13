@@ -32,6 +32,23 @@
   scope the index cannot read; also in both admin search answers and the npm types). An older service leaves them at
   false / null.
 
+### Added
+
+- **web: the file search of the drive screen** (`createCloudDriveFileSearchHook`, `cloudDriveFileSearch.ts`): the
+  screen passes `search` to the file manager beside `areaSearch`; an admin-ui with `FileManagerProps.search` draws the
+  new file search (one field over names, content and meaning, places as tabs: the open folder with its subfolders,
+  the area, every area, the connected drives; one list best first, reason marks, highlights, page / slide / sheet /
+  line, "N weaker hits hidden"), an older admin-ui ignores it and keeps the search over every place. The hook asks the
+  place of the list only and maps the 2.8.0 answer fields; `meaningMatchText`, `unreadableFileCount` and the reserved
+  `didYouMean`, `facets`, `recognizedFilters`, `furtherMatches` show only when the service sends them. The client
+  types gained the reserved fields, `matchedPart`, and `includeBelowCut` / the quality-cut fields of `GET /search`.
+
+### Host / operator
+
+- **Nothing to change.** With an admin-ui that has the file search, the drive screen switches to it by itself;
+  `areaSearch` stays for older ones. The place path at an own hit names its folders in the open space (other spaces
+  show the space only: the answer carries no path); the other places' tabs show no counter (one place is asked).
+
 ## 2.8.0 (2026-12-13)
 
 ### Picture grid

@@ -68,6 +68,24 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   each usable connected drive in its own request, at once; each place shows as it answers; a place not searched names
   why and its next step (`externalDriveNotSearchedReasonOf()`). Helpers `cloudDriveSearchPlanOf()`,
   `cloudDriveSearchGroupsOf()`, `driveSearchFiltersOf()`.
+- **File search** (`createCloudDriveFileSearchHook(api, contextRef)`, passed as `FileManagerProps.search` of an
+  admin-ui with `FileSearch`; an older admin-ui keeps the search over every place above): one field over names,
+  content and meaning, the place as tabs. Only the place of the list is asked: the open folder with its subfolders and
+  the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
+  grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive
+  holds back nothing, its note and Retry stand at the list). Pure mapping in `cloudDriveFileSearch.ts`:
+  `driveFileSearchHitOf()` (rank class, `searchScore`, name / passage highlights, page / slide / sheet / line,
+  `meaningMatchText`, `furtherMatches`, `isBelowCut`; the folders of the place path from the open space's folder
+  list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,
+  `driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()`, the answer `driveFileSearchAnswerOf()` (the
+  tab's count only for a complete answer, `belowCutCount` with the quality cut, `didYouMean`, `recognizedFilters`,
+  `facets.families`, `unreadableFileCount` only when sent: null hides the counter, chip or line) and
+  `sortCloudDriveFileSearchHits()` (best first = the service's order; changed, name, size over the loaded hits; weaker
+  hits last). Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
+  (`CloudDriveFileSearchRequest`, `CloudDriveFileSearchHit`, `CloudDriveFileSearchPassage`,
+  `CloudDriveFileSearchTextRange`, `CloudDriveFileSearchRecognizedFilter`, `CloudDriveFileSearchPlaceResult`,
+  `CloudDriveFileSearchState`, `CloudDriveFileSearchPlace`, `CloudDriveFileSearchContext`) mirror the manager's
+  `FileSearch*` contract structurally.
 - **Details drawer** of a connected-drive file (`externalDriveFileDetailsOf()`): origin, the reader's access, the agent
   path. A native document (Google Doc, Sheet, Slides) has no size: `externalDriveFileViewOf()` sets `hasNoSize`.
 - **Copy origin** of our files: `driveCopyOriginViewOf()`, `driveCopyChipLabelOf()` ([copy-origin.md](copy-origin.md)).

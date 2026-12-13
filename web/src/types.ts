@@ -228,6 +228,12 @@ export interface DriveNodesResponse {
   belowCutCount?: number | null;
   /** Where the search looked. */
   scope?: DriveSearchScope | null;
+  /** Reserved: a spelling suggestion ("did you mean"); null in this release. */
+  didYouMean?: string | null;
+  /** Reserved: hits per type, space and period; null in this release. */
+  facets?: DriveSearchFacets | null;
+  /** Reserved: filters recognised in the query's text; null in this release. */
+  recognizedFilters?: { elements?: DriveSearchRecognizedFilter[] } | null;
   /** Files in the scope whose content cannot be read yet (pictures without description or caption, scans OCR did not read); null when unknown. */
   unreadableFileCount?: number | null;
 }
@@ -239,6 +245,35 @@ export interface DriveSearchScope {
   folderNodeId?: number | null;
   includesSubfolders?: boolean | null;
   spaceCount?: number | null;
+}
+
+/** Hits per value of one facet (`DriveSearchFacetValue`). */
+export interface DriveSearchFacetValue {
+  value: string;
+  count: number;
+}
+
+/** Reserved: hits per family, space and period (`Y-m`) of a search (`DriveSearchFacets`). */
+export interface DriveSearchFacets {
+  families?: { elements?: DriveSearchFacetValue[] } | null;
+  spaces?: { elements?: DriveSearchFacetValue[] } | null;
+  periods?: { elements?: DriveSearchFacetValue[] } | null;
+}
+
+/** Reserved: a filter recognised in the query's text (`DriveSearchRecognizedFilter`): its parameter, value and words. */
+export interface DriveSearchRecognizedFilter {
+  filterName: string;
+  value: string;
+  queryText: string;
+}
+
+/** Reserved: a further matched place of a file (`DriveSearchPassage`). */
+export interface DriveSearchPassage {
+  passage: string;
+  page?: number | null;
+  pageKind?: 'PAGE' | 'SLIDE' | 'SHEET' | string | null;
+  line?: number | null;
+  highlights?: { elements?: DriveTextRange[] } | null;
 }
 
 /** A highlight in UTF-16 code units: `text.slice(start, start + length)`. */
@@ -560,6 +595,10 @@ export interface DriveNodeListItem {
   meaningMatchText?: string | null;
   /** The passage's page was read by OCR (may hold reading errors). */
   isReadByOcr?: boolean | null;
+  /** Which part a content hit matched: PASSAGE or DESCRIPTION (name, path, description, tags); null for name hits. */
+  matchedPart?: 'PASSAGE' | 'DESCRIPTION' | string | null;
+  /** Reserved: further matched places of the same file; null in this release. */
+  furtherMatches?: { elements?: DriveSearchPassage[] } | null;
 }
 
 /** How a content search found a file (`DriveNodeListItem::MATCHED_BY_*`): its meaning, its words, its name. */
@@ -1148,6 +1187,8 @@ export interface DriveSearchFilters {
 export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
   /** Comma list of space ids; absent = every readable space. */
   spaceIds?: string;
+  /** Also the hits below the quality cut, marked `isBelowCut`, after the others. */
+  includeBelowCut?: boolean;
   /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
@@ -1164,6 +1205,20 @@ export interface DriveCrossSpaceSearchResponse {
   isContentSearchAvailable?: boolean | null;
   /** The content was searched by meaning, too (the embedder answered); false: by words only. */
   isMeaningSearchAvailable?: boolean | null;
+  /** The quality cut ran: weak hits were left out. */
+  isQualityCutApplied?: boolean | null;
+  /** How many hits the quality cut left out. */
+  belowCutCount?: number | null;
+  /** Where the search looked. */
+  scope?: DriveSearchScope | null;
+  /** Reserved: a spelling suggestion ("did you mean"); null in this release. */
+  didYouMean?: string | null;
+  /** Reserved: hits per type, space and period; null in this release. */
+  facets?: DriveSearchFacets | null;
+  /** Reserved: filters recognised in the query's text; null in this release. */
+  recognizedFilters?: { elements?: DriveSearchRecognizedFilter[] } | null;
+  /** Files in the scope whose content cannot be read yet (pictures without description or caption, scans OCR did not read); null when unknown. */
+  unreadableFileCount?: number | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */

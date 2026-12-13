@@ -129,6 +129,31 @@ export {
 export type { CloudDriveSearchGroupContext, CloudDriveSearchHit, CloudDriveSearchPlan } from './cloudDriveAreaSearch.ts';
 export { createCloudDriveAreaSearchHook } from './useCloudDriveAreaSearch.ts';
 export type { CloudDriveAreaSearchContext } from './useCloudDriveAreaSearch.ts';
+export {
+  CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE,
+  driveCrossSpaceFileSearchArgOf,
+  driveFileSearchAnswerOf,
+  driveFileSearchArgOf,
+  driveFileSearchHitOf,
+  driveFolderNamesOf,
+  driveSpaceNameOf,
+  driveTextRangesOf,
+  externalDriveFileSearchArgOf,
+  externalDriveFileSearchHitOf,
+  sortCloudDriveFileSearchHits,
+} from './cloudDriveFileSearch.ts';
+export type {
+  CloudDriveFileSearchHit,
+  CloudDriveFileSearchPassage,
+  CloudDriveFileSearchPlace,
+  CloudDriveFileSearchPlaceResult,
+  CloudDriveFileSearchRecognizedFilter,
+  CloudDriveFileSearchRequest,
+  CloudDriveFileSearchState,
+  CloudDriveFileSearchTextRange,
+} from './cloudDriveFileSearch.ts';
+export { createCloudDriveFileSearchHook } from './useCloudDriveFileSearch.ts';
+export type { CloudDriveFileSearchContext } from './useCloudDriveFileSearch.ts';
 export { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
 export type { ExternalDriveCopyDialogProps, ExternalDriveOpenDialogProps } from './ExternalDriveDialogs.tsx';
 export { copyExternalDriveItems } from './externalDriveCopy.ts';

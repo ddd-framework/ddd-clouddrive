@@ -1,0 +1,286 @@
+'use client';
+
+// The search hook of the drive screen for the file manager's file search (`FileManagerProps.search.useFileSearch`):
+// it asks the place of the list only. The open folder (with its subfolders) and the open area are one ranked search of
+// the space (`GET /spaces/{id}/search`, `inContent`, `inFolderId`); every area of ours is one request over all of them
+// (`GET /search`); the connected drives are asked each on its own, at once, a slow or failing drive holds back nothing.
+// The answer is mapped by `cloudDriveFileSearch.ts`; fields the service leaves null hide their counter, chip or line.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
+import type { ApiMutationCall } from '@mgamadeus/ddd-admin-ui/logic/pure';
+import type { CloudDriveApi } from '../api.ts';
+import { externalDriveNotSearchedReasonOf, searchFailureTextOf } from './cloudDriveAreaSearch.ts';
+import {
+  CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE,
+  type CloudDriveFileSearchHit,
+  type CloudDriveFileSearchPlaceResult,
+  type CloudDriveFileSearchRequest,
+  type CloudDriveFileSearchState,
+  driveCrossSpaceFileSearchArgOf,
+  driveFileSearchAnswerOf,
+  driveFileSearchArgOf,
+  driveFileSearchHitOf,
+  driveSpaceNameOf,
+  externalDriveFileSearchArgOf,
+  externalDriveFileSearchHitOf,
+  sortCloudDriveFileSearchHits,
+} from './cloudDriveFileSearch.ts';
+import { nextDriveListLimit } from './driveFileMapping.ts';
+import { isExternalDriveSpace } from './externalDriveMapping.ts';
+import type { DriveCrossSpaceSearchResponse, DriveExternalItem, DriveExternalSpaceListItem, DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
+
+/** What the search reads from the screen on every render (a ref: the hook itself stays one function). */
+export interface CloudDriveFileSearchContext {
+  spaces: readonly DriveSpaceListItem[];
+}
+
+/** The key of the request over our areas (`GET /search`). */
+const OWN_KEY = 'own';
+
+interface SourceProgress {
+  status: 'searching' | 'done' | 'error' | 'unavailable';
+  own: DriveNodeListItem[];
+  external: DriveExternalItem[];
+  continuation: string | null;
+  isLoadingMore: boolean;
+  answer?: DriveCrossSpaceSearchResponse;
+  reason?: string;
+}
+
+type SourceCall = ApiMutationCall<{ own: DriveNodeListItem[]; external: DriveExternalItem[]; nextContinuation?: string | null; answer?: DriveCrossSpaceSearchResponse }>;
+
+const NO_CALL = () => [() => ({ unwrap: () => Promise.reject(new Error('not available')), abort: () => undefined }), { isLoading: false }] as const;
+const EMPTY_FOLDERS: DriveNodeListItem[] = [];
+const EMPTY_STATE: CloudDriveFileSearchState = { places: {} };
+
+/** The connected drives of a request's place: those asked, those that cannot be asked. */
+const connectedPlacesOf = (spaces: readonly DriveSpaceListItem[]) => {
+  const usable: DriveExternalSpaceListItem[] = [];
+  const unusable: DriveExternalSpaceListItem[] = [];
+  for (const space of spaces) {
+    if (!isExternalDriveSpace(space)) continue;
+    (space.external.status === 'CONNECTED' ? usable : unusable).push(space);
+  }
+  return { usable, unusable };
+};
+
+/**
+ * Builds the file search hook of the drive screen for `api`; `contextRef` holds the spaces of the last render. Create
+ * it once per api (`useMemo`): the manager calls it on every render. Pass it as `search={{ useFileSearch }}`.
+ */
+export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: { current: CloudDriveFileSearchContext }) => {
+  const useCrossSpace = api.useFetchDriveCrossSpaceSearchMutation ?? NO_CALL;
+  const useExternal = api.useFetchExternalDriveSearchMutation ?? NO_CALL;
+
+  return (request: CloudDriveFileSearchRequest | null): CloudDriveFileSearchState => {
+    const { t } = useTranslate();
+    const [fetchOwn] = useCrossSpace();
+    const [fetchExternal] = useExternal();
+    const spaces = contextRef.current.spaces;
+    const openSpace = request && request.areaKey !== null ? spaces.find(space => String(space.id) === String(request.areaKey)) : undefined;
+    const isSpacePlace = request !== null && (request.place === 'folder' || request.place === 'area');
+    const ownOpenSpace = openSpace && !isExternalDriveSpace(openSpace) ? openSpace : undefined;
+    const requestKey = request === null ? '' : JSON.stringify(request);
+
+    // the folder and area places: one ranked search of the open space; "Show more" grows its page as the file list does
+    const [growth, setGrowth] = useState({ key: '', limit: CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE });
+    const limit = growth.key === requestKey ? growth.limit : CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE;
+    const spaceArg = request && isSpacePlace && ownOpenSpace ? driveFileSearchArgOf(request, ownOpenSpace.rootNodeId, limit) : null;
+    const spaceQuery = api.useDriveSearchQuery(spaceArg ?? { driveSpaceId: 0, query: '' }, { skip: spaceArg === null });
+    // the open space's folders (the manager loads them too): the folders of the place path at each hit
+    const foldersQuery = api.useDriveFoldersQuery({ driveSpaceId: ownOpenSpace?.id ?? 0, includeSystem: false }, { skip: request === null || !ownOpenSpace });
+    const folders = foldersQuery.data?.items.elements ?? EMPTY_FOLDERS;
+
+    // every area, the connected drives and a connected drive's own folder or area: calls, each source on its own
+    const [sources, setSources] = useState<{ key: string; progress: Record<string, SourceProgress> }>({ key: '', progress: {} });
+    const generationRef = useRef(0);
+    const callsRef = useRef<Map<string, { abort: () => void }>>(new Map());
+
+    const call = useCallback(
+      (key: string, continuation: string | null, sourceLimit: number): SourceCall | null => {
+        if (!request) return null;
+        const context = contextRef.current;
+        if (key === OWN_KEY) {
+          const ownIds = context.spaces.filter(space => !isExternalDriveSpace(space)).map(space => space.id);
+          const arg = driveCrossSpaceFileSearchArgOf(request, ownIds, sourceLimit);
+          if (!arg) return null;
+          const started = fetchOwn({ ...arg, ...(continuation ? { continuation } : {}) });
+          return {
+            abort: started.abort,
+            unwrap: () => started.unwrap().then(answer => ({ own: answer.items?.elements ?? [], external: [], nextContinuation: answer.nextContinuation, answer })),
+          };
+        }
+        const arg = externalDriveFileSearchArgOf(request, Number(key), sourceLimit);
+        if (!arg) return null;
+        const place = context.spaces.find(space => String(space.id) === key);
+        const folderNodeId = request.place === 'folder' && request.folderId !== null && request.folderId !== 'root' ? Number(request.folderId) : null;
+        const inFolder = folderNodeId !== null && Number.isFinite(folderNodeId) && folderNodeId !== place?.rootNodeId ? { inFolderId: folderNodeId } : {};
+        const started = fetchExternal({ ...arg, ...inFolder, ...(continuation ? { continuation } : {}) });
+        return {
+          abort: started.abort,
+          unwrap: () => started.unwrap().then(answer => ({ own: [], external: answer.items?.elements ?? [], nextContinuation: answer.nextContinuation })),
+        };
+      },
+      // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
+      [requestKey, fetchOwn, fetchExternal]
+    );
+
+    const run = useCallback(
+      (key: string, continuation: string | null, generation: number) => {
+        // a connected drive answers in short pages (each new hit is mirrored at the provider), our areas in full pages
+        const started = call(key, continuation, key === OWN_KEY ? CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE : 10);
+        if (!started) {
+          setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { status: 'done', own: [], external: [], continuation: null, isLoadingMore: false } } }));
+          return;
+        }
+        callsRef.current.set(key, started);
+        const update = (next: (current: SourceProgress | undefined) => SourceProgress) => {
+          if (generationRef.current !== generation) return;
+          setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: next(previous.progress[key]) } }));
+        };
+        started.unwrap().then(
+          answer =>
+            update(current => {
+              const append = continuation !== null && current !== undefined;
+              return {
+                status: 'done',
+                own: [...(append ? current.own : []), ...answer.own.filter(item => item.nodeType === 'FILE')],
+                external: [...(append ? current.external : []), ...answer.external.filter(item => item.nodeType === 'FILE')],
+                continuation: answer.nextContinuation ?? null,
+                isLoadingMore: false,
+                answer: answer.answer ?? current?.answer,
+              };
+            }),
+          (error: unknown) =>
+            update(current => ({
+              status: current && current.own.length + current.external.length > 0 ? 'done' : 'error',
+              own: current?.own ?? [],
+              external: current?.external ?? [],
+              continuation: null,
+              isLoadingMore: false,
+              answer: current?.answer,
+              reason: t(searchFailureTextOf(error)),
+            }))
+        );
+      },
+      [call, t]
+    );
+
+    const sourceKeys = useMemo((): { asked: string[]; unusable: DriveExternalSpaceListItem[] } => {
+      if (!request || request.q.trim() === '') return { asked: [], unusable: [] };
+      if (request.place === 'all') return { asked: [OWN_KEY], unusable: [] };
+      if (request.place === 'drives') {
+        const { usable, unusable } = connectedPlacesOf(spaces);
+        return { asked: usable.map(space => String(space.id)), unusable };
+      }
+      if (openSpace && isExternalDriveSpace(openSpace)) {
+        return openSpace.external.status === 'CONNECTED' ? { asked: [String(openSpace.id)], unusable: [] } : { asked: [], unusable: [openSpace] };
+      }
+      return { asked: [], unusable: [] };
+      // biome-ignore lint/correctness/useExhaustiveDependencies: one plan per request and per list of places
+    }, [requestKey, spaces, openSpace]);
+    const planKey = `${requestKey}|${sourceKeys.asked.join(',')}|${sourceKeys.unusable.map(space => space.id).join(',')}`;
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: one search per request and per list of places
+    useEffect(() => {
+      generationRef.current += 1;
+      const generation = generationRef.current;
+      for (const started of callsRef.current.values()) started.abort();
+      callsRef.current.clear();
+      const progress: Record<string, SourceProgress> = {};
+      for (const key of sourceKeys.asked) progress[key] = { status: 'searching', own: [], external: [], continuation: null, isLoadingMore: false };
+      for (const space of sourceKeys.unusable) {
+        progress[String(space.id)] = { status: 'unavailable', own: [], external: [], continuation: null, isLoadingMore: false, reason: t(externalDriveNotSearchedReasonOf(space.external.status)) };
+      }
+      setSources({ key: planKey, progress });
+      for (const key of sourceKeys.asked) run(key, null, generation);
+      return () => {
+        for (const started of callsRef.current.values()) started.abort();
+      };
+    }, [planKey]);
+
+    const loadMoreSources = useCallback(() => {
+      for (const [key, progress] of Object.entries(sources.progress)) {
+        if (progress.status !== 'done' || progress.continuation === null || progress.isLoadingMore) continue;
+        setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { ...progress, isLoadingMore: true } } }));
+        run(key, progress.continuation, generationRef.current);
+      }
+    }, [sources, run]);
+
+    const retrySources = useCallback(() => {
+      for (const [key, progress] of Object.entries(sources.progress)) {
+        if (progress.status !== 'error') continue;
+        setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { ...progress, status: 'searching', reason: undefined } } }));
+        run(key, null, generationRef.current);
+      }
+    }, [sources, run]);
+
+    const nextLimit = nextDriveListLimit(limit);
+    const loadMoreSpace = useCallback(() => {
+      if (nextLimit !== null) setGrowth({ key: requestKey, limit: nextLimit });
+    }, [nextLimit, requestKey]);
+
+    return useMemo((): CloudDriveFileSearchState => {
+      if (!request || request.q.trim() === '') return EMPTY_STATE;
+      const spaceById = new Map(spaces.map(space => [space.id, space]));
+      const sort = request.sort;
+
+      if (spaceArg !== null) {
+        // while "Show more" loads, the shorter page stays (no list jumping); a new request starts empty
+        const answer = spaceQuery.currentData ?? (spaceQuery.isFetching && limit > CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE ? spaceQuery.data : undefined);
+        const items = (answer?.items?.elements ?? []).filter(item => item.nodeType === 'FILE');
+        const hits = items.map(item => driveFileSearchHitOf(item, spaceById.get(item.driveSpaceId) ?? ownOpenSpace, item.driveSpaceId === ownOpenSpace?.id ? folders : undefined));
+        const fields = driveFileSearchAnswerOf(answer, hits);
+        const result: CloudDriveFileSearchPlaceResult = {
+          status: spaceQuery.isError && !answer ? 'error' : answer === undefined ? 'searching' : 'done',
+          hits: sortCloudDriveFileSearchHits(hits, sort),
+          ...fields,
+          hasMore: fields.hasMore === true && nextLimit !== null,
+          isLoadingMore: spaceQuery.isFetching && answer !== undefined,
+          onLoadMore: loadMoreSpace,
+          ...(spaceQuery.isError ? { note: t(searchFailureTextOf(spaceQuery.error)), onRetry: () => void spaceQuery.refetch() } : {}),
+        };
+        return { places: { [request.place]: result } };
+      }
+
+      if (sources.key !== planKey) return { places: { [request.place]: { status: 'searching', hits: [] } } };
+      const entries = Object.entries(sources.progress);
+      if (entries.length === 0) return { places: { [request.place]: { status: 'done', hits: [], count: 0 } } };
+      const hits: CloudDriveFileSearchHit[] = [];
+      const notes: string[] = [];
+      let answer: DriveCrossSpaceSearchResponse | undefined;
+      for (const [key, progress] of entries) {
+        if (key === OWN_KEY) {
+          answer = progress.answer;
+          for (const item of progress.own) hits.push(driveFileSearchHitOf(item, spaceById.get(item.driveSpaceId), item.driveSpaceId === ownOpenSpace?.id ? folders : undefined));
+        } else {
+          const place = spaceById.get(Number(key));
+          if (place && isExternalDriveSpace(place)) for (const item of progress.external) hits.push(externalDriveFileSearchHitOf(item, place));
+          if (progress.reason) notes.push(entries.length > 1 && place && isExternalDriveSpace(place) ? `${place.external.rootName || driveSpaceNameOf(place)}: ${progress.reason}` : progress.reason);
+        }
+        if (key === OWN_KEY && progress.reason) notes.push(progress.reason);
+      }
+      const statuses = entries.map(([, progress]) => progress.status);
+      const status = statuses.includes('searching') ? 'searching' : statuses.every(value => value === 'unavailable') ? 'unavailable' : statuses.every(value => value === 'error' || value === 'unavailable') ? 'error' : 'done';
+      const hasMore = entries.some(([, progress]) => progress.status === 'done' && progress.continuation !== null);
+      const fields = driveFileSearchAnswerOf(answer, hits);
+      return {
+        places: {
+          [request.place]: {
+            status,
+            hits: sortCloudDriveFileSearchHits(hits, sort),
+            ...fields,
+            count: hasMore || status === 'searching' ? null : fields.count,
+            hasMore,
+            isLoadingMore: entries.some(([, progress]) => progress.isLoadingMore),
+            onLoadMore: loadMoreSources,
+            note: notes.length > 0 ? notes.join(' ') : null,
+            ...(statuses.includes('error') ? { onRetry: retrySources } : {}),
+          },
+        },
+      };
+      // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
+    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, folders, sources, planKey, limit, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
+  };
+};

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  type CloudDriveFileSearchHit,
+  type CloudDriveFileSearchRequest,
+  driveCrossSpaceFileSearchArgOf,
+  driveFileSearchAnswerOf,
+  driveFileSearchArgOf,
+  driveFileSearchHitOf,
+  driveFolderNamesOf,
+  driveTextRangesOf,
+  externalDriveFileSearchArgOf,
+  externalDriveFileSearchHitOf,
+  sortCloudDriveFileSearchHits,
+} from './cloudDriveFileSearch.ts';
+import type { DriveExternalItem, DriveExternalSpaceListItem, DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
+
+const QUOTA = { usedBytes: 0, quotaBytes: 0, maxFileSizeBytes: 0, fileCount: 0, folderCount: 0, trashRetentionDays: 30, keptVersionCount: 0, versionRetentionDays: 0 };
+const space: DriveSpaceListItem = { id: 3, displayName: 'Team', rootNodeId: 300, quota: QUOTA, canWrite: true, canManage: false };
+const place: DriveExternalSpaceListItem = {
+  ...space,
+  id: 9,
+  rootNodeId: 900,
+  spaceKind: 'externalDrive',
+  external: {
+    provider: 'GOOGLE',
+    agentConnectionId: 7,
+    connectionName: 'Marketing',
+    accountLabel: 'anna@example.org',
+    rootItemId: 'root',
+    rootName: 'Offers',
+    rootKind: 'SHARED_DRIVE',
+    level: 'READ',
+    status: 'CONNECTED',
+  },
+} as DriveExternalSpaceListItem;
+
+const item = (id: number, overrides: Partial<DriveNodeListItem> = {}): DriveNodeListItem =>
+  ({ id, driveSpaceId: 3, parentNodeId: 300, nodeType: 'FILE', name: `File ${id}.pdf`, sizeBytes: id * 10, ...overrides }) as DriveNodeListItem;
+const folder = (id: number, parentNodeId: number, name: string): DriveNodeListItem => ({ ...item(id), nodeType: 'FOLDER', parentNodeId, name }) as DriveNodeListItem;
+
+const request = (overrides: Partial<CloudDriveFileSearchRequest> = {}): CloudDriveFileSearchRequest => ({
+  q: ' offer ',
+  place: 'folder',
+  areaKey: 3,
+  folderId: 31,
+  families: [],
+  sort: 'best',
+  includeBelowCut: false,
+  ...overrides,
+});
+
+describe('cloudDriveFileSearch', () => {
+  it('reads the wire ranges and drops those that do not fit', () => {
+    assert.deepEqual(driveTextRangesOf({ elements: [{ start: 0, length: 3 }, { start: -1, length: 2 }, { start: 4, length: 0 }] }), [{ start: 0, length: 3 }]);
+    assert.equal(driveTextRangesOf(null), null);
+    assert.equal(driveTextRangesOf({ elements: [] }), null);
+  });
+
+  it('names the folders from the root down, empty at the root or outside the list', () => {
+    const folders = [folder(31, 300, 'Sales'), folder(32, 31, '2026')];
+    assert.deepEqual(driveFolderNamesOf(32, 300, folders), ['Sales', '2026']);
+    assert.deepEqual(driveFolderNamesOf(300, 300, folders), []);
+    assert.deepEqual(driveFolderNamesOf(77, 300, folders), []);
+    assert.deepEqual(driveFolderNamesOf(32, 300, undefined), []);
+  });
+
+  it('maps a ranked hit with its marks, location and further matches', () => {
+    const hit = driveFileSearchHitOf(
+      item(5, {
+        parentNodeId: 32,
+        rankClass: 'PHRASE',
+        searchScore: 0.8,
+        matchedBy: 'WORDS',
+        nameHighlights: { elements: [{ start: 0, length: 4 }] },
+        passage: 'the offer of May',
+        passageHighlights: { elements: [{ start: 4, length: 5 }] },
+        page: 3,
+        pageKind: 'SLIDE',
+        meaningMatchText: 'the offer of May',
+        furtherMatches: { elements: [{ passage: 'second offer', page: 7, highlights: { elements: [{ start: 7, length: 5 }] } }, { passage: '' }] },
+        isBelowCut: true,
+      }),
+      space,
+      [folder(31, 300, 'Sales'), folder(32, 31, '2026')]
+    );
+    assert.equal(hit.areaKey, 3);
+    assert.equal(hit.areaName, 'Team');
+    assert.deepEqual(hit.folderNames, ['Sales', '2026']);
+    assert.equal(hit.folderParam, '32');
+    assert.equal(hit.rankClass, 'PHRASE');
+    assert.equal(hit.score, 0.8);
+    assert.deepEqual(hit.nameHighlights, [{ start: 0, length: 4 }]);
+    assert.deepEqual(hit.passageHighlights, [{ start: 4, length: 5 }]);
+    assert.equal(hit.page, 3);
+    assert.equal(hit.pageKind, 'SLIDE');
+    assert.equal(hit.meaningMatchText, 'the offer of May');
+    assert.deepEqual(hit.furtherMatches, [{ passage: 'second offer', highlights: [{ start: 7, length: 5 }], page: 7, pageKind: null, line: null }]);
+    assert.equal(hit.isBelowCut, true);
+  });
+
+  it('degrades on an older service: no rank, no marks, a file at the root', () => {
+    const hit = driveFileSearchHitOf(item(6), space);
+    assert.equal(hit.rankClass, null);
+    assert.equal(hit.nameHighlights, null);
+    assert.equal(hit.furtherMatches, null);
+    assert.equal(hit.folderParam, '/');
+    assert.deepEqual(hit.folderNames, []);
+    assert.equal('isBelowCut' in hit, false);
+  });
+
+  it('maps a hit of a connected drive with the folders of its path', () => {
+    const hit = externalDriveFileSearchHitOf({ ...item(8), driveSpaceId: 9, parentNodeId: 901, agentPath: 'drivespaces/offers/Sales/2026/File 8.pdf', externalKind: 'FILE' } as unknown as DriveExternalItem, place);
+    assert.equal(hit.areaName, 'Offers');
+    assert.deepEqual(hit.folderNames, ['Sales', '2026']);
+    assert.equal(hit.folderParam, '901');
+  });
+
+  it('asks the folder with its subfolders, the area without a folder', () => {
+    assert.deepEqual(driveFileSearchArgOf(request({ families: ['PDF', 'NOPE'], changedFrom: '2026-01-01', includeBelowCut: true }), 300, 50), {
+      driveSpaceId: 3,
+      query: 'offer',
+      inContent: true,
+      inFolderId: 31,
+      families: ['PDF'],
+      updatedFrom: '2026-01-01',
+      includeBelowCut: true,
+      limit: 50,
+      includeSystem: false,
+    });
+    assert.equal(driveFileSearchArgOf(request({ place: 'area' }), 300, 50)?.inFolderId, undefined);
+    assert.equal(driveFileSearchArgOf(request({ folderId: 300 }), 300, 50)?.inFolderId, undefined);
+    assert.equal(driveFileSearchArgOf(request({ q: '  ' }), 300, 50), null);
+    assert.equal(driveFileSearchArgOf(request({ areaKey: null }), 300, 50), null);
+  });
+
+  it('asks every area of ours in one request and a connected drive on its own', () => {
+    assert.deepEqual(driveCrossSpaceFileSearchArgOf(request({ place: 'all', families: ['IMAGE'], changedTo: '2026-12-01' }), [3, 4], 50), {
+      query: 'offer',
+      spaceIds: '3,4',
+      inContent: true,
+      kinds: 'IMAGE',
+      changedUntil: '2026-12-01',
+      limit: 50,
+      includeSystem: false,
+    });
+    assert.equal(driveCrossSpaceFileSearchArgOf(request({ place: 'all' }), [], 50), null);
+    assert.deepEqual(externalDriveFileSearchArgOf(request({ place: 'drives' }), 9, 10), { driveSpaceId: 9, query: 'offer', limit: 10 });
+  });
+
+  it('counts the hits above the cut only when the answer is complete, reserved fields only when sent', () => {
+    const hits = [driveFileSearchHitOf(item(1), space), driveFileSearchHitOf(item(2, { isBelowCut: true }), space)];
+    const complete = driveFileSearchAnswerOf(
+      {
+        driveNodes: {},
+        isQualityCutApplied: true,
+        belowCutCount: 4,
+        didYouMean: 'offers',
+        facets: { families: { elements: [{ value: 'PDF', count: 3 }] } },
+        recognizedFilters: { elements: [{ filterName: 'kinds', value: 'PDF', queryText: 'pdf' }] },
+        unreadableFileCount: 2,
+      },
+      hits
+    );
+    assert.deepEqual(complete, {
+      count: 1,
+      belowCutCount: 4,
+      hasMore: false,
+      didYouMean: 'offers',
+      recognizedFilters: [{ filterName: 'kinds', value: 'PDF', queryText: 'pdf' }],
+      familyCounts: { PDF: 3 },
+      unreadable: { total: 2 },
+    });
+    const paged = driveFileSearchAnswerOf({ driveNodes: {}, nextContinuation: 'x', belowCutCount: 0 }, hits);
+    assert.equal(paged.count, null);
+    assert.equal(paged.hasMore, true);
+    assert.equal(paged.belowCutCount, null);
+    assert.equal(paged.didYouMean, null);
+    assert.equal(paged.familyCounts, null);
+    assert.equal(paged.recognizedFilters, null);
+    assert.equal(paged.unreadable, null);
+  });
+
+  it('keeps the service order for best first and the weaker hits last in every order', () => {
+    const hits: CloudDriveFileSearchHit[] = [
+      driveFileSearchHitOf(item(2, { name: 'b.pdf', updatedAt: '2026-01-02' }), space),
+      driveFileSearchHitOf(item(9, { name: 'a.pdf', updatedAt: '2026-03-01', isBelowCut: true }), space),
+      driveFileSearchHitOf(item(5, { name: 'c.pdf', updatedAt: '2026-02-01' }), space),
+    ];
+    const ids = (list: CloudDriveFileSearchHit[]) => list.map(hit => hit.file.id);
+    assert.deepEqual(ids(sortCloudDriveFileSearchHits(hits, 'best')), [2, 9, 5]);
+    assert.deepEqual(ids(sortCloudDriveFileSearchHits(hits, 'name')), [2, 5, 9]);
+    assert.deepEqual(ids(sortCloudDriveFileSearchHits(hits, 'size')), [5, 2, 9]);
+    assert.deepEqual(ids(sortCloudDriveFileSearchHits(hits, 'changed')), [5, 2, 9]);
+  });
+});

@@ -19,6 +19,7 @@ import { cloudDriveNavigatorOf, cloudDrivePlacesOf } from './cloudDriveNavigator
 import { CloudDriveOverview, ExternalDrivePlaceLock } from './CloudDriveOverview.tsx';
 import { CloudDriveSpacePicker } from './CloudDriveSpacePicker.tsx';
 import { type CloudDriveAreaSearchContext, createCloudDriveAreaSearchHook } from './useCloudDriveAreaSearch.ts';
+import { type CloudDriveFileSearchContext, createCloudDriveFileSearchHook } from './useCloudDriveFileSearch.ts';
 import { DRIVE_EVENT_LABELS } from './driveFileMapping.ts';
 import { driveDeepLinkWritesOf, isDriveDeepLinkPending } from './driveDeepLink.ts';
 import { externalDriveDeleteConfirmOf } from './externalDriveActions.ts';
@@ -414,6 +415,15 @@ export const CloudDriveScreen = ({
         : undefined,
     [placeNavigator, isPartner, useAreaSearch, t, ownSectionLabel, externalGroupLabel, listsExternalDrives]
   );
+  // the file search (one field over names, content and meaning, places as tabs): an admin-ui with
+  // `FileManagerProps.search` draws it and ignores `areaSearch`; an older one keeps `areaSearch`
+  const fileSearchContextRef = useRef<CloudDriveFileSearchContext>({ spaces: [] });
+  fileSearchContextRef.current = { spaces: spaceItems ?? [] };
+  const useFileSearch = useMemo(() => createCloudDriveFileSearchHook(api, fileSearchContextRef), [api]);
+  const fileSearchProps = useMemo(
+    () => (areaSearch ? { search: { useFileSearch, ...(listsExternalDrives ? { connectedDrives: { label: externalGroupLabel } } : {}) } } : {}),
+    [areaSearch, useFileSearch, listsExternalDrives, externalGroupLabel]
+  );
   const places = useMemo(
     () => (placeNavigator ? cloudDrivePlacesOf(placeSpaceItems ?? [], connections, placeNavigator.pinnedDisplayGroups, placeNavigator.displayGroupIcons) : null),
     [placeNavigator, placeSpaceItems, connections]
@@ -582,6 +592,7 @@ export const CloudDriveScreen = ({
             : undefined
         }
         areaSearch={areaSearch}
+        {...fileSearchProps}
         renderAreaMaintenance={isPartner || externalSpace ? undefined : renderAreaMaintenance}
         renderAreaSettings={isPartner || externalSpace ? undefined : (renderAreaSettings ?? renderSpaceSettings)}
         formatEventType={eventLabel}

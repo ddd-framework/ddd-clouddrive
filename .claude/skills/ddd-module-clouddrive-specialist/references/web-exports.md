@@ -99,6 +99,7 @@ directly; they serve a host that builds its own file manager page, its own picke
 | `CloudDriveSearchHit` | one hit, `{ source: 'own', item }` or `{ source: 'external', item }` |
 | `CloudDriveSearchGroupContext` | the texts and links the result groups need (`cloudDriveSearchGroupsOf()`) |
 | `CloudDriveAreaSearchContext` | what `createCloudDriveAreaSearchHook(api, contextRef)` reads from the screen on every render (a ref) |
+| `CloudDriveFileSearchContext` | what `createCloudDriveFileSearchHook(api, contextRef)` reads from the screen on every render (the spaces); the hook is `FileManagerProps.search.useFileSearch` ([web-screen-and-places.md](web-screen-and-places.md)) |
 | `externalDriveHitFolderOf(agentPath)` | the folder line of a connected-drive hit from its agent path (the mount segment dropped) |
 | `searchFailureTextOf(error)` | the text of a failed place: the refusal reason of its `reasonCode`, else the server's message, else a generic line |
 
