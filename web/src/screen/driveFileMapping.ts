@@ -182,6 +182,8 @@ export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | nu
   ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
   ...(item.hasPdfRendition === true ? { hasPdfRendition: true } : {}),
   ...(item.hasSanitizedImage === true ? { hasSanitizedImage: true } : {}),
+  // the first lines of a text file for its tile (@mgamadeus/ddd-admin-ui with previewExcerpt; an older file manager ignores it)
+  ...(item.previewExcerpt ? { previewExcerpt: item.previewExcerpt } : {}),
   uploadedBy: item.createdByName ?? null,
   uploadedOnBehalfOf: item.createdOnBehalfOfName ?? null,
   createdAt: item.createdAt ?? null,

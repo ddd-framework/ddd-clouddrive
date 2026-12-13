@@ -76,6 +76,13 @@ describe('drive payloads as file manager views', () => {
     assert.equal('tileUrl' in driveFileViewOf(file({ name: 'photo.png' }), ROOT), false, 'an older server: no tile picture');
   });
 
+  it('passes the excerpt of a text file on as plain text, and nothing for an older server', () => {
+    const notes = driveFileViewOf(file({ name: 'notes.md', previewState: 'READY', previewExcerpt: '# Notes\n<b>not bold</b>' }), ROOT) as unknown as Record<string, unknown>;
+    assert.equal(notes.previewExcerpt, '# Notes\n<b>not bold</b>');
+    assert.equal('previewExcerpt' in driveFileViewOf(file({ name: 'notes.md' }), ROOT), false);
+    assert.equal('previewExcerpt' in driveFileViewOf(file({ name: 'notes.md', previewExcerpt: '' }), ROOT), false);
+  });
+
   it('gives the grid the sizes of a picture\'s tile only for READY previews of both kinds', () => {
     const ready = { previewState: 'READY' as const, previewKinds: ['THUMBNAIL', 'TILE', 'PREVIEW'] as DrivePreviewKind[], thumbnailUrl: '/c/thumb', tileUrl: '/c/tile' };
     const landscape = driveFileViewOf(file({ name: 'photo.jpg', ...ready, previewWidth: 2048, previewHeight: 1536 }), ROOT) as unknown as Record<string, unknown>;

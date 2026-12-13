@@ -159,6 +159,11 @@ export interface DriveFileCard {
   previewPlaceholder?: string | null;
   previewWidth?: number | null;
   previewHeight?: number | null;
+  /**
+   * The first lines of a released text, code, CSV or Markdown file as plain text (ddd-clouddrive-server with excerpts):
+   * the tile of a file without a picture. Foreign text: render it as text (a `<pre>`), never as markup.
+   */
+  previewExcerpt?: string | null;
   urlsExpireAt?: string | null;
   /** The file's place in the host's drive screen (`CloudDrive.settings.adminLinkTemplate`; ddd-clouddrive ≥ 0.1.0-rc.14). */
   adminLink?: string | null;
@@ -459,6 +464,8 @@ export interface DriveNodeListItem {
   /** Size of the largest READY preview: reserve the tile's aspect before it loads. */
   previewWidth?: number | null;
   previewHeight?: number | null;
+  /** The first lines of a released text file as plain text (as on `DriveFileCard`); render it as text, never as markup. */
+  previewExcerpt?: string | null;
   /** The 960 px WebP preview (a large tile, a retina grid), when READY; also for HEIC and SVG. */
   tileUrl?: string | null;
   /** The 2048 px WebP preview (a lightbox before the original), when READY. */

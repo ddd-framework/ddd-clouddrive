@@ -115,7 +115,8 @@ class DriveNodeListItem extends ValueObject
     public ?string $thumbnailUrl = null;
 
     /**
-     * @var string|null The previews of a released picture (JPEG, PNG, GIF, WebP, HEIC, SVG): PENDING, RUNNING, READY,
+     * @var string|null The previews of a released picture (JPEG, PNG, GIF, WebP, HEIC, SVG), PDF or Office document
+     *     (page 1, where the service has Office renditions on), or the excerpt of a text file: PENDING, RUNNING, READY,
      *     FAILED (the file gives no picture) or NOT_APPLICABLE; null for every other file and from a service without
      *     previews
      */
@@ -135,6 +136,14 @@ class DriveNodeListItem extends ValueObject
 
     /** @var int|null Height of the largest READY preview */
     public ?int $previewHeight = null;
+
+    /**
+     * @var string|null The first lines of a released text, code, CSV or Markdown file as plain text (at most 8 lines,
+     *     600 characters by the service's default; control and text-direction characters written as `<U+XXXX>`), its
+     *     tile instead of a picture; `previewKinds` stays empty. Foreign text: show it as text (a `<pre>`), never as
+     *     markup. Null for every other file and from an older service
+     */
+    public ?string $previewExcerpt = null;
 
     /** @var string|null The host's URL of the TILE preview (960 px WebP) when READY */
     public ?string $tileUrl = null;

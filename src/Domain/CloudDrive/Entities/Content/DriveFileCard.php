@@ -57,7 +57,10 @@ class DriveFileCard extends ValueObject
     /** @var string|null The AI mark of a picture (`AIImageKind`: GENERATED or EDITED); null when it carries none or the server is older */
     public ?string $aiImageKind = null;
 
-    /** @var string|null The previews of a released picture (PENDING, RUNNING, READY, FAILED, NOT_APPLICABLE); null for other files and older servers */
+    /**
+     * @var string|null The previews of a released picture, PDF or Office document, or the excerpt of a text file
+     *     (PENDING, RUNNING, READY, FAILED, NOT_APPLICABLE); null for other files and older servers
+     */
     public ?string $previewState = null;
 
     /** @var string[] The READY preview kinds (THUMBNAIL, TILE, PREVIEW) */
@@ -74,6 +77,12 @@ class DriveFileCard extends ValueObject
 
     /** @var int|null Height of the largest READY preview */
     public ?int $previewHeight = null;
+
+    /**
+     * @var string|null The first lines of a released text file as plain text (as on {@see DriveNodeListItem::$previewExcerpt});
+     *     foreign text, shown as text, never as markup; null for other files and older servers
+     */
+    public ?string $previewExcerpt = null;
 
     /** @var string|null The host's URL of the 960 px WebP preview (a tile), when READY; also for HEIC and SVG */
     public ?string $tileUrl = null;

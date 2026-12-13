@@ -333,7 +333,11 @@ File cards carry the same fields (`DriveFileCard::$previewState`, `DriveFileCard
 `DriveFileCard::$previewHeight`) and get `DriveFileCard::$tileUrl` / `DriveFileCard::$previewUrl` the same way
 (`DriveHostUrlsService::applyPreviewUrlsToFileCard()`); `inlineUrl` and `downloadUrl` stay the original. The web parts
 pass `tileUrl` / `previewUrl` on: the drive screen's file views, the agents' `DriveFiles` cards, the folder card's
-thumbnail row (thumbnail, else tile picture) and the file canvas (a HEIC picture with a preview opens).
+thumbnail row (thumbnail, else tile picture) and the file canvas (a HEIC picture with a preview opens). An Office
+document gets these pictures like a PDF where the service has Office renditions on (page 1 of its rendition). A text,
+code, CSV or Markdown file gets no picture but `DriveNodeListItem::$previewExcerpt` / `DriveFileCard::$previewExcerpt`:
+its first lines as plain text (foreign: shown as text, never as markup), passed on to the web parts as
+`previewExcerpt`.
 
 The nginx block for `x-accel` (internal location, credential from the host's secret, redacted log format, error log at
 `crit`, buffering off) is in the service API (docs/api.md of mgamadeus/ddd-clouddrive-server) and the server's operations sheet; copy it from there. nginx resolves the

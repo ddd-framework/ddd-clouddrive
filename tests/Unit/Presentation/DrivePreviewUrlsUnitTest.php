@@ -89,6 +89,33 @@ class DrivePreviewUrlsUnitTest extends TestCase
         $this->assertNotNull($heicCard->tileUrl);
     }
 
+    public function testAnOfficeDocumentGetsItsPicturesLikeAPdfAndATextFileItsExcerptWithoutUrls(): void
+    {
+        $driveHostUrlsService = new DriveHostUrlsService();
+        $officeItem = $this->buildListItem(DriveHostUrlsService::PREVIEW_STATE_READY, ['THUMBNAIL', 'TILE', 'PREVIEW']);
+        $officeItem->contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        $driveHostUrlsService->applyToListItem($officeItem);
+        $this->assertNotNull($officeItem->tileUrl);
+        $this->assertNotNull($officeItem->previewUrl);
+
+        $textItemValues = (object)[
+            'id' => 22, 'nodeType' => DriveNode::NODE_TYPE_FILE, 'contentType' => 'text/markdown', 'scanStatus' => DriveHostUrlsService::SCAN_STATUS_CLEAN,
+            'previewState' => 'READY', 'previewKinds' => [], 'previewVersionId' => 45, 'previewExcerpt' => "# Notes\n<b>not bold</b>",
+        ];
+        $textItem = new DriveNodeListItem();
+        $textItem->setPropertiesFromObject($textItemValues);
+        $driveHostUrlsService->applyToListItem($textItem);
+        $this->assertSame("# Notes\n<b>not bold</b>", $textItem->previewExcerpt, 'the excerpt arrives as the service sent it');
+        $this->assertNull($textItem->tileUrl);
+        $this->assertNull($textItem->previewUrl);
+
+        $textCardValues = (object)['previewState' => 'READY', 'previewExcerpt' => 'first line'];
+        $textCard = new DriveFileCard();
+        $textCard->setPropertiesFromObject($textCardValues);
+        $this->assertSame('first line', $textCard->previewExcerpt);
+        $this->assertSame('first line', json_decode($textCard->toJSON())->previewExcerpt ?? null, 'passed on to the host\'s readers');
+    }
+
     public function testItemsWithoutReadyPreviewsKeepTheThumbnailOfTheOriginal(): void
     {
         $driveHostUrlsService = new DriveHostUrlsService();

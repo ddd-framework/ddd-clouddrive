@@ -18,6 +18,17 @@
 - test: the host's content route keeps the service's `Cache-Control: private, max-age, immutable` and `ETag` of a
   preview and answers its 304.
 
+### Document previews
+
+- **feat: a text file's list item and card carry its first lines.** `DriveNodeListItem::$previewExcerpt` and
+  `DriveFileCard::$previewExcerpt` pass on the excerpt of ddd-clouddrive-server (Unreleased): the first lines of a
+  released text, code, CSV or Markdown file as plain text (at most 8 lines, 600 characters; controls written as
+  `<U+XXXX>`), `previewState` its state, `previewKinds` empty. Foreign text: show it as text, never as markup. The web
+  types carry it (`DriveNodeListItem.previewExcerpt`, `DriveFileCard.previewExcerpt`) and `driveFileViewOf()` hands it
+  to the file manager (`FileView.previewExcerpt` of `@mgamadeus/ddd-admin-ui`; an older one ignores it). Office
+  documents with pictures (the server's renditions on) need nothing here: their `tileUrl` / `previewUrl` come like a
+  PDF's.
+
 ### Host / operator
 
 - Nothing to change. With the next ddd-clouddrive-server release the delivery issue of a preview also runs on the server's preview lane.
