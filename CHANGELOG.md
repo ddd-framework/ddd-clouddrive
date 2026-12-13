@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Caption command for comparisons and backfills, search stage log
+
+- **feat: `app:clouddrive:captions:generate --output=json`** prints the whole run as one JSON object with the full
+  caption text, model, input kind, second pass, tokens and cost per picture (`DriveCaptionsGenerate::buildJson()`), so
+  two models can be compared on the whole text; the table still cuts at 120 characters.
+- **feat: `--concurrency=N`** (default 1, at most 8): the pictures of the run are listed first and split over N
+  processes of the same command (`DriveCaptionsGenerate::splitNodeIdsIntoGroups()`, `addEntriesFromJson()`); a failing
+  process gives its pictures FAILED with its error output.
+- **feat: a screen search of `DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS` (1000) or more logs its stages**
+  (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`); the drive service answers
+  its own stages as `Server-Timing` (the drive service release after 3.11.x).
+
+Host notes: no action needed. A large caption backfill fills the drive service's CHANGE lane of the content index
+(every caption queues its files at change priority): fresh uploads wait behind it. Run backfills off-hours or at a low
+concurrency.
+
 ## 2.11.1 (2026-12-13)
 
 ### Fixed

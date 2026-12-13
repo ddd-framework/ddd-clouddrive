@@ -647,9 +647,13 @@ trait CloudDriveControllerTrait
         /** @var DriveNodesGetResponseDto $responseDto */
         // system nodes only when asked for (not given: hidden, as the client's searches); always sent, so the service's
         // own rule (shown to a manager) never applies
+        $startedAt = hrtime(true);
+        $stageMilliseconds = [];
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
         $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
+        $stageMilliseconds['translate'] = static::findSearchStageMilliseconds($startedAt);
         $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
+        $stageMilliseconds['service'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         if ($responseDto->items !== null) {
             // content hits (inContent on a service with the content index) in the service's rank order (the screen's
@@ -660,7 +664,10 @@ trait CloudDriveControllerTrait
                 $driveSearchService->orderNodesLikeItems($responseDto->driveNodes, $responseDto->items);
             }
         }
+        $stageMilliseconds['rank'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyHostStepsToListItems($responseDto->items);
+        $stageMilliseconds['hostSteps'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
+        $this->logSlowSearch('/spaces/' . $requestDto->driveSpaceId . '/search', $stageMilliseconds);
         return $responseDto;
     }
 
@@ -682,14 +689,21 @@ trait CloudDriveControllerTrait
         /** @var DriveCrossSpaceSearchGetResponseDto $responseDto */
         // system nodes only when asked for (not given: hidden); always sent, so the service's own rule (shown to a
         // manager when the parameter is absent) never applies
+        $startedAt = hrtime(true);
+        $stageMilliseconds = [];
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
         $driveSearchQueryTranslation = $this->applyQueryTranslationToSearchRequestDto($requestDto);
+        $stageMilliseconds['translate'] = static::findSearchStageMilliseconds($startedAt);
         $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
+        $stageMilliseconds['service'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyQueryTranslationToSearchResponseDto($requestDto, $responseDto, $driveSearchQueryTranslation);
         // content hits (inContent on a service with the content index) in the service's rank order (the screen's rerank
         // only when switched on)
         $responseDto->items = $this->getDriveSearchService()->rankScreenContentHits($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
+        $stageMilliseconds['rank'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
         $this->applyHostStepsToListItems($responseDto->items);
+        $stageMilliseconds['hostSteps'] = static::findSearchStageMilliseconds($startedAt) - array_sum($stageMilliseconds);
+        $this->logSlowSearch('/search', $stageMilliseconds);
         return $responseDto;
     }
 
@@ -1203,6 +1217,32 @@ trait CloudDriveControllerTrait
         $this->getDriveActorNamesService()->fillNames([$responseDto->item, $responseDto->copyOrigin]);
         $this->getDriveHostUrlsService()->applyToListItem($responseDto->item);
         return $responseDto;
+    }
+
+    /** Milliseconds since a `hrtime(true)` start */
+    protected static function findSearchStageMilliseconds(int|float $startedAtNanoseconds): int
+    {
+        return (int)round((hrtime(true) - $startedAtNanoseconds) / 1_000_000);
+    }
+
+    /**
+     * A search of the screen that took {@see DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS} or longer, with its
+     * stages in the log (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`;
+     * the drive service answers its own stages as `Server-Timing` and in its log)
+     *
+     * @param array<string, int> $stageMilliseconds stage => milliseconds (method-local map)
+     */
+    protected function logSlowSearch(string $route, array $stageMilliseconds): void
+    {
+        $totalMilliseconds = array_sum($stageMilliseconds);
+        if ($totalMilliseconds < DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS) {
+            return;
+        }
+        $stages = [];
+        foreach ($stageMilliseconds as $stage => $milliseconds) {
+            $stages[] = $stage . '=' . $milliseconds;
+        }
+        DDDService::instance()->getLogger()->warning('[CloudDrive] screen search ' . $route . ' took ' . $totalMilliseconds . ' ms: ' . implode(' ', $stages));
     }
 
     /** Names (one batch) and thumbnail URLs of a list answer */

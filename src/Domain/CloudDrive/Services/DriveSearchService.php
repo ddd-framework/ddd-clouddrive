@@ -38,6 +38,9 @@ use Throwable;
  */
 class DriveSearchService extends Service
 {
+    /** A screen search taking this long logs its stages (translation, drive service, rank, host steps) */
+    public const int SLOW_SCREEN_SEARCH_MILLISECONDS = 1000;
+
     use DriveServiceCallsTrait;
 
     /** @var int The most spaces one search covers; more readable spaces mark the answer as cut */

@@ -392,6 +392,11 @@ no rerank unless `CloudDrive.settings.search.rerankScreenContentHits`
 (`DriveSearchService::SETTING_RERANK_SCREEN_CONTENT_HITS`, default false) is on — the service's classes and cut stand
 and the screen pays no model call. The agent's search keeps the rerank below.
 
+**Slow searches.** A screen search of `DriveSearchService::SLOW_SCREEN_SEARCH_MILLISECONDS` (1000) or more logs its
+stages as a warning (`[CloudDrive] screen search /search took … ms: translate=… service=… rank=… hostSteps=…`); the
+`service` stage is the drive service, which answers its own stages as the header `Server-Timing` and logs them past
+1 s (drive service docs, `operations.md` › Content index › Search latency).
+
 The rerank (agent path, or the screen with the setting on) takes the WHOLE
 page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and, through
 `rankScreenContentHits()`, by both admin search routes; the per-space route orders `driveNodes` like the items with `DriveSearchService::orderNodesLikeItems()`) reranks when the request
@@ -508,7 +513,16 @@ tokens, cost; `countByOutcome()`, `sumCostInUSD()`):
 Command `app:clouddrive:captions:generate` (`DriveCaptionsGenerate`): `--limit` (default `captions.limit`, 100),
 `--dryRun` (lists, no model call), `--model`, `--input=TILE|PREVIEW`, `--nodes=1,2,3` (these files, captioned ones
 again), `--sample=N` (a stable sample: the same N pictures on every run, captioned ones again — for comparing models
-and inputs; a re-run replaces the caption). **Trigger for new pictures:** run it as a cron every few minutes (a picture
+and inputs; a re-run replaces the caption), `--output=json` (`DriveCaptionsGenerate::buildJson()`: the whole run as one
+JSON object with the FULL caption, model, input kind, second pass, tokens and cost per picture — the table cuts the
+caption at `DriveCaptionsGenerate::TABLE_CAPTION_LENGTH`, 120; formats `DriveCaptionsGenerate::OUTPUT_TABLE` /
+`DriveCaptionsGenerate::OUTPUT_JSON`), `--concurrency=N` (1 to `DriveCaptionsGenerate::MAX_CONCURRENCY`, 8; default
+1: the pictures of the run are listed first, then split over N processes of the same command, each `--nodes=…
+--output=json`, split by `DriveCaptionsGenerate::splitNodeIdsIntoGroups()`, read back by
+`DriveCaptionsGenerate::addEntriesFromJson()`; a process that fails gives its pictures FAILED with its error output). **A large backfill fills the
+CHANGE lane:** every written caption queues its files at the drive service's change priority of the content index
+(the lane of fresh uploads and edits), so a backfill of thousands of pictures at a high concurrency makes new uploads
+wait for their index; run it off-hours or at concurrency 1–2. **Trigger for new pictures:** run it as a cron every few minutes (a picture
 appears in K19 once its TILE is READY); multi-tenant hosts run it per tenant like their other drive commands.
 
 Gated by `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` (ddd-ai 4.5.0+; the drive service 3.9.0+ for K19/K20): without it neither the
