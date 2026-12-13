@@ -34,6 +34,7 @@ use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveLocationConvers
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNode;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveChangedNodes;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
+use DDD\Domain\AI\Services\Conversations\Agent\AgentToolCallScopeService;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFile;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItems;
@@ -748,7 +749,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
      * Asks no owner consent on purpose: it changes neither content, name, place nor audience. The version was written
      * by someone with the write right (through a write tool's own gate where the agent wrote it); a clean result only
      * ends the wait for its scan, a finding blocks it. The version is looked up only among the versions of the named
-     * file (under the caller's read right); the service checks the write right of the call.
+     * file (under the caller's read right); the service checks the write right of the call. The call's mounts come
+     * from the running tool call ({@see findRunningToolCallProvenance()}); outside a tool call the tool refuses.
      *
      * @example {"path": "drivespaces/team/Reports/plan.pdf", "versionNumber": 3}
      * @example {"path": "drive/812"}
@@ -758,15 +760,22 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     #[MCPToolSummary('Runs the malware scan of a drive file version whose scan failed again.')]
     public function rescanDriveFileVersion(
         DriveFileVersionRescanRequestDto $requestDto,
-        AgentDriveServiceCallsService $agentDriveServiceCallsService,
-        AgentDriveStoresService $agentDriveStoresService,
-        DriveVersionsService $driveVersionsService,
-        CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService,
-        AgentToolCallProvenance $callProvenance
+        AgentDriveServiceCallsService $agentDriveServiceCallsService
     ): DriveMcpResponseDto {
         if (trim($requestDto->path) === '') {
             throw new BadRequestException('Name the file in `path` (a workspace path or `drive/<id>`) and the version number as getDriveFile lists it (`versionNumber`, v3 → 3).');
         }
+        // fail closed: without the running tool call there are no mounts to resolve the file in
+        $callProvenance = $this->findRunningToolCallProvenance();
+        if ($callProvenance === null) {
+            throw new BadRequestException('rescanDriveFileVersion runs only as a tool call of an agent conversation.');
+        }
+        /** @var AgentDriveStoresService $agentDriveStoresService */
+        $agentDriveStoresService = DDDService::instance()->getService(AgentDriveStoresService::class);
+        /** @var DriveVersionsService $driveVersionsService */
+        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
+        /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
+        $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         $driveMountedNode = $this->requireNodeOfArgument($agentDriveStoresService, $cloudDriveAgentDriveStoreService, $callProvenance, $requestDto->path);
         $driveNode = $driveMountedNode->driveNode;
         if (!$driveNode->isFile()) {
@@ -785,6 +794,17 @@ class CloudDriveManagementMCPPackage extends MCPPackage
             return DriveMcpResponseDto::withLines([], sprintf('The scan of %s runs again: the drive queued it and releases or blocks the version when it ran; look again later (getDriveFile).', $versionLabel));
         }
         return DriveMcpResponseDto::withLines([], sprintf('Scanned %s again: %s.', $versionLabel, strtolower($blobState)));
+    }
+
+    /**
+     * The agent tool call running now (its mounts and rights), entered by ddd-agents' tool executor before the tool body;
+     * null outside a tool call. A subclass may supply it otherwise.
+     */
+    protected function findRunningToolCallProvenance(): ?AgentToolCallProvenance
+    {
+        /** @var AgentToolCallScopeService $agentToolCallScopeService */
+        $agentToolCallScopeService = DDDService::instance()->getService(AgentToolCallScopeService::class);
+        return $agentToolCallScopeService->findRunningToolCallProvenance();
     }
 
     /**

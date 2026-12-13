@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\CloudDrive\Unit\Agents;
 
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
+use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItem;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionListItems;
@@ -65,6 +66,12 @@ class RescanVersionScopeTest extends TestCase
     {
         $this->expectExceptionMessage('"plan.pdf" (drive/812) has no version number 7 (its versions: v1, v2, v3).');
         (new VersionScopeCloudDriveManagementMCPPackage())->findVersionOfFileForTest(static::buildVersions(), static::buildFileNode(), static::buildRequest(7, null));
+    }
+
+    public function testOutsideAToolCallNothingIsResolved(): void
+    {
+        $this->expectExceptionMessage('rescanDriveFileVersion runs only as a tool call of an agent conversation.');
+        (new VersionScopeCloudDriveManagementMCPPackage())->rescanDriveFileVersion(static::buildRequest(2, null), new AgentDriveServiceCallsService());
     }
 
     public function testTheNewestVersionReadsLikeTheHeadLine(): void

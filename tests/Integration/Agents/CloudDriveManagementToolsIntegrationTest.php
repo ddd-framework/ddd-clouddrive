@@ -10,6 +10,7 @@ use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFile;
 use DDD\Domain\AI\Entities\Evals\AgentEvalScratchFiles;
 use DDD\Domain\AI\Interfaces\AIConversationProgressReporterInterface;
 use DDD\Domain\AI\Services\Conversations\AIConversationMessagesService;
+use DDD\Domain\AI\Services\Conversations\Agent\AgentToolCallScopeService;
 use DDD\Domain\AI\Services\Drives\AgentDriveStoresService;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
@@ -229,14 +230,16 @@ class CloudDriveManagementToolsIntegrationTest extends AgentDriveServerTestCase
 
     protected function callRescan(DriveFileVersionRescanRequestDto $rescanRequestDto): object
     {
-        return $this->package->rescanDriveFileVersion(
-            $rescanRequestDto,
-            $this->getService(AgentDriveServiceCallsService::class),
-            $this->agentDriveStoresService,
-            $this->getService(DriveVersionsService::class),
-            static::getStore(),
-            $this->buildProvenance()
-        );
+        // as the tool executor runs it: the call's provenance is the running tool call; the call's stores are the test's
+        $this->useService(AgentDriveStoresService::class, $this->agentDriveStoresService);
+        /** @var AgentToolCallScopeService $agentToolCallScopeService */
+        $agentToolCallScopeService = $this->getService(AgentToolCallScopeService::class);
+        $outerToolCallProvenance = $agentToolCallScopeService->enterToolCall($this->buildProvenance());
+        try {
+            return $this->package->rescanDriveFileVersion($rescanRequestDto, $this->getService(AgentDriveServiceCallsService::class));
+        } finally {
+            $agentToolCallScopeService->leaveToolCall($outerToolCallProvenance);
+        }
     }
 
     public function testAFileWaitingForItsScanIsRenamedAndMovedAndTheScanStillDecidesIt(): void

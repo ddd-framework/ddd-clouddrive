@@ -530,7 +530,8 @@ no content, place or audience; the service checks the write right. It takes the 
 like every file tool: a mounted space, the read right) and the version NUMBER (`DriveFileVersionRescanRequestDto`, none:
 the newest) and finds the version ONLY among that file's versions (D1, `CloudDriveManagementMCPPackage::findVersionOfFile()`);
 an earlier `versionId` counts only when it is one of them, any other id or number is refused without a word about the
-version it may name elsewhere. The answer names the file and `vN`. getDriveFile's version lines and the rescan answer
+version it may name elsewhere. The answer names the file and `vN`. The call's mounts come from the running tool call
+(`CloudDriveManagementMCPPackage::findRunningToolCallProvenance()`; none: refused). getDriveFile's version lines and the rescan answer
 use one wording (`CloudDriveManagementMCPPackage::buildVersionStateText()`): the newest unreleased version reads like
 the head line (pending scan, blocked or quarantined by the scan, the scan-limit sentence), a failed scan says
 `scan failed: rescanDriveFileVersion runs it again`; at most `CloudDriveManagementMCPPackage::LISTED_VERSIONS_OF_FILE`
