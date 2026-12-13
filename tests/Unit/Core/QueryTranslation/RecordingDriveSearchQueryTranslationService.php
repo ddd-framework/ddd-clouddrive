@@ -63,9 +63,10 @@ class RecordingDriveSearchQueryTranslationService extends DriveSearchQueryTransl
         return $this->modelDelayMilliseconds >= $timeoutMilliseconds ? null : $this->modelTerms;
     }
 
-    protected function readCachedValue(string $cacheKey): mixed
+    /** Answers a miss with false, as the real cache does */
+    protected function readValueFromCache(string $cacheKey): mixed
     {
-        return $this->cachedValuesByKey[$cacheKey] ?? null;
+        return $this->cachedValuesByKey[$cacheKey] ?? false;
     }
 
     protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): void

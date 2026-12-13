@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Query translation after the response never started (2.11.0).** The cache answers a missing key with `false`, which
+  the in-flight check read as "another request asks the model": every new query stayed `queryTranslationPending`, the
+  model was never asked and each search waited `deadlineMilliseconds`. `DriveSearchQueryTranslationService` now reads
+  a miss as null; the test double answers a miss with `false` like the real cache.
+
 ## 2.11.0 (2026-12-13)
 
 ### Query translation after the response

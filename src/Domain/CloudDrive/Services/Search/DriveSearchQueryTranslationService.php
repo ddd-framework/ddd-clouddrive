@@ -263,13 +263,21 @@ class DriveSearchQueryTranslationService extends Service
         return $driveSearchQueryTranslationModelService->translateQueryWithinDeadline($query, $languages, $modelName, $timeoutMilliseconds);
     }
 
+    /** A cached value, null when the key is missing (the cache itself answers a miss with false) */
     protected function readCachedValue(string $cacheKey): mixed
     {
         try {
-            return Cache::instance()->get($cacheKey);
+            $cachedValue = $this->readValueFromCache($cacheKey);
         } catch (Throwable) {
             return null;
         }
+        return $cachedValue === false ? null : $cachedValue;
+    }
+
+    /** The cache's own answer: false for a missing key */
+    protected function readValueFromCache(string $cacheKey): mixed
+    {
+        return Cache::instance()->get($cacheKey);
     }
 
     protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): void
