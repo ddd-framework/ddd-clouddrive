@@ -38,7 +38,11 @@ a host changes: [Upgrade from 0.9](#upgrade-from-09-for-a-host).
   `DriveServiceClient::getTransientRefusalRetryAfterSeconds()`). Every call names its class for the gateway's slot
   reserves: `DriveServiceClient::HEADER_CALL_CLASS` (`X-Drive-Call-Class`), `DriveServiceClient::CALL_CLASS_INTERACTIVE`
   from a web request, `DriveServiceClient::CALL_CLASS_BACKGROUND` from a worker or command
-  (`DriveServiceClient::findCallClass()`). Every
+  (`DriveServiceClient::findCallClass()`); the deliveries of previews (THUMBNAIL, TILE, PREVIEW, a thumbnail read)
+  go as `DriveServiceClient::CALL_CLASS_PREVIEW` (`DriveContentStreamsService::findCallClassOfToken()`: on the
+  delivery request, the streamed read and, in x-accel mode, as the response header `X-Drive-Call-Class` for nginx:
+  `proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;` in the internal location). A service
+  that does not know `preview` takes it as interactive; its 503 keeps its `Retry-After`. Every
   other 4xx (401, 403, 411, 413, 415, …) is never retried. A 403 carrying the gateway's `X-Drive-Refusal: 429` / `503`
   (`DriveServiceClient::HEADER_REFUSAL`, mapped by the service's nginx; seen only past it) counts as that status
   (`DriveServiceClient::findEffectiveStatusCode()`). Refusals come back as
@@ -771,11 +775,16 @@ column of place levels exists, nothing changes. Details: the skill reference `ex
 answers name `unsupportedFilters` and `isCut`. `inContent=true` searches the content of our spaces on a drive service
 with the content index: answers carry `isContentSearchAvailable` and `isMeaningSearchAvailable`, each hit `passage`,
 `page` and `matchedBy` (`MEANING`, `WORDS`, `NAME`), and the client reranks the page with mgamadeus/ddd-ai's passage
-rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, default true); a service without the
+rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, default true; within
+`CloudDrive.settings.search.rerankDeadlineMilliseconds`, default 3000, else the fused order stays); a service without the
 index names `inContent` in `unsupportedFilters`. `GET /search` never covers connected drives (the screen asks each
 usable one itself). The screen shows a content hit's passage (with its page) under the file; the agent's `findFiles`
 sends `inContent` with words, too, reranks the same way and shows the passage on the hit's line
 (`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`; an answer with items only gets its nodes from them, `CloudDriveAgentDriveFileFinderService::fillNodesOfItems()`).
+For the agent the spaces are searched side by side and reranked once per call, weak hits are left out and counted
+(`CloudDrive.settings.search.agentMinRerankScore`, default 0.5; without a rerank: WORDS hits sharing only stop words),
+passage hits come before name hits and hits found by their description alone, and a skipped meaning search is named
+(skill reference `external-drives-and-search.md`, "The agent's `findFiles` over a content search").
 
 ## Agent part (with mgamadeus/ddd-agents)
 

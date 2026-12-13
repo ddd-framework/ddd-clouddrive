@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services;
 
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
@@ -96,7 +97,19 @@ class DriveContentStreamsService extends Service
             $driveExternalContentToken !== null => $this->requestDeliveryOfExternalToken($driveExternalContentToken),
             default => $this->getDriveArchivesService()->requestDelivery($driveArchiveContentToken),
         };
-        return $this->createDeliveryResponse($deliveryUrl, $request);
+        return $this->createDeliveryResponse($deliveryUrl, $request, $driveContentToken !== null ? static::findCallClassOfToken($driveContentToken) : null);
+    }
+
+    /**
+     * The call class a token's delivery is sent with (`X-Drive-Call-Class`): {@see DriveServiceClient::CALL_CLASS_PREVIEW}
+     * for a preview (a derivative THUMBNAIL, TILE or PREVIEW, or a thumbnail read of the original); null = the process's
+     * own class ({@see DriveServiceClient::findCallClass()})
+     */
+    public static function findCallClassOfToken(DriveContentToken $driveContentToken): ?string
+    {
+        return $driveContentToken->derivativeKind !== null || $driveContentToken->purpose === DriveContentGrant::PURPOSE_THUMBNAIL
+            ? DriveServiceClient::CALL_CLASS_PREVIEW
+            : null;
     }
 
     /**
@@ -104,10 +117,14 @@ class DriveContentStreamsService extends Service
      * mode of `CloudDrive.settings.content.deliveryMode`: streamed from E4 (`stream`) or handed to the host's nginx
      * (`x-accel`). Change the mode here and nowhere else.
      *
+     * `$callClass` (`X-Drive-Call-Class`, e.g. {@see DriveServiceClient::CALL_CLASS_PREVIEW}) goes with E4 in stream mode;
+     * in x-accel mode the answer carries it for the host's nginx to pass on
+     * (`proxy_set_header X-Drive-Call-Class $upstream_http_x_drive_call_class;` in its internal location).
+     *
      * @throws Exception E4's refusal (stream mode)
      * @throws InternalErrorException an unknown mode or a delivery path outside `/drive-content`
      */
-    public function createDeliveryResponse(string $deliveryUrl, Request $request): Response
+    public function createDeliveryResponse(string $deliveryUrl, Request $request, ?string $callClass = null): Response
     {
         $deliveryPath = (string)parse_url($deliveryUrl, PHP_URL_PATH);
         $deliveryQueryString = (string)parse_url($deliveryUrl, PHP_URL_QUERY);
@@ -125,6 +142,9 @@ class DriveContentStreamsService extends Service
             // charset=UTF-8` turned `image/png` into `image/png; charset=UTF-8`)
             $accelResponse = new Response('', 200, ['X-Accel-Redirect' => $accelPath, 'Content-Type' => self::ACCEL_CONTENT_TYPE]);
             $accelResponse->headers->remove('Cache-Control');
+            if ($callClass !== null) {
+                $accelResponse->headers->set(DriveServiceClient::HEADER_CALL_CLASS, $callClass);
+            }
             return $accelResponse;
         }
         if ($deliveryMode !== self::DELIVERY_MODE_STREAM) {
@@ -142,6 +162,9 @@ class DriveContentStreamsService extends Service
         $clientIp = $request->getClientIp();
         if ($clientIp !== null) {
             $forwardedHeaders['X-Forwarded-For'] = $clientIp;
+        }
+        if ($callClass !== null) {
+            $forwardedHeaders[DriveServiceClient::HEADER_CALL_CLASS] = $callClass;
         }
         $isHead = $request->isMethod('HEAD');
         $driveServiceClient = $this->getDriveServiceClient();
@@ -183,7 +206,16 @@ class DriveContentStreamsService extends Service
             $deliveryRequest['derivative'] = $driveContentToken->derivativeKind;
             $deliveryRequest['cacheUntil'] = $driveContentToken->expiresAt;
         }
-        $driveServiceResponse = $this->getDriveServiceClient()->requestJson('POST', '/deliveries', [], $deliveryRequest, null, $this->buildCallContextOfToken($driveContentToken));
+        $callClass = static::findCallClassOfToken($driveContentToken);
+        $driveServiceResponse = $this->getDriveServiceClient()->requestJson(
+            'POST',
+            '/deliveries',
+            [],
+            $deliveryRequest,
+            null,
+            $this->buildCallContextOfToken($driveContentToken),
+            $callClass !== null ? [DriveServiceClient::HEADER_CALL_CLASS => $callClass] : []
+        );
         return $this->requireDeliveryUrl($driveServiceResponse->get('url'));
     }
 

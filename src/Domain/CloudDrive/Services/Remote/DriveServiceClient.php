@@ -74,6 +74,13 @@ class DriveServiceClient extends Service
 
     public const string CALL_CLASS_BACKGROUND = 'background';
 
+    /**
+     * @var string The class of a preview delivery (a THUMBNAIL, TILE or PREVIEW, a thumbnail read): sent by the host's
+     *     content route for such a token ({@see \DDD\Domain\CloudDrive\Services\DriveContentStreamsService::findCallClassOfToken()});
+     *     a drive server that knows the class keeps slots for it, an older one takes it as `interactive`
+     */
+    public const string CALL_CLASS_PREVIEW = 'preview';
+
     public const string API_PREFIX = '/api/drive';
     public const string CONTENT_PREFIX = '/drive-content';
 
