@@ -359,6 +359,9 @@ true; the model call runs after the response (`DriveSearchQueryTranslationServic
 `DriveSearchQueryTranslationService::IN_FLIGHT_KEY_SUFFIX` keeps other requests from asking again; they look into the cache every `DriveSearchQueryTranslationService::IN_FLIGHT_POLL_MILLISECONDS`) and fills the
 cache; the screen asks once more after about 1.5 s and gets the translated hits. Names and words show at once. A failed
 or empty answer is cached as `DriveSearchQueryTranslationService::CACHED_FAILURE` for `failureCacheTtlSeconds`.
+The in-flight mark and the terms live in the framework cache: the host's web workers must share it (APCu per pod or
+Redis), else a query may be translated twice. Needs ddd-clouddrive-server 3.11.0 for the whole-word matching of the
+translated terms and their cuts; an older service ignores nothing new.
 Both admin search routes do this (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`,
 `CloudDriveControllerTrait::applyQueryTranslationToSearchResponseDto()`) when the caller sent `inContent=true`, no
 `translatedTerms` of its own and no `literalQuery`; when the service answers a correction (`correctedQuery`,
