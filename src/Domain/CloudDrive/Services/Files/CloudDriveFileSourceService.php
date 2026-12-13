@@ -9,6 +9,8 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
+use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
+use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
@@ -18,8 +20,10 @@ use DDD\Domain\Common\Entities\Files\Sources\FileContent;
 use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
 use DDD\Domain\Common\Entities\Files\Sources\FileFactsSet;
 use DDD\Domain\Common\Entities\Files\Sources\FileFamily;
+use DDD\Domain\Common\Entities\Files\Sources\FileImagePreview;
 use DDD\Domain\Common\Entities\Files\Sources\FileReference;
 use DDD\Domain\Common\Services\Files\FileSource;
+use DDD\Domain\Common\Services\Files\ReadyImagePreviewFileSourceInterface;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
@@ -33,13 +37,27 @@ use DDD\Infrastructure\Services\Service;
  * D4 of the drive service ({@see DriveVersionsService::readVersionContent()}) after the same checks as a download; the client never reaches the store.
  * A picture's width, height and AI mark come from the node (measured by the service at the ingest), so a reader's pixel
  * cap refuses a huge picture before its bytes are read.
+ *
+ * Pictures: the READY derivatives of the file's current released version (THUMBNAIL, TILE, PREVIEW: WebP the service
+ * rendered once, without metadata) are answered as ready pictures ({@see ReadyImagePreviewFileSourceInterface}), read
+ * through E3 and the delivery as call class `preview` after the same checks as the bytes; while a derivative is pending
+ * or absent the answer is null and Core renders the picture from the original.
  */
-class CloudDriveFileSourceService extends Service implements FileSource
+class CloudDriveFileSourceService extends Service implements FileSource, ReadyImagePreviewFileSourceInterface
 {
     public const string SOURCE_NAME = 'drive';
 
     /** @var string[] Root folders whose files are a person's own data, unless `CloudDrive.settings.personalFolders` names some: none */
     public const array DEFAULT_PERSONAL_FOLDERS = [];
+
+    /** @var int A ready picture larger than this is not read (the service's PREVIEW is about 150 KB) */
+    public const int READY_PREVIEW_MAX_BYTES = 4194304;
+
+    /**
+     * @var int How long a browser may keep a ready picture: a derivative never changes for its version (Core's file
+     * route caps it at its own maximum, one day by default, since its URL names the file, not the version)
+     */
+    public const int READY_PREVIEW_CACHE_SECONDS = 2592000;
 
     /** @var int Facts of at most this many files per call */
     public const int MAX_FACTS_PER_CALL = 200;
@@ -74,13 +92,8 @@ class CloudDriveFileSourceService extends Service implements FileSource
 
     public function readFileContent(string $id, int $maxBytes): FileContent
     {
-        $driveNode = $this->findReadableFileNode($id);
-        $driveSpace = $driveNode !== null
-            ? $this->getDriveSpacesService()->findSpaceWithRight((int)$driveNode->driveSpaceId, DriveScopeGrant::RIGHT_READ)
-            : null;
-        if ($driveNode === null || !$driveSpace instanceof DriveSpace) {
-            throw new NotFoundException(sprintf('%s/%s was not found.', self::SOURCE_NAME, $id));
-        }
+        $driveNode = $this->requireReadableFileNode($id);
+        $driveSpace = $this->requireReadableSpaceOfNode($driveNode, $id);
         // the checks of a download on the service (D4): read right, trash rule, a released version (never one waiting
         // for or refused by its scan), at most `$maxBytes`
         if ((int)$driveNode->currentVersionId === (int)($driveNode->latestVersionId ?? $driveNode->currentVersionId)
@@ -104,6 +117,37 @@ class CloudDriveFileSourceService extends Service implements FileSource
     }
 
     /**
+     * The READY derivative of the file's current released version in a variant (THUMBNAIL, TILE, PREVIEW), with the
+     * same read right and release checks as {@see readFileContent()}; null while it is pending or absent (Core renders
+     * the picture instead). The version is the node's current one, so a new version never shows the old picture.
+     */
+    public function findReadyImagePreview(string $id, string $previewVariant, int $maxEdgePixels): ?FileImagePreview
+    {
+        if (!in_array($previewVariant, DriveContentToken::DERIVATIVE_KINDS, true)) {
+            return null;
+        }
+        $driveNode = $this->requireReadableFileNode($id);
+        $this->requireReadableSpaceOfNode($driveNode, $id);
+        $derivativeBytes = $this->getDriveContentStreamsService()->readDerivativeContent(
+            $driveNode,
+            (int)$driveNode->currentVersionId,
+            $previewVariant,
+            static::READY_PREVIEW_MAX_BYTES
+        );
+        if ($derivativeBytes === null) {
+            return null;
+        }
+        $fileImagePreview = new FileImagePreview();
+        // type, width and height are measured from the bytes by Core's FileSourcesService
+        $fileImagePreview->contentType = 'image/webp';
+        $fileImagePreview->width = 0;
+        $fileImagePreview->height = 0;
+        $fileImagePreview->cacheMaxAgeSeconds = static::READY_PREVIEW_CACHE_SECONDS;
+        $fileImagePreview->setContent($derivativeBytes);
+        return $fileImagePreview;
+    }
+
+    /**
      * Who sees a file of the space at this path: a person's own data below a personal folder (wherever it lies, so
      * a copy of a copy stays personal), people outside the staff in a shared space, else the staff.
      */
@@ -121,6 +165,30 @@ class CloudDriveFileSourceService extends Service implements FileSource
     {
         $personalFolders = Config::get('CloudDrive.settings.personalFolders');
         return is_array($personalFolders) ? array_values(array_map('strval', $personalFolders)) : static::DEFAULT_PERSONAL_FOLDERS;
+    }
+
+    /**
+     * The live file node with a released version an id names
+     *
+     * @throws NotFoundException for anything else
+     */
+    protected function requireReadableFileNode(string $id): DriveNode
+    {
+        return $this->findReadableFileNode($id) ?? throw new NotFoundException(sprintf('%s/%s was not found.', self::SOURCE_NAME, $id));
+    }
+
+    /**
+     * The node's space when the caller may read it
+     *
+     * @throws NotFoundException without the read right (the same answer as an unknown id)
+     */
+    protected function requireReadableSpaceOfNode(DriveNode $driveNode, string $id): DriveSpace
+    {
+        $driveSpace = $this->getDriveSpacesService()->findSpaceWithRight((int)$driveNode->driveSpaceId, DriveScopeGrant::RIGHT_READ);
+        if (!$driveSpace instanceof DriveSpace) {
+            throw new NotFoundException(sprintf('%s/%s was not found.', self::SOURCE_NAME, $id));
+        }
+        return $driveSpace;
     }
 
     /** The live file node an id names when it has a released version; null for anything else */
@@ -189,6 +257,13 @@ class CloudDriveFileSourceService extends Service implements FileSource
         /** @var DriveVersionsService $driveVersionsService */
         $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
         return $driveVersionsService;
+    }
+
+    protected function getDriveContentStreamsService(): DriveContentStreamsService
+    {
+        /** @var DriveContentStreamsService $driveContentStreamsService */
+        $driveContentStreamsService = DDDService::instance()->getService(DriveContentStreamsService::class);
+        return $driveContentStreamsService;
     }
 
     protected function getDriveHostUrlsService(): DriveHostUrlsService

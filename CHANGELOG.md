@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The drive's previews for Core's file route:** the file source `drive` implements Core's
+  `ReadyImagePreviewFileSourceInterface` (needs `mgamadeus/ddd` ^4.6, the floor is raised). `variant=THUMBNAIL`, `TILE`
+  and `PREVIEW` of `/{source}/{id}/content` now answer the service's READY WebP derivative of the file's current
+  released version (read through E3 and the delivery as call class `preview`, same rights and release checks as the
+  bytes) instead of a picture Core renders from the original on every request; while a derivative is pending or
+  absent, Core renders as before. `DriveContentStreamsService::readDerivativeContent()`. Nothing to do for a host
+  beyond `composer update`.
+
 ## 2.5.1
 
 ### Host / operator

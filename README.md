@@ -668,7 +668,9 @@ Needs `mgamadeus/ddd` with the `FileSource` port (Core skill `ddd-files-speciali
 
 **The drive is the file source `drive`** (`CloudDriveFileSourceService`, reference `drive/<nodeId>`): facts and bytes
 of a file node under the reader's context; only the released current version (a file in its scan, blocked or in the
-trash has no content). At most 200 ids per facts call. Audience per file, by the first segment of its path
+trash has no content). Its pictures (THUMBNAIL, TILE, PREVIEW) are the service's READY derivatives of that version (Core's
+`ReadyImagePreviewFileSourceInterface`, ddd ≥ 4.6): Core's file route serves them instead of rendering the original;
+while a derivative is pending, Core renders. At most 200 ids per facts call. Audience per file, by the first segment of its path
 (`findAudienceOfPath()`):
 
 | Where the file lies | Audience |

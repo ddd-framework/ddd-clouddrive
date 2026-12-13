@@ -168,6 +168,17 @@ come from the node (`DriveNode::$imageWidth`, `$imageHeight`, `$aiImageKind`, me
 list items carry `aiImageKind`) while its newest version is the released one (`isNewestVersionShown()`), so Core's pixel
 cap refuses a huge picture before the read; null for files written before the service measured.
 
+Ready pictures (Core's `ReadyImagePreviewFileSourceInterface`, ddd ≥ 4.6): `findReadyImagePreview($id, $previewVariant,
+$maxEdgePixels)` answers the READY derivative (THUMBNAIL, TILE, PREVIEW: WebP rendered once by the service, metadata
+stripped there) of the node's CURRENT released version, so a new version never shows the old picture; same read right
+and release checks as the bytes. Read by `DriveContentStreamsService::readDerivativeContent($driveNode,
+$driveFileVersionId, $derivativeKind, $maxBytes)`: E3 with `derivative` and the delivery, both call class `preview`;
+null while pending or absent (404 at E3 or the delivery) and over `CloudDriveFileSourceService::READY_PREVIEW_MAX_BYTES`
+(4 MB) — Core then renders from the original. `CloudDriveFileSourceService::READY_PREVIEW_CACHE_SECONDS` (30 days)
+goes out as `cacheMaxAgeSeconds`; Core's file route caps it (one day by default) and sends an ETag of the bytes, so a
+new version's derivative, other bytes, has another ETag. Core's admin file route
+(`/{source}/{id}/content?variant=THUMBNAIL|TILE|PREVIEW`) thus serves the drive's derivatives.
+
 `DriveImportsService::importFiles(FileReferences $fileReferences, DriveSpace $driveSpace, string $folderPath,
 ?DriveImportOptions $driveImportOptions = null): DriveImportResult`, 1–50 files (`MAX_FILES_PER_IMPORT`): write right
 (403 for the call), path inside the space (400); facts under the caller's rights; the flow rule with the target

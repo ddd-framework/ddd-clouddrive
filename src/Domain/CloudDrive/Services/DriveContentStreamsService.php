@@ -8,7 +8,9 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceForbiddenException;
+use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceBodyStream;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
@@ -186,6 +188,63 @@ class DriveContentStreamsService extends Service
         $response->headers->set('Referrer-Policy', 'no-referrer');
         $response->headers->set('X-Accel-Buffering', 'no');
         return $response;
+    }
+
+    /**
+     * The bytes of a READY derivative (THUMBNAIL, TILE, PREVIEW: a WebP the service rendered once, without metadata) of
+     * one version of a file, read through the backend: E3 (`POST /deliveries` with `derivative`, under the current
+     * caller's context: its read right, the variant rule, the released blob) and the delivery, both as call class
+     * `preview`. Null while the derivative is not READY (pending, failed, none for this file: the service answers 404
+     * at E3 or at the delivery) and for a derivative over `$maxBytes`.
+     *
+     * @throws Exception the service's other refusals (403, unavailable)
+     * @throws InternalErrorException a delivery outside the byte routes
+     */
+    public function readDerivativeContent(DriveNode $driveNode, int $driveFileVersionId, string $derivativeKind, int $maxBytes): ?string
+    {
+        if (!in_array($derivativeKind, DriveContentToken::DERIVATIVE_KINDS, true)) {
+            return null;
+        }
+        $driveServiceClient = $this->getDriveServiceClient();
+        $previewCallClassHeaders = [DriveServiceClient::HEADER_CALL_CLASS => DriveServiceClient::CALL_CLASS_PREVIEW];
+        try {
+            $driveServiceResponse = $driveServiceClient->requestJson(
+                'POST',
+                '/deliveries',
+                [],
+                [
+                    'driveNodeId' => (int)$driveNode->id,
+                    'versionId' => $driveFileVersionId,
+                    'purpose' => DriveContentGrant::PURPOSE_THUMBNAIL,
+                    'derivative' => $derivativeKind,
+                ],
+                null,
+                null,
+                $previewCallClassHeaders
+            );
+            $deliveryUrl = $this->requireDeliveryUrl($driveServiceResponse->get('url'));
+            $deliveryPath = (string)parse_url($deliveryUrl, PHP_URL_PATH);
+            if (!str_starts_with($deliveryPath, DriveServiceClient::CONTENT_PREFIX . '/')) {
+                throw new InternalErrorException('The drive service answered a delivery outside its byte routes.');
+            }
+            parse_str((string)parse_url($deliveryUrl, PHP_URL_QUERY), $deliveryQuery);
+            $serviceResponse = $driveServiceClient->openByteStream('GET', $deliveryPath, $deliveryQuery, $previewCallClassHeaders);
+            if ($serviceResponse->getStatusCode() !== 200) {
+                $serviceResponse->cancel();
+                return null;
+            }
+            $derivativeBytes = '';
+            foreach ($driveServiceClient->getHttpClient()->stream($serviceResponse) as $chunk) {
+                $derivativeBytes .= $chunk->getContent();
+                if (strlen($derivativeBytes) > $maxBytes) {
+                    $serviceResponse->cancel();
+                    return null;
+                }
+            }
+            return $derivativeBytes !== '' ? $derivativeBytes : null;
+        } catch (DriveServiceNotFoundException) {
+            return null;
+        }
     }
 
     /**
