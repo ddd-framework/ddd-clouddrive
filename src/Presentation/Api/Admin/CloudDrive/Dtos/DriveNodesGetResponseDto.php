@@ -34,9 +34,20 @@ class DriveNodesGetResponseDto extends RestResponseDto
     /** @var string|null The search's next page (the same value as `nextCursor`), pass as `continuation` */
     public ?string $nextContinuation = null;
 
-    /** @var string[] The search's filters that were set but not applied (`inContent`: no content search in our spaces) */
+    /** @var string[] The search's filters that were set but not applied (`inContent`: the service has no content search) */
     public array $unsupportedFilters = [];
 
     /** @var bool The search stopped before covering everything it should (always false for one space of ours) */
     public bool $isCut = false;
+
+    /**
+     * @var bool The service searched the files' content (`inContent=true` on a service with the content index): the
+     *     items carry `passage`, `page` and `matchedBy`; false = names only, `inContent` is then in `unsupportedFilters`
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $isContentSearchAvailable = false;
+
+    /** @var bool The meaning (dense) part of the content search answered; false = words and names only */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $isMeaningSearchAvailable = false;
 }

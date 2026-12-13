@@ -23,11 +23,22 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
     #[Parameter(in: Parameter::RESPONSE, required: true)]
     public array $supportedSearchFilters = [];
 
-    /** @var string[] The filters of the request that were set but not applied (`inContent`: our spaces have no content search) */
+    /** @var string[] The filters of the request that were set but not applied (`inContent`: the service has no content search) */
     #[Parameter(in: Parameter::RESPONSE, required: true)]
     public array $unsupportedFilters = [];
 
     /** @var bool Not every readable space was searched (the caller reads more spaces than one search covers) */
     #[Parameter(in: Parameter::RESPONSE, required: true)]
     public bool $isCut = false;
+
+    /**
+     * @var bool The service searched the files' content (`inContent=true` on a service with the content index): the
+     *     items carry `passage`, `page` and `matchedBy`; false = names only, `inContent` is then in `unsupportedFilters`
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $isContentSearchAvailable = false;
+
+    /** @var bool The meaning (dense) part of the content search answered; false = words and names only */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $isMeaningSearchAvailable = false;
 }

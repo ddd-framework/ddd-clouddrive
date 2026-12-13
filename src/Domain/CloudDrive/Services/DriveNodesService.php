@@ -915,6 +915,8 @@ class DriveNodesService extends EntitiesService
         $driveNodeListPage->approximateTotalCount = $approximateTotalCount !== null ? (int)$approximateTotalCount : null;
         $driveNodeListPage->supportedSearchFilters = array_values(array_map('strval', (array)($driveServiceResponse->get('supportedSearchFilters') ?? [])));
         $driveNodeListPage->unsupportedFilters = array_values(array_map('strval', (array)($driveServiceResponse->get('unsupportedFilters') ?? [])));
+        $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
+        $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $this->getDriveActorNamesService()->fillNames([$driveNodeListPage->items]);
         $this->applyThumbnailUrls($driveNodeListPage->driveNodes, $driveNodeListPage->items);
         return $driveNodeListPage;

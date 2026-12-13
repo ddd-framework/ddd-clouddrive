@@ -85,6 +85,13 @@ return [
     // the most pixels of a picture an import decodes (to remove its metadata), refused before the read from the source's
     // facts; null = Core's FileSourcesService::PREVIEW_SOURCE_MAX_PIXELS (50 megapixels). A plain byte copy is not capped
     'maxImportSourcePixels' => null,
+    // searches of the drive's own spaces (C3, C4)
+    'search' => [
+        // a content search (`inContent=true` on a service with the content index) answers its page in fused order;
+        // the client reranks the whole page with ddd-ai's passage rerank (AIPassageRerankService, mgamadeus/ddd-ai
+        // from 4.4, when installed). false = keep the service's order
+        'rerankContentHits' => true,
+    ],
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top
     'archives' => [

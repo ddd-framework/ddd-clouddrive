@@ -21,11 +21,23 @@ class DriveSearchResult extends ValueObject
     /** @var string[] The filters this search applies ({@see DriveSearchRequest::OWN_SPACE_FILTERS}) */
     public array $supportedSearchFilters = [];
 
-    /** @var string[] The filters of the request that were set but not applied (`inContent`: no content search here) */
+    /** @var string[] The filters of the request that were set but not applied (`inContent`: no content search on this service) */
     public array $unsupportedFilters = [];
 
     /** @var bool Not every readable space was searched: the caller reads more spaces than one search takes */
     public bool $isCut = false;
+
+    /**
+     * @var bool The service searched the files' content for this request (`inContent=true` on a service with the
+     *     content index); false otherwise, and `inContent` is then named in {@see $unsupportedFilters}
+     */
+    public bool $isContentSearchAvailable = false;
+
+    /**
+     * @var bool The meaning (dense) part of the content search answered; false = words and names only (e.g. the
+     *     embedder was down) or no content search
+     */
+    public bool $isMeaningSearchAvailable = false;
 
     public function __construct()
     {

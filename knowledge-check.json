@@ -11,6 +11,7 @@
         {"pattern": "FileListFailure", "reason": "a type of the peer package @mgamadeus/ddd-admin-ui (its files entry): the list state of a failed read"},
         {"pattern": "AgentsLink", "reason": "the link component of the peer package @mgamadeus/ddd-agents (its provider entry), used by the DriveLocation widget"},
         {"pattern": "AgentFileSink", "reason": "the file sink port of mgamadeus/ddd-agents (a dev dependency; the sink registers only beside it), implemented by CloudDriveAgentFileSinkService"},
+        {"pattern": "AIPassageRerankService", "reason": "the passage rerank of mgamadeus/ddd-ai (from 4.4, only suggested): DriveSearchService reranks content hits with it when the class exists"},
         {"pattern": "AgentFileSinkContext", "reason": "the call context of ddd-agents' AgentFileSink port (mgamadeus/ddd-agents, a dev dependency)"}
     ]
 }

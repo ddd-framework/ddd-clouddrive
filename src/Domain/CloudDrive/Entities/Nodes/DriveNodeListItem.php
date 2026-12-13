@@ -14,6 +14,18 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
  */
 class DriveNodeListItem extends ValueObject
 {
+    /** @var string A content search hit matched by meaning (the dense part of the drive service's content index) */
+    public const string MATCHED_BY_MEANING = 'MEANING';
+
+    /** @var string A content search hit matched by the words of its text */
+    public const string MATCHED_BY_WORDS = 'WORDS';
+
+    /** @var string A search hit matched by its name */
+    public const string MATCHED_BY_NAME = 'NAME';
+
+    /** @var string[] Every value of {@see $matchedBy} */
+    public const array MATCHED_BY_VALUES = [self::MATCHED_BY_MEANING, self::MATCHED_BY_WORDS, self::MATCHED_BY_NAME];
+
     public int $id = 0;
 
     public int $driveSpaceId = 0;
@@ -141,6 +153,22 @@ class DriveNodeListItem extends ValueObject
      *     none is released the newest); null where `origin` is null
      */
     public ?string $currentVersionOrigin = null;
+
+    /**
+     * @var string|null A content search hit (`inContent=true` on a service with the content index): the text around
+     *     the hit, up to about 600 characters. Foreign text of the file: shown as text, never interpreted; null for
+     *     name hits, other lists and older services
+     */
+    public ?string $passage = null;
+
+    /** @var int|null The 1-based page of {@see $passage} in the document; null when unknown or without passage */
+    public ?int $page = null;
+
+    /**
+     * @var string|null The strongest way a search hit matched: MEANING, WORDS or NAME ({@see MATCHED_BY_VALUES}); null
+     *     outside a content search and from older services
+     */
+    public ?string $matchedBy = null;
 
     public function uniqueKey(): string
     {

@@ -243,8 +243,9 @@ folder or trashed leaves the mirror. The root of a space keeps our name.
 (`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET /spaces/{id}/search` of both
 controllers and on `GET /search`. Each route keeps its own older names: `GET /spaces/{id}/search` of our spaces `family`, `cursor`,
 `modifiedFrom`, `modifiedTo`; the external search `types`, `modifiedFrom`, `modifiedTo`; `GET /search` none. Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
-external search hands `inContent` to the provider's search; our spaces have no content search (`inContent=true` is
-answered in `unsupportedFilters`). `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
+external search hands `inContent` to the provider's search; our spaces search the content on a drive service with the
+content index (see "Content search of our spaces" below), a service without it answers `inContent=true` in
+`unsupportedFilters`. `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
 
 The client side: `DriveSearchService::buildListQuery()` (`DriveNodeListQuery::$kinds`) and `findUnsupportedFilters()`;
 the service applies the filters.
@@ -257,7 +258,36 @@ of ours the caller reads (space rights and audience; at most `DriveSearchService
 `MAX_LIMIT` 200); the client fills the people's names. External spaces never: the screen searches each usable connected drive through
 its own route. No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
 which set filters it did not). Answer: `items` (each with `driveSpaceId`), `nextContinuation`,
-`supportedSearchFilters`, `unsupportedFilters`, `isCut`.
+`supportedSearchFilters`, `unsupportedFilters`, `isCut`, `isContentSearchAvailable`, `isMeaningSearchAvailable`.
+
+## Content search of our spaces (`inContent=true`)
+
+A drive service with the content index searches the files' text for `inContent=true` on `GET /spaces/{id}/search` (C3)
+and `GET /search` (C4). The answer is additive (an older service sends none of it and keeps `inContent` in
+`unsupportedFilters`):
+
+| Field | Meaning |
+|---|---|
+| `DriveNodeListItem::$passage` | the text around the hit, up to about 600 characters; foreign text of the file (shown as text, never interpreted) |
+| `DriveNodeListItem::$page` | 1-based page of the passage in the document; null when unknown |
+| `DriveNodeListItem::$matchedBy` | the strongest way it matched: `DriveNodeListItem::MATCHED_BY_MEANING`, `DriveNodeListItem::MATCHED_BY_WORDS`, `DriveNodeListItem::MATCHED_BY_NAME` (all in `DriveNodeListItem::MATCHED_BY_VALUES`) |
+| `DriveSearchResult::$isContentSearchAvailable`, `DriveNodeListPage::$isContentSearchAvailable` (and the admin answers `DriveCrossSpaceSearchGetResponseDto`, `DriveNodesGetResponseDto`) | the service searched the content for this request |
+| `DriveSearchResult::$isMeaningSearchAvailable`, `DriveNodeListPage::$isMeaningSearchAvailable` (and the admin answers) | the meaning (dense) part answered; false = words and names only (e.g. the embedder is down) |
+
+The service answers the hits in fused order (name and content hits) and never reranks. The client reranks the WHOLE
+page: `DriveSearchService::rerankContentHitsWhenDue()` (called by `searchReadableSpaces()` and by both admin search
+routes; the per-space route orders `driveNodes` like the items with `DriveSearchService::orderNodesLikeItems()`) reranks when the request
+had `inContent=true`, the answer `isContentSearchAvailable`, at least 2 hits and words, and the setting
+`CloudDrive.settings.search.rerankContentHits` (`DriveSearchService::SETTING_RERANK_CONTENT_HITS`, default true) is
+on. The rerank is ddd-ai's `AIPassageRerankService::rerankPassageIndices()` (mgamadeus/ddd-ai from 4.4, only
+suggested: `DriveSearchService::PASSAGE_RERANK_SERVICE_CLASS` is checked with `class_exists` and fetched from the
+container); each hit is passed as its name, a newline and its passage (the name alone without passage). Hits the
+verdict leaves out follow the ranked ones in their fused order: no hit is lost. Without ddd-ai, with the setting off
+or on any failure the fused order stays; the path never throws.
+
+Host hooks (protected on `DriveSearchService`): `rerankContentHits()` (the whole step), `buildRerankPassageText()`,
+`findRerankedPassageIndices()`, `getPassageRerankService()`, `isContentHitRerankEnabled()`. The agent's `findFiles`
+(ddd-agents) does not send `inContent` to our spaces; the fields are on the entity for it.
 
 ## Traps
 

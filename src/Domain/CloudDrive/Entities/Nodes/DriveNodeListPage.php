@@ -29,6 +29,12 @@ class DriveNodeListPage extends ValueObject
     /** @var string[] The filters of the request the search did not apply */
     public array $unsupportedFilters = [];
 
+    /** @var bool A search: the service searched the files' content for this request (`inContent=true`, content index) */
+    public bool $isContentSearchAvailable = false;
+
+    /** @var bool A content search: its meaning (dense) part answered; false = words and names only */
+    public bool $isMeaningSearchAvailable = false;
+
     public function __construct()
     {
         $this->driveNodes = new DriveNodes();

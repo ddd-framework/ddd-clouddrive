@@ -25,6 +25,7 @@ use DDD\Domain\CloudDrive\Services\Content\DriveUploadBytesService;
 use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService;
 use DDD\Domain\CloudDrive\Services\DriveUploadNameChecksService;
@@ -629,7 +630,9 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * Files and folders of a space whose name contains the query; with filters or an order, one page of them.
+     * Files and folders of a space whose name contains the query; with filters or an order, one page of them. With
+     * `inContent=true` on a service with the content index the content is searched too (`isContentSearchAvailable`;
+     * hits with `passage`, `page`, `matchedBy`), reranked by the client when ddd-ai is installed.
      *
      * @throws Exception
      */
@@ -643,6 +646,14 @@ trait CloudDriveControllerTrait
         // own rule (shown to a manager) never applies
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false] + $this->buildUploaderOrderQuery($requestDto->driveSpaceId, $requestDto->orderBy);
         $responseDto = $this->forwardToDriveService('GET', '/spaces/' . $requestDto->driveSpaceId . '/search', $requestDto, DriveNodesGetResponseDto::class, false, [], $extraQuery);
+        if ($responseDto->items !== null) {
+            // content hits (inContent on a service with the content index) in the rerank's order, the nodes alike
+            $driveSearchService = $this->getDriveSearchService();
+            $responseDto->items = $driveSearchService->rerankContentHitsWhenDue($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
+            if (isset($responseDto->driveNodes)) {
+                $driveSearchService->orderNodesLikeItems($responseDto->driveNodes, $responseDto->items);
+            }
+        }
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
@@ -650,8 +661,9 @@ trait CloudDriveControllerTrait
     /**
      * A search over every space of ours the caller reads (or only those of `spaceIds` it reads; an id it does not
      * read yields no hit), one query, files first, each hit with its `driveSpaceId`. External drives are never part
-     * of it: each is searched through its own route. Our spaces have no content search: `inContent=true` comes back
-     * in `unsupportedFilters`.
+     * of it: each is searched through its own route. `inContent=true` searches the content on a service with the
+     * content index (`isContentSearchAvailable`; hits with `passage`, `page`, `matchedBy`, reranked by the client when
+     * ddd-ai is installed); a service without it answers `inContent` in `unsupportedFilters`.
      *
      * @throws Exception
      */
@@ -665,6 +677,8 @@ trait CloudDriveControllerTrait
         // manager when the parameter is absent) never applies
         $extraQuery = ['includeSystem' => $requestDto->includeSystem ?? false];
         $responseDto = $this->forwardToDriveService('GET', '/search', $requestDto, DriveCrossSpaceSearchGetResponseDto::class, false, [], $extraQuery);
+        // content hits (inContent on a service with the content index) in the rerank's order
+        $responseDto->items = $this->getDriveSearchService()->rerankContentHitsWhenDue($requestDto->query, $requestDto->inContent, $responseDto->isContentSearchAvailable, $responseDto->items);
         $this->applyHostStepsToListItems($responseDto->items);
         return $responseDto;
     }
@@ -1331,5 +1345,12 @@ trait CloudDriveControllerTrait
         /** @var DriveNodesService $driveNodesService */
         $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
         return $driveNodesService;
+    }
+
+    protected function getDriveSearchService(): DriveSearchService
+    {
+        /** @var DriveSearchService $driveSearchService */
+        $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
+        return $driveSearchService;
     }
 }

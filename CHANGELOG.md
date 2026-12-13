@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **feat: content search of our spaces.** With a drive service that has the content index, `inContent=true` on
+  `GET /spaces/{id}/search` and `GET /search` searches the files' text. Each hit (`DriveNodeListItem`) carries
+  `passage` (the text around the hit, foreign text), `page` (1-based, null when unknown) and `matchedBy`
+  (`MATCHED_BY_MEANING`, `MATCHED_BY_WORDS`, `MATCHED_BY_NAME`); the answer carries `isContentSearchAvailable` and
+  `isMeaningSearchAvailable` (`DriveSearchResult`, `DriveNodeListPage`, `DriveCrossSpaceSearchGetResponseDto`,
+  `DriveNodesGetResponseDto`; default false). An older service sends none of it and keeps `inContent` in
+  `unsupportedFilters`.
+- **feat: rerank of content hits.** The service answers content hits in fused order; the client reranks the whole page
+  with mgamadeus/ddd-ai's `AIPassageRerankService::rerankPassageIndices()` when installed
+  (`DriveSearchService::rerankContentHitsWhenDue()`, used by `searchReadableSpaces()` and both admin search routes;
+  the per-space route orders `driveNodes` alike, `orderNodesLikeItems()`). Only for `inContent=true`, a content
+  answer and at least 2 hits; hits the rerank leaves out keep their fused order after the ranked ones, a failure
+  keeps the fused order, nothing throws. Host hooks: `rerankContentHits()`, `buildRerankPassageText()`,
+  `findRerankedPassageIndices()`, `getPassageRerankService()`, `isContentHitRerankEnabled()`.
+- **Host / operator:**
+  - Install mgamadeus/ddd-ai >= 4.4 for the rerank (suggested, not required); without it the service's order stays.
+  - New setting `search.rerankContentHits` in `config/app/CloudDrive/settings.php` (true; false keeps the service's
+    order). A host whose settings file replaces the module's keeps the default unless it sets it.
+  - The new fields need a drive service with the content index (ddd-clouddrive-server, content index phase S1);
+    against an older service they stay at their defaults.
+
 ## 2.3.0
 
 - **fix: the minute's request budget is told apart from no free slot, and one process cannot burn it in a loop.** A

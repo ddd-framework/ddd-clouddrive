@@ -745,8 +745,12 @@ column of place levels exists, nothing changes. Details: the skill reference `ex
 
 **One request shape for every search** (`DriveSearchRequest`: `query`, `kinds`, `changedSince`, `changedUntil`,
 `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and `GET /search`;
-answers name `unsupportedFilters` and `isCut`. Our spaces have no content search; `GET /search` never covers connected
-drives (the screen asks each usable one itself).
+answers name `unsupportedFilters` and `isCut`. `inContent=true` searches the content of our spaces on a drive service
+with the content index: answers carry `isContentSearchAvailable` and `isMeaningSearchAvailable`, each hit `passage`,
+`page` and `matchedBy` (`MEANING`, `WORDS`, `NAME`), and the client reranks the page with mgamadeus/ddd-ai's passage
+rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, default true); a service without the
+index names `inContent` in `unsupportedFilters`. `GET /search` never covers connected drives (the screen asks each
+usable one itself).
 
 ## Agent part (with mgamadeus/ddd-agents)
 
