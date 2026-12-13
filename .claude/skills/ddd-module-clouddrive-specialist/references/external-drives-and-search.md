@@ -379,8 +379,11 @@ puts translation hits below the cut beside a name hit and caps them without a wo
   `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with `modelTimeoutMilliseconds` as its timeout. Both are
   registered only beside ddd-ai (`CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`).
 - A cached answer costs no call; a failed call answers `FAILED` and is not retried for `failureCacheTtlSeconds`.
-- Seams: `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `storeCachedValue()`,
-  `deleteCachedValue()`, `readSetting()` (protected).
+- Seams: `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `readValueFromCache()`,
+  `storeCachedValue()`, `deleteCachedValue()`, `readSetting()` (protected). `readValueFromCache()` is the cache's own
+  answer (`false` for a missing key); `readCachedValue()` turns a miss into null. An override or test double of
+  `readValueFromCache()` answers a miss with `false` like the real cache (from 2.11.1; 2.11.0 read that `false` as a
+  call in flight elsewhere, so the translation never started).
 
 A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
 
