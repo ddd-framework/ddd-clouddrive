@@ -88,8 +88,8 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
     public ?DriveSearchRecognizedFilters $recognizedFilters = null;
 
     /**
-     * @var int|null Reserved: files in the scope whose content the index cannot read (scanned PDFs without text,
-     *     pictures without description); null in this release
+     * @var int|null Files in the scope whose content the index cannot read yet (pictures without description, tags or
+     *     machine caption; scanned PDFs without text that OCR did not read); null when unknown (services without OCR and captions)
      */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?int $unreadableFileCount = null;

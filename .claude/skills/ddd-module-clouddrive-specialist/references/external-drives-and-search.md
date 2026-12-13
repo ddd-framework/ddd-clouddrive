@@ -294,12 +294,17 @@ Every content search looks at names, words and meaning; the scope only says wher
 | `DriveSearchResult::$scope` (and the admin answers' `scope`) | `DriveSearchScope`: `kind` `DriveSearchScope::KIND_FOLDER` (with subfolders, `inFolderId`), `DriveSearchScope::KIND_SPACE`, `DriveSearchScope::KIND_ALL_SPACES` (`spaceCount`), `DriveSearchScope::KIND_CONNECTED_DRIVE`; `driveSpaceId`, `folderNodeId`, `includesSubfolders` |
 | passage | cut at word boundaries by the service |
 
-**Reserved** (documented and typed, always null until a later release): `DriveNodeListItem::$meaningMatchText` (the
-sentence or the description word the meaning matched), `DriveNodeListItem::$furtherMatches` (`DriveSearchPassages` of
-`DriveSearchPassage`: further places in the same file), `DriveSearchResult::$facets` (`DriveSearchFacets`: `families`,
-`spaces`, `periods` as `DriveSearchFacetValues` of `DriveSearchFacetValue`), `DriveSearchResult::$recognizedFilters`
-(`DriveSearchRecognizedFilters` of `DriveSearchRecognizedFilter`: filters recognised in the query's text) and
-`DriveSearchResult::$didYouMean`, `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read).
+**Read by OCR, matched captions, unreadable files** (filled by drive services with OCR and captions; an older service
+leaves them at their defaults): `DriveNodeListItem::$isReadByOcr` (the passage comes from a scanned page the service
+read by OCR; `page` is that page), `DriveNodeListItem::$meaningMatchText` (a MEANING hit of a picture: the part of its
+machine caption that matched), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read:
+scans OCR could not read, damaged or locked documents; null when the service does not count).
+
+**Reserved** (documented and typed, always null until a later release): `DriveNodeListItem::$furtherMatches`
+(`DriveSearchPassages` of `DriveSearchPassage`: further places in the same file), `DriveSearchResult::$facets`
+(`DriveSearchFacets`: `families`, `spaces`, `periods` as `DriveSearchFacetValues` of `DriveSearchFacetValue`),
+`DriveSearchResult::$recognizedFilters` (`DriveSearchRecognizedFilters` of `DriveSearchRecognizedFilter`: filters
+recognised in the query's text) and `DriveSearchResult::$didYouMean`.
 A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
 
 **The screen keeps the service's order.** Both admin search routes call `DriveSearchService::rankScreenContentHits()`:
@@ -384,3 +389,46 @@ sets them; the agent's threshold applies to them.
   the connection tools or, where the place's level allows, through the mount (create folder, rename, move, trash,
   `copyFiles`).
 - `modifiedByName` stays null until the adapter of ddd-agents delivers it (Google: `lastModifyingUser`).
+
+### Machine captions of pictures (host side)
+
+Pictures without a description are found by what they show: the host captions them with its vision model and the
+drive service indexes the caption with the file's facts (a MEANING hit names the matched part in `meaningMatchText`).
+
+**On by default wherever a vision model resolves.** Every picture without a description is then sent (its TILE, about
+960 px) to the provider of the configured vision model (mgamadeus/ddd-ai: `AI.imageCaption.model`, else
+`AI.vision.defaultModel`; no model = no captions, the reason is named). Off switches, no release needed: the host
+`CloudDrive.settings.captions.enabled` false (`DriveCaptionsService::SETTING_ENABLED`), a tenant at the drive service
+`contentIndex.captions.enabled` false in its tenant file.
+
+`DriveCaptionsService::generateCaptions($limit, $isDryRun, $modelName, $inputKind, $driveNodeIds, $sampleSize)` →
+`DriveCaptionRun` (`offReason`, `model`, `inputKind`, `entries`: `DriveCaptionRunEntries` of `DriveCaptionRunEntry`
+with outcome `DriveCaptionRunEntry::OUTCOME_CAPTIONED` / `OUTCOME_WOULD_CAPTION` / `OUTCOME_FAILED` / `OUTCOME_CHANGED`,
+tokens, cost; `countByOutcome()`, `sumCostInUSD()`):
+
+1. K19 `GET /system/captions/candidates` under a SYSTEM context (`DriveCaptionsService::SYSTEM_JOB`) lists the pictures
+   (`DriveCaptionCandidatesPage`: `captionsEnabled`, `captionsOffReason`, `candidates` as `DriveCaptionCandidates` of
+   `DriveCaptionCandidate`, `nextAfterNodeId`; an existing caption as `DriveCaption`). A tenant switched off answers
+   `captionsEnabled` false: the run stops with that reason, no model call.
+2. The TILE (or PREVIEW) is read through E3 (`DriveContentStreamsService::readDerivativeContent()`), at most
+   `DriveCaptionsService::MAX_PICTURE_BYTES`.
+3. ddd-ai's image caption service (its `generateImageCaption()`) answers caption, English keywords, visible text; every
+   call is booked in the AI usage logs under `AI.IMAGE.CAPTION.<INPUT KIND>` (model, tokens, cost). The language:
+   `captions.languageCode`, else `DriveCaptionsService::findCaptionLanguageCode()` (the host's title language, else
+   `DriveCaptionsService::FALLBACK_LANGUAGE_CODE`). With `captions.secondPassWithPreviewWhenTextVisible` a TILE that
+   showed text is read once more from the PREVIEW and that caption kept (`DriveCaptionRunEntry::$isSecondPass`).
+4. K20 `PUT /system/nodes/{id}/caption` writes it for the blob it was made from; a new version meanwhile answers 409
+   `DriveServiceConflictException::REASON_CAPTION_BLOB_CHANGED` (outcome CHANGED, the next run takes the new one), a
+   tenant switched off meanwhile `DriveServiceConflictException::REASON_CAPTIONS_OFF`. The model's text is cleaned and
+   capped by the service; it is foreign text.
+
+Command `app:clouddrive:captions:generate` (`DriveCaptionsGenerate`): `--limit` (default `captions.limit`, 100),
+`--dryRun` (lists, no model call), `--model`, `--input=TILE|PREVIEW`, `--nodes=1,2,3` (these files, captioned ones
+again), `--sample=N` (a stable sample: the same N pictures on every run, captioned ones again — for comparing models
+and inputs; a re-run replaces the caption). **Trigger for new pictures:** run it as a cron every few minutes (a picture
+appears in K19 once its TILE is READY); multi-tenant hosts run it per tenant like their other drive commands.
+
+Gated by `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` (ddd-ai with image captions): without it neither the
+service nor the command exists. Settings `CloudDrive.settings.captions` (`DriveCaptionsService::SETTING_INPUT_KIND`,
+`SETTING_SECOND_PASS`, `SETTING_LANGUAGE_CODE`, `SETTING_LIMIT`). Seams for hosts and tests (protected):
+`findCandidatesPage()`, `readPictureOfCandidate()`, `writeCaption()`, `captionCandidate()`, `captionPictureOfCandidate()`.

@@ -32,9 +32,9 @@ class DriveSearchAnswerFieldsTest extends DriveClientServicesTestCase
         . '{"id":1,"driveSpaceId":2,"name":"Lernkarten.pdf","rankClass":"NAME_PREFIX","searchScore":0.03,"matchedBy":"NAME",'
         . '"nameHighlights":{"elements":[{"start":0,"length":10}]},"isBelowCut":false},'
         . '{"id":2,"driveSpaceId":2,"name":"Deck.pptx","rankClass":"ALL_WORDS","searchScore":0.02,"matchedBy":"WORDS","passage":"Lernkarten im Kurs",'
-        . '"page":4,"pageKind":"SLIDE","passageHighlights":{"elements":[{"start":0,"length":10}]}},'
-        . '{"id":3,"driveSpaceId":2,"name":"notes.md","rankClass":"MEANING","matchedBy":"MEANING","passage":"Karteikarten","line":12,"isBelowCut":true}'
-        . ']},"isContentSearchAvailable":true,"isMeaningSearchAvailable":true,"isQualityCutApplied":true,"belowCutCount":7,'
+        . '"page":4,"pageKind":"SLIDE","isReadByOcr":true,"passageHighlights":{"elements":[{"start":0,"length":10}]}},'
+        . '{"id":3,"driveSpaceId":2,"name":"IMG_7.jpg","rankClass":"MEANING","matchedBy":"MEANING","passage":"Karteikarten auf einem Tisch.","meaningMatchText":"Karteikarten auf einem Tisch.","line":12,"isBelowCut":true}'
+        . ']},"isContentSearchAvailable":true,"isMeaningSearchAvailable":true,"isQualityCutApplied":true,"belowCutCount":7,"unreadableFileCount":4,'
         . '"scope":{"kind":"ALL_SPACES","spaceCount":3,"includesSubfolders":false}}';
 
     protected function setUp(): void
@@ -75,7 +75,10 @@ class DriveSearchAnswerFieldsTest extends DriveClientServicesTestCase
         $this->assertSame([4, DriveNodeListItem::PAGE_KIND_SLIDE], [$items[1]->page, $items[1]->pageKind]);
         $this->assertSame(12, $items[2]->line);
         $this->assertTrue($items[2]->isBelowCut);
-        $this->assertNull($items[2]->meaningMatchText, 'reserved');
+        $this->assertSame('Karteikarten auf einem Tisch.', $items[2]->meaningMatchText, 'the matched part of a picture\'s caption');
+        $this->assertTrue($items[1]->isReadByOcr);
+        $this->assertFalse($items[0]->isReadByOcr);
+        $this->assertSame(4, $driveSearchResult->unreadableFileCount);
         parse_str((string)parse_url($this->requests[0]['url'], PHP_URL_QUERY), $query);
         $this->assertSame('true', $query['includeBelowCut'] ?? null);
     }

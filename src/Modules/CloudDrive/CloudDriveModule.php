@@ -76,6 +76,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
     public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
 
+    /** @var string The image captions of mgamadeus/ddd-ai (the release after 4.4.0): the drive's machine captions of pictures need it */
+    public const string AI_IMAGE_CAPTION_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\ImageCaptions\\AIImageCaptionService';
+
     /** @var string The outbound call counts port of ddd-agents (2.19.0+): the drive's calls by route on each turn's `turnEnd` event */
     public const string AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\OutboundCalls\\AgentOutboundCallCountsProvider';
 
@@ -129,6 +132,9 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\' => self::AGENT_FILE_SINK_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
+            // machine captions of pictures need ddd-ai's image captions (the service and its command)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\Captions\\' => self::AI_IMAGE_CAPTION_SERVICE_CLASS,
+            'DDD\\Symfony\\Commands\\CloudDriveClient\\Captions\\' => self::AI_IMAGE_CAPTION_SERVICE_CLASS,
             // a class below CallCounts\\ needs the outbound call counts port of ddd-agents 2.19.0+ (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\CallCounts\\' => self::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS,
             // a class below ReadCaches\\ needs the process read caches port of ddd-agents 2.19.0+

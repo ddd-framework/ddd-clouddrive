@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Host / operator: machine captions are ON by default
+
+- **Pictures without a description are now sent to your configured vision model's provider by default** (their TILE,
+  about 960 px) once you run `app:clouddrive:captions:generate`, whenever mgamadeus/ddd-ai resolves a vision model
+  (`AI.imageCaption.model`, else `AI.vision.defaultModel`; no model = no captions, the command says why). Switch it off
+  without a release: on the host `CloudDrive.settings.captions.enabled` false; per tenant at the drive service
+  `contentIndex.captions.enabled` false in that tenant's settings file (the service then lists no pictures and refuses
+  captions). Costs are booked in the AI usage logs under `AI.IMAGE.CAPTION.TILE` / `.PREVIEW`.
+- Trigger for new pictures: run `app:clouddrive:captions:generate` as a cron every few minutes (per tenant on
+  multi-tenant hosts). Backfill and comparisons: `--limit`, `--dryRun`, `--model`, `--input=TILE|PREVIEW`,
+  `--nodes=1,2`, `--sample=100` (a stable sample, captioned ones again; a re-run replaces the caption).
+- Needs a drive service with captions (K19/K20) and the ddd-ai release with `AIImageCaptionService`; without that
+  class neither service nor command exists.
+
+### Search
+
+- **feat: pictures are found by what they show.** `DriveCaptionsService` (`DDD\Domain\CloudDrive\Services\AI\Captions`)
+  lists the pictures without description (K19), reads each TILE through E3 under a SYSTEM context, asks ddd-ai's vision
+  caption (caption in the host's language, English keywords, visible text) and writes it back for the blob it was made
+  from (K20; a new version meanwhile = outcome CHANGED). Settings `CloudDrive.settings.captions`: `enabled` (true),
+  `inputKind` (TILE), `secondPassWithPreviewWhenTextVisible` (false: a TILE that showed text is read again from the
+  PREVIEW), `languageCode` (null = the host's), `limit` (100). Value objects in `Entities/Captions/`
+  (`DriveCaptionCandidatesPage`, `DriveCaptionRun`, …); `DriveServiceConflictException::REASON_CAPTION_BLOB_CHANGED`,
+  `REASON_CAPTIONS_OFF`.
+- **feat: the search answer reads the service's OCR and caption fields.** `DriveNodeListItem::$isReadByOcr` (the
+  passage comes from a scanned page read by OCR, `page` is that page), `DriveNodeListItem::$meaningMatchText` (the
+  matched part of a picture's caption; reserved until now), `DriveSearchResult::$unreadableFileCount` (files of the
+  scope the index cannot read; also in both admin search answers and the npm types). An older service leaves them at
+  false / null.
+
 ## 2.8.0 (2026-12-13)
 
 ### Picture grid

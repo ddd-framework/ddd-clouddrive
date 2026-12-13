@@ -34,4 +34,10 @@ class DriveServiceConflictException extends ConflictException
 
     /** @var string F3, I16: a single PUT on a blob that is no longer UPLOADING; read the blob, do not send again */
     public const string REASON_UPLOAD_COMPLETED = 'UPLOAD_COMPLETED';
+
+    /** @var string K20: the file shows another blob than the caption was made from (a new version); caption it again */
+    public const string REASON_CAPTION_BLOB_CHANGED = 'CAPTION_BLOB_CHANGED';
+
+    /** @var string K20: the service takes no captions for this tenant (`contentIndex.captions.enabled`, previews off) */
+    public const string REASON_CAPTIONS_OFF = 'CAPTIONS_OFF';
 }

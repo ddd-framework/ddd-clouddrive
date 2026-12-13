@@ -112,6 +112,21 @@ return [
         // and names how many; 0 keeps every hit
         'agentMinRerankScore' => 0.5,
     ],
+    // machine captions of pictures without description (DriveCaptionsService, app:clouddrive:captions:generate; needs
+    // mgamadeus/ddd-ai with a vision model: AI.vision.defaultModel or AI.imageCaption.model). ON by default wherever a
+    // vision model resolves: the pictures' TILE goes to that model's provider. false = no picture is sent; a tenant is
+    // switched off at the drive service (`contentIndex.captions.enabled` false in its tenant file)
+    'captions' => [
+        'enabled' => true,
+        // TILE (about 960 px) or PREVIEW (about 2048 px): the picture the model reads
+        'inputKind' => 'TILE',
+        // a picture whose TILE showed text is read once more from its PREVIEW (a second model call), that caption kept
+        'secondPassWithPreviewWhenTextVisible' => false,
+        // the language of the captions (keywords are English); null = the host's (DriveCaptionsService::findCaptionLanguageCode())
+        'languageCode' => null,
+        // pictures of one run of app:clouddrive:captions:generate without --limit
+        'limit' => 100,
+    ],
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top
     'archives' => [

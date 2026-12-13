@@ -84,8 +84,9 @@ class DriveSearchResult extends ValueObject
     public ?DriveSearchRecognizedFilters $recognizedFilters = null;
 
     /**
-     * @var int|null Reserved: files in the scope whose content the index cannot read (scanned PDFs without text,
-     *     pictures without description); null in this release
+     * @var int|null Files in the scope whose content the index cannot read yet: pictures without description, tags or
+     *     machine caption, scanned PDFs without text that OCR did not read (services with OCR and captions; a PDF stored before
+     *     counts once the text backfill read it); null when unknown (older services, no previews table)
      */
     public ?int $unreadableFileCount = null;
 

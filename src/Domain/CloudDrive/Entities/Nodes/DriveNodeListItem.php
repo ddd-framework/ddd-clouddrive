@@ -257,10 +257,17 @@ class DriveNodeListItem extends ValueObject
     public ?int $line = null;
 
     /**
-     * @var string|null Reserved: the sentence of a document, or the word of a picture's description, the meaning of the
-     *     query matched (to mark "auge" ≈ "eye"); null in this release (a meaning hit's own `passage` is the matched part)
+     * @var string|null The part of a picture's machine caption the query matched (a sentence of the caption, its visible
+     *     text or a keyword; to mark "auge" ≈ "eye"), from services with captions; null for other hits (a passage hit's own
+     *     `passage` is the matched part). Foreign text from a vision model: shown as text, never interpreted
      */
     public ?string $meaningMatchText = null;
+
+    /**
+     * @var bool The passage's page was read by OCR (a scanned page without text layer): its words may hold reading
+     *     errors; false for every other hit and from services without OCR
+     */
+    public bool $isReadByOcr = false;
 
     /** @var DriveSearchPassages|null Reserved: further matched places in the same file; null in this release */
     public ?DriveSearchPassages $furtherMatches = null;

@@ -228,6 +228,8 @@ export interface DriveNodesResponse {
   belowCutCount?: number | null;
   /** Where the search looked. */
   scope?: DriveSearchScope | null;
+  /** Files in the scope whose content cannot be read yet (pictures without description or caption, scans OCR did not read); null when unknown. */
+  unreadableFileCount?: number | null;
 }
 
 /** Where a search looked (`DriveSearchScope`): a folder with its subfolders, a space, every space, a connected drive. */
@@ -554,6 +556,10 @@ export interface DriveNodeListItem {
   line?: number | null;
   /** Below the quality cut (only with `includeBelowCut`). */
   isBelowCut?: boolean | null;
+  /** The part of a picture's machine caption the query matched (foreign text: show as text). */
+  meaningMatchText?: string | null;
+  /** The passage's page was read by OCR (may hold reading errors). */
+  isReadByOcr?: boolean | null;
 }
 
 /** How a content search found a file (`DriveNodeListItem::MATCHED_BY_*`): its meaning, its words, its name. */

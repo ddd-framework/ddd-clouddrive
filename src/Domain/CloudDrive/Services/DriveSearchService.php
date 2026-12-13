@@ -114,6 +114,8 @@ class DriveSearchService extends Service
         $driveSearchResult->isQualityCutApplied = (bool)$driveServiceResponse->get('isQualityCutApplied');
         $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
+        $unreadableFileCount = $driveServiceResponse->get('unreadableFileCount');
+        $driveSearchResult->unreadableFileCount = is_numeric($unreadableFileCount) ? max(0, (int)$unreadableFileCount) : null;
         $driveSearchResult->items = $this->rerankContentHitsWhenDue(
             $driveSearchRequest->query,
             $driveSearchRequest->inContent,
