@@ -24,15 +24,23 @@ never writes as nobody. Only an eval case's scratch drive runs SYSTEM `system:ag
 
 ## Write slots
 
-A wave of tool runs (ddd-agents' `AI.concurrency.maxConcurrentToolRuns`, 12) storing at once would hold most of the
-drive service's slots: the complete waits for the scan inside the call. A store therefore takes one of the host's
+Waves of tool runs (ddd-agents' `AI.concurrency.maxConcurrentToolRuns`, 12 per conversation tree, beside 5 model
+sub-agents; many trees and operators on a host with dozens of turn workers) storing at once would hold most of the
+drive service's slots. A store therefore takes one of the host's
 `CloudDrive.settings.agentFileSink.maxConcurrentWrites` write slots first (default
 `CloudDriveAgentFileSinkService::DEFAULT_MAX_CONCURRENT_WRITES`, 4; 0 = no limit): cache locks
 `CloudDriveAgentFileSinkService::WRITE_SLOT_LOCK_KEY_PREFIX<index>` across the host's processes (Redis, else APCu),
-living the scan wait plus two minutes (`CloudDriveAgentFileSinkService::acquireWriteSlot()`,
+living `CloudDriveAgentFileSinkService::WRITE_SLOT_LOCK_SECONDS` (`CloudDriveAgentFileSinkService::acquireWriteSlot()`,
 `CloudDriveAgentFileSinkService::releaseWriteSlot()`, `DriveAgentFileSinkWriteSlot`; the settings as read:
 `CloudDriveAgentFileSinkService::getMaxConcurrentWrites()`, `CloudDriveAgentFileSinkService::getWriteSlotWaitMilliseconds()`;
-a look for a free slot every `CloudDriveAgentFileSinkService::WRITE_SLOT_POLL_MILLISECONDS` with jitter). It
+a look for a free slot after a growing pause, `CloudDriveAgentFileSinkService::WRITE_SLOT_POLL_MILLISECONDS` more per
+look up to `CloudDriveAgentFileSinkService::MAX_WRITE_SLOT_POLL_MILLISECONDS`, with jitter: a long queue asks the
+cache less often). The slot covers only the write's short calls (reserve, bytes, complete WITHOUT a scan wait, tags);
+the scan is waited for afterwards, outside the slot, by a read of the blob state every
+`CloudDriveAgentFileSinkService::SCAN_POLL_MILLISECONDS` up to the file's `scanWaitSeconds`, a busy read tried again
+(`waitForScanOfStoredFile()`). So a slot turns over in one to three seconds: 4 slots carry about two stores a second,
+a wave of 34 writers waits a few seconds, and the default wait of 60 s covers a queue of over a hundred stores — within
+the image tools' time limit (200 s for the provider call, the write and the scan). It
 waits up to `agentFileSink.writeSlotWaitSeconds` (`CloudDriveAgentFileSinkService::DEFAULT_WRITE_SLOT_WAIT_SECONDS`, 60) for one, then writes without a slot (warning); without a cache
 that holds locks there is no limit. Keep it well below the service's background slots (14 per pod − 3 kept for
 interactive reads): the agent's shell needs slots too. A store that still meets a busy drive waits inside the client

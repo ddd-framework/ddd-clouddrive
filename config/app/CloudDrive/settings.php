@@ -69,8 +69,9 @@ return [
     'personalFolders' => [],
     // the drive's sink of files the agent's tools make (generated pictures): the stores of the host that write at once
     // (cache locks across its processes; 0 = no limit) and how long a store waits for a slot before it writes without
-    // one. Keep maxConcurrentWrites well below the service's background slots (14 per pod − 3 kept for interactive
-    // reads): a store holds its slot while the drive scans the file, and the agent's shell needs slots too
+    // one. A slot covers the write's few calls only (the scan is waited for outside it), so 4 slots carry about two
+    // stores a second: a wave of dozens of tool runs waits seconds. Keep maxConcurrentWrites well below the service's
+    // background slots (14 per pod − 3 kept for interactive reads): the agent's shell needs slots too
     'agentFileSink' => [
         'maxConcurrentWrites' => 4,
         'writeSlotWaitSeconds' => 60,

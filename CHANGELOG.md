@@ -29,8 +29,14 @@
   - The agent file sink takes one of the host's write slots before it writes
     (`agentFileSink.maxConcurrentWrites`, 4; waits up to `agentFileSink.writeSlotWaitSeconds`, 60, then writes without
     one; cache locks across the host's processes: `CloudDriveAgentFileSinkService::acquireWriteSlot()`,
-    `releaseWriteSlot()`, `DriveAgentFileSinkWriteSlot`): a store holds a service slot while the drive scans the file,
-    and a picture wave no longer holds most of them.
+    `releaseWriteSlot()`, `DriveAgentFileSinkWriteSlot`). The slot covers only the write's short calls: the complete
+    no longer waits for the scan inside the call (which held a service slot for up to `scanWaitSeconds`); the sink
+    reads the scan state afterwards, outside the slot, every second up to `scanWaitSeconds`
+    (`waitForScanOfStoredFile()`), so a slot turns over in seconds. Waiting stores look again after a growing pause
+    (250 ms more per look, at most 1 s). Sized and tested for a host with dozens of turn workers: a wave of 34
+    concurrent writer processes all get a slot within the default wait, never more than 4 at once; 20 concurrent
+    callers get through a drive that takes 4 calls at once within the client's wait budget
+    (`tests/Unit/Concurrency/DriveWritesUnderLoadTest.php`).
   - `app:clouddrive:feed:consume`: a busy service is a warning, no uncaught exception (the console logged CRITICAL): a
     single run fails and says so, a worker says so once and waits with a growing pause
     (`DriveFeedConsume::computeBusyServicePauseSeconds()`, `MIN_BUSY_SERVICE_SLEEP_SECONDS`,

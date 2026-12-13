@@ -10,6 +10,11 @@ use DDD\Domain\AI\Entities\Files\AgentStoredFile;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Services\AI\FileSink\CloudDriveAgentFileSinkService;
 use DDD\Modules\CloudDrive\CloudDriveModule;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Infrastructure\Exceptions\ServiceUnavailableException;
+use DDD\Tests\CloudDrive\Unit\Agents\Support\FixedNodeDriveNodesService;
+use DDD\Tests\CloudDrive\Unit\Agents\Support\ScanPollingAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\SlotLimitedAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Feed\Fakes\InMemoryLockCache;
 use PHPUnit\Framework\TestCase;
@@ -39,7 +44,7 @@ class CloudDriveAgentFileSinkTest extends TestCase
     {
         $inMemoryLockCache = new InMemoryLockCache();
         $sink = new SlotLimitedAgentFileSinkService($inMemoryLockCache);
-        $firstSlot = $sink->acquireWriteSlot(30);
+        $firstSlot = $sink->acquireWriteSlot();
         $secondSlot = $sink->acquireWriteSlot();
         $this->assertNotNull($firstSlot);
         $this->assertNotNull($secondSlot);
@@ -56,6 +61,38 @@ class CloudDriveAgentFileSinkTest extends TestCase
         $thirdSlot = $sink->acquireWriteSlot();
         $this->assertSame($firstSlot->lockKey, $thirdSlot?->lockKey, 'a released slot is taken again');
         $sink->releaseWriteSlot(null);
+    }
+
+    public function testTheScanIsWaitedForOutsideTheWriteSlotThroughABusyDrive(): void
+    {
+        $writtenNode = new DriveNode();
+        $writtenNode->latestVersionId = 7;
+        $writtenNode->driveSpaceId = 3;
+        $pending = new DriveBlob();
+        $pending->state = DriveBlob::STATE_PENDING;
+        $released = new DriveBlob();
+        $released->state = DriveBlob::STATE_RELEASED;
+        $exceptionDetails = null;
+        $sink = new ScanPollingAgentFileSinkService($fixedNodeDriveNodesService = new FixedNodeDriveNodesService($writtenNode));
+        $sink->scriptedBlobReads = [$pending, new ServiceUnavailableException('busy', $exceptionDetails, null, 1), $released];
+        $writtenFile = AgentStoredFile::refused('', AgentStoredFile::STATE_SCAN_PENDING);
+        $writtenFile->path = 'AI images/a.png';
+        $writtenFile->reference = 'drive/12';
+        $writtenFile->contentType = 'image/png';
+        $writtenFile->sizeBytes = 5;
+
+        $scannedFile = $sink->callWaitForScanOfStoredFile(new DriveSpace(), $writtenFile, 30);
+
+        $this->assertSame(AgentStoredFile::STATE_STORED, $scannedFile->state, 'a busy read is read again, not a failure');
+        $this->assertSame('drive/12', $scannedFile->reference);
+        $this->assertSame('AI images/a.png', $scannedFile->path);
+        $this->assertCount(3, $sink->scanPauses);
+        $this->assertSame(1, $fixedNodeDriveNodesService->pathLookupCount, 'the node is looked up once');
+
+        // still pending at the end of the wait: the written answer stays
+        $sink = new ScanPollingAgentFileSinkService(new FixedNodeDriveNodesService($writtenNode));
+        $sink->scriptedBlobReads = [$pending];
+        $this->assertSame(AgentStoredFile::STATE_SCAN_PENDING, $sink->callWaitForScanOfStoredFile(new DriveSpace(), $writtenFile, 0)->state);
     }
 
     public function testWithoutALimitOrALockCacheAStoreTakesNoSlot(): void
