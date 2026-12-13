@@ -300,7 +300,7 @@ read by OCR; `page` is that page), `DriveNodeListItem::$meaningMatchText` (a MEA
 machine caption that matched), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read:
 scans OCR could not read, damaged or locked documents; null when the service does not count).
 
-### Release 2 of the search (drive service 3.11 and later)
+### Release 2 of the search (drive service 3.10 and later)
 
 Asked per request (the request DTOs `DriveSearchGetRequestDto` and `DriveCrossSpaceSearchGetRequestDto` through
 `DriveSearchUnderstandingDtoTrait`, `DriveSearchRequest` in PHP, forwarded by `DriveSearchService::searchReadableSpaces()`
@@ -327,7 +327,7 @@ below the cut, `belowCutCount` names them: "nothing certain found, show N weak h
 
 Two more rank classes: `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS` (below the literal classes, above meaning) and
 `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (the words only in the description or tags, not in the name, the
-text or a machine caption, e.g. a stored generation prompt: below translated words, under the cut when the search has
+text or a machine caption, e.g. the generation prompt an older AI picture keeps in its description: below translated words, under the cut when the search has
 name or text hits, and always under it when the words stand there only inside compounds such as `hand-drawn`; a long
 description counts less). `DriveSearchResult::$facets` `spaces` and `periods` stay reserved (null).
 
@@ -418,7 +418,7 @@ sets them; the agent's threshold applies to them.
   passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
   `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.
 - **Descriptions** of found files are cut to `CloudDriveAgentDriveFileFinderService::MAX_FOUND_DESCRIPTION_CHARACTERS`
-  (a picture's caption or generation prompt is never printed whole); a facts-only hit's reads
+  (a picture's caption, or an older AI picture's generation prompt, is never printed whole); a facts-only hit's reads
   `matched by its description: "…"` (`CloudDriveAgentDriveFileFinderService::FACTS_MATCH_TEXT`,
   `CloudDriveAgentDriveFileFinderService::applyFoundDescription()`).
 - **`matchedBy`** is passed on as one of the known values, case ignored (`DriveNodeListItem::findKnownMatchedBy()`,

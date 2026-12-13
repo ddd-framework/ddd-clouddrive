@@ -86,5 +86,5 @@ refuses (type policy, quota, largest file, a conflict) is a refused answer; a dr
 
 The AI mark is the bytes' own: XMP the ingest reads into `DriveNode::$aiImageKind`. Not yet supported: reading a C2PA
 manifest at ingest — a picture that carries one (OpenAI's) keeps it, its `aiImageKind` stays null, its tags
-(`ai-image`, `ai-generated` / `ai-edited`) and description mark it. The writes are not recorded as the conversation's
+(`ai-image`, `ai-generated` / `ai-edited`) and its version comment (the provenance) mark it; the description holds only what the picture shows. The writes are not recorded as the conversation's
 file changes (the port carries no provenance or mount).

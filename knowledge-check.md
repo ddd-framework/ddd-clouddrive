@@ -1,123 +1,144 @@
-# Knowledge check 2.9.0
+# Knowledge check 2.10.0
 
-Version: 2.9.0
-Since: v2.8.0
+Version: 2.10.0
+Since: v2.9.0
 
 ## Changelog entries
 
-- **feat: `findFiles` passes the ranked answer on.** Each hit of a drive search carries its rank class and score, the matched part, page kind and line, the marked ranges of name and passage (UTF-16 code units), `isBelowCut` and the caption part of a picture (`CloudDriveAgentDriveFileFinderService::applySearchRanking()`); each place its count of weaker hits below the quality cut and what it covered (`DriveNodeListPage::$belowCutCount`, `$scopeKind`). ddd-agents shows them in its `FileSearchResults` widget. — SKILL.md (agent part bullet, this pass); README › agent part
-- **Host notes:** nothing to change. Needs the next ddd-agents release (`AgentDriveFile::$rankClass`); with an older one the fields are not set and `findFiles` answers as before. — README › agent part; CHANGELOG
-- **fix(web): the cards no longer wait for ever for a store.** A read of `createCloudDriveCardsSource` waited until `bindDispatch` was called; a page that never called it (the read-only view of a conversation, a screen without the agent window) showed the cards' skeleton for ever and sent no request. A read now waits at most `bindWaitMs` (default 10 s, `CLOUD_DRIVE_CARDS_BIND_WAIT_MS`), then fails with `CLOUD_DRIVE_CARDS_STORE_NOT_BOUND`; an aborted read stops waiting. — web/README.md › DriveFiles cards; skill `ddd-module-clouddrive-specialist` › `references/web-exports.md` (`./agents` row, binding added in this pass)
-- **feat(web): `useStoreDispatch` option and `useSourceBinding()`.** Given the host's dispatch hook, the source binds the store itself wherever ddd-agents reads through it (ddd-agents calls `DriveFileCardsSource.useSourceBinding` in the chat, a canvas and the read-only view). — web/README.md › DriveFiles cards; `references/web-exports.md` (`./agents` row); SKILL.md step 8 (`useStoreDispatch`, this pass)
-- **Host notes:** pass `useStoreDispatch: useAppDispatch` (your store's dispatch hook) to `createCloudDriveCardsSource`; an existing `bindDispatch` call may stay. Needs the next ddd-agents release for the read-only view (an older one never calls `useSourceBinding`: bind at start-up instead). — CHANGELOG › Unreleased (host notes); web/README.md › DriveFiles cards
-- **Pictures without a description are now sent to your configured vision model's provider by default** (their TILE, about 960 px) once you run `app:clouddrive:captions:generate`, whenever mgamadeus/ddd-ai resolves a vision model (`AI.imageCaption.model`, else `AI.vision.defaultModel`; no model = no captions, the command says why). Switch it off without a release: on the host `CloudDrive.settings.captions.enabled` false; per tenant at the drive service `contentIndex.captions.enabled` false in that tenant's settings file (the service then lists no pictures and refuses captions). Costs are booked in the AI usage logs under `AI.IMAGE.CAPTION.TILE` / `.PREVIEW`. — `references/external-drives-and-search.md` › "Machine captions of pictures (host side)" (privacy note added in this pass); `config/app/CloudDrive/settings.php` (`captions`)
-- Trigger for new pictures: run `app:clouddrive:captions:generate` as a cron every few minutes (per tenant on multi-tenant hosts). Backfill and comparisons: `--limit`, `--dryRun`, `--model`, `--input=TILE|PREVIEW`, `--nodes=1,2`, `--sample=100` (a stable sample, captioned ones again; a re-run replaces the caption). — `references/external-drives-and-search.md` › "Machine captions of pictures" (command options, cron)
-- Needs mgamadeus/ddd-clouddrive-server 3.9.0+ (K19/K20) and mgamadeus/ddd-ai 4.5.0+ (`AIImageCaptionService`); with an older ddd-ai neither service nor command exists (no floor and no conflict: ddd-ai stays optional, the part is gated by that class). — `references/external-drives-and-search.md` (gate `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS`, versions named in this pass); `composer.json` suggest ^4.5
-- **Steps, in order:** (1) set the vision model in your config (`AI.vision.defaultModel`, a model of `AI.models` with `hasVisionCapabilities`; the package fixes none) or leave it unset to keep captions off; (2) decide per tenant and switch off where pictures must not leave (`contentIndex.captions.enabled` false at the drive service); (3) `app:clouddrive:captions:generate --dryRun` lists what the first run would send, without a model call; (4) the backfill: the command with `--limit` in steps; (5) register the cron (e.g. `app:crons:upsert`, every 5 minutes), per tenant on multi-tenant hosts. — CHANGELOG › Unreleased › Host / operator (steps added in this pass); `references/external-drives-and-search.md`
-- **feat: pictures are found by what they show.** `DriveCaptionsService` (`DDD\Domain\CloudDrive\Services\AI\Captions`) lists the pictures without description (K19), reads each TILE through E3 under a SYSTEM context, asks ddd-ai's vision caption (caption in the host's language, English keywords, visible text) and writes it back for the blob it was made from (K20; a new version meanwhile = outcome CHANGED). Settings `CloudDrive.settings.captions`: `enabled` (true), `inputKind` (TILE), `secondPassWithPreviewWhenTextVisible` (false: a TILE that showed text is read again from the PREVIEW), `languageCode` (null = the host's), `limit` (100). Value objects in `Entities/Captions/` (`DriveCaptionCandidatesPage`, `DriveCaptionRun`, …); `DriveServiceConflictException::REASON_CAPTION_BLOB_CHANGED`, `REASON_CAPTIONS_OFF`. — `references/external-drives-and-search.md` › "Machine captions of pictures"; SKILL.md topic table
-- **feat: the search answer reads the service's OCR and caption fields.** `DriveNodeListItem::$isReadByOcr` (the passage comes from a scanned page read by OCR, `page` is that page), `DriveNodeListItem::$meaningMatchText` (the matched part of a picture's caption; reserved until now), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read; also in both admin search answers and the npm types). An older service leaves them at false / null. — `references/external-drives-and-search.md` › "Read by OCR, matched captions, unreadable files"
-- **web: the file search of the drive screen** (`createCloudDriveFileSearchHook`, `cloudDriveFileSearch.ts`): the screen passes `search` to the file manager beside `areaSearch`; an admin-ui with `FileManagerProps.search` draws the new file search (one field over names, content and meaning, places as tabs: the open folder with its subfolders, the area, every area, the connected drives; one list best first, reason marks, highlights, page / slide / sheet / line, "N weaker hits hidden"), an older admin-ui ignores it and keeps the search over every place. The hook asks the place of the list only and maps the 2.8.0 answer fields; `meaningMatchText`, `unreadableFileCount` and the reserved `didYouMean`, `facets`, `recognizedFilters`, `furtherMatches` show only when the service sends them. The client types gained the reserved fields, `matchedPart`, and `includeBelowCut` / the quality-cut fields of `GET /search`. — `references/web-screen-and-places.md` › File search; `references/web-exports.md`; web/README.md (file search bullet, this pass)
-- **Nothing to change.** With `@mgamadeus/ddd-admin-ui` 0.21.0+ (the file search, `FileManagerProps.search`) the drive screen switches to it by itself (the peer range `>=0.15.0 <1` already admits it); `areaSearch` stays for older ones. The place path at an own hit names its folders in the open space (other spaces show the space only: the answer carries no path); the other places' tabs show no counter (one place is asked). — `references/web-screen-and-places.md` › File search (admin-ui 0.21.0+ named in this pass)
+- **feat: request fields** (`DriveSearchRequest`, the admin search DTOs through `DriveSearchUnderstandingDtoTrait`, `DriveSearchArg` / `DriveCrossSpaceSearchArg` in `web/`): `recognizeFilters`, `declinedRecognizedFilters`, `autoCorrect`, `literalQuery`, `placeCounts`, `facets`, `timeZone`, `unreadable`, `translatedTerms`. — `references/external-drives-and-search.md` › "Release 2 of the search" (request table); SKILL.md topic row (this pass)
+- **feat: answer fields** (all null / false from an older drive service): `DriveSearchResult::$placeCounts` (`DriveSearchPlaceCounts`), `$unreadableFiles` (`DriveSearchUnreadableFiles`), `$correctedQuery`, `$originalQueryHadNoHits`, `$isMeaningUncertain`, `$queryTranslationSkippedReason`; `DriveSearchFacets::$recentPeriods`; `DriveSearchRecognizedFilter::$recognizedAs`; `DriveNodeListItem::$folderNames`, `$meaningMatchRange`, `$translatedTerm`, rank classes `RANK_CLASS_TRANSLATED_WORDS` and `RANK_CLASS_DESCRIPTION_WORDS`, `MATCHED_BY_TRANSLATION`. `facets`, `recognizedFilters`, `didYouMean` and `furtherMatches` are answered now (drive service with search release 2). — `references/external-drives-and-search.md` › "Release 2 of the search" (answer table, further fields, two rank classes; the "Reserved" paragraph replaced with the change)
+- **feat: query translation** (`DriveSearchQueryTranslationService`): a content query of at most three words is translated into the index languages by the host's model (ddd-ai, `ArgusDriveQueryTranslation`, prompt `CloudDrive.Search.QueryTranslation`, usage scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`) within 300 ms, cached 30 days per query, model and languages; the admin search routes and the agent's search send the terms as `translatedTerms`; past the deadline or on a failure the search runs without them and says so. — `references/external-drives-and-search.md` › "Query translation by the host"; `config/app/CloudDrive/settings.php` (`search.queryTranslation`); SKILL.md topic row and description "query translation" (this pass)
+- **feat(web): the file search hook asks the new fields** (`driveSearchUnderstandingOf()`, `readerTimeZoneOf()`): counts of the other places from one request (`driveFileSearchOtherPlacesOf()`), period counts, the unreadable split, `correctedQuery`, `isMeaningUncertain`, the service's folders of a hit, a translated hit's term as its matched text; a type or time filter without words lists its files. — `references/web-screen-and-places.md` › File search (`driveSearchUnderstandingOf()`, `readerTimeZoneOf()`, `driveFileSearchOtherPlacesOf()`, period map)
+- **Query translation is off** until `CloudDrive.settings.search.queryTranslation.model` names an AI model of mgamadeus/ddd-ai (a cheap, fast one); `languages` (de, en), `maxQueryWords` (3), `deadlineMilliseconds` (300), `cacheTtlSeconds` (2592000) in the same block. Without ddd-ai nothing is registered. — `references/external-drives-and-search.md` › "Query translation by the host" (`model` null = off, defaults, gate `CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`); settings file comment
+- The new answers need the drive service with search release 2 (ddd-clouddrive-server 3.10.0 or later); against an older service every new field stays null / false and the screen shows what it did before. — `references/external-drives-and-search.md` › heading "Release 2 of the search (drive service 3.10 and later)" (corrected from 3.11 in this pass); CHANGELOG corrected to 3.10.0
+- admin-ui: `correctedQuery`, `isMeaningUncertain`, `translatedTerm` and the two new rank classes have no place in `FileSearch` 0.21.0 yet; the mapping carries them as extra fields (a translated term as `meaningMatchText`). — `references/web-screen-and-places.md` › File search (a translated hit's `translatedTerm` as `meaningMatchText`); CHANGELOG host notes
+- **perf: the scan wait reads early and backs off.** The sink slept a full second before every read of a written file's scan state; it now reads after 100 ms and doubles the pause up to one second (100, 200, 400, 800, 1000 … ms, `CloudDriveAgentFileSinkService::FIRST_SCAN_POLL_MILLISECONDS`), within the same `scanWaitSeconds`. A picture scanned in under 0.7 s is seen at the third read at the latest instead of after one second; the written node is read without a path lookup. — `references/agent-file-sink.md` › write slots (`FIRST_SCAN_POLL_MILLISECONDS`, backoff 100 … 1000 ms, written node without path lookup)
+- **perf: seven drive calls per picture instead of ten.** The folder's node id and whether the workspace has an eval scratch drive are kept 30 s in the process (`FOLDER_MEMO_SECONDS`, `SCRATCH_SPACE_MEMO_SECONDS`; emptied on a scope switch and per job), the file's state is read from the list item of the metadata answer (`DriveNodeWriteAnswer::$item`, `DriveNodesService::updateMetadataWithWriteAnswer()`) instead of a blob read. Measured against the reference server with 50 ms per call: 1.11 s → 0.82 s per picture in the sink. — `references/agent-file-sink.md` › "Calls per file" (folder / scratch-space memos, `forgetProcessMemos()`, `DriveNodeWriteAnswer::$item`, `DriveNodesService::updateMetadataWithWriteAnswer()`, seven calls)
+- **feat: the version comment holds up to 2000 characters** (`MAX_COMMENT_CHARACTERS`, was 500): ddd-agents keeps an AI picture's provenance there (model, kind, whole prompt), not in the searched description. — `references/agent-file-sink.md` › write (version comment = provenance up to `MAX_COMMENT_CHARACTERS` 2000, description = what the picture shows; AI-mark paragraph corrected in this pass)
+- **Host notes:** nothing to change. — CHANGELOG; `references/agent-file-sink.md` (no host step)
+- **feat(web): `registerCloudDriveCanvases` registers ddd-agents' `FileSearchResults` widget** (the hits of `findFiles`; `registerCloudDriveFileSearchResults()` alone; option `fileSearchResults`, default `true`): a host that shows the drive in the canvas shows the hits without a call of its own. A widget of that name already registered is kept; a ddd-agents before 2.25.0 registers nothing. — `web/README.md` › registerCloudDriveCanvases ("The file search widget comes along", option `fileSearchResults`); `references/web-exports.md`; `references/web-screen-and-places.md` › Only some parts; SKILL.md step 8 and npm-screen row (this pass)
+- **feat(web): a search hit opens at its place.** The store opener reads `DriveFileCard.openAtLocation` into the file canvas reference (`drive/812/at/page-3`; `cloudDriveFileCanvasReferenceAt()`, `splitCloudDriveFileCanvasReference()`, `cloudDriveFileLocationOf()`, type `CloudDriveFileLocation`) and the file canvas passes it to `FileViewer` `openAt`: a PDF at the page, a presentation at the slide, a text at the line; a sheet, and every file with an admin-ui before 0.22.0, at the start. **Host notes:** nothing to change. The widget needs ddd-agents ≥ 2.25.0 and `@mgamadeus/ddd-admin-ui` ≥ 0.21.0 (a host that does not want it passes `fileSearchResults: false`); opening at the place needs admin-ui ≥ 0.22.0. — `web/README.md` (same section: `openAtLocation`, `cloudDriveFileCanvasReferenceAt()`, `splitCloudDriveFileCanvasReference()`, `CloudDriveFileLocation`); `references/web-exports.md` (`cloudDriveFileLocationOf()` row); versions ddd-agents 2.25.0, admin-ui 0.21.0 / 0.22.0 named there
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveAgentDriveFileFinderService::applySearchRanking()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveNodeListPage::$belowCutCount` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveNodeListPage::$scopeKind` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchContext` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
-| `CloudDriveFileSearchHit` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchPassage` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchPlace` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchPlaceResult` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchRecognizedFilter` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchRequest` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchState` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveFileSearchTextRange` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaption` | src/Domain/CloudDrive/Entities/Captions/DriveCaption.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionCandidate` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionCandidate.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionCandidates` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionCandidates.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionCandidatesPage` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionCandidatesPage.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionRun` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionRun.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionRunEntries` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionRunEntries.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionRunEntry` | src/Domain/CloudDrive/Entities/Captions/DriveCaptionRunEntry.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionsGenerate` | src/Symfony/Commands/CloudDriveClient/Captions/DriveCaptionsGenerate.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCaptionsService` | src/Domain/CloudDrive/Services/AI/Captions/DriveCaptionsService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveNodeListItem::$isReadByOcr` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveServiceConflictException::REASON_CAPTIONS_OFF` | src/Domain/CloudDrive/Exceptions/DriveServiceConflictException.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveServiceConflictException::REASON_CAPTION_BLOB_CHANGED` | src/Domain/CloudDrive/Exceptions/DriveServiceConflictException.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `createCloudDriveFileSearchHook` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
-| `driveCrossSpaceFileSearchArgOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveFileSearchAnswerOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveFileSearchArgOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveFileSearchHitOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveFolderNamesOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveSpaceNameOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `driveTextRangesOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `externalDriveFileSearchArgOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `externalDriveFileSearchHitOf` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
-| `sortCloudDriveFileSearchHits` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
+| `ArgusDriveQueryTranslation` | src/Domain/CloudDrive/Repo/Argus/Search/QueryTranslation/ArgusDriveQueryTranslation.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `CloudDriveAgentFileSinkService::FIRST_SCAN_POLL_MILLISECONDS` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::FOLDER_MEMO_SECONDS` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::SCRATCH_SPACE_MEMO_SECONDS` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::buildBlobOfWriteAnswer()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::buildFolderKey()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::buildFolderNodeOfId()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::findFreeNameInFolder()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::findMemoizedFolderNodeId()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::forgetProcessMemos()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveAgentFileSinkService::writeFileWithAnswer()` | src/Domain/CloudDrive/Services/AI/FileSink/CloudDriveAgentFileSinkService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `CloudDriveFileLocation` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveAgentFileSinkWrite` | src/Domain/CloudDrive/Entities/AI/FileSink/DriveAgentFileSinkWrite.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `DriveCrossSpaceSearchGetResponseDto::$correctedQuery` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$isMeaningUncertain` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$originalQueryHadNoHits` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$placeCounts` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$queryTranslationSkippedReason` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$unreadableFiles` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodeListItem::$folderNames` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$meaningMatchRange` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$translatedTerm` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::MATCHED_BY_TRANSLATION` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeWriteAnswer::$item` | src/Domain/CloudDrive/Entities/Versions/DriveNodeWriteAnswer.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `DriveNodesGetResponseDto::$correctedQuery` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$isMeaningUncertain` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$originalQueryHadNoHits` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$placeCounts` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$queryTranslationSkippedReason` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$unreadableFiles` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesService::updateMetadataWithWriteAnswer()` | src/Domain/CloudDrive/Services/DriveNodesService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-file-sink.md |
+| `DriveSearchFacets::$recentPeriods` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets::PERIOD_LAST_30_DAYS` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets::PERIOD_LAST_7_DAYS` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets::PERIOD_THIS_YEAR` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets::PERIOD_TODAY` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets::RECENT_PERIODS` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchPlaceCount` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchPlaceCount.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchPlaceCounts` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchPlaceCounts.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchQueryTranslation` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchQueryTranslation.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchQueryTranslationModelService` | src/Domain/CloudDrive/Services/Search/QueryTranslation/DriveSearchQueryTranslationModelService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchQueryTranslationService` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::$recognizedAs` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::FILTER_CHANGED` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::RECOGNIZED_AS_TIME_WORD` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::RECOGNIZED_AS_TYPE_WORD` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::RECOGNIZED_AS_WILDCARD` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::buildDeclineKey()` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter::create()` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$autoCorrect` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$declinedRecognizedFilters` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$facets` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$literalQuery` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$placeCounts` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$recognizeFilters` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$timeZone` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$translatedTerms` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$unreadable` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::parseDeclinedRecognizedFilters()` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::parseTimeZone()` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::parseTranslatedTerms()` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$correctedQuery` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$isMeaningUncertain` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$originalQueryHadNoHits` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$placeCounts` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$queryTranslationSkippedReason` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$unreadableFiles` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchUnderstandingDtoTrait` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveSearchUnderstandingDtoTrait.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchUnreadableFiles` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchUnreadableFiles.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `FILE_SEARCH_RESULTS_WIDGET_NAME` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `cloudDriveFileCanvasReferenceAt` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `cloudDriveFileLocationOf` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `registerCloudDriveFileSearchResults` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
+| `splitCloudDriveFileCanvasReference` | web/src/canvas/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Checked by a session that did not build the change, over `git diff v2.8.0..HEAD` (7faf60f, then 81f2ca1 `findFiles` ranking), `## Unreleased`, the
-module skill and its references (external drives and search, web screen, web exports), README, web/README.md, against
-`DriveCaptionsService`, `DriveCaptionsGenerate`, `CloudDriveModule`, the caption value objects,
-`web/src/screen/cloudDriveFileSearch.ts`, `useCloudDriveFileSearch.ts`, `web/src/agents/cloudDriveCardsSource.ts`, and
-the drive service's 3.9.0 K19 / K20 (`docs/api.md` 4.17 there).
+Checked by a session that did not build the change, over `git diff v2.9.0..HEAD` (b456998 sink backoff, 5d41fc3 read
+memo test, e65f871 file search widget, 68add24 search release 2, e8defcd docs), `## Unreleased`, the module skill and
+its references (external drives and search, agent file sink, web screen, web exports), README, web/README.md, against
+`DriveSearchQueryTranslationService`, `CloudDriveAgentFileSinkService`, `DriveSearchRequest`, `DriveSearchResult`,
+`web/src/canvas/registerCloudDriveCanvases.ts`, `cloudDriveFileCanvas.ts` and `web/src/screen/cloudDriveFileSearch.ts`.
 
-- **Owner decisions stated:** captions ON wherever a vision model resolves (`captions.enabled` true); the package fixes
-  no model (the model comes from ddd-ai's host settings); the default input TILE (960 px); off per host
-  (`CloudDrive.settings.captions.enabled`) and per tenant (`contentIndex.captions.enabled`); the provider note stands in
-  the changelog's Host / operator heading, the settings file and (this pass) as a privacy note at the top of the
-  reference section.
-- **Host / operator steps (this pass):** the order vision model → per-tenant decision → `--dryRun` → backfill with
-  `--limit` → cron (`app:crons:upsert`, every few minutes, per tenant); the versions (drive service 3.9.0+, ddd-ai
-  4.5.0+, admin-ui 0.21.0+).
-- **ddd-ai floor / conflict (judged):** none. ddd-ai stays a `suggest` (raised to `^4.5`); the caption service and its
-  command are gated by `AIImageCaptionService` through `getNamespacesRequiringClasses()`, so an older ddd-ai simply
-  leaves captions out, and the rerank part keeps working with 4.4. A conflict would block 4.4 hosts for nothing.
-- **admin-ui range (judged):** the web peer range `>=0.15.0 <1` already admits 0.21.0; the dev range `^0.15.0` cannot be
-  raised and the hook cannot switch to admin-ui's `FileSearch*` types until 0.21.0 is on npm (npm latest is 0.19.0).
-  Follow-up for the next release: dev range `^0.21.0`, then replace the structural `CloudDriveFileSearch*` mirrors by
-  the admin-ui types.
-- **ddd-standards:** settings in config (`CloudDrive.settings.captions`), no env variable, no token or secret; the
-  system calls use the existing SYSTEM call context.
-- **ddd-untrusted-input-specialist:** the picture bytes are capped (`MAX_PICTURE_BYTES`) and their type measured by
-  ddd-ai; the model's text is cleaned and capped by ddd-ai and again by the drive service before it is stored; captions
-  and `meaningMatchText` reach the screen as text, never markup.
-- **Code rules:** no `private` / `final`, `declare(strict_types=1)` in every new file; collections are ObjectSets
-  (`DriveCaptionCandidates`, `DriveCaptionRunEntries`); `int[]` node ids only.
-- **Code bug (release blocker, reported, not fixed):** CI on `main` is red since 7faf60f: the build's package check
-  `./agents loads no screen code and no ddd-agents at runtime` fails with "./agents loads react" (the cards source now
-  imports `useEffect` for `useSourceBinding()`). Either the check accepts `react` for `./agents` (a peer already) or
-  the binding hook moves out of that entry.
-- **Gap (not blocking):** `isReadByOcr` is typed in the web client, but the file search draws no OCR mark (admin-ui's
-  `FileSearchHit` has no such field); named in web/README.md.
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — topic row "Machine captions
-  of pictures" (with the change); this pass: description names "picture captions by a vision model", "ranked content
-  and file search" and the triggers "pictures not found by what they show", "captions off", "endless chat cards"
-  (1,021 characters; it stood at exactly 1,024 before, so older triggers were tightened), step 8 names
-  `useStoreDispatch`, the npm-screen row the file search hook.
-- References and READMEs updated: `references/external-drives-and-search.md`, `references/web-screen-and-places.md`,
-  `references/web-exports.md`, web/README.md (with the change and this pass), CHANGELOG.md (host steps), composer.json
-  suggest.
-- Stale knowledge removed: "the release after 4.4.0" / "its next release" for ddd-ai (CloudDriveModule docblock,
-  composer suggest, changelog) → 4.5.0; "an admin-ui with the file search" → 0.21.0+; the reserved-field paragraph of
-  the reference already moved `meaningMatchText` and `unreadableFileCount` out of "reserved" with the change.
-- Tests: `vendor/bin/phpunit` 839 green (86 skipped); the 5 caption tests run only against ddd-ai 4.5.0 (with 4.4.0 from
-  Packagist they skip) and pass against ddd-ai main; `ddd-server-messages build --check` 0 problems; web: typecheck,
-  tests, i18n check green, build red (above).
+- **Server version:** the matching drive service is ddd-clouddrive-server 3.10.0; the changelog and the reference
+  heading said 3.11 and are corrected in this pass.
+- **ddd-standards:** the query translation's settings live in config (`CloudDrive.settings.search.queryTranslation`,
+  read with `Config::getSetting()` in `DriveSearchQueryTranslationService::readSetting()`); no env variable, no own
+  token or HMAC format, no secret. The model call goes through ddd-ai (Argus, usage scope logged).
+- **Untrusted input:** the model's terms are capped by the drive service (at most 6, 60 characters each,
+  `DriveSearchRequest::parseTranslatedTerms()`) and reach the screen as text.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — this pass: description
+  names "file search (query translation, hit widget)" and "vision captions" (1,015 characters, under the limit); topic
+  row of the search lists search release 2 and the query translation setting instead of "reserved facets /
+  did-you-mean fields"; npm-screen row and step 8 name the `FileSearchResults` widget, `fileSearchResults` and
+  `openAtLocation`.
+- References and READMEs updated: `references/external-drives-and-search.md` (release 2, query translation),
+  `references/agent-file-sink.md` (backoff, calls per file, version comment), `references/web-screen-and-places.md`,
+  `references/web-exports.md`, web/README.md (with the change); CHANGELOG server version (this pass).
+- Stale knowledge removed: "reserved facets / did-you-mean fields" in SKILL.md (answered now); the AI-mark paragraph
+  of `references/agent-file-sink.md` said the description marks an AI picture (now the tags and the version comment;
+  the description holds only what the picture shows); "generation prompt" in the description named as the case of older
+  AI pictures in `references/external-drives-and-search.md`; "drive service 3.11" → 3.10. The sink's class docblock
+  still says the picture is "marked by its tags and description" (code, left for the next code change).
+- Not covered by knowledge, judged fine: the read-memo test fix (5d41fc3) is a test only.
 
 ## Trigger questions
 
 | Question | Skill picked |
 |---|---|
-| "Pictures in our drive without a description are never found by search: how do we let a vision model caption them, and how do new uploads get captioned?" | `ddd-module-clouddrive-specialist` ("pictures not found by what they show" → `references/external-drives-and-search.md` › Machine captions: `app:clouddrive:captions:generate`, cron) |
-| "One tenant must not send any pictures to an AI provider: how do we switch captions off for it, and for the whole host?" | `ddd-module-clouddrive-specialist` ("captions off" → `contentIndex.captions.enabled`, `CloudDrive.settings.captions.enabled`) |
-| "How do I give the drive screen the new one-field file search of admin-ui, and which admin-ui version does it need?" | `ddd-module-clouddrive-specialist` ("file search" → `references/web-screen-and-places.md`: `createCloudDriveFileSearchHook`, admin-ui 0.21.0+) |
-| "Why does the agent's file search widget not show why a drive file matched?" | `ddd-module-clouddrive-specialist` (agent part → `CloudDriveAgentDriveFileFinderService::applySearchRanking()`, needs ddd-agents with `AgentDriveFile::$rankClass`) |
-| "The DriveFiles cards in a read-only conversation view stay a skeleton for ever: what is missing?" | `ddd-module-clouddrive-specialist` ("endless chat cards" → `useStoreDispatch` / `bindDispatch`, web/README.md) |
+| "Searching the drive for \"auge\" does not find body-eye.png: how do I make short queries also match English file names?" | `ddd-module-clouddrive-specialist` ("query translation" → `references/external-drives-and-search.md` › Query translation by the host: `CloudDrive.settings.search.queryTranslation.model`) |
+| "The drive search never shows did-you-mean, facets or counts of the other places: what does the host need?" | `ddd-module-clouddrive-specialist` ("file search" → Release 2 of the search: drive service 3.10.0+, `placeCounts`, `facets`, `autoCorrect`) |
+| "Why does the agent take about a second per generated picture before it answers, and where is the image prompt kept?" | `ddd-module-clouddrive-specialist` ("image sink" → `references/agent-file-sink.md`: scan wait backoff, calls per file, version comment 2000 characters) |
+| "The agent's findFiles hits show no widget in our drive canvas host: what must we register?" | `ddd-module-clouddrive-specialist` ("hit widget" → web/README.md › registerCloudDriveCanvases: `FileSearchResults`, ddd-agents 2.25.0+, `fileSearchResults`) |
+| "A search hit in a PDF opens at page 1 instead of the matched page: what is needed?" | `ddd-module-clouddrive-specialist` (canvas → `openAtLocation`, `cloudDriveFileCanvasReferenceAt()`, admin-ui 0.22.0+) |

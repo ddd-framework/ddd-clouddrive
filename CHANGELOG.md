@@ -28,7 +28,7 @@
 - **Query translation is off** until `CloudDrive.settings.search.queryTranslation.model` names an AI model of
   mgamadeus/ddd-ai (a cheap, fast one); `languages` (de, en), `maxQueryWords` (3), `deadlineMilliseconds` (300),
   `cacheTtlSeconds` (2592000) in the same block. Without ddd-ai nothing is registered.
-- The new answers need the drive service with search release 2 (ddd-clouddrive-server 3.11.0 or later); against an older
+- The new answers need the drive service with search release 2 (ddd-clouddrive-server 3.10.0 or later); against an older
   service every new field stays null / false and the screen shows what it did before.
 - admin-ui: `correctedQuery`, `isMeaningUncertain`, `translatedTerm` and the two new rank classes have no place in
   `FileSearch` 0.21.0 yet; the mapping carries them as extra fields (a translated term as `meaningMatchText`).
