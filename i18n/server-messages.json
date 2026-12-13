@@ -617,6 +617,14 @@
             ]
         },
         {
+            "key": "it is too large for the malware scan and stays locked until a scan with a higher limit",
+            "text": "it is too large for the malware scan and stays locked until a scan with a higher limit",
+            "hint": "Reason in a note to the agent and the file view, shown when a new file version is above the malware scan limit and its size or the limit is unknown: the version stays locked until the drive scans with a higher limit. Lower case, it continues a sentence.",
+            "origins": [
+                "DriveAgentVersionLocksService::buildTooLargeReason"
+            ]
+        },
+        {
             "key": "it moves into %destination% under the new name %newName%; people of that space (%audience%) see the change",
             "text": "it moves into %destination% under the new name %newName%; people of that space (%audience%) see the change",
             "hint": "Consequence line of the owner's confirmation card when the AI agent wants to move or rename a file in a drive space that people outside the staff can see; the owner confirms or discards it. %destination% is the target folder's path, %newName% the file's new name, %audience% who sees the space; keep the placeholders unchanged.",
