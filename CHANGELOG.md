@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.13.1 (2026-12-13)
 
 ### Filter-only search in every scope
 
