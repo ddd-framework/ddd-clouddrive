@@ -14,7 +14,7 @@ use DDD\Infrastructure\Exceptions\NotFoundException;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A path that does not resolve and ends in a number (`drivespaces/world-1011928/1310`): the refusal says that a file
+ * A path that does not resolve and ends in a number (`drivespaces/team-42/1310`): the refusal says that a file
  * known by its number is `drive/<number>`; the number is never resolved to a node.
  */
 class AgentDrivePathNumberHintTest extends TestCase
@@ -22,10 +22,10 @@ class AgentDrivePathNumberHintTest extends TestCase
     public function testTheHintFollowsAPathEndingInANumberOnly(): void
     {
         self::assertSame(
-            '"drivespaces/world-1011928/1310" does not exist. A file known by its number is `drive/1310`.',
-            CloudDriveAgentDriveStoreService::appendNumberedFileHint('"drivespaces/world-1011928/1310" does not exist.', 'drivespaces/world-1011928/1310/')
+            '"drivespaces/team-42/1310" does not exist. A file known by its number is `drive/1310`.',
+            CloudDriveAgentDriveStoreService::appendNumberedFileHint('"drivespaces/team-42/1310" does not exist.', 'drivespaces/team-42/1310/')
         );
-        foreach (['drivespaces/world-1011928/report-1310.pdf', 'drivespaces/world-1011928', '', '1310a'] as $path) {
+        foreach (['drivespaces/team-42/report-1310.pdf', 'drivespaces/team-42', '', '1310a'] as $path) {
             self::assertSame('refused.', CloudDriveAgentDriveStoreService::appendNumberedFileHint('refused.', $path));
         }
     }
@@ -57,7 +57,7 @@ class AgentDrivePathNumberHintTest extends TestCase
             }
         };
         $agentDrivePath = new AgentDrivePath();
-        $agentDrivePath->argument = 'drivespaces/world-1011928/1310';
+        $agentDrivePath->argument = 'drivespaces/team-42/1310';
         $agentDrivePath->pathInMount = '1310';
         try {
             $storeService->listDriveFiles(new AgentToolCallProvenance(), $agentDrivePath, null, 50);
