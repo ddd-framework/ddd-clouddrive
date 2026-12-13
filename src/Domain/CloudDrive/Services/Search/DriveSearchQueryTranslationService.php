@@ -143,8 +143,11 @@ class DriveSearchQueryTranslationService extends Service
      * the cache under `$query` with the terms of `$query` itself or a short-lived failure. A correction of the service
      * is translated as a query of its own, under its own key ({@see deferTranslationOfCorrection()}), never under the
      * typed query: "zahn" is a real word whose translation "tooth" finds files, "zahl" is not its translation.
+     *
+     * @param string|null $translatedQuery @deprecated ignored since the translation cache v2 (kept so overrides still
+     *     match): the typed query itself is translated
      */
-    public function deferTranslation(string $query): void
+    public function deferTranslation(string $query, ?string $translatedQuery = null): void
     {
         $query = trim((string)preg_replace('/\s+/u', ' ', $query));
         if ($query === '') {
@@ -168,8 +171,13 @@ class DriveSearchQueryTranslationService extends Service
         }
     }
 
-    /** The deferred model call itself (see {@see deferTranslation()}); never throws, clears the in-flight mark */
-    public function translateAfterResponse(string $query): void
+    /**
+     * The deferred model call itself (see {@see deferTranslation()}); never throws, clears the in-flight mark
+     *
+     * @param string|null $translatedQuery @deprecated ignored since the translation cache v2 (kept so overrides still
+     *     match): the typed query itself is translated
+     */
+    public function translateAfterResponse(string $query, ?string $translatedQuery = null): void
     {
         $cacheKey = $this->buildCacheKey($query);
         try {

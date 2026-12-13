@@ -9,8 +9,8 @@
   query and its translations find nothing. "zahn" was searched as "zahl".
 - **fix: a correction's translation is never cached under the typed query.** Only a correction the service applied
   (`correctedQuery`) is translated, under its own key (`DriveSearchQueryTranslationService::deferTranslationOfCorrection()`);
-  never a `didYouMean`. `deferTranslation()` and `translateAfterResponse()` take the query only (a subclass that
-  overrides `translateAfterResponse()` with two parameters must drop the second).
+  never a `didYouMean`. The second parameter of `deferTranslation()` and `translateAfterResponse()`
+  (`$translatedQuery`) is kept for existing overrides but ignored and deprecated: the typed query itself is translated.
 - **fix: answers cached under older rules are not read** (`DriveSearchQueryTranslationService::CACHE_VERSION`, v2: the
   cache key prefix changed, "lernkraten" -> "learning cards|Lernkarten" from 2.10.0 is gone), and cached terms are
   filtered again when read (`DriveSearchQueryTranslationService::filterTranslatedTerms()`: no term equal to the query).
