@@ -306,8 +306,9 @@ purpose, minted with another `APP_SECURITY_JWT_SIGNING_KEY` or before 0.14.0) 40
 NOT_APPLICABLE), `DriveNodeListItem::$previewKinds`, `DriveNodeListItem::$previewVersionId`,
 `DriveNodeListItem::$previewPlaceholder` (a 16-pixel `data:image/webp` picture) and `DriveNodeListItem::$previewWidth` /
 `DriveNodeListItem::$previewHeight`. With READY previews `DriveHostUrlsService::applyPreviewUrlsToListItem()` sets
-`thumbnailUrl` (320 px WebP), `DriveNodeListItem::$tileUrl` (960 px) and `DriveNodeListItem::$previewUrl` (2048 px) for
-the READY kinds: content URLs whose token carries the kind (`DriveContentToken::$derivativeKind`, claim `d`,
+`thumbnailUrl` (320 px WebP; for JPEG, PNG, GIF and WebP only, since a screen opens a file with a thumbnail inline),
+`DriveNodeListItem::$tileUrl` (960 px) and `DriveNodeListItem::$previewUrl` (2048 px; also for HEIC and SVG) for the
+READY kinds: content URLs whose token carries the kind (`DriveContentToken::$derivativeKind`, claim `d`,
 `DriveContentToken::DERIVATIVE_KINDS`: `DriveContentToken::DERIVATIVE_THUMBNAIL`, `DriveContentToken::DERIVATIVE_TILE`,
 `DriveContentToken::DERIVATIVE_PREVIEW`) and the version, minted by `DriveHostUrlsService::mintPreviewUrl()`. Their
 window is `content.previewUrlWindowSeconds` (`DriveHostUrlsService::getPreviewUrlWindowSeconds()`,

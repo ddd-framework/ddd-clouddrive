@@ -152,8 +152,10 @@ class DriveHostUrlsService extends Service
     }
 
     /**
-     * The preview URLs of a list item whose previews are READY: `thumbnailUrl` (THUMBNAIL), `tileUrl` (TILE),
-     * `previewUrl` (PREVIEW), each for the READY kinds only; false (nothing set) for any other item
+     * The preview URLs of a list item whose previews are READY: `tileUrl` (TILE), `previewUrl` (PREVIEW) and, for a
+     * JPEG, PNG, GIF or WebP, `thumbnailUrl` (THUMBNAIL), each for the READY kinds only. A HEIC or SVG picture gets no
+     * `thumbnailUrl` from its previews: a screen takes a thumbnail as "the browser shows this file" and would open its
+     * original inline. False (no thumbnail set) for any other item
      */
     public function applyPreviewUrlsToListItem(DriveNodeListItem $driveNodeListItem): bool
     {
@@ -162,7 +164,7 @@ class DriveHostUrlsService extends Service
         }
         $now = time();
         $previewKinds = $driveNodeListItem->previewKinds;
-        if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true)) {
+        if (in_array(DriveContentToken::DERIVATIVE_THUMBNAIL, $previewKinds, true) && UntrustedContentHeaders::isInlineContentType($driveNodeListItem->contentType)) {
             $driveNodeListItem->thumbnailUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_THUMBNAIL, $now);
         }
         if (in_array(DriveContentToken::DERIVATIVE_TILE, $previewKinds, true)) {
@@ -171,7 +173,7 @@ class DriveHostUrlsService extends Service
         if (in_array(DriveContentToken::DERIVATIVE_PREVIEW, $previewKinds, true)) {
             $driveNodeListItem->previewUrl = $this->mintPreviewUrl($driveNodeListItem->id, $driveNodeListItem->previewVersionId, DriveContentToken::DERIVATIVE_PREVIEW, $now);
         }
-        return $driveNodeListItem->thumbnailUrl !== null;
+        return ($driveNodeListItem->thumbnailUrl ?? null) !== null;
     }
 
     /** Download, inline and thumbnail URLs of every readable file card, and the deep link of every card */

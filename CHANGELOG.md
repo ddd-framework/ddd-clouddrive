@@ -32,7 +32,8 @@
 
 - **feat: previews of pictures.** With a drive service that makes previews, a list item of a released picture carries
   `previewState`, `previewKinds`, `previewVersionId`, `previewPlaceholder`, `previewWidth`, `previewHeight`; with READY
-  previews its `thumbnailUrl` is the 320 px WebP preview and the new `tileUrl` / `previewUrl` the 960 / 2048 px ones
+  previews its `thumbnailUrl` is the 320 px WebP preview (JPEG, PNG, GIF, WebP; a HEIC or SVG picture gets no thumbnail,
+  as before, since a screen would open its original inline) and the new `tileUrl` / `previewUrl` the 960 / 2048 px ones
   (`DriveHostUrlsService::applyPreviewUrlsToListItem()`, `DriveHostUrlsService::mintPreviewUrl()`). A preview URL's token carries the
   kind (`DriveContentToken::$derivativeKind`, claim `d`) and stays the same for half of `content.previewUrlWindowSeconds`
   (default 3600), valid at least that long; the fetch sends `derivative` and `cacheUntil` to E3, so the browser keeps the

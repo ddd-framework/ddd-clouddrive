@@ -424,8 +424,8 @@ export interface DriveNodeListItem {
   isContentUntrusted?: boolean;
   isSystem?: boolean;
   /**
-   * Only for released JPEG, PNG, GIF or WebP; with `previewState` READY the 320 px WebP preview (also for HEIC and SVG),
-   * the same URL for half an hour and cacheable by the browser.
+   * Only for released JPEG, PNG, GIF or WebP; with `previewState` READY the 320 px WebP preview, the same URL for half
+   * an hour and cacheable by the browser.
    */
   thumbnailUrl?: string | null;
   /**
@@ -442,7 +442,7 @@ export interface DriveNodeListItem {
   /** Size of the largest READY preview: reserve the tile's aspect before it loads. */
   previewWidth?: number | null;
   previewHeight?: number | null;
-  /** The 960 px WebP preview (a large tile, a retina grid), when READY. */
+  /** The 960 px WebP preview (a large tile, a retina grid), when READY; also for HEIC and SVG. */
   tileUrl?: string | null;
   /** The 2048 px WebP preview (a lightbox before the original), when READY. */
   previewUrl?: string | null;

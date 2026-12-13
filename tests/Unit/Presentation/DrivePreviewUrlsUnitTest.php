@@ -53,6 +53,16 @@ class DrivePreviewUrlsUnitTest extends TestCase
         $this->assertNull($driveNodeListItem->previewUrl, 'PREVIEW is not READY');
     }
 
+    public function testAHeicPictureGetsItsTileAndPreviewButNoThumbnail(): void
+    {
+        $driveNodeListItem = $this->buildListItem('READY', ['THUMBNAIL', 'TILE', 'PREVIEW']);
+        $driveNodeListItem->contentType = 'image/heic';
+        (new DriveHostUrlsService())->applyToListItem($driveNodeListItem);
+        $this->assertNull($driveNodeListItem->thumbnailUrl, 'a screen would open the original inline');
+        $this->assertSame(DriveContentToken::DERIVATIVE_TILE, $this->readTokenOfUrl((string)$driveNodeListItem->tileUrl)?->derivativeKind);
+        $this->assertSame(DriveContentToken::DERIVATIVE_PREVIEW, $this->readTokenOfUrl((string)$driveNodeListItem->previewUrl)?->derivativeKind);
+    }
+
     public function testItemsWithoutReadyPreviewsKeepTheThumbnailOfTheOriginal(): void
     {
         $driveHostUrlsService = new DriveHostUrlsService();
