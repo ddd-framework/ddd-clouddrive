@@ -105,7 +105,10 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   (`DriveNodeListItem`; the raw cosine similarity of the meaning search, drive service 3.15.0; for tuning, never drawn).
   From 2.15.0 the file search hook passes `orderedBy`, `originalQueryHadNoHits`, the similarities and each hit's
   `translatedTerm` on to the file manager: admin-ui 0.22.0 draws "Showing results for X · Search for Y instead",
-  "Newest first" and "via translation: …" from them; an older admin-ui ignores them.
+  "Newest first" and "via translation: …" from them.
+  From 2.16.0 the raw answers also type `meaningPendingFileCount` (hits whose meaning vectors a backlog still owes)
+  and each hit's `isMeaningPending`, and `skippedStages` may hold `CONTENT` (the content index did not answer, names
+  only); types only: the hook does not map them, a host screen may show "N files are still being read".
   The request builders `search`, `crossSpaceSearch` and `externalSearch` take the type filter as `families` from
   2.14.0 (`DriveSearchFilters.families`, `DriveExternalSearchArg.families`); `kinds` stays.
   Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes

@@ -68,6 +68,9 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   instead", asks counts the service skipped under load once more quietly, asks a filter without words on connected
   drives too, and puts a failure's text into `errorDetail`. Mapping helpers in `cloudDriveFileSearch.ts` (skill
   reference `web-screen-and-places.md`).
+  From 2.16.0 (drive service 3.15.2) the raw answers type `meaningPendingFileCount` and a hit's `isMeaningPending`
+  (its meaning vectors are still owed by a backlog, so it may rank lower by meaning than it will), and `skippedStages`
+  may hold `CONTENT` (the content index did not answer: names only). Types only; the hook does not map them.
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
