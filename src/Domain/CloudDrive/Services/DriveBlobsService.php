@@ -33,6 +33,8 @@ use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 use finfo;
 use Symfony\Contracts\HttpClient\ResponseInterface;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
 /**
  * The bytes of a space in the drive service, seen from the host: reserving an upload (F1, K9 for an EXTERNAL space),
@@ -47,7 +49,7 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
  * @method RemoteDriveBlob getEntityRepoClassInstance()
  * @method RemoteDriveBlobs getEntitySetRepoClassInstance()
  */
-class DriveBlobsService extends EntitiesService
+class DriveBlobsService extends EntitiesService implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface
 {
     use DriveServiceCallsTrait;
 
@@ -699,5 +701,17 @@ class DriveBlobsService extends EntitiesService
         /** @var DriveVersionsService $driveVersionsService */
         $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
         return $driveVersionsService;
+    }
+
+    /** The upload reservations are blobs of the previous scope's drive: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->reset();
+    }
+
+    /** The upload reservations of the previous job: forgotten before a new worker job */
+    public function resetWorkerStateForNewJob(): void
+    {
+        $this->reset();
     }
 }

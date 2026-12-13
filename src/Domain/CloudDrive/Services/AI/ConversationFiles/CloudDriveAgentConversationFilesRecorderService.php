@@ -27,6 +27,8 @@ use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use Throwable;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * The drive's side of the conversation's file list for downloads: the
@@ -42,7 +44,7 @@ use Throwable;
  * dropped for that. The ports' service ({@see \DDD\Domain\AI\Services\Conversations\FileChanges\AgentConversationFilesRecorderService})
  * catches what the write itself throws.
  */
-class CloudDriveAgentConversationFilesRecorderService extends Service implements AgentConversationFilesRecorder
+class CloudDriveAgentConversationFilesRecorderService extends Service implements AgentConversationFilesRecorder, ScopeBoundServiceStateInterface, ResetInterface
 {
     /** @var int The most paths of one slice whose node is looked up by path (the rest keeps its path only) */
     public const int MAX_PATH_LOOKUPS_PER_SLICE = 200;
@@ -308,5 +310,17 @@ class CloudDriveAgentConversationFilesRecorderService extends Service implements
         /** @var DriveNodesService $driveNodesService */
         $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
         return $driveNodesService;
+    }
+
+    /** The operator contexts are keyed by account ids of the scope database: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->operatorContextsByAccountId = [];
+    }
+
+    /** The operator contexts of the previous job: forgotten before a new worker job (the messenger resets services after each message) and a new request of a long-running runtime */
+    public function reset(): void
+    {
+        $this->operatorContextsByAccountId = [];
     }
 }

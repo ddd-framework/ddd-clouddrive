@@ -33,6 +33,8 @@ use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Infrastructure\Untrusted\UnsafeNameCharacters;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * `findFiles` in the mounts of the drive store: a space of ours through the service's node search (C3: name, family,
@@ -50,7 +52,7 @@ use DDD\Infrastructure\Untrusted\UnsafeNameCharacters;
  * ({@see orderFoundFiles()}), whose description is cut and marked `matched by its description`
  * ({@see applyFoundDescription()}); a skipped meaning search is named.
  */
-class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriveFileFinder
+class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriveFileFinder, ScopeBoundServiceStateInterface, ResetInterface
 {
     /**
      * @var array<string, string[]> A findFiles kind → the file families of our drive. TEXT is every file the agent reads
@@ -824,5 +826,17 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
         $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
         return $agentDriveServiceCallsService;
+    }
+
+    /** The prefetched search pages belong to one call of the previous scope: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->resetPrefetch();
+    }
+
+    /** The prefetched search pages belong to one call: forgotten before a new worker job (the messenger resets services after each message) and a new request of a long-running runtime */
+    public function reset(): void
+    {
+        $this->resetPrefetch();
     }
 }

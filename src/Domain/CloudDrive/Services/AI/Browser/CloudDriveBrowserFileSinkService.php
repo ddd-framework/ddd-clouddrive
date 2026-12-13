@@ -39,6 +39,8 @@ use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 use ReflectionClass;
 use stdClass;
 use Throwable;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * The drive's file sink of the agent's browser (registers beside ddd-agents and ddd-agent-browser): files that leave
@@ -75,7 +77,7 @@ use Throwable;
  * scratch drive of an eval case runs SYSTEM `system:browser-sink`. The own drive is found or created by the mount
  * resolver (K2/K1). A host with its own sink overrides this class at the same path; the first sink of the tag wins.
  */
-class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSink
+class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSink, ScopeBoundServiceStateInterface, ResetInterface
 {
     /**
      * @var string One folder segment of a target folder: letters, digits, space, dot, dash, underscore; it may start
@@ -915,5 +917,17 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
         /** @var DriveServiceSettingsService $driveServiceSettingsService */
         $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
         return $driveServiceSettingsService;
+    }
+
+    /** The scan wait budgets are keyed by conversation ids of the scope database: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->scanWaitEndsAtByCallKey = [];
+    }
+
+    /** The scan wait budgets of the previous job: forgotten before a new worker job (the messenger resets services after each message) and a new request of a long-running runtime */
+    public function reset(): void
+    {
+        $this->scanWaitEndsAtByCallKey = [];
     }
 }

@@ -12,12 +12,13 @@ use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use Throwable;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 
 /**
  * The drive service's settings a client needs (L2 `GET /settings`), read once per process and kept for
  * {@see self::CACHE_SECONDS} (a long-running worker sees a changed deployment after that).
  */
-class DriveServiceSettingsService extends Service
+class DriveServiceSettingsService extends Service implements ScopeBoundServiceStateInterface
 {
     public const int CACHE_SECONDS = 600;
 
@@ -192,5 +193,11 @@ class DriveServiceSettingsService extends Service
         /** @var DriveServiceClient $driveServiceClient */
         $driveServiceClient = DDDService::instance()->getService(DriveServiceClient::class);
         return $driveServiceClient;
+    }
+
+    /** The settings the drive service answered for the previous scope (its tenant): read again after a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->reset();
     }
 }

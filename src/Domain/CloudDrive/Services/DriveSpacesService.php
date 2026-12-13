@@ -33,6 +33,8 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use Symfony\Contracts\Service\ResetInterface;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
 /**
  * The spaces of the drive service (contract B1–B4, K1–K5) as the host sees them. Rights are the service's: it answers
@@ -44,7 +46,7 @@ use Symfony\Contracts\Service\ResetInterface;
  * A space is created or found by its key (`spaceKey`, unique) in SYSTEM mode (K1, K2): the host decides that the
  * space may exist, as 0.9's `createSpace()` did with the rights switched off.
  */
-class DriveSpacesService extends EntitiesService implements ResetInterface
+class DriveSpacesService extends EntitiesService implements ResetInterface, ScopeBoundServiceStateInterface, WorkerStateResetterInterface
 {
     use DriveServiceCallsTrait;
 
@@ -181,7 +183,7 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         };
     }
 
-    /** A Messenger job starts as the staff (a host's job reset calls this; Core's worker-state reset interface comes with a later Core) */
+    /** A Messenger job starts as the staff (Core's worker-state reset runs it before every job) */
     public function resetWorkerStateForNewJob(): void
     {
         $this->getDriveCallContextsService()->setCurrentAudience(DriveSpace::AUDIENCE_INTERNAL);
@@ -1261,5 +1263,11 @@ class DriveSpacesService extends EntitiesService implements ResetInterface
         /** @var DriveServiceSettingsService $driveServiceSettingsService */
         $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
         return $driveServiceSettingsService;
+    }
+
+    /** The labels and space offers of the previous scope: forgotten on a scope switch, the caller is the staff again */
+    public function resetStateForScopeChange(): void
+    {
+        $this->reset();
     }
 }

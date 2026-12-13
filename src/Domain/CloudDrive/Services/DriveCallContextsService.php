@@ -9,6 +9,8 @@ use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
 /**
  * Builds the call context of the current call, fresh for every call:
@@ -22,7 +24,7 @@ use DDD\Infrastructure\Services\Service;
  *
  * Worker handlers call {@see self::reset()} between jobs; nothing here outlives a call except the two stacks.
  */
-class DriveCallContextsService extends Service
+class DriveCallContextsService extends Service implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface
 {
     public const string DEFAULT_SYSTEM_JOB = 'host';
 
@@ -217,5 +219,17 @@ class DriveCallContextsService extends Service
         /** @var DriveCallContextProvider $driveCallContextProvider */
         $driveCallContextProvider = DDDService::instance()->getService(DriveCallContextProviderService::class);
         return $driveCallContextProvider;
+    }
+
+    /** The contexts, audiences and the operator behind an agent of the previous scope: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->reset();
+    }
+
+    /** A new worker job starts without a context, audience or operator of the previous job */
+    public function resetWorkerStateForNewJob(): void
+    {
+        $this->reset();
     }
 }

@@ -103,6 +103,8 @@ use DDD\Infrastructure\ObjectStorage\ObjectStorageUploadedPart;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use Throwable;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
 /**
  * An EXTERNAL space (a released root of a drive connection) for a person in the file manager: the spaces with their
@@ -116,7 +118,7 @@ use Throwable;
  * `runPersonStep` (the level of the operation, roots, stage guard, audit; the person's click is the yes). The mirror
  * and the blobs are system rows: they are written with the rights switched off after that check.
  */
-class ExternalDriveAdminService extends Service
+class ExternalDriveAdminService extends Service implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface
 {
     public const int DEFAULT_CHILDREN_LIMIT = 200;
 
@@ -3452,5 +3454,17 @@ class ExternalDriveAdminService extends Service
     {
         return [$childItem->isFolder() ? 0 : 1, mb_strtolower((string)$childItem->displayName), (int)$childItem->id]
             <=> [$otherChildItem->isFolder() ? 0 : 1, mb_strtolower((string)$otherChildItem->displayName), (int)$otherChildItem->id];
+    }
+
+    /** The mount names are keyed by account ids of the scope database: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->agentMountNamesByAccountId = [];
+    }
+
+    /** The mount names of the previous job: forgotten before a new worker job */
+    public function resetWorkerStateForNewJob(): void
+    {
+        $this->agentMountNamesByAccountId = [];
     }
 }

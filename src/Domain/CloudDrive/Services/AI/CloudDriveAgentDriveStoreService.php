@@ -57,6 +57,8 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use Exception;
 use Throwable;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * The cloud drive behind the agent's drive mounts (`ddd-agents`' {@see AgentDriveStore}): the agent space's own drive
@@ -68,7 +70,7 @@ use Throwable;
  * Drive → Drive saves F7 with the stale-base check over D1 + D5; saves from other sources through the host's import
  * (C9 + F1/F3/F5); content D4 (`recordsAgentRead`); the transfer source D5.
  */
-class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget, AgentDriveFolderTarget
+class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStore, AgentDriveFileContentReader, AgentDriveTransferTarget, AgentDriveFolderTarget, ScopeBoundServiceStateInterface, ResetInterface
 {
     /** @var string The state of content of a third party ({@see AgentDriveFile::STATE_WRITTEN_BY_THIRD_PARTY}, also before 0.40.0) */
     public const string WRITTEN_BY_THIRD_PARTY_STATE = 'written by a third party';
@@ -1594,5 +1596,25 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         /** @var DriveHostUrlsService $driveHostUrlsService */
         $driveHostUrlsService = DDDService::instance()->getService(DriveHostUrlsService::class);
         return $driveHostUrlsService;
+    }
+
+    /** The mounts and scan states of the last call belong to the previous scope: forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->forgetStateOfCalls();
+    }
+
+    /** The mounts and scan states of the last call: forgotten before a new worker job (the messenger resets services after each message) and a new request of a long-running runtime */
+    public function reset(): void
+    {
+        $this->forgetStateOfCalls();
+    }
+
+    /** Forgets the mounts and scan states remembered for the last call */
+    protected function forgetStateOfCalls(): void
+    {
+        $this->prefetchedScanStatusesByVersionId = [];
+        $this->lastMountsCallProvenance = null;
+        $this->mountsOfLastCall = null;
     }
 }

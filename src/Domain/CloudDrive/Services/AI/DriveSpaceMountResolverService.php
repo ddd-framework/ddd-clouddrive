@@ -17,6 +17,8 @@ use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
+use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
 /**
  * Which spaces the sandbox of an agent space works on: its own drive (the workspace itself) and the further spaces
@@ -31,7 +33,7 @@ use DDD\Infrastructure\Services\Service;
  *   `agentDrive:account:<id>`): the account holds READ and WRITE on it through the provider's own-drive grant;
  * - every library space (`spaceKind` library) the caller may read (B4) is mounted read-only.
  */
-class DriveSpaceMountResolverService extends Service
+class DriveSpaceMountResolverService extends Service implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface
 {
     public const string LIBRARY_SPACE_KIND = 'library';
 
@@ -241,5 +243,17 @@ class DriveSpaceMountResolverService extends Service
         /** @var DriveCallContextsService $driveCallContextsService */
         $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
         return $driveCallContextsService;
+    }
+
+    /** The own drives found are rows of the scope database (keyed by agent space id): forgotten on a scope switch */
+    public function resetStateForScopeChange(): void
+    {
+        $this->reset();
+    }
+
+    /** A new worker job looks its own drives up again */
+    public function resetWorkerStateForNewJob(): void
+    {
+        $this->reset();
     }
 }

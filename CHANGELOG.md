@@ -31,6 +31,20 @@
   after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it
   off) and `readMemoSecondsByRoute` (route template → seconds; 0 removes a route). A host that knows of a change
   made elsewhere calls `DriveServiceClient::forgetReadMemo()`.
+- **Rights in the read memo:** a grant or right revoked by another process (another pod, the admin screen of another
+  host process, the service itself) can still answer from the memo for up to 3 s (nodes, paths) or 10 s (spaces, space
+  queries, space keys, working copies), and only to the same principal with the same audience and grants it was read
+  for: the memo never answers another principal, tenant or database scope. A revoke made through this process empties
+  the memo at once. A host that needs every read checked against the service's current rights sets
+  `CloudDrive.settings.service.readMemoEnabled` to `false` (the strict mode); `readMemoSecondsByRoute` shortens single
+  routes.
+- **Process state reset on a scope switch and per job:** a worker that switches database scopes (Core's
+  `EntityManagerFactory::setActiveScope()`) now empties the drive caches keyed by ids of the scope database or of the
+  tenant's drive (own drives by agent space, operator contexts and mount names by account, scan wait budgets, upload
+  reservations, the call contexts and the operator behind an agent, the drive service's settings, space labels and
+  offers, the agent's prefetched pages and remembered mounts); before, they could answer the next tenant's job with
+  the same ids. The same caches are emptied before each Messenger job. Classified in
+  `config/process-state-classification.php`, enforced by `tests/ProcessStateInventoryTest.php`.
 - **Route template of a working copy by key:** `DriveServiceClient::buildRouteTemplate()` names
   `PUT /spaces/{id}/workingCopies/<key>` as `PUT /spaces/{id}/workingCopies/{key}` (the request budget's message and
   the counts).
