@@ -14,6 +14,7 @@ import {
   driveEventViewOf,
   driveFileItemsOf,
   driveFileViewOf,
+  driveTileSourcesOf,
   driveFolderViewsOf,
   driveScanStatusOf,
   driveVersionViewOf,
@@ -21,7 +22,7 @@ import {
   groupDriveSpaces,
   nextDriveListLimit,
 } from './driveFileMapping.ts';
-import type { DriveNodeBulkResult, DriveNodeListItem, DriveSpaceListItem } from '../types.ts';
+import type { DriveNodeBulkResult, DriveNodeListItem, DrivePreviewKind, DriveSpaceListItem } from '../types.ts';
 import { driveReasonTextOf } from './driveReasonTexts.ts';
 
 const ROOT = 10;
@@ -73,6 +74,31 @@ describe('drive payloads as file manager views', () => {
     assert.equal(heic.tileUrl, '/c/tile', 'the service\'s tile picture');
     assert.equal(heic.previewUrl, '/c/preview');
     assert.equal('tileUrl' in driveFileViewOf(file({ name: 'photo.png' }), ROOT), false, 'an older server: no tile picture');
+  });
+
+  it('gives the grid the sizes of a picture\'s tile only for READY previews of both kinds', () => {
+    const ready = { previewState: 'READY' as const, previewKinds: ['THUMBNAIL', 'TILE', 'PREVIEW'] as DrivePreviewKind[], thumbnailUrl: '/c/thumb', tileUrl: '/c/tile' };
+    const landscape = driveFileViewOf(file({ name: 'photo.jpg', ...ready, previewWidth: 2048, previewHeight: 1536 }), ROOT) as unknown as Record<string, unknown>;
+    assert.deepEqual(landscape.tileSources, [
+      { url: '/c/thumb', width: 320, height: 240 },
+      { url: '/c/tile', width: 960, height: 720 },
+    ]);
+    const portrait = driveTileSourcesOf({ ...ready, previewWidth: 1080, previewHeight: 1920 });
+    assert.deepEqual(portrait, [
+      { url: '/c/thumb', width: 180, height: 320 },
+      { url: '/c/tile', width: 540, height: 960 },
+    ]);
+    // a small picture is never enlarged: both kinds have its size
+    assert.deepEqual(driveTileSourcesOf({ ...ready, previewWidth: 300, previewHeight: 200 }), [
+      { url: '/c/thumb', width: 300, height: 200 },
+      { url: '/c/tile', width: 300, height: 200 },
+    ]);
+    // thumbnailUrl may be the original when the THUMBNAIL preview is not READY: no sizes then
+    assert.equal(driveTileSourcesOf({ ...ready, previewKinds: ['TILE'], previewWidth: 2048, previewHeight: 1536 }), null);
+    assert.equal(driveTileSourcesOf({ ...ready, previewState: 'PENDING', previewWidth: 2048, previewHeight: 1536 }), null);
+    assert.equal(driveTileSourcesOf({ ...ready, previewWidth: null, previewHeight: 1536 }), null);
+    assert.equal(driveTileSourcesOf({ ...ready, thumbnailUrl: null, previewWidth: 2048, previewHeight: 1536 }), null, 'a HEIC has no thumbnailUrl');
+    assert.equal('tileSources' in driveFileViewOf(file({ name: 'photo.png' }), ROOT), false, 'an older server: no sizes');
   });
 
   it('derives the family and extension when the server sends none', () => {

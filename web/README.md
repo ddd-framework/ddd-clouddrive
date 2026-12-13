@@ -55,7 +55,10 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
   list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason
   (`driveNewestVersionReasonOf()`). Pictures with READY previews hand `tileUrl` / `previewUrl` (`DrivePreviewState`)
-  on to the file manager. A file manager that does not read these fields yet ignores them.
+  on to the file manager, and with READY THUMBNAIL and TILE previews also their sizes as `tileSources`
+  (`driveTileSourcesOf()` → `DriveTileSource[]`: pixel sizes from `previewWidth` x `previewHeight` and `DRIVE_PREVIEW_LONG_EDGES`, 320 and
+  960), so a grid tile draws `srcset` and a small tile loads the thumbnail (`@mgamadeus/ddd-admin-ui` with
+  `FileView.tileSources`). A file manager that does not read these fields yet ignores them.
 - A partner mount: `createCloudDriveApi({ baseApi, apiPrefix: <partner prefix>, audience: 'shared' })`.
 - Since 0.10 the backend is the client of the drive service: answers name people by principal keys
   (`createdByPrincipalKey`, `authorPrincipalKey`, `onBehalfOfPrincipalKey`, … as `account:<id>` / `system:<job>`)

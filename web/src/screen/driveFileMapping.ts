@@ -119,6 +119,41 @@ export const driveNewestVersionReasonOf = (
   };
 };
 
+/**
+ * The long edges in pixels of the previews the drive server makes by default (`derivatives.kinds` of
+ * ddd-clouddrive-server): THUMBNAIL 320, TILE 960. A picture smaller than an edge keeps its size (never enlarged).
+ */
+export const DRIVE_PREVIEW_LONG_EDGES = { THUMBNAIL: 320, TILE: 960 } as const;
+
+/** One size of a tile picture as `FileView.tileSources` of @mgamadeus/ddd-admin-ui takes it. */
+export interface DriveTileSource {
+  url: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * The sizes of a picture's tile for the grid's `srcset` (`FileView.tileSources`): its THUMBNAIL and its TILE preview
+ * with their pixel sizes, from the aspect of `previewWidth` x `previewHeight` and {@link DRIVE_PREVIEW_LONG_EDGES}.
+ * Only when the previews are READY with both kinds: `thumbnailUrl` is then the THUMBNAIL preview, never the original.
+ * Null otherwise (the tile draws `tileUrl` alone).
+ */
+export const driveTileSourcesOf = (
+  item: Pick<DriveNodeListItem, 'thumbnailUrl' | 'tileUrl' | 'previewState' | 'previewKinds' | 'previewWidth' | 'previewHeight'>
+): DriveTileSource[] | null => {
+  const { thumbnailUrl, tileUrl, previewWidth, previewHeight } = item;
+  const previewKinds = item.previewKinds ?? [];
+  if (item.previewState !== 'READY' || !thumbnailUrl || !tileUrl || !previewKinds.includes('THUMBNAIL') || !previewKinds.includes('TILE')) return null;
+  if (!previewWidth || !previewHeight || previewWidth <= 0 || previewHeight <= 0) return null;
+  const sizeOf = (url: string, longEdge: number): DriveTileSource => {
+    const scale = Math.min(1, longEdge / Math.max(previewWidth, previewHeight));
+    return { url, width: Math.max(1, Math.round(previewWidth * scale)), height: Math.max(1, Math.round(previewHeight * scale)) };
+  };
+  return [sizeOf(thumbnailUrl, DRIVE_PREVIEW_LONG_EDGES.THUMBNAIL), sizeOf(tileUrl, DRIVE_PREVIEW_LONG_EDGES.TILE)];
+};
+
+const tileSourcesFieldOf = (tileSources: DriveTileSource[] | null): { tileSources?: DriveTileSource[] } => (tileSources ? { tileSources } : {});
+
 /** A file of the drive as a `FileView` (trash facts included when present; a trashed folder is marked `isFolder`). */
 export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | null | undefined): FileView => ({
   id: item.id,
@@ -142,6 +177,8 @@ export const driveFileViewOf = (item: DriveNodeListItem, rootNodeId: number | nu
   thumbnailUrl: item.thumbnailUrl ?? null,
   // the service's pictures of a picture (@mgamadeus/ddd-admin-ui with tileUrl / previewUrl; an older file manager ignores them)
   ...(item.tileUrl ? { tileUrl: item.tileUrl } : {}),
+  // the sizes of the tile picture for srcset (@mgamadeus/ddd-admin-ui with tileSources; an older file manager ignores them)
+  ...tileSourcesFieldOf(driveTileSourcesOf(item)),
   ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
   ...(item.hasPdfRendition === true ? { hasPdfRendition: true } : {}),
   ...(item.hasSanitizedImage === true ? { hasSanitizedImage: true } : {}),

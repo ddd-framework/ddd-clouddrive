@@ -26,6 +26,8 @@ export {
   driveFamilyOf,
   driveFileItemsOf,
   driveFileViewOf,
+  driveTileSourcesOf,
+  DRIVE_PREVIEW_LONG_EDGES,
   driveFolderIdOf,
   driveFolderViewsOf,
   driveLocationMissOf,
@@ -40,7 +42,7 @@ export {
   groupDriveSpaces,
   nextDriveListLimit,
 } from './driveFileMapping.ts';
-export type { DriveEmptyTrashOutcome, DriveSpaceGroup } from './driveFileMapping.ts';
+export type { DriveEmptyTrashOutcome, DriveSpaceGroup, DriveTileSource } from './driveFileMapping.ts';
 // Spaces offered before they exist (the viewer's own space): area key `offer:<key>`, created on the first open.
 export {
   DRIVE_SPACE_OFFER_AREA_KEY_PREFIX,
