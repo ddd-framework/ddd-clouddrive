@@ -57,6 +57,28 @@ class AgentDriveFinderContentSearchTest extends TestCase
         }
     }
 
+    public function testAnAnswerWithItemsOnlyGetsItsNodesFromTheItems(): void
+    {
+        $driveNodeListPage = new DriveNodeListPage();
+        $driveNodeListPage->driveNodes = new DriveNodes();
+        $driveNodeListPage->items = new DriveNodeListItems();
+        $driveNodeListItem = new DriveNodeListItem();
+        $driveNodeListItem->id = 9;
+        $driveNodeListItem->name = 'lease.pdf';
+        $driveNodeListItem->sizeBytes = 2048;
+        $driveNodeListItem->versionNumber = 2;
+        $driveNodeListItem->contentType = 'application/pdf';
+        $driveNodeListPage->items->add($driveNodeListItem);
+
+        CloudDriveAgentDriveFileFinderService::fillNodesOfItems($driveNodeListPage);
+
+        $driveNode = $driveNodeListPage->driveNodes->first();
+        self::assertSame(9, (int)$driveNode->id);
+        self::assertSame(2048, $driveNode->sizeBytes);
+        self::assertSame(2, $driveNode->versionNumber);
+        self::assertSame('application/pdf', $driveNode->contentType);
+    }
+
     protected function buildFinder(bool $isContentSearchAvailable): CloudDriveAgentDriveFileFinderService
     {
         $driveServiceCallsService = new class extends AgentDriveServiceCallsService {

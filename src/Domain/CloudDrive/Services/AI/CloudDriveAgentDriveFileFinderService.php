@@ -21,6 +21,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
+use DDD\Domain\CloudDrive\Services\DriveNodesService;
 use DDD\Domain\CloudDrive\Services\DriveSearchService;
 use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -144,6 +145,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $searchParameters['inContent'] = $nameQuery !== '' ? true : null;
         $agentDriveServiceCallsService = $this->getAgentDriveServiceCallsService();
         $driveNodeListPage = $agentDriveServiceCallsService->searchSpace((int)$driveSpace->id, $searchParameters);
+        static::fillNodesOfItems($driveNodeListPage);
         $this->rerankContentHits($nameQuery, $driveNodeListPage);
         $foundNodes = $driveNodeListPage->driveNodes;
         $nextContinuation = $driveNodeListPage->nextContinuation;
@@ -189,6 +191,24 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $driveSearchService = DDDService::instance()->getService(DriveSearchService::class);
         $driveNodeListPage->items = $driveSearchService->rerankContentHitsWhenDue($query, true, true, $driveNodeListPage->items);
         $driveSearchService->orderNodesLikeItems($driveNodeListPage->driveNodes, $driveNodeListPage->items);
+    }
+
+    /**
+     * A content search of a drive service that answers its hits as items only (no `driveNodes`): the nodes built from
+     * the items, in their order ({@see DriveNodesService::buildNodeOfListItem()} with type, size and version).
+     */
+    public static function fillNodesOfItems(DriveNodeListPage $driveNodeListPage): void
+    {
+        if ($driveNodeListPage->driveNodes->count() > 0 || $driveNodeListPage->items->count() === 0) {
+            return;
+        }
+        foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
+            $driveNode = DriveNodesService::buildNodeOfListItem($driveNodeListItem);
+            $driveNode->contentType = $driveNodeListItem->contentType;
+            $driveNode->versionNumber = $driveNodeListItem->versionNumber;
+            $driveNode->sizeBytes = $driveNodeListItem->sizeBytes;
+            $driveNodeListPage->driveNodes->add($driveNode);
+        }
     }
 
     /**

@@ -775,7 +775,7 @@ rerank when installed (setting `CloudDrive.settings.search.rerankContentHits`, d
 index names `inContent` in `unsupportedFilters`. `GET /search` never covers connected drives (the screen asks each
 usable one itself). The screen shows a content hit's passage (with its page) under the file; the agent's `findFiles`
 sends `inContent` with words, too, reranks the same way and shows the passage on the hit's line
-(`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`).
+(`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`; an answer with items only gets its nodes from them, `CloudDriveAgentDriveFileFinderService::fillNodesOfItems()`).
 
 ## Agent part (with mgamadeus/ddd-agents)
 
