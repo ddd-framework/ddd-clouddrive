@@ -11,6 +11,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFiles;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMount;
 use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
+use DDD\Domain\AI\Entities\Drives\AgentDriveTextRanges;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
@@ -20,6 +21,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveTextRanges;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAgentStoreService;
@@ -241,6 +243,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         static::orderFoundFiles($agentDriveFindResult->agentDriveFiles, $tierByFileObjectId);
         $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
         $agentDriveFindResult->continuation = $nextContinuation;
+        if (property_exists($agentDriveFindResult, 'belowCutCount')) {
+            $agentDriveFindResult->belowCutCount = $driveNodeListPage->belowCutCount;
+            $agentDriveFindResult->scope = $driveNodeListPage->scopeKind;
+        }
         static::applySearchNotes(
             $agentDriveFindResult,
             static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped),
@@ -297,6 +303,41 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $agentDriveFile->matchedBy = $matchedBy;
         $agentDriveFile->matchedPassage = $driveNodeListItem->hasPassage() ? $driveNodeListItem->passage : null;
         $agentDriveFile->matchedPage = $driveNodeListItem->page;
+        static::applySearchRanking($agentDriveFile, $driveNodeListItem);
+    }
+
+    /**
+     * Why and where a search hit matched, for the file search widget (ddd-agents with `AgentDriveFile::$rankClass`;
+     * with an older one nothing is set): rank class and score, the matched part, page kind and line, the marked ranges
+     * of name and passage (UTF-16 code units), the below-the-cut mark and the caption part a picture matched by.
+     */
+    public static function applySearchRanking(AgentDriveFile $agentDriveFile, ?DriveNodeListItem $driveNodeListItem): void
+    {
+        if ($driveNodeListItem === null || !property_exists($agentDriveFile, 'rankClass')) {
+            return;
+        }
+        $agentDriveFile->rankClass = in_array($driveNodeListItem->rankClass, DriveNodeListItem::RANK_CLASSES, true) ? $driveNodeListItem->rankClass : null;
+        $agentDriveFile->searchScore = $driveNodeListItem->searchScore;
+        $agentDriveFile->matchedPart = $driveNodeListItem->matchedPart;
+        $agentDriveFile->matchedPageKind = $driveNodeListItem->page !== null ? $driveNodeListItem->pageKind : null;
+        $agentDriveFile->matchedLine = $driveNodeListItem->line;
+        $agentDriveFile->isBelowCut = $driveNodeListItem->isBelowCut;
+        $agentDriveFile->meaningMatchText = $driveNodeListItem->meaningMatchText;
+        $agentDriveFile->nameHighlights = static::buildAgentDriveTextRanges($driveNodeListItem->nameHighlights);
+        $agentDriveFile->passageHighlights = $agentDriveFile->matchedPassage !== null ? static::buildAgentDriveTextRanges($driveNodeListItem->passageHighlights) : null;
+    }
+
+    /** The marked ranges of the drive answer as ddd-agents' ranges; null for none */
+    protected static function buildAgentDriveTextRanges(?DriveTextRanges $driveTextRanges): ?AgentDriveTextRanges
+    {
+        if ($driveTextRanges === null || $driveTextRanges->count() === 0 || !class_exists(AgentDriveTextRanges::class)) {
+            return null;
+        }
+        $ranges = [];
+        foreach ($driveTextRanges->getElements() as $driveTextRange) {
+            $ranges[] = ['start' => $driveTextRange->start, 'length' => $driveTextRange->length];
+        }
+        return AgentDriveTextRanges::fromRanges($ranges);
     }
 
     /**

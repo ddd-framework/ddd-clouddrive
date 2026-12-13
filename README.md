@@ -803,6 +803,12 @@ index names `inContent` in `unsupportedFilters`. `GET /search` never covers conn
 usable one itself). The screen shows a content hit's passage (with its page) under the file; the agent's `findFiles`
 sends `inContent` with words, too, reranks with the same rerank (once per call, below) and shows the passage on the hit's line
 (`CloudDriveAgentDriveFileFinderService::applyContentMatches()`, ddd-agents with `AgentDriveFile::$matchedPassage`; an answer with items only gets its nodes from them, `CloudDriveAgentDriveFileFinderService::fillNodesOfItems()`).
+For ddd-agents' file search widget each hit also carries why and where it matched
+(`CloudDriveAgentDriveFileFinderService::applySearchRanking()`, ddd-agents with `AgentDriveFile::$rankClass`: rank
+class and score, matched part, page kind and line, the marked ranges of name and passage, `isBelowCut`, the caption
+part of a picture), and the place's answer its count of weaker hits and what it covered
+(`DriveNodeListPage::$belowCutCount`, `DriveNodeListPage::$scopeKind`, passed on as `AgentDriveFindResult::$belowCutCount`
+and `$scope`).
 For the agent the spaces are searched side by side and reranked once per call, weak hits are left out and counted
 (content hits the rerank judged below `CloudDrive.settings.search.agentMinRerankScore`, default 0.5; never a name hit,
 never a hit without a rerank score),

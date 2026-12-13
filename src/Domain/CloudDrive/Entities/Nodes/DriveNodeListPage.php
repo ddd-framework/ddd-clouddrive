@@ -41,6 +41,18 @@ class DriveNodeListPage extends ValueObject
      */
     public bool $isMeaningSkipped = false;
 
+    /**
+     * @var int A content search: the weaker hits below the service's quality cut, left out of the page and counted
+     *     (`belowCutCount`); 0 without cut and from a service that does not send it
+     */
+    public int $belowCutCount = 0;
+
+    /**
+     * @var string|null What the search covered (`scope.kind`: {@see DriveSearchScope::KINDS}, FOLDER, SPACE, ALL_SPACES,
+     *     CONNECTED_DRIVE); null from a service that does not send it
+     */
+    public ?string $scopeKind = null;
+
     public function __construct()
     {
         $this->driveNodes = new DriveNodes();

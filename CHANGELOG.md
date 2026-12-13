@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Agents: the file search widget reads why each hit matched
+
+- **feat: `findFiles` passes the ranked answer on.** Each hit of a drive search carries its rank class and score, the
+  matched part, page kind and line, the marked ranges of name and passage (UTF-16 code units), `isBelowCut` and the
+  caption part of a picture (`CloudDriveAgentDriveFileFinderService::applySearchRanking()`); each place its count of
+  weaker hits below the quality cut and what it covered (`DriveNodeListPage::$belowCutCount`, `$scopeKind`). ddd-agents
+  shows them in its `FileSearchResults` widget.
+- **Host notes:** nothing to change. Needs the next ddd-agents release (`AgentDriveFile::$rankClass`); with an older
+  one the fields are not set and `findFiles` answers as before.
+
 ### Agents: DriveFiles cards outside the agent window
 
 - **fix(web): the cards no longer wait for ever for a store.** A read of `createCloudDriveCardsSource` waited until

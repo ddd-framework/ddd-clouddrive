@@ -14,6 +14,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
@@ -181,6 +182,9 @@ class AgentDriveServiceCallsService extends Service
         $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $driveNodeListPage->isMeaningSkipped = DriveSearchService::isMeaningSkippedInAnswer($driveServiceResponse);
+        $driveNodeListPage->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
+        $driveSearchScope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
+        $driveNodeListPage->scopeKind = $driveSearchScope instanceof DriveSearchScope ? $driveSearchScope->kind : null;
         $nextContinuation = $driveServiceResponse->get('nextContinuation') ?? $driveServiceResponse->get('nextCursor');
         $driveNodeListPage->nextContinuation = is_string($nextContinuation) && $nextContinuation !== '' ? $nextContinuation : null;
         $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;
