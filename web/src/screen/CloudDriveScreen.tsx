@@ -3,7 +3,7 @@
 import { FlaskRound, Plus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { FILE_NAVIGATOR_ICON_CLASS, FILE_NAVIGATOR_ROW_CLASS, FileManager, type FileAreaIconKind, type FileAreaMaintenanceSlotProps, type FileAreaSearchOptions, type FileAreaSettingsSlotProps } from '@mgamadeus/ddd-admin-ui/files';
+import { FILE_NAVIGATOR_ICON_CLASS, FILE_NAVIGATOR_ROW_CLASS, FileManager, type FileAreaIconKind, type FileAreaMaintenanceSlotProps, type FileAreaSearchOptions, type FileAreaSettingsSlotProps, type FileSearchOptions } from '@mgamadeus/ddd-admin-ui/files';
 import type { CodeHighlighterLoader, MarkdownFileRenderer, PdfJsLoader } from '@mgamadeus/ddd-admin-ui/files';
 import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { EntityDrawerUrlAdapter } from '@mgamadeus/ddd-admin-ui/logic/pure';
@@ -152,6 +152,12 @@ export interface CloudDriveScreenProps {
    * one locked with its source (`titleLockOf`). A host `renderAreaSettings` wins. Keep the object stable.
    */
   spaceSettings?: CloudDriveSpaceSettingsOptions;
+  /**
+   * Options of the file search box besides its data hook (which the screen sets): `assistantName` ("Ask Mia"),
+   * `onAsk`, `askLabel`, `showErrorDetails`, `onOpenPlace`, … of `FileSearchOptions` (admin-ui `./files`). Keep the object
+   * stable.
+   */
+  fileSearch?: Omit<FileSearchOptions, 'useFileSearch'>;
 }
 
 /**
@@ -192,6 +198,7 @@ export const CloudDriveScreen = ({
   onIncludeHiddenSpacesChange,
   spaceHead,
   spaceSettings,
+  fileSearch,
 }: CloudDriveScreenProps) => {
   const { t } = useTranslate();
   const LinkComponent = useLinkComponent();
@@ -421,8 +428,8 @@ export const CloudDriveScreen = ({
   fileSearchContextRef.current = { spaces: spaceItems ?? [] };
   const useFileSearch = useMemo(() => createCloudDriveFileSearchHook(api, fileSearchContextRef), [api]);
   const fileSearchProps = useMemo(
-    () => (areaSearch ? { search: { useFileSearch, ...(listsExternalDrives ? { connectedDrives: { label: externalGroupLabel } } : {}) } } : {}),
-    [areaSearch, useFileSearch, listsExternalDrives, externalGroupLabel]
+    () => (areaSearch ? { search: { ...fileSearch, useFileSearch, ...(listsExternalDrives ? { connectedDrives: { label: externalGroupLabel } } : {}) } } : {}),
+    [areaSearch, useFileSearch, listsExternalDrives, externalGroupLabel, fileSearch]
   );
   const places = useMemo(
     () => (placeNavigator ? cloudDrivePlacesOf(placeSpaceItems ?? [], connections, placeNavigator.pinnedDisplayGroups, placeNavigator.displayGroupIcons) : null),

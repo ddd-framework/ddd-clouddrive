@@ -70,7 +70,8 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `cloudDriveSearchGroupsOf()`, `driveSearchFiltersOf()`.
 - **File search** (`createCloudDriveFileSearchHook(api, contextRef)`, passed as `FileManagerProps.search` of
   admin-ui's `FileSearch`, since 0.21.0, the floor is 0.22.0): one field over names,
-  content and meaning, the place as tabs. Only the place of the list is asked: the open folder with its subfolders and
+  content and meaning, the place as tabs. The host passes the box's other options (`assistantName`, `onAsk`,
+  `askLabel`, `showErrorDetails`, … of `FileSearchOptions`) as `CloudDriveScreenProps.fileSearch`; the screen sets the data hook. Only the place of the list is asked: the open folder with its subfolders and
   the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive
   holds back nothing, its Retry stands at the list and its text is `errorDetail`, behind an admin's "Details"). Pure mapping in `cloudDriveFileSearch.ts`:

@@ -35,7 +35,7 @@ export const uploadSender: DriveUploadSender = { putContent: async () => undefin
 export const send: typeof sendDriveUpload = sendDriveUpload;
 registerDriveFileCardsSource(cardsSource);
 
-export const screenProps: CloudDriveScreenProps = { api: cloudDriveApi };
+export const screenProps: CloudDriveScreenProps = { api: cloudDriveApi, fileSearch: { assistantName: 'Mia' } };
 export const screen = CloudDriveScreen;
 export const adapterHook = useCloudDriveFileAdapter;
 export const spaceKey: string = CLOUD_DRIVE_URL_KEYS.area;

@@ -68,6 +68,8 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   instead", asks counts the service skipped under load once more quietly, asks a filter without words on connected
   drives too, and puts a failure's text into `errorDetail`. Mapping helpers in `cloudDriveFileSearch.ts` (skill
   reference `web-screen-and-places.md`).
+- `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
+  `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
   list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason

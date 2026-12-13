@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### The host sets the file search box's options
+
+- **feat: `CloudDriveScreenProps.fileSearch`** (`Omit<FileSearchOptions, 'useFileSearch'>`): `assistantName` (the button reads "Ask Mia"), `onAsk`, `askLabel`, `showErrorDetails` and the other options of admin-ui's file search box reach it through the drive screen; the screen keeps setting the data hook and the connected drives.
+
 ## 2.15.0 (2026-12-13)
 
 ### Search parts are required in the API schema
