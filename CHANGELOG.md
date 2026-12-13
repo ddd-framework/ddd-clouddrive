@@ -18,6 +18,20 @@
   AI picture's provenance there (model, kind, whole prompt), not in the searched description.
 - **Host notes:** nothing to change.
 
+### Agents: the file search widget in the drive canvases
+
+- **feat(web): `registerCloudDriveCanvases` registers ddd-agents' `FileSearchResults` widget** (the hits of
+  `findFiles`; `registerCloudDriveFileSearchResults()` alone; option `fileSearchResults`, default `true`): a host that
+  shows the drive in the canvas shows the hits without a call of its own. A widget of that name already registered is
+  kept; a ddd-agents before 2.25.0 registers nothing.
+- **feat(web): a search hit opens at its place.** The store opener reads `DriveFileCard.openAtLocation` into the file
+  canvas reference (`drive/812/at/page-3`; `cloudDriveFileCanvasReferenceAt()`, `splitCloudDriveFileCanvasReference()`,
+  `cloudDriveFileLocationOf()`, type `CloudDriveFileLocation`) and the file canvas passes it to `FileViewer` `openAt`:
+  a PDF at the page, a presentation at the slide, a text at the line; a sheet, and every file with an admin-ui before
+  0.22.0, at the start.
+  **Host notes:** nothing to change. The widget needs ddd-agents ≥ 2.25.0 and `@mgamadeus/ddd-admin-ui` ≥ 0.21.0
+  (a host that does not want it passes `fileSearchResults: false`); opening at the place needs admin-ui ≥ 0.22.0.
+
 ## 2.9.0 (2026-12-13)
 
 ### Agents: the file search widget reads why each hit matched

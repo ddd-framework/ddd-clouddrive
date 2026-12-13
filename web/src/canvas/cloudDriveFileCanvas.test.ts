@@ -4,7 +4,9 @@ import { describe, it } from 'node:test';
 import {
   CANVAS_TITLE_ROW_MIN_WIDTH_PX,
   canvasLabelOfDriveNode,
+  cloudDriveFileCanvasReferenceAt,
   cloudDriveFileCanvasReferenceOf,
+  cloudDriveFileLocationOf,
   cloudDriveFolderCanvasReferenceOf,
   driveLocationLinkOf,
   driveNodeIdOfCanvasReference,
@@ -13,6 +15,7 @@ import {
   hiddenDriveFolderEntryCountOf,
   parseDriveFolderWidgetPayload,
   parseDriveLocationWidgetPayload,
+  splitCloudDriveFileCanvasReference,
   titleSlotForRowWidth,
 } from './cloudDriveFileCanvas.ts';
 
@@ -312,5 +315,25 @@ describe('the link of a DriveLocation block', () => {
   it('offers no link where none leads to what the card says', () => {
     assert.equal(driveLocationLinkOf(location({ query: 'Logo', adminLink: '/app/drive?space=7' }), null), null);
     assert.equal(driveLocationLinkOf(location({ driveNodeId: 40 }), null), null);
+  });
+});
+
+describe('a file canvas at a search hit\'s place', () => {
+  it('carries the place in the reference and reads it back', () => {
+    const reference = cloudDriveFileCanvasReferenceAt('drive/812', { kind: 'page', number: 3 });
+    assert.equal(reference, 'drive/812/at/page-3');
+    assert.deepEqual(splitCloudDriveFileCanvasReference(reference), { reference: 'drive/812', location: { kind: 'page', number: 3 } });
+    assert.equal(driveNodeIdOfCanvasReference(splitCloudDriveFileCanvasReference(reference).reference), 812);
+    assert.deepEqual(splitCloudDriveFileCanvasReference('drive/812/at/line-41').location, { kind: 'line', number: 41 });
+  });
+
+  it('opens at the start without a place, or with one it does not know', () => {
+    assert.equal(cloudDriveFileCanvasReferenceAt('drive/812', null), 'drive/812');
+    assert.deepEqual(splitCloudDriveFileCanvasReference('drive/812'), { reference: 'drive/812', location: null });
+    assert.deepEqual(splitCloudDriveFileCanvasReference(undefined), { reference: null, location: null });
+    assert.equal(cloudDriveFileLocationOf({ kind: 'chapter', number: 2 }), null);
+    assert.equal(cloudDriveFileLocationOf({ kind: 'page', number: 0 }), null);
+    assert.equal(cloudDriveFileLocationOf(undefined), null, 'a card of an older ddd-agents has no openAtLocation');
+    assert.deepEqual(cloudDriveFileLocationOf({ kind: 'slide', number: 7 }), { kind: 'slide', number: 7 });
   });
 });

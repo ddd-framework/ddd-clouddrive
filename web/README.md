@@ -323,13 +323,24 @@ Every option of the selection is optional; without them the call registers what 
 | `kinds` | every canvas the options can build | `['folder']`, `['file']`, `[]`: the canvas kinds (`CloudDriveCanvasKindName`, `CLOUD_DRIVE_CANVAS_KIND_NAMES`). The file canvas needs `api`; the folder canvas `api` or `folderCanvasBody`. Without `api` the file canvas is left out; named in `kinds` without what it needs, the call throws |
 | `widgets` | `true` | `false`, or a list of `CloudDriveChatWidgetName` (`['DriveFolder']`) |
 | `storeOpener` | `true` | `false`: the rows of `DriveFiles` blocks keep their tab and download (or the host's own opener) |
+| `fileSearchResults` | `true` | `false`: ddd-agents' `FileSearchResults` widget (the hits of `findFiles`) is not registered here (the host registers it itself, or shows none) |
+
+**The file search widget comes along.** With ddd-agents ≥ 2.25.0 the call also registers its `FileSearchResults`
+widget (`registerFileSearchResultsWidget` of `@mgamadeus/ddd-agents/admin/chat-widgets`; rows of
+`@mgamadeus/ddd-admin-ui` ≥ 0.21.0), so a host that shows the drive in the canvas shows `findFiles` hits without a call
+of its own (`registerCloudDriveFileSearchResults()` alone; an older ddd-agents registers nothing). A hit opens in the
+file canvas at its place: the store opener reads the card's `openAtLocation` into the canvas reference
+(`drive/812/at/page-3`, `cloudDriveFileCanvasReferenceAt()` / `splitCloudDriveFileCanvasReference()`, type
+`CloudDriveFileLocation`) and the viewer opens a PDF at the page, a presentation at the slide, a text at the line
+(`FileViewer` `openAt`, `@mgamadeus/ddd-admin-ui` ≥ 0.22.0; an older viewer and a sheet open at the start).
 
 `api` is optional whenever no part needs it: `registerCloudDriveCanvases({ folderCanvasBody, renderFolderThumbnailRow })`
 registers the folder canvas with the host's body, both chat widgets and the store opener, no file canvas. The parts
 alone, each with its own options and the same rule: `registerCloudDriveFolderCanvas({ folderCanvasBody } | { api, … })`
 (`RegisterCloudDriveFolderCanvasOptions`), `registerCloudDriveFileCanvas({ api, … })`,
 `registerCloudDriveChatWidgets({ api?, screenRoute?, renderFolderThumbnailRow?, loadFolderFacts?, translateFolderCard?, widgets? })`
-(`RegisterCloudDriveChatWidgetsOptions`; also registers the node schema part), `registerCloudDriveStoreOpener({ store? })`.
+(`RegisterCloudDriveChatWidgetsOptions`; also registers the node schema part), `registerCloudDriveStoreOpener({ store? })`,
+`registerCloudDriveFileSearchResults()`.
 
 **Existing registrations are kept, never overwritten or doubled.** Before each part the package asks the registry of
 ddd-agents: a canvas body under the id (`canvasBodies[canvasId]`), a widget of the name

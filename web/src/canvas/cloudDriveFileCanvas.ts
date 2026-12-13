@@ -51,6 +51,47 @@ export const CLOUD_DRIVE_FOLDER_CANVAS_ID = 'cloudDriveFolder';
 export const DRIVE_FOLDER_WIDGET_NAME = 'DriveFolder' as const;
 
 /** The reference the folder canvas opens for one `DriveFiles` entry: a folder of the drive; everything else `null`. */
+/**
+ * Where a file canvas opens a file (a search hit's place: ddd-agents' `DriveFileCard.openAtLocation`): a page, a slide,
+ * a sheet or a line, 1-based. The viewer of `@mgamadeus/ddd-admin-ui/files` ≥ 0.22.0 (`FileViewer` `openAt`) opens a PDF
+ * at the page, a presentation's rendition at the slide and a text at the line; anything else opens at the start.
+ */
+export interface CloudDriveFileLocation {
+  kind: 'page' | 'slide' | 'sheet' | 'line';
+  number: number;
+}
+
+const FILE_LOCATION_KINDS: readonly CloudDriveFileLocation['kind'][] = ['page', 'slide', 'sheet', 'line'];
+
+/** The segments a location adds to a file's canvas reference: `drive/812` → `drive/812/at/page-3`. */
+const FILE_LOCATION_SUFFIX_PATTERN = /^(.+)\/at\/(page|slide|sheet|line)-(\d{1,9})$/;
+
+/** A location of a card (`openAtLocation`, unknown to an older ddd-agents): the valid shape only, else null. */
+export const cloudDriveFileLocationOf = (value: unknown): CloudDriveFileLocation | null => {
+  if (value === null || typeof value !== 'object') return null;
+  const { kind, number } = value as { kind?: unknown; number?: unknown };
+  return typeof kind === 'string' && (FILE_LOCATION_KINDS as readonly string[]).includes(kind) && typeof number === 'number' && Number.isSafeInteger(number) && number > 0
+    ? { kind: kind as CloudDriveFileLocation['kind'], number }
+    : null;
+};
+
+/**
+ * The file canvas reference with the place to open at (`drive/812/at/page-3`): one canvas per file and place, so a
+ * second hit in another page of the same file opens there. Without a location the reference itself.
+ */
+export const cloudDriveFileCanvasReferenceAt = (reference: string, location: CloudDriveFileLocation | null): string =>
+  location === null ? reference : `${reference}/at/${location.kind}-${location.number}`;
+
+/** A file canvas reference split into the file's reference and the place to open at (none: `location` null). */
+export const splitCloudDriveFileCanvasReference = (
+  reference: string | null | undefined
+): { reference: string | null; location: CloudDriveFileLocation | null } => {
+  if (reference === null || reference === undefined) return { reference: null, location: null };
+  const match = FILE_LOCATION_SUFFIX_PATTERN.exec(reference.trim());
+  if (match === null) return { reference: reference.trim(), location: null };
+  return { reference: match[1], location: cloudDriveFileLocationOf({ kind: match[2], number: Number(match[3]) }) };
+};
+
 export const cloudDriveFolderCanvasReferenceOf = (card: Pick<DriveFileCard, 'reference' | 'isFolder'>): string | null => {
   const reference = card.reference.trim();
   return card.isFolder === true && nodeIdOfDriveReference(reference) !== null ? reference : null;

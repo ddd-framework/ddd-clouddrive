@@ -15,7 +15,14 @@ import { useTranslate } from '@mgamadeus/ddd-admin-ui/i18n';
 import { Button, Skeleton, Tooltip, TooltipContent, TooltipTrigger, useLinkComponent } from '@mgamadeus/ddd-admin-ui/primitives';
 import type { CloudDriveApi } from '../api.ts';
 import { useCloudDriveFileAdapter } from '../screen/useCloudDriveFileAdapter.ts';
-import { canvasLabelOfDriveNode, driveNodeIdOfCanvasReference, fileLocationOfDriveNode, titleSlotForRowWidth } from './cloudDriveFileCanvas.ts';
+import {
+  type CloudDriveFileLocation,
+  canvasLabelOfDriveNode,
+  driveNodeIdOfCanvasReference,
+  fileLocationOfDriveNode,
+  splitCloudDriveFileCanvasReference,
+  titleSlotForRowWidth,
+} from './cloudDriveFileCanvas.ts';
 import { buildDriveScreenHref } from '../agents/driveScreenHref.ts';
 
 export interface CloudDriveFileCanvasOptions extends FilePreviewLoaders {
@@ -39,6 +46,8 @@ interface CloudDriveFileViewerProps extends CloudDriveFileCanvasOptions {
   driveNodeId: number;
   /** The folder the file sits in (`DriveNode.parentNodeId`): named in the eyebrow of the `title` head. */
   parentNodeId: number | null;
+  /** Where the viewer opens the file (a search hit's page, slide or line); null at the start. */
+  openAt?: CloudDriveFileLocation | null;
 }
 
 /**
@@ -73,6 +82,7 @@ const CloudDriveFileViewer = ({
   loadPdfJs,
   loadCodeHighlighter,
   renderMarkdown,
+  openAt = null,
 }: CloudDriveFileViewerProps) => {
   const { t } = useTranslate();
   // the host's router link (`AdminUiProvider.linkComponent`): the route is given without the app's base path
@@ -116,6 +126,8 @@ const CloudDriveFileViewer = ({
       loadPdfJs={loadPdfJs}
       loadCodeHighlighter={loadCodeHighlighter}
       renderMarkdown={renderMarkdown}
+      // `openAt` is read by admin-ui ≥ 0.22.0; an older viewer ignores it and opens at the start
+      {...({ openAt } as Record<string, unknown>)}
       actions={
         driveScreenHref === null ? undefined : fileHeaderVariant === 'title' ? (
           // the card head's icon button, round and tinted like the head's own (admin-ui `FileViewerHeadIconButton`):
@@ -146,6 +158,8 @@ const CloudDriveFileViewer = ({
 interface CloudDriveFileCanvasProps extends CloudDriveFileCanvasOptions {
   /** The node the canvas pointer names; `null` for a pointer that names none. */
   driveNodeId: number | null;
+  /** Where to open the file (the pointer's place: a search hit's page, slide or line); absent or null at the start. */
+  openAt?: CloudDriveFileLocation | null;
 }
 
 /**
@@ -154,7 +168,7 @@ interface CloudDriveFileCanvasProps extends CloudDriveFileCanvasOptions {
  * in a space the viewer may write. A node that is gone, not readable or a folder says so; nothing is shown from the
  * pointer itself.
  */
-export const CloudDriveFileCanvas = ({ driveNodeId, ...options }: CloudDriveFileCanvasProps) => {
+export const CloudDriveFileCanvas = ({ driveNodeId, openAt = null, ...options }: CloudDriveFileCanvasProps) => {
   const { t } = useTranslate();
   const nodeQuery = options.api.useDriveNodeQuery({ driveNodeId: driveNodeId ?? 0 }, { skip: driveNodeId === null });
   const item = nodeQuery.data?.item ?? null;
@@ -165,7 +179,7 @@ export const CloudDriveFileCanvas = ({ driveNodeId, ...options }: CloudDriveFile
   if (driveNodeId !== null && isThisFile) {
     return (
       <div data-slot="cloud-drive-file-canvas" className="flex h-full min-h-0 flex-col px-3 pb-3">
-        <CloudDriveFileViewer {...options} spaceId={item.driveSpaceId} driveNodeId={driveNodeId} parentNodeId={item.parentNodeId ?? null} />
+        <CloudDriveFileViewer {...options} spaceId={item.driveSpaceId} driveNodeId={driveNodeId} parentNodeId={item.parentNodeId ?? null} openAt={openAt} />
       </div>
     );
   }
@@ -189,11 +203,13 @@ export const CloudDriveFileCanvas = ({ driveNodeId, ...options }: CloudDriveFile
 
 /**
  * The canvas body of `registerCanvasKind` for the file canvas: the pointer's instance id carries the file's reference
- * (`canvasInstanceIdForReference`), nothing else.
+ * (`canvasInstanceIdForReference`) and, for a search hit, the place to open at (`drive/812/at/page-3`,
+ * `splitCloudDriveFileCanvasReference`), nothing else.
  */
 export const createCloudDriveFileCanvasBody = (options: CloudDriveFileCanvasOptions): ComponentType<CanvasBodyProps> => {
-  const CloudDriveFileCanvasBody = ({ canvas }: CanvasBodyProps) => (
-    <CloudDriveFileCanvas {...options} driveNodeId={driveNodeIdOfCanvasReference(referenceOfCanvasInstanceId(canvas.instanceId))} />
-  );
+  const CloudDriveFileCanvasBody = ({ canvas }: CanvasBodyProps) => {
+    const { reference, location } = splitCloudDriveFileCanvasReference(referenceOfCanvasInstanceId(canvas.instanceId));
+    return <CloudDriveFileCanvas {...options} driveNodeId={driveNodeIdOfCanvasReference(reference)} openAt={location} />;
+  };
   return CloudDriveFileCanvasBody;
 };

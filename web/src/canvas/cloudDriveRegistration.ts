@@ -32,6 +32,11 @@ export interface CloudDriveRegistrationSelection {
   widgets?: boolean | readonly CloudDriveChatWidgetName[];
   /** The canvas opener of the drive's store for the rows of `DriveFiles` blocks; default `true`. */
   storeOpener?: boolean;
+  /**
+   * The `FileSearchResults` widget of ddd-agents (the hits of `findFiles`, opened in this drive's canvases): `true`
+   * (default) registers it through ddd-agents' `registerFileSearchResultsWidget` where that ddd-agents has it.
+   */
+  fileSearchResults?: boolean;
 }
 
 /** The resolved parts of one call. */
@@ -39,6 +44,7 @@ export interface CloudDriveRegistrationPlan {
   kinds: CloudDriveCanvasKindName[];
   widgets: CloudDriveChatWidgetName[];
   storeOpener: boolean;
+  fileSearchResults: boolean;
 }
 
 /**
@@ -70,7 +76,41 @@ export const resolveCloudDriveRegistrationPlan = (
       : selection.widgets === false
         ? []
         : CLOUD_DRIVE_CHAT_WIDGET_NAMES.filter(name => (selection.widgets as readonly CloudDriveChatWidgetName[]).includes(name));
-  return { kinds, widgets, storeOpener: selection.storeOpener !== false };
+  return { kinds, widgets, storeOpener: selection.storeOpener !== false, fileSearchResults: selection.fileSearchResults !== false };
+};
+
+/** The wire name of ddd-agents' file search widget (`FileSearchResults`, the hits of `findFiles`). */
+export const FILE_SEARCH_RESULTS_WIDGET_NAME = 'FileSearchResults';
+
+/** The registering function of ddd-agents' file search widget (`./admin/chat-widgets`, ddd-agents ≥ 2.25.0). */
+export type RegisterFileSearchResultsWidget = () => void;
+
+/**
+ * `registerFileSearchResultsWidget` of a loaded `@mgamadeus/ddd-agents/admin/chat-widgets` module; null for a ddd-agents
+ * without it (read by name, so an older ddd-agents builds and runs: the widget is left out).
+ */
+export const findRegisterFileSearchResultsWidget = (chatWidgetsModule: object): RegisterFileSearchResultsWidget | null => {
+  const candidate = (chatWidgetsModule as Record<string, unknown>)['registerFileSearchResultsWidget'];
+  return typeof candidate === 'function' ? (candidate as RegisterFileSearchResultsWidget) : null;
+};
+
+/**
+ * Registers ddd-agents' file search widget once into `report`: kept when the widget registry already holds the name
+ * (the host's own, or an earlier call), left out without a word when the ddd-agents has no such function.
+ */
+export const registerFileSearchResultsWidgetInto = (
+  report: CloudDriveRegistrationReport,
+  registerFileSearchResultsWidget: RegisterFileSearchResultsWidget | null,
+  isWidgetNameRegistered: (name: string) => boolean
+): void => {
+  if (registerFileSearchResultsWidget === null) return;
+  const name = `widget:${FILE_SEARCH_RESULTS_WIDGET_NAME}`;
+  if (isWidgetNameRegistered(FILE_SEARCH_RESULTS_WIDGET_NAME)) {
+    report.kept.push(name);
+    return;
+  }
+  registerFileSearchResultsWidget();
+  report.registered.push(name);
 };
 
 /** The canvas bodies and store openers this package registered: an entry of the registry that is none of them is the host's. */

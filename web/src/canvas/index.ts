@@ -2,7 +2,8 @@
 // (≥ 0.3.14) — `registerCloudDriveCanvases` opens the files and folders of `DriveFiles` blocks and the `DriveFolder`
 // block in the file viewer and the compact file manager of `@mgamadeus/ddd-admin-ui/files`, and draws the
 // `DriveLocation` block as a link into the drive screen; each part alone with `registerCloudDriveFolderCanvas`,
-// `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`. The card's styles
+// `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`, `registerCloudDriveStoreOpener`,
+// `registerCloudDriveFileSearchResults` (ddd-agents' `FileSearchResults` widget of `findFiles` hits). The card's styles
 // are in `@mgamadeus/ddd-clouddrive/styles.css`. Loads the screen's adapter
 // and `@mgamadeus/ddd-agents` at runtime (the entry `./agents` loads neither).
 export {
@@ -10,7 +11,9 @@ export {
   CLOUD_DRIVE_FILE_CANVAS_ID,
   CLOUD_DRIVE_FOLDER_CANVAS_ID,
   CLOUD_DRIVE_STORE_NAME,
+  cloudDriveFileCanvasReferenceAt,
   cloudDriveFileCanvasReferenceOf,
+  cloudDriveFileLocationOf,
   cloudDriveFolderCanvasReferenceOf,
   DRIVE_FOLDER_WIDGET_NAME,
   DRIVE_LOCATION_WIDGET_NAME,
@@ -22,9 +25,11 @@ export {
   parseDriveFolderWidgetFacts,
   parseDriveFolderWidgetPayload,
   parseDriveLocationWidgetPayload,
+  splitCloudDriveFileCanvasReference,
 } from './cloudDriveFileCanvas.ts';
 export type {
   CloudDriveChatWidgetName,
+  CloudDriveFileLocation,
   DriveFolderWidgetFacts,
   DriveFolderWidgetFields,
   DriveFolderWidgetThumbnail,
@@ -60,12 +65,13 @@ export type {
   DriveFolderCardTranslate,
   DriveFolderCardTranslateOptions,
 } from './driveFolderCardTexts.ts';
-export { CLOUD_DRIVE_CANVAS_KIND_NAMES, CLOUD_DRIVE_OPENER_REFERENCE_SOURCES } from './cloudDriveRegistration.ts';
+export { CLOUD_DRIVE_CANVAS_KIND_NAMES, CLOUD_DRIVE_OPENER_REFERENCE_SOURCES, FILE_SEARCH_RESULTS_WIDGET_NAME } from './cloudDriveRegistration.ts';
 export type { CloudDriveCanvasKindName, CloudDriveRegistrationReport, CloudDriveRegistrationSelection } from './cloudDriveRegistration.ts';
 export {
   registerCloudDriveCanvases,
   registerCloudDriveChatWidgets,
   registerCloudDriveFileCanvas,
+  registerCloudDriveFileSearchResults,
   registerCloudDriveFolderCanvas,
   registerCloudDriveStoreOpener,
 } from './registerCloudDriveCanvases.ts';

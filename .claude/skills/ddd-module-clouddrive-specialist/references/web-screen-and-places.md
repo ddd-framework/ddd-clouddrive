@@ -211,13 +211,15 @@ neither, and while they read, it is the bare launcher as before. The card is sty
 canvas kind `cloudDriveFolder` (the kind, its behaviour and its openers stay the package's; the body reads the reference
 with `referenceOfCanvasInstanceId`; no `api` needed then), `renderFolderThumbnailRow` the host's row.
 
-**Only some parts.** `registerCloudDriveCanvases({ kinds?, widgets?, storeOpener? })` (`CloudDriveRegistrationSelection`,
+**Only some parts.** `registerCloudDriveCanvases({ kinds?, widgets?, storeOpener?, fileSearchResults? })` (`CloudDriveRegistrationSelection`,
 resolved by the internal `resolveCloudDriveRegistrationPlan()`): `kinds` of `CloudDriveCanvasKindName` (`folder`,
 `file`; default every kind the options can build: the file canvas needs `api`, the folder canvas `api` or
 `folderCanvasBody`; a named kind without it throws), `widgets` `true` / `false` / names, `storeOpener` boolean. The
 parts alone: `registerCloudDriveFolderCanvas()` (`RegisterCloudDriveFolderCanvasOptions`),
 `registerCloudDriveFileCanvas()`, `registerCloudDriveChatWidgets()` (`RegisterCloudDriveChatWidgetsOptions`),
-`registerCloudDriveStoreOpener()`. Each asks the registry of ddd-agents first (`canvasBodies[id]`,
+`registerCloudDriveStoreOpener()`, `registerCloudDriveFileSearchResults()` (ddd-agents' `FileSearchResults` widget of
+`findFiles` hits, default on; a hit opens in the file canvas at its page, slide or line through the card's
+`openAtLocation`, `splitCloudDriveFileCanvasReference()`). Each asks the registry of ddd-agents first (`canvasBodies[id]`,
 `conversationWidgetRegistry.widgets`, `readDriveFileCanvasOpener(store)`): an entry of the host is kept, a widget name
 already present skipped (the registry throws on a duplicate), the package's own entries replaced on a second call
 (`markRegisteredByPackage()` / `isRegisteredByHost()`, internal). Order: the host's own registrations first, then the

@@ -14,6 +14,8 @@ import {
   registerComposedNodeSchemaPart,
 } from '@mgamadeus/ddd-agents/renderer';
 import { readDriveFileCanvasOpener } from '@mgamadeus/ddd-agents/widgets';
+// read as a namespace: `registerFileSearchResultsWidget` is there from ddd-agents 2.25.0 on, an older one builds without it
+import * as agentsChatWidgets from '@mgamadeus/ddd-agents/admin/chat-widgets';
 import type { CloudDriveApi } from '../api.ts';
 import composedNodeSchemaPart from '../composed-node-schema-part.json' with { type: 'json' };
 import {
@@ -21,7 +23,9 @@ import {
   CLOUD_DRIVE_FILE_CANVAS_ID,
   CLOUD_DRIVE_FOLDER_CANVAS_ID,
   CLOUD_DRIVE_STORE_NAME,
+  cloudDriveFileCanvasReferenceAt,
   cloudDriveFileCanvasReferenceOf,
+  cloudDriveFileLocationOf,
   cloudDriveFolderCanvasReferenceOf,
   DRIVE_FOLDER_WIDGET_NAME,
   DRIVE_LOCATION_WIDGET_NAME,
@@ -32,8 +36,10 @@ import {
   type CloudDriveRegistrationReport,
   type CloudDriveRegistrationSelection,
   createCloudDriveRegistrationReport,
+  findRegisterFileSearchResultsWidget,
   isRegisteredByHost,
   markRegisteredByPackage,
+  registerFileSearchResultsWidgetInto,
   resolveCloudDriveRegistrationPlan,
 } from './cloudDriveRegistration.ts';
 import { type CloudDriveFileCanvasOptions, createCloudDriveFileCanvasBody } from './CloudDriveFileCanvasBody.tsx';
@@ -212,14 +218,35 @@ export const registerCloudDriveStoreOpener = ({ store = CLOUD_DRIVE_STORE_NAME }
         return { canvasId: CLOUD_DRIVE_FOLDER_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FOLDER_CANVAS_ID, folderReference) };
       }
       const fileReference = cloudDriveFileCanvasReferenceOf(card);
+      // a search hit's place (`openAtLocation`, ddd-agents ≥ 2.25.0) goes into the reference: the viewer opens there
+      const location = cloudDriveFileLocationOf((card as { openAtLocation?: unknown }).openAtLocation);
       return fileReference === null
         ? null
-        : { canvasId: CLOUD_DRIVE_FILE_CANVAS_ID, instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FILE_CANVAS_ID, fileReference) };
+        : {
+            canvasId: CLOUD_DRIVE_FILE_CANVAS_ID,
+            instanceId: canvasInstanceIdForReference(CLOUD_DRIVE_FILE_CANVAS_ID, cloudDriveFileCanvasReferenceAt(fileReference, location)),
+          };
     }),
     // the files of the owner's own message (`drive/812`, `external/412`) find this opener too (ddd-agents ≥ 0.38.2)
     { referenceSources: CLOUD_DRIVE_OPENER_REFERENCE_SOURCES }
   );
   report.registered.push(name);
+  return report;
+};
+
+/**
+ * Registers ddd-agents' `FileSearchResults` widget (the hits of `findFiles`, `registerFileSearchResultsWidget` of
+ * `@mgamadeus/ddd-agents/admin/chat-widgets`, ddd-agents ≥ 2.25.0; rows of `@mgamadeus/ddd-admin-ui` ≥ 0.21.0): its rows
+ * open the drive's files in this package's canvases, at the page or line of the hit. A widget of that name already in
+ * the registry is kept; with an older ddd-agents nothing is registered.
+ */
+export const registerCloudDriveFileSearchResults = (): CloudDriveRegistrationReport => {
+  const report = createCloudDriveRegistrationReport();
+  registerFileSearchResultsWidgetInto(
+    report,
+    findRegisterFileSearchResultsWidget(agentsChatWidgets),
+    name => conversationWidgetRegistry.widgets.some(entry => entry.name === name)
+  );
   return report;
 };
 
@@ -249,7 +276,8 @@ export interface RegisterCloudDriveCanvasesOptions extends Omit<CloudDriveFileCa
  *    and by the viewer's rights upload, new folder, rename, move, trash), a folder of a connected drive in that drive's
  *    manager; a host gives its own body with `folderCanvasBody` (then no `api` is needed),
  *  - the `DriveFolder` block of `showDriveFolder` and the `DriveLocation` block of `showDriveLocation` (`widgets`),
- *  - the canvas opener of the drive's store (`storeOpener`), so the rows of a `DriveFiles` block open there, and
+ *  - the canvas opener of the drive's store (`storeOpener`), so the rows of a `DriveFiles` block open there,
+ *  - ddd-agents' `FileSearchResults` widget of `findFiles` hits (`fileSearchResults`; ddd-agents ≥ 2.25.0), and
  *  - the package's part of the ComposedView node schema (`composed-node-schema-part.json`), so a `Widget` node
  *    `DriveFolder` or `DriveLocation` inside a `ComposedView` is drawn instead of dropped.
  * Without `kinds`, `widgets` and `storeOpener` it registers everything it can build, as before. A canvas body or store
@@ -258,7 +286,7 @@ export interface RegisterCloudDriveCanvasesOptions extends Omit<CloudDriveFileCa
  * this; the answer names what was registered and what was kept. The package's own registrations are replaced by a
  * second call (a hot reload). Call it once, outside React, before the first chat, next to `registerDriveFileCardsSource`.
  * The parts one by one: `registerCloudDriveFolderCanvas`, `registerCloudDriveFileCanvas`, `registerCloudDriveChatWidgets`,
- * `registerCloudDriveStoreOpener`.
+ * `registerCloudDriveStoreOpener`, `registerCloudDriveFileSearchResults`.
  *
  * @throws Error when `kinds` names a canvas the options cannot build (the file canvas without `api`, the folder canvas
  *   without `api` and `folderCanvasBody`)
@@ -273,9 +301,10 @@ export const registerCloudDriveCanvases = ({
   kinds,
   widgets,
   storeOpener,
+  fileSearchResults,
   ...options
 }: RegisterCloudDriveCanvasesOptions = {}): CloudDriveRegistrationReport => {
-  const plan = resolveCloudDriveRegistrationPlan({ kinds, widgets, storeOpener }, { hasApi: api !== null, hasFolderCanvasBody: folderCanvasBody !== undefined });
+  const plan = resolveCloudDriveRegistrationPlan({ kinds, widgets, storeOpener, fileSearchResults }, { hasApi: api !== null, hasFolderCanvasBody: folderCanvasBody !== undefined });
   const reports: CloudDriveRegistrationReport[] = [];
   if (plan.kinds.includes('file')) reports.push(registerCloudDriveFileCanvas({ ...options, api: api as CloudDriveApi }));
   if (plan.kinds.includes('folder')) reports.push(registerCloudDriveFolderCanvas({ ...options, api, folderCanvasBody }));
@@ -288,6 +317,7 @@ export const registerCloudDriveCanvases = ({
       widgets: plan.widgets,
     }));
   if (plan.storeOpener) reports.push(registerCloudDriveStoreOpener({ store }));
+  if (plan.fileSearchResults) reports.push(registerCloudDriveFileSearchResults());
   return {
     registered: reports.flatMap(report => report.registered),
     kept: reports.flatMap(report => report.kept),
