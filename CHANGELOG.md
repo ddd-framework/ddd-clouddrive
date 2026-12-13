@@ -44,10 +44,17 @@
     dead-lettered for it.
   - web: a folder card's thumbnail that failed to load is tried again after 2, 5 and 10 s, its file type shown meanwhile
     (`THUMBNAIL_RETRY_DELAYS_MS`, `thumbnailRetryDelayMsOf()`).
-  - Host steps: none. A host whose settings file replaces the module's keeps the defaults of the new keys
-    (`service.transientRefusalWaitSeconds`, `transientRefusalWaitSecondsInWebRequest`,
-    `transientRefusalRetryAfterSeconds`, `agentFileSink`) unless it sets them; `transientRefusalWaitSeconds` 0 restores
-    the old retries (`maxAttempts` only).
+- **Host / operator:**
+  - Steps: none. New settings in `config/app/CloudDrive/settings.php` (a host whose settings file replaces the
+    module's keeps their defaults unless it sets them): `service.transientRefusalWaitSeconds` (20; 0 restores the old
+    retries, `maxAttempts` only), `service.transientRefusalWaitSecondsInWebRequest` (2),
+    `service.transientRefusalRetryAfterSeconds` (5), `agentFileSink.maxConcurrentWrites` (4, 0 = no limit; keep it
+    well below the service's background slots) and `agentFileSink.writeSlotWaitSeconds` (60). The write slots need a
+    cache that holds locks (Redis, else APCu); without one there is no limit.
+  - New request header `X-Drive-Call-Class: interactive|background` on every call to the drive service. A gateway or
+    proxy in front of the service must pass it through. ddd-clouddrive-server 3.3.0+ keeps a slot reserve per class;
+    an older server ignores the header and works as before (no reserves, every other change of this release applies).
+  - Busy refusals reach the host's routes as 503 with `Retry-After`; the feed consumer logs a warning, not CRITICAL.
 
 ## 2.1.0
 

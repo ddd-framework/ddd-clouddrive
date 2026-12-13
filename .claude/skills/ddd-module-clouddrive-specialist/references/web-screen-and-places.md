@@ -172,7 +172,7 @@ is `File · %location%`. The folder's name is read through the node route the ca
 `DriveFolderConversationWidgetOptions`; `DriveFolderConversationWidget` is the same without an api). A block with
 facts (`parseDriveFolderWidgetPayload()` → `facts`, type `DriveFolderWidgetFacts`, thumbnails
 `DriveFolderWidgetThumbnail`) adds a row under the card: up to `MAX_DRIVE_FOLDER_THUMBNAILS` thumbnails (pictures of our
-drive through `useDriveFileCardsQuery`, the rest as their file type), a `+N` cell (`hiddenDriveFolderEntryCountOf()`,
+drive through `useDriveFileCardsQuery`, the rest as their file type; a thumbnail that fails to load — the host answered 503 with `Retry-After` while the drive was busy, e.g. during a wave of the agent's pictures — shows its file type and is tried again after 2, 5 and 10 s, then keeps the type: `THUMBNAIL_RETRY_DELAYS_MS`, `thumbnailRetryDelayMsOf()` in `web/src/canvas/thumbnailRetry.ts`, internal, not exports), a `+N` cell (`hiddenDriveFolderEntryCountOf()`,
 `+N+` when the folder holds more) and the counts (text keys of context `drive-folder-card`); while its canvas is open
 (`useConversationWidgetContext().canvas`, `sameCanvasIdentity`) the card wears a soft accent ring and says "Opened". A
 host draws its own row with `renderThumbnailRow` (`DriveFolderThumbnailRowProps`: folder, facts, the thumbnail URLs by
