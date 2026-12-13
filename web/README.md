@@ -173,11 +173,18 @@ export const driveCardsSource = createCloudDriveCardsSource({
   baseApi: adminApi,
   apiPrefix: '/api/admin/common/cloudDrive',
   screenRoute: '/drive', // where the host mounted CloudDriveScreen (the default link of a card without adminLink)
+  useStoreDispatch: useAppDispatch, // the host's hook of its store's dispatch
 });
 registerDriveFileCardsSource(driveCardsSource);
-// once the store exists (start-up, or an effect of the component that mounts the agent window):
-driveCardsSource.bindDispatch(store.dispatch);
 ```
+
+The cards need the host's store to read. With `useStoreDispatch` the source binds it itself wherever the agents read
+through it (`useSourceBinding`, called by ddd-agents ≥ the release after 2.24.0 in the chat, a canvas and the read-only
+view of a conversation). Without the option, bind it where the store is known:
+`driveCardsSource.bindDispatch(store.dispatch)` at start-up. A read waits at most `bindWaitMs` (default 10 s,
+`CLOUD_DRIVE_CARDS_BIND_WAIT_MS`) for a bound store, then fails with `CLOUD_DRIVE_CARDS_STORE_NOT_BOUND`; an abort of
+the read ends the wait. Before, a page that bound no store (a screen without the agent window) left the cards loading
+for ever without a request.
 
 The cards are read through `POST {apiPrefix}/cards` under the viewer's rights; open and download use the card's
 short-lived URLs (read again when they expired) or `GET {apiPrefix}/nodes/{id}/content`. A card's `adminLink`

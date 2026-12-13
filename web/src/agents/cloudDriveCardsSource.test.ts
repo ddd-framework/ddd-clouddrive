@@ -3,7 +3,14 @@ import { describe, it } from 'node:test';
 
 import { configureStore } from '@reduxjs/toolkit';
 import { createApi } from '@reduxjs/toolkit/query/react';
-import { type CreateCloudDriveCardsSourceOptions, createCloudDriveCardsSource, translateDriveCardState } from './cloudDriveCardsSource.ts';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import {
+  CLOUD_DRIVE_CARDS_STORE_NOT_BOUND,
+  type CreateCloudDriveCardsSourceOptions,
+  createCloudDriveCardsSource,
+  translateDriveCardState,
+} from './cloudDriveCardsSource.ts';
 import { buildDriveScreenHref, nodeIdOfDriveReference } from './driveScreenHref.ts';
 
 /** A host api on RTK Query whose base query answers the cards and content routes from fixtures. */
@@ -65,6 +72,47 @@ describe('createCloudDriveCardsSource', () => {
     const reading = source.readFileCards({ store: 'drive', references: ['drive/2'], title: null, widgetSelfHydrationKey: null }, new AbortController().signal);
     source.bindDispatch(store.dispatch);
     assert.equal((await reading).length, 1);
+  });
+
+  it('fails a read with a clear error when no store is bound in time, instead of waiting for ever', async () => {
+    const { source } = setup({ bindWaitMs: 20 });
+    await assert.rejects(
+      source.readFileCards({ store: 'drive', references: ['drive/2'], title: null, widgetSelfHydrationKey: null }, new AbortController().signal),
+      { message: CLOUD_DRIVE_CARDS_STORE_NOT_BOUND },
+    );
+  });
+
+  it('ends a read that waits for the store when its signal aborts', async () => {
+    const { source } = setup();
+    const controller = new AbortController();
+    const reading = source.readFileCards({ store: 'drive', references: ['drive/2'], title: null, widgetSelfHydrationKey: null }, controller.signal);
+    controller.abort(new Error('left the page'));
+    await assert.rejects(reading, { message: 'left the page' });
+  });
+
+  it('reads the store dispatch through the host hook where the agents bind the source', () => {
+    const { store, source } = setup({ useStoreDispatch: () => store.dispatch });
+    let hookCalls = 0;
+    const { source: countingSource } = setup({
+      useStoreDispatch: () => {
+        hookCalls += 1;
+        return store.dispatch;
+      },
+    });
+    const Binding = () => {
+      countingSource.useSourceBinding();
+      source.useSourceBinding();
+      return null;
+    };
+    renderToString(createElement(Binding));
+    assert.equal(hookCalls, 1);
+    // without the option the hook does nothing
+    const { source: plainSource } = setup();
+    const PlainBinding = () => {
+      plainSource.useSourceBinding();
+      return null;
+    };
+    assert.equal(renderToString(createElement(PlainBinding)), '');
   });
 
   it('opens through the card URL and downloads through the content route when the card has no URL', async () => {

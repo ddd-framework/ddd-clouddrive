@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Agents: DriveFiles cards outside the agent window
+
+- **fix(web): the cards no longer wait for ever for a store.** A read of `createCloudDriveCardsSource` waited until
+  `bindDispatch` was called; a page that never called it (the read-only view of a conversation, a screen without the
+  agent window) showed the cards' skeleton for ever and sent no request. A read now waits at most `bindWaitMs`
+  (default 10 s, `CLOUD_DRIVE_CARDS_BIND_WAIT_MS`), then fails with `CLOUD_DRIVE_CARDS_STORE_NOT_BOUND`; an aborted
+  read stops waiting.
+- **feat(web): `useStoreDispatch` option and `useSourceBinding()`.** Given the host's dispatch hook, the source binds
+  the store itself wherever ddd-agents reads through it (ddd-agents calls `DriveFileCardsSource.useSourceBinding` in
+  the chat, a canvas and the read-only view).
+- **Host notes:** pass `useStoreDispatch: useAppDispatch` (your store's dispatch hook) to `createCloudDriveCardsSource`;
+  an existing `bindDispatch` call may stay. Needs the next ddd-agents release for the read-only view (an older one
+  never calls `useSourceBinding`: bind at start-up instead).
+
 ### Host / operator: machine captions are ON by default
 
 - **Pictures without a description are now sent to your configured vision model's provider by default** (their TILE,

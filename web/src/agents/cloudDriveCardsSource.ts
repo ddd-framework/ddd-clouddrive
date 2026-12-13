@@ -1,5 +1,6 @@
 import type { DriveFileCard as AgentDriveFileCard, DriveFileCardsSource, DriveFileContent, DriveFilesRequest } from '@mgamadeus/ddd-agents';
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
+import { useEffect } from 'react';
 import type { InjectableBaseApi } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import { createCloudDriveApi } from '../api.ts';
 import type { DriveContentGrantResponse, DriveFileCard, DriveFileCardsResponse } from '../types.ts';
@@ -29,6 +30,17 @@ export interface CreateCloudDriveCardsSourceOptions {
   /** The host's own texts; a text left out is the package's (translated with `translate`). */
   texts?: Partial<CloudDriveCardTexts>;
   /**
+   * The host's hook that answers its store's dispatch (`useAppDispatch`, react-redux's `useDispatch`). Given, the
+   * source binds the store itself wherever the agents read through it (`useSourceBinding`: the chat, a canvas, the
+   * read-only view of a conversation), so no screen has to call `bindDispatch` on its own.
+   */
+  useStoreDispatch?: () => CloudDriveCardsDispatch;
+  /**
+   * How long a read waits for a bound store before it fails with {@link CLOUD_DRIVE_CARDS_STORE_NOT_BOUND}; default
+   * {@link CLOUD_DRIVE_CARDS_BIND_WAIT_MS}.
+   */
+  bindWaitMs?: number;
+  /**
    * Translates the package's English texts (the state lines, with the context `drive-card-state`); default
    * `translateText` of `@mgamadeus/ddd-admin-ui/i18n`. A text given in `texts` is used as it is.
    */
@@ -49,6 +61,13 @@ export interface CloudDriveCardTexts {
   fileHasNoContentUrl: string;
 }
 
+/** How long a read waits for a bound store by default before it fails. */
+export const CLOUD_DRIVE_CARDS_BIND_WAIT_MS = 10_000;
+
+/** The error of a read that found no store bound in time (no `useStoreDispatch`, no `bindDispatch` on this page). */
+export const CLOUD_DRIVE_CARDS_STORE_NOT_BOUND =
+  'The drive cards have no store bound on this page: pass useStoreDispatch to createCloudDriveCardsSource, or call bindDispatch where the store is known.';
+
 /** A translation function in the shape of admin-ui's `translateText(text, { context })`. */
 export type CloudDriveCardTranslate = (text: string, options: { context: string }) => string;
 
@@ -56,10 +75,15 @@ export type CloudDriveCardTranslate = (text: string, options: { context: string 
 export interface CloudDriveCardsSource extends DriveFileCardsSource {
   /**
    * Binds the store's dispatch (the store the host's api is mounted in); returns the unbind. A read started before the
-   * first bind waits for it. Call it where the store is known: `cardsSource.bindDispatch(store.dispatch)` at start-up,
-   * or in an effect of the component that mounts the agent window.
+   * first bind waits for it (at most `bindWaitMs`). Call it where the store is known:
+   * `cardsSource.bindDispatch(store.dispatch)` at start-up; with `useStoreDispatch` the source binds itself.
    */
   bindDispatch: (dispatch: CloudDriveCardsDispatch) => () => void;
+  /**
+   * The hook the agents call wherever they read through the source (ddd-agents' `DriveFileCardsSource.useSourceBinding`):
+   * binds the store of `useStoreDispatch` while the view is mounted; does nothing without that option.
+   */
+  useSourceBinding: () => void;
 }
 
 /** A card as the agents draw it: the drive's card with its screen link as `openLink`; the content URLs ride along. */
@@ -162,10 +186,30 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
   let bound = new Promise<CloudDriveCardsDispatch>(resolve => {
     announce = resolve;
   });
-  const readDispatch = (): Promise<CloudDriveCardsDispatch> => (boundDispatch ? Promise.resolve(boundDispatch) : bound);
+  const bindWaitMs = options.bindWaitMs ?? CLOUD_DRIVE_CARDS_BIND_WAIT_MS;
+  // a read never waits for ever: no store bound within bindWaitMs (a page that binds none) or an abort ends it
+  const readDispatch = (signal?: AbortSignal): Promise<CloudDriveCardsDispatch> => {
+    if (boundDispatch) return Promise.resolve(boundDispatch);
+    return new Promise<CloudDriveCardsDispatch>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error(CLOUD_DRIVE_CARDS_STORE_NOT_BOUND));
+      }, bindWaitMs);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new Error('The read was aborted.'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void bound.then(dispatch => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(dispatch);
+      });
+    });
+  };
 
   const run = async <TData>(endpointName: string, arg: unknown, initiateOptions: unknown, signal?: AbortSignal): Promise<TData> => {
-    const dispatch = await readDispatch();
+    const dispatch = await readDispatch(signal);
     const endpoint = endpoints[endpointName];
     if (!endpoint) throw new Error(`The cloud drive endpoint ${endpointName} is not injected.`);
     const request = dispatch(endpoint.initiate(arg, initiateOptions)) as InitiatedRequest<TData>;
@@ -186,6 +230,19 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
       .sort((first, second) => position(first) - position(second))
       .map(card => toAgentCard(card, stateTextOf, openLinkOf));
   };
+
+  const bindDispatch = (dispatch: CloudDriveCardsDispatch): (() => void) => {
+    boundDispatch = dispatch;
+    announce?.(dispatch);
+    return () => {
+      if (boundDispatch !== dispatch) return;
+      boundDispatch = null;
+      bound = new Promise<CloudDriveCardsDispatch>(resolve => {
+        announce = resolve;
+      });
+    };
+  };
+  const { useStoreDispatch } = options;
 
   const defaultHref = (card: AgentDriveFileCard): string | null => {
     const node = nodeIdOfDriveReference(card.reference);
@@ -216,16 +273,13 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
 
     buildDriveScreenHref: options.buildDriveScreenHref === null ? undefined : (options.buildDriveScreenHref ?? defaultHref),
 
-    bindDispatch: dispatch => {
-      boundDispatch = dispatch;
-      announce?.(dispatch);
-      return () => {
-        if (boundDispatch !== dispatch) return;
-        boundDispatch = null;
-        bound = new Promise<CloudDriveCardsDispatch>(resolve => {
-          announce = resolve;
-        });
-      };
-    },
+    bindDispatch,
+
+    useSourceBinding: useStoreDispatch === undefined
+      ? () => {}
+      : () => {
+          const dispatch = useStoreDispatch();
+          useEffect(() => bindDispatch(dispatch), [dispatch]);
+        },
   };
 };
