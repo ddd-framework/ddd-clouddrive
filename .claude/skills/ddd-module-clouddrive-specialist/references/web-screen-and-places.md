@@ -90,7 +90,8 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   hits last). An answer with `queryTranslationPending` is asked once more after `CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`
   (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
   The raw answers `DriveNodesResponse` and `DriveCrossSpaceSearchResponse` carry `skippedStages` and `searchTimings`
-  from 2.13.0 (types only: the screen shows neither; an admin screen or a measurement reads them).
+  from 2.13.0 (types only: the screen shows neither; an admin screen or a measurement reads them), and `orderedBy`
+  from 2.13.1 (`MODIFIED`: a search without words, newest change first; types only, a screen may say so).
   Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
   (`CloudDriveFileSearchRequest`, `CloudDriveFileSearchHit`, `CloudDriveFileSearchPassage`,
   `CloudDriveFileSearchTextRange`, `CloudDriveFileSearchRecognizedFilter`, `CloudDriveFileSearchPlaceResult`,

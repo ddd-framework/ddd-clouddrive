@@ -790,7 +790,8 @@ column of place levels exists, nothing changes. Details: the skill reference `ex
 
 **One request shape for every search** (`DriveSearchRequest`: `query`, `kinds`, `changedSince`, `changedUntil`,
 `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`) on both per-space search routes and `GET /search`;
-answers name `unsupportedFilters` and `isCut`. `inContent=true` searches the content of our spaces on a drive service
+answers name `unsupportedFilters` and `isCut`. `query` is optional with at least one filter (every match, newest change
+first: `orderedBy` `MODIFIED` from drive service 3.13.1); no words and no filter answers 400. `inContent=true` searches the content of our spaces on a drive service
 with the content index: answers carry `isContentSearchAvailable` and `isMeaningSearchAvailable`, each hit `passage`,
 `page` and `matchedBy` (`MEANING`, `WORDS`, `NAME`), from drive service 3.8 also `rankClass`, `searchScore`, name and
 passage highlights (UTF-16 ranges), `pageKind`, `line`, and the answer `isQualityCutApplied`, `belowCutCount` and

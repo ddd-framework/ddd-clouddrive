@@ -242,7 +242,11 @@ folder or trashed leaves the mirror. The root of a space keeps our name.
 `GOOGLE_SLIDES`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `IMAGE`, `TEXT`), `changedSince`, `changedUntil`
 (`Y-m-d`), `minSizeBytes`, `maxSizeBytes`, `inContent`, `continuation`, `limit`; on `GET /spaces/{id}/search` of both
 controllers and on `GET /search`. Each route keeps its own older names: `GET /spaces/{id}/search` of our spaces `family`, `cursor`,
-`modifiedFrom`, `modifiedTo`; the external search `types`, `modifiedFrom`, `modifiedTo`; `GET /search` none. Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
+`modifiedFrom`, `modifiedTo`; the external search `types`, `modifiedFrom`, `modifiedTo`; `GET /search` none. `query` is
+optional on all three routes (from 2.13.1 on the per-space ones too; before, a filter without words answered 400
+"Property "query" is missing" there): a search with at least one filter and no words lists every match, newest change
+first (`orderedBy` `MODIFIED` from drive service 3.13.1; a connected drive keeps the provider's order) and is never
+translated; no words and no filter answers 400 with `DriveSearchRequest::WORDS_OR_FILTER_REQUIRED_MESSAGE`. Every answer names `unsupportedFilters` (set but not applied, never dropped silently) and `isCut`. An
 external search hands `inContent` to the provider's search; our spaces search the content on a drive service with the
 content index (see "Content search of our spaces" below), a service without it answers `inContent=true` in
 `unsupportedFilters`. `PROVIDER_ONLY_KINDS` (the Google kinds) find nothing in our spaces.
@@ -350,7 +354,7 @@ model name of ddd-ai, null = off and nothing is sent anywhere; `languages` (`Dri
 de, en); `maxQueryWords` 3; `deadlineMilliseconds` 300 (how long a search waits for a call ANOTHER request started);
 `modelTimeoutMilliseconds` 8000 (the model call's own timeout, `DriveSearchQueryTranslationService::DEFAULT_MODEL_TIMEOUT_MILLISECONDS`);
 `cacheTtlSeconds` 30 days; `failureCacheTtlSeconds` 300, `DriveSearchQueryTranslationService::DEFAULT_FAILURE_CACHE_TTL_SECONDS`)
-translates a content query of at most three words into the index languages and sets `translatedTerms`
+translates a content query of at most three words (a filter-only search, no words, is never translated) into the index languages and sets `translatedTerms`
 (`DriveSearchQueryTranslationService::applyToRequest()`, `DriveSearchQueryTranslationService::applyQueryTranslationToRequest()`,
 `DriveSearchQueryTranslationService::translateQuery()` → `DriveSearchQueryTranslation`: `terms`, `skippedReason`,
 `isCached`, `DriveSearchQueryTranslation::$isPending`, `DriveSearchQueryTranslation::$isInFlightElsewhere`).
