@@ -224,7 +224,9 @@ the writes and refuses them with 403 `PLACE_READ_ONLY` before any work (`Externa
   `trashDriveFiles` in an eval run trashes in the scratch drive only, never in another drive, writable or not
   (`CloudDriveManagementMCPPackage::isTrashAllowedInEvalRun()`; the eval harness's own calls excepted).
 - `CloudDriveAgentDriveFileFinderService` answers `findFiles` (stem search in our spaces; system folders `work/`,
-  `.agent/` only when `in` names a folder inside one), `CloudDriveAgentFileChangesService`
+  `.agent/` only when `in` names a folder inside one; with a ddd-agents that has `AgentDriveFile::$rankClass` each hit
+  also carries why it matched for the file search widget: `CloudDriveAgentDriveFileFinderService::applySearchRanking()`,
+  `DriveNodeListPage::$belowCutCount`, `DriveNodeListPage::$scopeKind`; README › agent part), `CloudDriveAgentFileChangesService`
   records a call's file changes (and from them `isNodeMadeInConversationOfCall()`: `trashDriveFiles` trashes a FILE
   the conversation made without the consent step, never a folder, never in a read-only mount, always restorable;
   [references/agent-part.md](references/agent-part.md) "The skill `CloudDrive.Management`"), `CloudDriveAgentDriveSavePrecheckService` runs the import precheck,

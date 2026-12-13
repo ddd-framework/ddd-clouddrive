@@ -5,6 +5,8 @@ Since: v2.8.0
 
 ## Changelog entries
 
+- **feat: `findFiles` passes the ranked answer on.** Each hit of a drive search carries its rank class and score, the matched part, page kind and line, the marked ranges of name and passage (UTF-16 code units), `isBelowCut` and the caption part of a picture (`CloudDriveAgentDriveFileFinderService::applySearchRanking()`); each place its count of weaker hits below the quality cut and what it covered (`DriveNodeListPage::$belowCutCount`, `$scopeKind`). ddd-agents shows them in its `FileSearchResults` widget. — SKILL.md (agent part bullet, this pass); README › agent part
+- **Host notes:** nothing to change. Needs the next ddd-agents release (`AgentDriveFile::$rankClass`); with an older one the fields are not set and `findFiles` answers as before. — README › agent part; CHANGELOG
 - **fix(web): the cards no longer wait for ever for a store.** A read of `createCloudDriveCardsSource` waited until `bindDispatch` was called; a page that never called it (the read-only view of a conversation, a screen without the agent window) showed the cards' skeleton for ever and sent no request. A read now waits at most `bindWaitMs` (default 10 s, `CLOUD_DRIVE_CARDS_BIND_WAIT_MS`), then fails with `CLOUD_DRIVE_CARDS_STORE_NOT_BOUND`; an aborted read stops waiting. — web/README.md › DriveFiles cards; skill `ddd-module-clouddrive-specialist` › `references/web-exports.md` (`./agents` row, binding added in this pass)
 - **feat(web): `useStoreDispatch` option and `useSourceBinding()`.** Given the host's dispatch hook, the source binds the store itself wherever ddd-agents reads through it (ddd-agents calls `DriveFileCardsSource.useSourceBinding` in the chat, a canvas and the read-only view). — web/README.md › DriveFiles cards; `references/web-exports.md` (`./agents` row); SKILL.md step 8 (`useStoreDispatch`, this pass)
 - **Host notes:** pass `useStoreDispatch: useAppDispatch` (your store's dispatch hook) to `createCloudDriveCardsSource`; an existing `bindDispatch` call may stay. Needs the next ddd-agents release for the read-only view (an older one never calls `useSourceBinding`: bind at start-up instead). — CHANGELOG › Unreleased (host notes); web/README.md › DriveFiles cards
@@ -21,6 +23,9 @@ Since: v2.8.0
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
+| `CloudDriveAgentDriveFileFinderService::applySearchRanking()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveNodeListPage::$belowCutCount` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveNodeListPage::$scopeKind` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
 | `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
 | `CloudDriveFileSearchContext` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-exports.md |
 | `CloudDriveFileSearchHit` | web/src/screen/index.ts | .claude/skills/ddd-module-clouddrive-specialist/references/web-screen-and-places.md |
@@ -58,7 +63,7 @@ Since: v2.8.0
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Checked by a session that did not build the change, over `git diff v2.8.0..HEAD` (7faf60f), `## Unreleased`, the
+Checked by a session that did not build the change, over `git diff v2.8.0..HEAD` (7faf60f, then 81f2ca1 `findFiles` ranking), `## Unreleased`, the
 module skill and its references (external drives and search, web screen, web exports), README, web/README.md, against
 `DriveCaptionsService`, `DriveCaptionsGenerate`, `CloudDriveModule`, the caption value objects,
 `web/src/screen/cloudDriveFileSearch.ts`, `useCloudDriveFileSearch.ts`, `web/src/agents/cloudDriveCardsSource.ts`, and
@@ -114,4 +119,5 @@ the drive service's 3.9.0 K19 / K20 (`docs/api.md` 4.17 there).
 | "Pictures in our drive without a description are never found by search: how do we let a vision model caption them, and how do new uploads get captioned?" | `ddd-module-clouddrive-specialist` ("pictures not found by what they show" → `references/external-drives-and-search.md` › Machine captions: `app:clouddrive:captions:generate`, cron) |
 | "One tenant must not send any pictures to an AI provider: how do we switch captions off for it, and for the whole host?" | `ddd-module-clouddrive-specialist` ("captions off" → `contentIndex.captions.enabled`, `CloudDrive.settings.captions.enabled`) |
 | "How do I give the drive screen the new one-field file search of admin-ui, and which admin-ui version does it need?" | `ddd-module-clouddrive-specialist` ("file search" → `references/web-screen-and-places.md`: `createCloudDriveFileSearchHook`, admin-ui 0.21.0+) |
+| "Why does the agent's file search widget not show why a drive file matched?" | `ddd-module-clouddrive-specialist` (agent part → `CloudDriveAgentDriveFileFinderService::applySearchRanking()`, needs ddd-agents with `AgentDriveFile::$rankClass`) |
 | "The DriveFiles cards in a read-only conversation view stay a skeleton for ever: what is missing?" | `ddd-module-clouddrive-specialist` ("endless chat cards" → `useStoreDispatch` / `bindDispatch`, web/README.md) |
