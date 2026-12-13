@@ -12,6 +12,7 @@ import {
   driveFileSearchHitOf,
   driveFileSearchOtherPlacesOf,
   driveFolderNamesOf,
+  driveKindOfFamily,
   driveTextRangesOf,
   externalDriveFileSearchArgOf,
   externalDriveFileSearchHitOf,
@@ -150,6 +151,7 @@ describe('cloudDriveFileSearch', () => {
       query: 'offer',
       spaceIds: '3,4',
       inContent: true,
+      families: ['IMAGE'],
       kinds: 'IMAGE',
       changedUntil: '2026-12-01',
       recognizeFilters: true,
@@ -161,6 +163,34 @@ describe('cloudDriveFileSearch', () => {
     });
     assert.equal(driveCrossSpaceFileSearchArgOf(request({ place: 'all' }), [], 50), null);
     assert.deepEqual(externalDriveFileSearchArgOf(request({ place: 'drives' }), 9, 10), { driveSpaceId: 9, query: 'offer', limit: 10 });
+  });
+
+  it('sends every family on the all-areas tab as families, with the nearest kinds for an older drive service', () => {
+    const expectedKinds: Record<string, string> = {
+      PDF: 'PDF', SPREADSHEET: 'SPREADSHEET', DOCUMENT: 'DOCUMENT', PRESENTATION: 'PRESENTATION', CODE: 'TEXT', TEXT: 'TEXT',
+      IMAGE: 'IMAGE', VECTOR: 'FILE', VIDEO: 'FILE', AUDIO: 'FILE', ARCHIVE: 'FILE', OTHER: 'FILE',
+    };
+    for (const [family, kind] of Object.entries(expectedKinds)) {
+      const arg = driveCrossSpaceFileSearchArgOf(request({ place: 'all', families: [family] }), [3], 50, '');
+      assert.deepEqual(arg?.families, [family], family);
+      assert.equal(arg?.kinds, kind, family);
+      assert.equal(driveKindOfFamily(family), kind);
+    }
+    assert.equal(driveCrossSpaceFileSearchArgOf(request({ place: 'all', families: ['PDF', 'CODE', 'TEXT', 'VIDEO'] }), [3], 50, '')?.kinds, 'PDF,TEXT,FILE');
+  });
+
+  it('sends the families that are kinds to a connected drive as kinds, the others as families', () => {
+    for (const family of ['PDF', 'SPREADSHEET', 'DOCUMENT', 'PRESENTATION', 'TEXT', 'IMAGE']) {
+      const arg = externalDriveFileSearchArgOf(request({ place: 'drives', families: [family] }), 9, 10);
+      assert.equal(arg?.kinds, family, family);
+      assert.equal(arg?.families, undefined, family);
+    }
+    for (const family of ['CODE', 'VECTOR', 'VIDEO', 'AUDIO', 'ARCHIVE', 'OTHER']) {
+      const arg = externalDriveFileSearchArgOf(request({ place: 'drives', families: [family] }), 9, 10);
+      assert.equal(arg?.kinds, undefined, family);
+      assert.deepEqual(arg?.families, [family], family);
+    }
+    assert.deepEqual(externalDriveFileSearchArgOf(request({ place: 'drives', families: ['PDF', 'VIDEO'] }), 9, 10), { driveSpaceId: 9, query: 'offer', limit: 10, kinds: 'PDF', families: ['VIDEO'] });
   });
 
   it('counts the hits above the cut only when the answer is complete, reserved fields only when sent', () => {

@@ -18,6 +18,12 @@
   come back in `unsupportedFilters`. `families` is the name of the docs and the web requests (`crossSpaceSearch` and
   `externalSearch` take `families` like `search`); `kinds` stays accepted on every route (folders, the kinds of
   connected drives).
+- **fix: the file search screen sends the chosen type as `families` on the all-areas and the connected-drive tab**
+  (`driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()`): CODE, VIDEO, AUDIO, ARCHIVE, VECTOR and
+  OTHER went as `kinds` and answered 400 "Unknown kind". All areas: `families` plus the nearest kinds
+  (`driveKindOfFamily()`: the kind itself, TEXT for CODE, FILE for the rest), so a drive service before 3.15.0 still
+  answers (with the wider kind); from 3.15.0 both filters apply and the family decides. Connected drive: the families
+  that are kinds as `kinds`, the others as `families` (named in `unsupportedFilters`).
 
 Host notes: nothing to change; a screen or a tuning script may read the values.
 

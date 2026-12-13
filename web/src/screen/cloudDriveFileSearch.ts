@@ -270,6 +270,17 @@ export const driveFileSearchArgOf = (
   };
 };
 
+/** The families that are kinds too (`DriveSearchRequest::KINDS`): a connected drive applies these. */
+const FAMILIES_THAT_ARE_KINDS: readonly string[] = ['PDF', 'DOCUMENT', 'SPREADSHEET', 'PRESENTATION', 'IMAGE', 'TEXT'];
+
+/**
+ * The kind a drive service before 3.15.0 filters a family by (it knows only `kinds` across areas): the family itself
+ * where it is a kind, TEXT for CODE (the kind TEXT takes the families TEXT and CODE), FILE (every file) for the rest.
+ * A drive service from 3.15.0 reads `families` and leaves these kinds aside.
+ */
+export const driveKindOfFamily = (family: string): string =>
+  FAMILIES_THAT_ARE_KINDS.includes(family) ? family : family === 'CODE' ? 'TEXT' : 'FILE';
+
 /** The search of every area of ours (`GET /search`, one request for all of them). */
 export const driveCrossSpaceFileSearchArgOf = (
   request: CloudDriveFileSearchRequest,
@@ -284,7 +295,8 @@ export const driveCrossSpaceFileSearchArgOf = (
     query: q,
     spaceIds: ownSpaceIds.join(','),
     inContent: true,
-    ...(families ? { kinds: families.join(',') } : {}),
+    // families for a drive service from 3.15.0, the nearest kinds for an older one (an unknown kind answers 400)
+    ...(families ? { families, kinds: [...new Set(families.map(driveKindOfFamily))].join(',') } : {}),
     ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
     ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
     ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
@@ -298,12 +310,17 @@ export const driveCrossSpaceFileSearchArgOf = (
 export const externalDriveFileSearchArgOf = (request: CloudDriveFileSearchRequest, driveSpaceId: number, limit: number): DriveExternalSearchArg | null => {
   const q = request.q.trim();
   if (q === '') return null;
-  const families = driveFamiliesOf(request.families);
+  const families = driveFamiliesOf(request.families) ?? [];
+  // as the host does: the families that are kinds go as kinds, the others as families (no provider applies them: the
+  // answer names them in `unsupportedFilters`; a host before 2.14.0 ignores them)
+  const kinds = families.filter(family => FAMILIES_THAT_ARE_KINDS.includes(family));
+  const otherFamilies = families.filter(family => !FAMILIES_THAT_ARE_KINDS.includes(family));
   return {
     driveSpaceId,
     query: q,
     limit,
-    ...(families ? { kinds: families.join(',') } : {}),
+    ...(kinds.length > 0 ? { kinds: kinds.join(',') } : {}),
+    ...(otherFamilies.length > 0 ? { families: otherFamilies } : {}),
     ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
     ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
   };
