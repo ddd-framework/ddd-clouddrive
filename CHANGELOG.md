@@ -6,15 +6,23 @@
 
 - **feat: fewer drive calls per agent step.** One step of an agent conversation (the mounts of its context, a
   listing, a read, the cards of three files, a copy, the file states of the results) made 55–59 drive calls; it makes
-  25–31 now (`tests/Unit/Agents/AgentStepDriveCallsTest.php`, `DRIVE_STEP_REPORT=1` prints the table per step):
+  27 now, 35 in the step that creates the conversation's working copy (`tests/Unit/Agents/AgentStepDriveCallsTest.php`,
+  `DRIVE_STEP_REPORT=1` prints the table per step):
   - **Read memo of the client:** `DriveServiceClient` answers a repeated read of `GET /spaces/{id}`,
-    `POST /spaces/query`, `GET /system/spaces/keys/{key}` (a missing key too), `GET /spaces/{id}/newestWorkingCopy`
-    and the working copy of a key (`PUT /spaces/{id}/workingCopies/{key}`) from the process for 10 s, `GET /nodes/{id}`
-    and `GET /spaces/{id}/resolve` for 3 s (`DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE`). The key holds
-    the tenant (URL and credential), the database scope and the call context's claims (principal, audience, grants):
-    an answer is never reused for another caller. Every write of the client (anything but GET, HEAD and the query
-    POSTs of `DriveServiceClient::READ_ONLY_POST_ROUTES`) empties it, and so do a new worker job
-    (`WorkerStateResetterInterface`) and a switch of the database scope (`ScopeBoundServiceStateInterface`).
+    `POST /spaces/query` and `GET /system/spaces/keys/{key}` (a missing key too: the fact is kept, every hit throws a
+    fresh exception for its caller) from the process for 10 s, `GET /nodes/{id}` and `GET /spaces/{id}/resolve` for
+    3 s (`DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE`). Working copies are never kept
+    (`DriveServiceClient::NEVER_MEMOIZED_ROUTE_PREFIXES`, whatever the settings say: the sandbox runner changes them
+    directly). The key holds the tenant (URL and credential), the database scope and the call context's claims
+    (principal, audience, grants): an answer is never reused for another caller. Every write of the client (anything
+    but GET, HEAD and the query POSTs of `DriveServiceClient::READ_ONLY_POST_ROUTES`) empties it; the find-or-create
+    of a working copy (`DriveServiceClient::WORKING_COPY_ENSURE_ROUTE`) only when it answers a working copy this process
+    has not seen (`DriveServiceClient::MAX_SEEN_WORKING_COPIES`). A new worker job (`WorkerStateResetterInterface`), a
+    new request of a long-running runtime and every consumed message (`kernel.reset`) and a switch of the database
+    scope (`ScopeBoundServiceStateInterface`) empty it too.
+  - **Emptied when the agent's tools may have written elsewhere** (ddd-agents 2.19.0+,
+    `CloudDriveProcessReadCachesInvalidatorService`): at the start of every step of a turn and after the parallel
+    tool calls of a step joined from their child processes, so the model never reads its own write stale.
   - **Paths of the file states by C6 alone** (`DriveNodesService::findNodeIdByPath()`): the states come from the one
     C1 batch by node ids after it, no `GET /nodes/{id}` per path.
   - **A read commits its uncommitted source with one read of the entries** (`commitUncommittedSources()`, as the
@@ -30,12 +38,14 @@
   space, a node or a path another party changed is seen after at most 10 s (spaces), 3 s (nodes, paths), or at once
   after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it
   off) and `readMemoSecondsByRoute` (route template → seconds; 0 removes a route). A host that knows of a change
-  made elsewhere calls `DriveServiceClient::forgetReadMemo()`. "Elsewhere" includes the child processes in which
-  ddd-agents runs the parallel tool calls of one step (fork-join): a file a child moved, renamed or deleted can still
-  resolve to its old node in the turn worker for up to 3 s.
+  made elsewhere calls `DriveServiceClient::forgetReadMemo()`. Beside ddd-agents 2.19.0 the memo is emptied at every
+  step start and after each fork join, so the parallel tool calls a step ran in child processes are read fresh; with
+  ddd-agents 2.18.x (no such hook) a file a child moved, renamed or deleted can still resolve to its old node in the
+  turn worker until the next write of this process or for up to 3 s: set `readMemoEnabled` false there, or move
+  ddd-agents along.
 - **Rights in the read memo:** a grant or right revoked by another process (another pod, the admin screen of another
   host process, the service itself) can still answer from the memo for up to 3 s (nodes, paths) or 10 s (spaces, space
-  queries, space keys, working copies), and only to the same principal with the same audience and grants it was read
+  queries, space keys), at most until the next step start of an agent turn, and only to the same principal with the same audience and grants it was read
   for: the memo never answers another principal, tenant or database scope. A revoke made through this process empties
   the memo at once. A host that needs every read checked against the service's current rights sets
   `CloudDrive.settings.service.readMemoEnabled` to `false` (the strict mode); `readMemoSecondsByRoute` shortens single
@@ -52,8 +62,10 @@
   every consumed message (Symfony's `kernel.reset`). Classified in
   `config/process-state-classification.php`, enforced by `tests/ProcessStateInventoryTest.php`.
 - **No floor on ddd-agents:** the provider registers only where ddd-agents' `AgentOutboundCallCountsProvider` exists
-  (`CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`, below `Services\AI\CallCounts\`); with ddd-agents
-  2.18.x (or without it) the class is neither a service nor loaded and nothing changes. `require` and `conflict` stay.
+  (`CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`, below `Services\AI\CallCounts\`), the read memo's
+  invalidator only where `AgentProcessReadCachesInvalidator` exists
+  (`CloudDriveModule::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS`, below `Services\AI\ReadCaches\`); with ddd-agents
+  2.18.x (or without it) the classes are neither services nor loaded. `require` and `conflict` stay.
 - **No public or protected signature changed** (`git diff v2.6.0..HEAD -- src web`: additions only). Eleven services
   gained interfaces (`ScopeBoundServiceStateInterface`, and `WorkerStateResetterInterface` or Symfony's
   `ResetInterface`): a host subclass of one of them that declares its own `reset()`, `resetStateForScopeChange()` or

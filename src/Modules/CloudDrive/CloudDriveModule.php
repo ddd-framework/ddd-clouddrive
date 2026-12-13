@@ -76,8 +76,11 @@ class CloudDriveModule extends DDDModule
     /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
     public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
 
-    /** @var string The outbound call counts port of ddd-agents (its next release): the drive's calls by route on each turn's `turnEnd` event */
+    /** @var string The outbound call counts port of ddd-agents (2.19.0+): the drive's calls by route on each turn's `turnEnd` event */
     public const string AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\OutboundCalls\\AgentOutboundCallCountsProvider';
+
+    /** @var string The process read caches port of ddd-agents (2.19.0+): the drive's read memo is emptied at each step start and fork join */
+    public const string AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\OutboundCalls\\AgentProcessReadCachesInvalidator';
 
     /** @var string The passage rerank of ddd-ai: the drive search's rerank with a deadline registers only beside it */
     public const string PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Texts\\Rerank\\AIPassageRerankService';
@@ -126,8 +129,10 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\' => self::AGENT_FILE_SINK_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
-            // a class below CallCounts\\ needs the outbound call counts port of ddd-agents (its next release) (all matching prefixes apply)
+            // a class below CallCounts\\ needs the outbound call counts port of ddd-agents 2.19.0+ (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\CallCounts\\' => self::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS,
+            // a class below ReadCaches\\ needs the process read caches port of ddd-agents 2.19.0+
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\ReadCaches\\' => self::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS,
             // external drives (spaces of a drive connection) need AgentConnections of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\External\\' => self::AGENT_CONNECTIONS_CLASS,

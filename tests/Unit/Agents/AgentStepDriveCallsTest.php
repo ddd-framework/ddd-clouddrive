@@ -44,7 +44,8 @@ class AgentStepDriveCallsTest extends TestCase
 
     /**
      * Before the read memo and the path lookups by C6 alone (ddd-clouddrive 2.6.0) the same step made 59 calls, the next
-     * one 55 (`POST /spaces/query` 8, `GET /nodes/{id}` 16, `GET /system/spaces/keys/{key}` 7 per step)
+     * one 55 (`POST /spaces/query` 8, `GET /nodes/{id}` 16, `GET /system/spaces/keys/{key}` 7 per step). The memo is
+     * emptied at every step start (as ddd-agents does), and working copies are never kept.
      */
     public function testOneStepOfAnAgentConversationCallsEachSpaceAndKeyOnce(): void
     {
@@ -52,14 +53,15 @@ class AgentStepDriveCallsTest extends TestCase
         $firstStepCounts = $this->runAgentStep(static::buildCallProvenance());
         $this->printReport('step 1 (nothing kept)', $firstStepCounts);
         $secondStepCounts = $this->runAgentStep(static::buildCallProvenance());
-        $this->printReport('step 2 (within the memo)', $secondStepCounts);
+        $this->printReport('step 2 (the read memo emptied at the step start)', $secondStepCounts);
 
-        self::assertLessThanOrEqual(31, static::countCalls($firstStepCounts));
-        self::assertLessThanOrEqual(25, static::countCalls($secondStepCounts));
+        // step 1 creates the conversation's working copy (a creation empties the memo once); step 2 finds it again
+        self::assertLessThanOrEqual(35, static::countCalls($firstStepCounts));
+        self::assertLessThanOrEqual(27, static::countCalls($secondStepCounts));
         // the mounts of every tool call after the first cost nothing: the spaces, the own drive and the scratch key once
         foreach (['listFiles reports', 'readDocument reports/plan.md', 'showFiles drive/703, drive/801, reports/plan.md'] as $toolSection) {
-            self::assertArrayNotHasKey('POST /spaces/query', $firstStepCounts[$toolSection], $toolSection);
-            self::assertArrayNotHasKey('GET /system/spaces/keys/{key}', $firstStepCounts[$toolSection], $toolSection);
+            self::assertArrayNotHasKey('POST /spaces/query', $secondStepCounts[$toolSection], $toolSection);
+            self::assertArrayNotHasKey('GET /system/spaces/keys/{key}', $secondStepCounts[$toolSection], $toolSection);
         }
         // a read asks for its node once (C6 + C7, the path of the node from the same answer)
         self::assertSame(1, $firstStepCounts['readDocument reports/plan.md']['GET /nodes/{id}'] ?? 0);
@@ -79,7 +81,7 @@ class AgentStepDriveCallsTest extends TestCase
 
     protected function forgetProcessMemos(): void
     {
-        AgentStepFakeDrive::getDriveServiceClient()->forgetReadMemo();
+        AgentStepFakeDrive::getDriveServiceClient()->resetStateForScopeChange();
         /** @var DriveSpaceMountResolverService $driveSpaceMountResolverService */
         $driveSpaceMountResolverService = DDDService::instance()->getService(DriveSpaceMountResolverService::class);
         $driveSpaceMountResolverService->reset();
@@ -96,6 +98,8 @@ class AgentStepDriveCallsTest extends TestCase
      */
     protected function runAgentStep(AgentToolCallProvenance $callProvenance): array
     {
+        // ddd-agents empties the read memo at the start of every step (AgentProcessReadCachesService::REASON_STEP_START)
+        AgentStepFakeDrive::getDriveServiceClient()->forgetReadMemo();
         $cloudDriveAgentDriveStoreService = static::getStore();
         $countsBySection = [];
         $sections = [

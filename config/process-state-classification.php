@@ -11,6 +11,7 @@ return [
     'resetOnScopeChange' => [
         // the read memo and the client's state
         'DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient->$readMemoEntriesByKey' => 'answers of drive reads, keyed by the tenant (service URL and credential), the scope memo identity and the call context claims: emptied by DriveServiceClient::resetStateForScopeChange() on a scope switch, by resetWorkerStateForNewJob() per job and by every write of the client',
+        'DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient->$seenWorkingCopyKeys' => 'working copy ids the find-or-create answered, keyed by tenant (URL and credential hash) and scope memo identity: emptied by DriveServiceClient::resetStateForScopeChange()',
         // caches keyed by ids of the scope database or of the tenant's drive
         'DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService->$ownDriveSpacesByAgentSpaceId' => 'own drives by agent space id (a row id of the scope database): resetStateForScopeChange() and resetWorkerStateForNewJob()',
         'DDD\Domain\CloudDrive\Services\AI\DriveSpaceMountResolverService->$ownDriveFoundAtByAgentSpaceId' => 'emptied with the own drives',

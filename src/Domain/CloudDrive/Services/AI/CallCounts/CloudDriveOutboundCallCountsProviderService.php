@@ -12,7 +12,7 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
 /**
- * The drive's calls of this process for the agent's turns (ddd-agents' outbound call counts port): the client's
+ * The drive's calls of this process for the agent's turns (ddd-agents' outbound call counts port, 2.19.0+): the client's
  * counts by route ({@see DriveServiceClient::findCallCountsOfProcess()}), the attempts sent and the reads its memo
  * answered. A turn's `turnEnd` event carries the difference as `outboundCalls.clouddrive`.
  */

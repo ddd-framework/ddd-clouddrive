@@ -33,6 +33,7 @@ use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
+use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 
 /**
@@ -51,11 +52,13 @@ use Throwable;
  * {@see self::ENVIRONMENT_VARIABLES} only; the settings (host id, timeouts, retries, extra headers) from
  * `CloudDrive.settings` › `service` only. {@see self::setSettings()} replaces both (tests, a second service).
  *
- * Read memo: a read of the routes of {@see self::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE} (spaces, a space key, the newest
- * working copy, a node, a path) is answered from the process for a few seconds when the same call was made under the
- * same tenant (URL and credential), database scope and call context (principal, audience, grants: the claims), so the
- * repeated lookups of one agent step cost one call. Every call that may change something (any write, a POST that is no
- * query) empties it, and so do a new worker job and a switch of the database scope; `readMemoEnabled` false switches it
+ * Read memo: a read of the routes of {@see self::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE} (spaces, a space key, a node, a
+ * path) is answered from the process for a few seconds when the same call was made under the same tenant (URL and
+ * credential), database scope and call context (principal, audience, grants: the claims), so the repeated lookups of
+ * one agent step cost one call. Working copies are never kept ({@see self::NEVER_MEMOIZED_ROUTE_PREFIXES}: the sandbox
+ * runner changes them directly). Every call that may change something (any write, a POST that is no query) empties it,
+ * and so do a new worker job, a new request of a long-running runtime (`kernel.reset`), a switch of the database scope
+ * and ddd-agents' step start and fork join ({@see self::forgetReadMemo()}); `readMemoEnabled` false switches it
  * off, `readMemoSecondsByRoute` changes or removes (0) a route's seconds. {@see self::findCallCountsOfProcess()}
  * counts the calls sent and the reads it answered, by route.
  *
@@ -65,7 +68,7 @@ use Throwable;
  * No exception, issue-log entry or outbox error carries a URL or a query ({@see self::removeUrlsFromMessage()}): token
  * URLs hold their token in the query.
  */
-class DriveServiceClient extends Service implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface
+class DriveServiceClient extends Service implements ScopeBoundServiceStateInterface, WorkerStateResetterInterface, ResetInterface
 {
     public const string HEADER_CONTEXT = 'X-Drive-Context';
     public const string HEADER_CONTEXT_ID = 'X-Drive-Context-Id';
@@ -172,18 +175,22 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
     /**
      * @var array<string, int> Seconds a read of the route is answered from the read memo (route template as
      *     {@see self::buildRouteTemplate()} builds it → seconds): what an agent step reads again and again and what does
-     *     not change within a step. Spaces, a space key and the newest working copy longer; a node and a path only a
-     *     moment, so a change another party makes is seen at the next step. `readMemoSecondsByRoute` overrides a route.
+     *     not change within a step. Spaces and a space key longer; a node and a path only a moment, so a change another
+     *     party makes is seen at the next step. `readMemoSecondsByRoute` overrides a route.
      */
     public const array DEFAULT_READ_MEMO_SECONDS_BY_ROUTE = [
         'GET /spaces/{id}' => 10,
         'POST /spaces/query' => 10,
         'GET /system/spaces/keys/{key}' => 10,
-        'GET /spaces/{id}/newestWorkingCopy' => 10,
         'GET /nodes/{id}' => 3,
         'GET /spaces/{id}/resolve' => 3,
-        'PUT /spaces/{id}/workingCopies/{key}' => 10,
     ];
+
+    /**
+     * @var string[] Paths (of the route template, after the method) the read memo never keeps, whatever
+     *     `readMemoSecondsByRoute` says: working copies, which the sandbox runner changes directly against the service
+     */
+    public const array NEVER_MEMOIZED_ROUTE_PREFIXES = ['/spaces/{id}/workingCopies', '/spaces/{id}/newestWorkingCopy', '/workingCopies/'];
 
     /** @var string[] Routes whose not-found answer (404) the read memo keeps as well: a space key that has no space yet */
     public const array READ_MEMO_NOT_FOUND_ROUTES = ['GET /system/spaces/keys/{key}'];
@@ -198,16 +205,13 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
     ];
 
     /**
-     * @var string[] Writes that change no space, node or version a memoized read answers (they leave the read memo as it
-     *     is): the working copy of a key, found or created
+     * @var string The find-or-create of a working copy by key (I1): it empties the read memo only when it created a
+     *     working copy, i.e. answered one this process has not seen ({@see self::forgetReadMemoAfterWorkingCopyCreation()})
      */
-    public const array READ_MEMO_NEUTRAL_WRITE_ROUTES = ['PUT /spaces/{id}/workingCopies/{key}'];
+    public const string WORKING_COPY_ENSURE_ROUTE = 'PUT /spaces/{id}/workingCopies/{key}';
 
-    /**
-     * @var string[] Idempotent writes by key the read memo answers like a read (the operation key the client makes is
-     *     not part of the memo's key): the working copy of a key, found or created once per step instead of per tool call
-     */
-    public const array READ_MEMO_ENSURE_ROUTES = ['PUT /spaces/{id}/workingCopies/{key}'];
+    /** @var int The most working copies the client remembers as seen; past it the oldest go */
+    public const int MAX_SEEN_WORKING_COPIES = 500;
 
     /** @var int The most answers the read memo keeps; past it the oldest go */
     public const int MAX_READ_MEMO_ENTRIES = 500;
@@ -250,6 +254,12 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
     /** @var array<string, int> The attempts this process sent, by route template (never reset: a caller takes differences) */
     protected array $sentRequestCountsByRoute = [];
 
+    /**
+     * @var array<string, true> The working copies the find-or-create answered in this process, by tenant, scope and id
+     *     ({@see self::forgetReadMemoAfterWorkingCopyCreation()})
+     */
+    protected array $seenWorkingCopyKeys = [];
+
     /** @var array<string, int> The reads the read memo answered in this process, by route template (never reset) */
     protected array $readMemoHitCountsByRoute = [];
 
@@ -276,12 +286,14 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
         array $headers = []
     ): DriveServiceResponse {
         $content = $body === null ? null : (string)json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
-        $readMemoSeconds = $headers === [] && ($operationKey === null || ($operationKey === self::OPERATION_KEY_AUTO && $this->isReadMemoEnsureRoute($method, $path)))
+        $readMemoSeconds = $headers === [] && $operationKey === null
             ? $this->findReadMemoSeconds($method, $path)
             : 0;
         if ($readMemoSeconds <= 0) {
             $response = $this->send($method, $path, $query, $content, ['Content-Type' => 'application/json', 'Accept' => 'application/json'] + $headers, $operationKey, $driveCallContext);
-            return $this->buildJsonResponse($response);
+            $driveServiceResponse = $this->buildJsonResponse($response);
+            $this->forgetReadMemoAfterWorkingCopyCreation($method, $path, $driveServiceResponse);
+            return $driveServiceResponse;
         }
         // the context is part of the key: an answer is never reused for another principal, audience or grant
         $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
@@ -294,8 +306,9 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
         try {
             $response = $this->send($method, $path, $query, $content, ['Content-Type' => 'application/json', 'Accept' => 'application/json'], $operationKey, $driveCallContext);
         } catch (DriveServiceNotFoundException $notFoundException) {
-            if (in_array($routeTemplate, static::READ_MEMO_NOT_FOUND_ROUTES, true) && !$notFoundException instanceof DriveLocationNotFoundException) {
-                $this->keepReadMemoEntry($readMemoKey, new DriveServiceReadMemoEntry($routeTemplate, microtime(true) + $readMemoSeconds, 404, [], '', $notFoundException));
+            if (in_array($routeTemplate, static::READ_MEMO_NOT_FOUND_ROUTES, true) && $notFoundException::class === DriveServiceNotFoundException::class) {
+                // the fact, not the object: every hit throws a fresh exception for its own caller
+                $this->keepReadMemoEntry($readMemoKey, DriveServiceReadMemoEntry::forNotFoundAnswer($routeTemplate, microtime(true) + $readMemoSeconds, $notFoundException));
             }
             throw $notFoundException;
         }
@@ -316,15 +329,15 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
             return 0;
         }
         $routeTemplate = static::buildRouteTemplate($method, $this->resolveServicePath($path));
+        $routePath = (string)substr($routeTemplate, (int)strpos($routeTemplate, ' ') + 1);
+        foreach (static::NEVER_MEMOIZED_ROUTE_PREFIXES as $neverMemoizedRoutePrefix) {
+            if (str_starts_with($routePath, $neverMemoizedRoutePrefix)) {
+                return 0;
+            }
+        }
         $configuredSecondsByRoute = $this->getSetting('readMemoSecondsByRoute', []);
         $readMemoSecondsByRoute = (is_array($configuredSecondsByRoute) ? $configuredSecondsByRoute : []) + static::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE;
         return max(0, (int)($readMemoSecondsByRoute[$routeTemplate] ?? 0));
-    }
-
-    /** Whether the call is an idempotent write by key the read memo answers like a read ({@see self::READ_MEMO_ENSURE_ROUTES}) */
-    public function isReadMemoEnsureRoute(string $method, string $path): bool
-    {
-        return in_array(static::buildRouteTemplate($method, $this->resolveServicePath($path)), static::READ_MEMO_ENSURE_ROUTES, true);
     }
 
     /**
@@ -364,8 +377,12 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
             return null;
         }
         $this->readMemoHitCountsByRoute[$readMemoEntry->routeTemplate] = ($this->readMemoHitCountsByRoute[$readMemoEntry->routeTemplate] ?? 0) + 1;
-        if ($readMemoEntry->notFoundException !== null) {
-            throw $readMemoEntry->notFoundException;
+        if ($readMemoEntry->isNotFoundAnswer()) {
+            $notFoundException = DriveServiceNotFoundException::fromServiceAnswer($readMemoEntry->statusCode, $readMemoEntry->notFoundMessage, $readMemoEntry->notFoundReasonCode);
+            $notFoundException->serviceRelease = $readMemoEntry->notFoundServiceRelease;
+            $notFoundException->epoch = $readMemoEntry->notFoundEpoch;
+            static::applyAnswerAudience($notFoundException, $this->mayExposeServiceInternals());
+            throw $notFoundException;
         }
         return $this->buildJsonResponseOfRawBody($readMemoEntry->statusCode, $readMemoEntry->headers, $readMemoEntry->rawBody);
     }
@@ -381,8 +398,7 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
 
     /**
      * Empties the read memo before a call that may change something on the service: every method but GET and HEAD,
-     * except the POST routes that only read ({@see self::READ_ONLY_POST_ROUTES}) and the writes that change nothing a
-     * kept read answers ({@see self::READ_MEMO_NEUTRAL_WRITE_ROUTES})
+     * except the POST routes that only read ({@see self::READ_ONLY_POST_ROUTES})
      */
     protected function forgetReadMemoBeforeWrite(string $method, string $servicePath): void
     {
@@ -390,26 +406,63 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
             return;
         }
         $routeTemplate = static::buildRouteTemplate($method, $servicePath);
-        if (in_array($routeTemplate, static::READ_ONLY_POST_ROUTES, true) || in_array($routeTemplate, static::READ_MEMO_NEUTRAL_WRITE_ROUTES, true)) {
+        // the find-or-create of a working copy decides after its answer whether it created one
+        if (in_array($routeTemplate, static::READ_ONLY_POST_ROUTES, true) || $routeTemplate === static::WORKING_COPY_ENSURE_ROUTE) {
             return;
         }
         $this->forgetReadMemo();
     }
 
-    /** Empties the read memo (a write of another party the host knows of, a test) */
+    /**
+     * Empties the read memo: a write of another party the host knows of, ddd-agents' step start and the join of forked
+     * tool calls ({@see \DDD\Domain\CloudDrive\Services\AI\ReadCaches\CloudDriveProcessReadCachesInvalidatorService}), a test
+     */
     public function forgetReadMemo(): void
     {
         $this->readMemoEntriesByKey = [];
+    }
+
+    /**
+     * After the find-or-create of a working copy by key ({@see self::WORKING_COPY_ENSURE_ROUTE}): a working copy this
+     * process has not seen before was created (or the runner closed the old one and a new one took its place), so the
+     * read memo is emptied; the one it found again changes nothing. A working copy without an id in the answer counts
+     * as created.
+     */
+    protected function forgetReadMemoAfterWorkingCopyCreation(string $method, string $path, DriveServiceResponse $driveServiceResponse): void
+    {
+        if (static::buildRouteTemplate($method, $this->resolveServicePath($path)) !== static::WORKING_COPY_ENSURE_ROUTE) {
+            return;
+        }
+        $driveWorkingCopy = $driveServiceResponse->data instanceof \stdClass ? ($driveServiceResponse->data->driveWorkingCopy ?? null) : null;
+        $driveWorkingCopyId = is_object($driveWorkingCopy) && isset($driveWorkingCopy->id) ? (int)$driveWorkingCopy->id : 0;
+        $seenWorkingCopyKey = hash('sha256', (string)$this->getSetting('url', '') . "\n" . (string)$this->getSetting('credential', '')) . '|' . (EntityManagerFactory::getActiveScopeMemoIdentity() ?? EntityManagerFactory::getActiveScope() ?? '') . '|' . $driveWorkingCopyId;
+        if ($driveWorkingCopyId > 0 && isset($this->seenWorkingCopyKeys[$seenWorkingCopyKey])) {
+            return;
+        }
+        $this->forgetReadMemo();
+        if ($driveWorkingCopyId > 0) {
+            $this->seenWorkingCopyKeys[$seenWorkingCopyKey] = true;
+            if (count($this->seenWorkingCopyKeys) > static::MAX_SEEN_WORKING_COPIES) {
+                array_shift($this->seenWorkingCopyKeys);
+            }
+        }
     }
 
     /** A switch of the database scope: no answer of the previous scope's tenant is kept */
     public function resetStateForScopeChange(): void
     {
         $this->forgetReadMemo();
+        $this->seenWorkingCopyKeys = [];
     }
 
     /** A new worker job: it reads the drive afresh (the counts of the process stay) */
     public function resetWorkerStateForNewJob(): void
+    {
+        $this->forgetReadMemo();
+    }
+
+    /** A new request of a long-running runtime (`kernel.reset`, also after each consumed message): no kept answer carries over */
+    public function reset(): void
     {
         $this->forgetReadMemo();
     }
