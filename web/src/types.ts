@@ -222,7 +222,31 @@ export interface DriveNodesResponse {
   isContentSearchAvailable?: boolean | null;
   /** The content was searched by meaning, too (the embedder answered); false: by words only. */
   isMeaningSearchAvailable?: boolean | null;
+  /** The quality cut ran: weak hits were left out (drive service ≥ 3.8). */
+  isQualityCutApplied?: boolean | null;
+  /** How many hits the quality cut left out ("N weaker hits hidden"). */
+  belowCutCount?: number | null;
+  /** Where the search looked. */
+  scope?: DriveSearchScope | null;
 }
+
+/** Where a search looked (`DriveSearchScope`): a folder with its subfolders, a space, every space, a connected drive. */
+export interface DriveSearchScope {
+  kind: 'FOLDER' | 'SPACE' | 'ALL_SPACES' | 'CONNECTED_DRIVE' | string;
+  driveSpaceId?: number | null;
+  folderNodeId?: number | null;
+  includesSubfolders?: boolean | null;
+  spaceCount?: number | null;
+}
+
+/** A highlight in UTF-16 code units: `text.slice(start, start + length)`. */
+export interface DriveTextRange {
+  start: number;
+  length: number;
+}
+
+/** The class of a content search hit, best first (`DriveNodeListItem::RANK_CLASSES`). */
+export type DriveSearchRankClass = 'EXACT_NAME' | 'NAME_PREFIX' | 'PHRASE' | 'ALL_WORDS' | 'MEANING' | 'SOME_WORDS';
 
 export interface DriveNodeResponse {
   driveNode: DriveNode;
@@ -300,6 +324,12 @@ export interface DriveSearchArg extends Omit<DriveListFilters, 'query' | 'recurs
   query: string;
   cursor?: string | null;
   limit?: number;
+  /** Search names, words and meaning (a drive service with its content index); ranked by class, weak hits cut. */
+  inContent?: boolean;
+  /** Only this folder and every folder below it (a content search's "Here"). */
+  inFolderId?: number;
+  /** Also the hits below the quality cut, marked `isBelowCut`, after the others. */
+  includeBelowCut?: boolean;
   /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
 }
@@ -510,6 +540,20 @@ export interface DriveNodeListItem {
   page?: number | null;
   /** How a content search found the file; null outside a content search. */
   matchedBy?: DriveNodeMatchedBy | string | null;
+  /** The hit's class in a content search, best first; the answer is ordered by it. */
+  rankClass?: DriveSearchRankClass | string | null;
+  /** The score inside the class; comparable within one answer. */
+  searchScore?: number | null;
+  /** The words of the name holding a query word. */
+  nameHighlights?: { elements?: DriveTextRange[] } | null;
+  /** The words of `passage` holding a query word. */
+  passageHighlights?: { elements?: DriveTextRange[] } | null;
+  /** What `page` counts: PAGE, SLIDE, SHEET. */
+  pageKind?: 'PAGE' | 'SLIDE' | 'SHEET' | string | null;
+  /** The 1-based line of `passage` in a text without pages. */
+  line?: number | null;
+  /** Below the quality cut (only with `includeBelowCut`). */
+  isBelowCut?: boolean | null;
 }
 
 /** How a content search found a file (`DriveNodeListItem::MATCHED_BY_*`): its meaning, its words, its name. */

@@ -9,6 +9,7 @@ import {
   driveAreaRefOf,
   driveAreaViewOf,
   driveChildrenArgOf,
+  driveContentSearchArgOf,
   driveFamiliesOf,
   driveFamilyCountsArgOf,
   driveEventViewOf,
@@ -24,6 +25,7 @@ import {
 } from './driveFileMapping.ts';
 import type { DriveNodeBulkResult, DriveNodeListItem, DrivePreviewKind, DriveSpaceListItem } from '../types.ts';
 import { driveReasonTextOf } from './driveReasonTexts.ts';
+import { buildCloudDriveRequests } from '../requests.ts';
 
 const ROOT = 10;
 
@@ -438,5 +440,28 @@ describe('driveFamilyCountsArgOf', () => {
       uploadedBy: 'account:7',
       includeSystem: false,
     });
+  });
+});
+
+describe('driveContentSearchArgOf: "Here" searches names, words and meaning in the open folder', () => {
+  it('sends the content search with the folder and its subfolders, ranked by the service', () => {
+    const searchArg = driveContentSearchArgOf({ areaKey: 3, folderId: 12, recursive: true, q: ' auge ', family: 'IMAGE', orderBy: 'name', orderDirection: 'asc' }, ROOT, 50);
+    assert.ok(searchArg);
+    assert.equal(searchArg.query, 'auge');
+    assert.equal(searchArg.inContent, true);
+    assert.equal(searchArg.inFolderId, 12);
+    assert.equal(searchArg.family, 'IMAGE');
+    assert.equal(searchArg.orderBy, undefined, 'the service ranks the hits');
+    const url = buildCloudDriveRequests('/api/admin/common/cloudDrive').search(searchArg).url;
+    assert.match(url, /\/spaces\/3\/search\?/);
+    assert.match(url, /inContent=true/);
+    assert.match(url, /inFolderId=12/);
+  });
+
+  it('searches the whole space from its root or without a folder, and is no search without words', () => {
+    assert.equal(driveContentSearchArgOf({ areaKey: 3, folderId: 'root', recursive: true, q: 'auge' }, ROOT, 50)?.inFolderId, undefined);
+    assert.equal(driveContentSearchArgOf({ areaKey: 3, folderId: ROOT, recursive: true, q: 'auge' }, ROOT, 50)?.inFolderId, undefined);
+    assert.equal(driveContentSearchArgOf({ areaKey: 3, q: 'auge' }, ROOT, 50)?.inFolderId, undefined);
+    assert.equal(driveContentSearchArgOf({ areaKey: 3, folderId: 12, recursive: true, q: '  ', family: 'PDF' }, ROOT, 50), null, 'filters alone list the children');
   });
 });

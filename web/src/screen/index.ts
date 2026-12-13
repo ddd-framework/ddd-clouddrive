@@ -22,6 +22,7 @@ export {
   driveAreaRefOf,
   driveAreaViewOf,
   driveChildrenArgOf,
+  driveContentSearchArgOf,
   driveEventViewOf,
   driveFamilyOf,
   driveFileItemsOf,

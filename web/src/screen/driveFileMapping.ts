@@ -20,6 +20,7 @@ import {
 import type {
   DriveChangeEventListItem,
   DriveChildrenArg,
+  DriveSearchArg,
   DriveFamilyCountsArg,
   DriveFileFamily,
   DriveFileVersionListItem,
@@ -375,6 +376,34 @@ export const driveChildrenArgOf = (query: FileListQuery, rootNodeId: number | nu
     uploadedBy: query.uploadedBy || undefined,
     orderBy: query.orderBy && DRIVE_ORDERS.includes(query.orderBy) ? query.orderBy : undefined,
     orderDirection: query.orderDirection,
+    limit,
+    includeSystem: false,
+  };
+};
+
+/**
+ * The search of a file manager query with words: names, words and meaning of the files (`inContent`), in the open
+ * folder and every folder below it (`inFolderId`; the space's root or no folder = the whole space). The answer comes
+ * ranked by the service (no `orderBy`); null without words (the list is a `children` request then).
+ */
+export const driveContentSearchArgOf = (query: FileListQuery, rootNodeId: number | null | undefined, limit: number): DriveSearchArg | null => {
+  const q = query.q?.trim() ?? '';
+  if (q === '') return null;
+  const folderNodeId = query.folderId === undefined || query.folderId === 'root' ? null : Number(query.folderId);
+  const childrenArg = driveChildrenArgOf(query, rootNodeId, limit);
+  return {
+    driveSpaceId: childrenArg.driveSpaceId,
+    query: q,
+    inContent: true,
+    inFolderId: folderNodeId !== null && folderNodeId !== rootNodeId && Number.isFinite(folderNodeId) ? folderNodeId : undefined,
+    family: childrenArg.family,
+    families: childrenArg.families,
+    createdFrom: childrenArg.createdFrom,
+    createdTo: childrenArg.createdTo,
+    createdByMe: childrenArg.createdByMe,
+    updatedFrom: childrenArg.updatedFrom,
+    updatedTo: childrenArg.updatedTo,
+    uploadedBy: childrenArg.uploadedBy,
     limit,
     includeSystem: false,
   };

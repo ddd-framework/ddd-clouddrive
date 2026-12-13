@@ -50,7 +50,13 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   route. Folders are refused in a link tab, in a filtered list and beyond `maxFolderDepth`.
 - A content search (a drive service with its content index): the search shows a hit's passage as its snippet
   (`p. 3: …` when the page is known, `contentSnippetOf()`), the hit carries `passage`, `page` and `matchedBy`
-  (`DriveNodeMatchedBy`).
+  (`DriveNodeMatchedBy`), from drive service 3.8 also `rankClass` (`DriveSearchRankClass`), `searchScore`,
+  `nameHighlights` / `passageHighlights` (`DriveTextRange`, UTF-16 units), `pageKind`, `line`, `isBelowCut`; the
+  answer `isQualityCutApplied`, `belowCutCount` and `scope` (`DriveSearchScope`).
+- Words in the file list's search ("Here") search names, words and meaning of the files in the open folder and every
+  folder below it: `driveContentSearchArgOf()` builds `GET /spaces/{id}/search?inContent=true&inFolderId=…` (the
+  space's root: the whole space), ranked by the service, paged by continuation; filters without words keep listing
+  `/children`.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
   list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason

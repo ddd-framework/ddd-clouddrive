@@ -34,6 +34,7 @@ import {
   driveAreaRefOf,
   driveAreaViewOf,
   driveChildrenArgOf,
+  driveContentSearchArgOf,
   driveFamilyCountsArgOf,
   driveEventViewOf,
   driveFileItemsOf,
@@ -160,10 +161,17 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const queryKey = JSON.stringify(query);
     const [checking, setChecking] = useState<{ queryKey: string; sinceMs: number } | null>(null);
     const checkingSinceMs = checking !== null && checking.queryKey === queryKey ? checking.sinceMs : null;
-    const childrenQuery = api.useDriveChildrenQuery(
-      query && !skip ? driveChildrenArgOf(query, rootNodeId, limit) : { driveSpaceId: 0 },
-      { skip, pollingInterval: skip ? 0 : driveListPollingIntervalOf(checkingSinceMs, Date.now()) }
+    // words: the content search (names, words, meaning) in the open folder and below it, ranked by the service;
+    // without words: the folder's children
+    const searchArg = query && !skip ? driveContentSearchArgOf(query, rootNodeId, limit) : null;
+    const isSearch = searchArg !== null;
+    const pollingInterval = skip ? 0 : driveListPollingIntervalOf(checkingSinceMs, Date.now());
+    const listQuery = api.useDriveChildrenQuery(
+      query && !skip && !isSearch ? driveChildrenArgOf(query, rootNodeId, limit) : { driveSpaceId: 0 },
+      { skip: skip || isSearch, pollingInterval: isSearch ? 0 : pollingInterval }
     );
+    const searchQuery = api.useDriveSearchQuery(searchArg ?? { driveSpaceId: 0, query: '' }, { skip: !isSearch, pollingInterval: isSearch ? pollingInterval : 0 });
+    const childrenQuery = isSearch ? searchQuery : listQuery;
     const items = useMemo(() => {
       const fileItems = driveFileItemsOf(childrenQuery.data?.items?.elements);
       rememberNodes(fileItems);
@@ -178,7 +186,7 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
       setChecking(previous => (previous !== null && previous.queryKey === queryKey ? previous : { queryKey, sinceMs: Date.now() }));
     }, [hasFileBeingChecked, queryKey]);
     const nextLimit = nextDriveListLimit(limit);
-    const hasMore = Boolean(childrenQuery.data?.nextCursor) && nextLimit !== null;
+    const hasMore = Boolean(isSearch ? childrenQuery.data?.nextContinuation : childrenQuery.data?.nextCursor) && nextLimit !== null;
     if (skip) return EMPTY_LIST;
     return {
       items,

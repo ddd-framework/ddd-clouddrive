@@ -60,6 +60,12 @@
   `CloudDrive.settings.search.rerankScreenContentHits` (default false; true = the old behaviour). The agent's
   `findFiles` keeps its rerank and `agentMinRerankScore`.
 
+- **feat(web): "Here" searches names, words and meaning in the open folder.** Words in the file list's search went to
+  `/children` as a name filter; they now go to the content search of the space with the folder and its subfolders
+  (`driveContentSearchArgOf()`, `DriveSearchArg` `inContent`, `inFolderId`, `includeBelowCut`), in the service's ranked
+  order. Without a content index the service answers by name, as before. Types of the new answer fields:
+  `DriveSearchRankClass`, `DriveTextRange`, `DriveSearchScope`.
+
 **Host notes:** nothing to change. A host that wants the screen rerank back sets
 `CloudDrive.settings.search.rerankScreenContentHits` to true.
 
