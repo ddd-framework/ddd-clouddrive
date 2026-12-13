@@ -73,7 +73,7 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   content and meaning, the place as tabs. Only the place of the list is asked: the open folder with its subfolders and
   the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive
-  holds back nothing, its note and Retry stand at the list). Pure mapping in `cloudDriveFileSearch.ts`:
+  holds back nothing, its Retry stands at the list and its text is `errorDetail`, behind an admin's "Details"). Pure mapping in `cloudDriveFileSearch.ts`:
   `driveFileSearchHitOf()` (rank class, `searchScore`, name / passage highlights, page / slide / sheet / line,
   `meaningMatchText` (a translated hit: its `translatedTerm`), `furtherMatches`, `isBelowCut`; the folders of the place
   path from the service's `folderNames`, else from the open space's folder list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,
@@ -99,9 +99,12 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   (1500) and replaced by that answer, translated hits included (`shouldRequeryForQueryTranslation()`, once per request).
   The raw answers `DriveNodesResponse` and `DriveCrossSpaceSearchResponse` carry `skippedStages` and `searchTimings`
   from 2.13.0 (types only: the screen shows neither; an admin screen or a measurement reads them), and `orderedBy`
-  from 2.13.1 (`MODIFIED`: a search without words, newest change first; types only, a screen may say so), and
+  from 2.13.1 (`MODIFIED`: a search without words, newest change first), and
   `bestMeaningSimilarity` / `meaningSimilarityAtRank5` from 2.14.0 with `meaningSimilarity` on each hit
-  (`DriveNodeListItem`; the raw cosine similarity of the meaning search, drive service 3.15.0; types only, for tuning).
+  (`DriveNodeListItem`; the raw cosine similarity of the meaning search, drive service 3.15.0; for tuning, never drawn).
+  From 2.15.0 the file search hook passes `orderedBy`, `originalQueryHadNoHits`, the similarities and each hit's
+  `translatedTerm` on to the file manager: admin-ui 0.22.0 draws "Showing results for X · Search for Y instead",
+  "Newest first" and "via translation: …" from them; an older admin-ui ignores them.
   The request builders `search`, `crossSpaceSearch` and `externalSearch` take the type filter as `families` from
   2.14.0 (`DriveSearchFilters.families`, `DriveExternalSearchArg.families`); `kinds` stays.
   Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes

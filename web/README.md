@@ -62,7 +62,11 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   as tabs (this folder with subfolders, the area, every area, each connected drive), one list best first. From drive
   service 3.9 a hit also carries `isReadByOcr` (a scanned page read by OCR; typed, the file search draws no mark for
   it yet), `meaningMatchText` (the matched part of a picture's machine caption) and the answer `unreadableFileCount`.
-  An older admin-ui ignores `search` and keeps the search above. Mapping helpers in `cloudDriveFileSearch.ts` (skill
+  From 2.15.0 the hook also passes `orderedBy`, `originalQueryHadNoHits` and each hit's `translatedTerm` (admin-ui
+  0.22.0 draws "Search for X instead", "Newest first", "via translation"), sends `literalQuery` for "Search for X
+  instead", asks counts the service skipped under load once more quietly, asks a filter without words on connected
+  drives too, and puts a failure's text into `errorDetail`. An older admin-ui ignores `search` and keeps the search
+  above. Mapping helpers in `cloudDriveFileSearch.ts` (skill
   reference `web-screen-and-places.md`).
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
