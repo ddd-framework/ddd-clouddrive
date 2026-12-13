@@ -6,7 +6,7 @@ namespace DDD\Domain\CloudDrive\Entities\Nodes;
 
 use DDD\Domain\Base\Entities\ValueObject;
 
-/** A further place in a file that matched a search (besides the hit's own passage). Reserved: not answered yet. */
+/** A further place in a file that matched a search (besides the hit's own passage): another page, slide, sheet or line. */
 class DriveSearchPassage extends ValueObject
 {
     /** @var string The text around the match, cut at word boundaries */

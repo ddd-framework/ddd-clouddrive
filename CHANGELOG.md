@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Search release 2: the fields of the new file search, query translation by the host
+
+- **feat: request fields** (`DriveSearchRequest`, the admin search DTOs through `DriveSearchUnderstandingDtoTrait`,
+  `DriveSearchArg` / `DriveCrossSpaceSearchArg` in `web/`): `recognizeFilters`, `declinedRecognizedFilters`,
+  `autoCorrect`, `literalQuery`, `placeCounts`, `facets`, `timeZone`, `unreadable`, `translatedTerms`.
+- **feat: answer fields** (all null / false from an older drive service): `DriveSearchResult::$placeCounts`
+  (`DriveSearchPlaceCounts`), `$unreadableFiles` (`DriveSearchUnreadableFiles`), `$correctedQuery`,
+  `$originalQueryHadNoHits`, `$isMeaningUncertain`, `$queryTranslationSkippedReason`; `DriveSearchFacets::$recentPeriods`;
+  `DriveSearchRecognizedFilter::$recognizedAs`; `DriveNodeListItem::$folderNames`, `$meaningMatchRange`,
+  `$translatedTerm`, rank classes `RANK_CLASS_TRANSLATED_WORDS` and `RANK_CLASS_DESCRIPTION_WORDS`, `MATCHED_BY_TRANSLATION`.
+  `facets`, `recognizedFilters`, `didYouMean` and `furtherMatches` are answered now (drive service with search release 2).
+- **feat: query translation** (`DriveSearchQueryTranslationService`): a content query of at most three words is
+  translated into the index languages by the host's model (ddd-ai, `ArgusDriveQueryTranslation`, prompt
+  `CloudDrive.Search.QueryTranslation`, usage scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`) within 300 ms, cached 30
+  days per query, model and languages; the admin search routes and the agent's search send the terms as
+  `translatedTerms`; past the deadline or on a failure the search runs without them and says so.
+- **feat(web): the file search hook asks the new fields** (`driveSearchUnderstandingOf()`, `readerTimeZoneOf()`):
+  counts of the other places from one request (`driveFileSearchOtherPlacesOf()`), period counts, the unreadable
+  split, `correctedQuery`, `isMeaningUncertain`, the service's folders of a hit, a translated hit's term as its
+  matched text; a type or time filter without words lists its files.
+
+### Host notes (search release 2)
+
+- **Query translation is off** until `CloudDrive.settings.search.queryTranslation.model` names an AI model of
+  mgamadeus/ddd-ai (a cheap, fast one); `languages` (de, en), `maxQueryWords` (3), `deadlineMilliseconds` (300),
+  `cacheTtlSeconds` (2592000) in the same block. Without ddd-ai nothing is registered.
+- The new answers need the drive service with search release 2 (ddd-clouddrive-server after 3.9.0); against an older
+  service every new field stays null / false and the screen shows what it did before.
+- admin-ui: `correctedQuery`, `isMeaningUncertain`, `translatedTerm` and the two new rank classes have no place in
+  `FileSearch` 0.21.0 yet; the mapping carries them as extra fields (a translated term as `meaningMatchText`).
+
 ### Agents: the agent file sink is faster per picture
 
 - **perf: the scan wait reads early and backs off.** The sink slept a full second before every read of a written

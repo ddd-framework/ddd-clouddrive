@@ -19,6 +19,12 @@ class DriveSearchResult extends ValueObject
     /** The service's query embedder did not answer */
     public const string MEANING_SKIPPED_REASON_EMBEDDER_UNAVAILABLE = 'EMBEDDER_UNAVAILABLE';
 
+    /** The host's language model did not translate the query within its deadline */
+    public const string QUERY_TRANSLATION_SKIPPED_DEADLINE = 'DEADLINE';
+
+    /** The host's language model failed to translate the query */
+    public const string QUERY_TRANSLATION_SKIPPED_FAILED = 'FAILED';
+
     public DriveNodeListItems $items;
 
     /** @var string|null Pass as `continuation` for the next page; null at the end */
@@ -71,17 +77,59 @@ class DriveSearchResult extends ValueObject
      */
     public int $belowCutCount = 0;
 
-    /** @var string|null Reserved for a spelling suggestion ("did you mean"); always null in this release */
+    /**
+     * @var bool The search found only meaning hits whose similarities lie too close together (or too low) to tell a
+     *     match from noise: none is shown above the cut, `belowCutCount` counts them ("nothing certain found, show N
+     *     weak hits"); false otherwise and from services before the one that sends it
+     */
+    public bool $isMeaningUncertain = false;
+
+    /**
+     * @var string|null Why the query was searched without translations although the host translates short queries:
+     *     DEADLINE (the language model did not answer in time), FAILED; null when it was translated, not short or the
+     *     host does not translate
+     */
+    public ?string $queryTranslationSkippedReason = null;
+
+
+    /**
+     * @var string|null A spelling suggestion ("did you mean"): the query with a word of a name in the searched spaces in
+     *     place of a typed word that found nothing; null when the query found hits, no close word exists, or the request
+     *     asked for the literal query
+     */
     public ?string $didYouMean = null;
+
+    /**
+     * @var string|null The query this answer searched instead of the typed one: the typed query found no hit, the
+     *     request allowed the correction (`autoCorrect=true`) and {@see $didYouMean} found hits. The screen says "Showing
+     *     results for …" and offers the typed query (`literalQuery=true`); null when the typed query was searched
+     */
+    public ?string $correctedQuery = null;
+
+    /** @var bool The typed query found no hit (true with {@see $correctedQuery}, and when only {@see $didYouMean} is offered) */
+    public bool $originalQueryHadNoHits = false;
 
     /** @var DriveSearchScope|null Where the search looked (folder with subfolders, space, all spaces, connected drive) */
     public ?DriveSearchScope $scope = null;
 
-    /** @var DriveSearchFacets|null Reserved: hits per type, place and period; null in this release */
+    /**
+     * @var DriveSearchFacets|null Hits per type (`families`), space, month (`periods`) and fixed period (`recentPeriods`)
+     *     of the whole search; null without a content search and from older services
+     */
     public ?DriveSearchFacets $facets = null;
 
-    /** @var DriveSearchRecognizedFilters|null Reserved: filters recognised in the query's text; null in this release */
+    /**
+     * @var DriveSearchRecognizedFilters|null Filters recognised in the query's text (type words, `*.pdf`, time words)
+     *     and applied (the request's `recognizeFilters=true`); null when none was recognised or the request did not ask
+     */
     public ?DriveSearchRecognizedFilters $recognizedFilters = null;
+
+    /**
+     * @var DriveSearchPlaceCounts|null The hit counts of the search's places (the request's `placeCounts=true`): the
+     *     folder with its subfolders, the space, every space of ours; connected drives null (their providers are asked
+     *     one by one); null when not asked for and from older services
+     */
+    public ?DriveSearchPlaceCounts $placeCounts = null;
 
     /**
      * @var int|null Files in the scope whose content the index cannot read yet: pictures without description, tags or
@@ -89,6 +137,12 @@ class DriveSearchResult extends ValueObject
      *     counts once the text backfill read it); null when unknown (older services, no previews table)
      */
     public ?int $unreadableFileCount = null;
+
+    /**
+     * @var DriveSearchUnreadableFiles|null {@see $unreadableFileCount} split into scanned PDFs and pictures without
+     *     description; null when unknown. The request filter `unreadable` lists them
+     */
+    public ?DriveSearchUnreadableFiles $unreadableFiles = null;
 
     public function __construct()
     {

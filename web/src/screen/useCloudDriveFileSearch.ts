@@ -21,6 +21,7 @@ import {
   driveFileSearchAnswerOf,
   driveFileSearchArgOf,
   driveFileSearchHitOf,
+  driveFileSearchOtherPlacesOf,
   driveSpaceNameOf,
   externalDriveFileSearchArgOf,
   externalDriveFileSearchHitOf,
@@ -168,8 +169,9 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     );
 
     const sourceKeys = useMemo((): { asked: string[]; unusable: DriveExternalSpaceListItem[] } => {
-      if (!request || request.q.trim() === '') return { asked: [], unusable: [] };
+      if (!request) return { asked: [], unusable: [] };
       if (request.place === 'all') return { asked: [OWN_KEY], unusable: [] };
+      if (request.q.trim() === '') return { asked: [], unusable: [] };
       if (request.place === 'drives') {
         const { usable, unusable } = connectedPlacesOf(spaces);
         return { asked: usable.map(space => String(space.id)), unusable };
@@ -222,7 +224,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
     }, [nextLimit, requestKey]);
 
     return useMemo((): CloudDriveFileSearchState => {
-      if (!request || request.q.trim() === '') return EMPTY_STATE;
+      if (!request) return EMPTY_STATE;
       const spaceById = new Map(spaces.map(space => [space.id, space]));
       const sort = request.sort;
 
@@ -241,7 +243,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
           onLoadMore: loadMoreSpace,
           ...(spaceQuery.isError ? { note: t(searchFailureTextOf(spaceQuery.error)), onRetry: () => void spaceQuery.refetch() } : {}),
         };
-        return { places: { [request.place]: result } };
+        return { places: { ...driveFileSearchOtherPlacesOf(answer, request.place), [request.place]: result } };
       }
 
       if (sources.key !== planKey) return { places: { [request.place]: { status: 'searching', hits: [] } } };
@@ -267,6 +269,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
       const fields = driveFileSearchAnswerOf(answer, hits);
       return {
         places: {
+          ...driveFileSearchOtherPlacesOf(answer, request.place),
           [request.place]: {
             status,
             hits: sortCloudDriveFileSearchHits(hits, sort),

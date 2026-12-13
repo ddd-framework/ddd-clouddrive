@@ -285,7 +285,7 @@ Every content search looks at names, words and meaning; the scope only says wher
 
 | Field | Meaning |
 |---|---|
-| `DriveNodeListItem::$rankClass` | the hit's class, best first (`DriveNodeListItem::RANK_CLASSES`): `DriveNodeListItem::RANK_CLASS_EXACT_NAME` (the name, with or without extension, is the query), `DriveNodeListItem::RANK_CLASS_NAME_PREFIX`, `DriveNodeListItem::RANK_CLASS_PHRASE` (the words as one phrase in name, description or tags), `DriveNodeListItem::RANK_CLASS_ALL_WORDS` (every content word of the query), `DriveNodeListItem::RANK_CLASS_MEANING`, `DriveNodeListItem::RANK_CLASS_SOME_WORDS`. The answer is ordered by class, then by score |
+| `DriveNodeListItem::$rankClass` | the hit's class, best first (`DriveNodeListItem::RANK_CLASSES`): `DriveNodeListItem::RANK_CLASS_EXACT_NAME` (the name, with or without extension, is the query), `DriveNodeListItem::RANK_CLASS_NAME_PREFIX`, `DriveNodeListItem::RANK_CLASS_PHRASE` (the words as one phrase in name, description or tags), `DriveNodeListItem::RANK_CLASS_ALL_WORDS` (every content word of the query), `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS`, `DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (release 2, below), `DriveNodeListItem::RANK_CLASS_MEANING`, `DriveNodeListItem::RANK_CLASS_SOME_WORDS`. The answer is ordered by class, then by score |
 | `DriveNodeListItem::$searchScore` | the score inside the class (fusion of name, words and meaning); comparable within one answer only |
 | `DriveNodeListItem::$nameHighlights`, `DriveNodeListItem::$passageHighlights` | `DriveTextRanges` of `DriveTextRange` (`start`, `length`) in UTF-16 code units (`text.slice(start, start + length)` in JavaScript): the whole words holding a query word (a name also inside words: `Lernkarten` for `karten`). Built by `DriveTextRanges::findWordRanges()` |
 | `DriveNodeListItem::$pageKind`, `DriveNodeListItem::$line` | what `page` counts (`DriveNodeListItem::PAGE_KIND_PAGE`, `DriveNodeListItem::PAGE_KIND_SLIDE`, `DriveNodeListItem::PAGE_KIND_SHEET`); the 1-based line of a passage in a text without pages |
@@ -300,11 +300,63 @@ read by OCR; `page` is that page), `DriveNodeListItem::$meaningMatchText` (a MEA
 machine caption that matched), `DriveSearchResult::$unreadableFileCount` (files of the scope the index cannot read:
 scans OCR could not read, damaged or locked documents; null when the service does not count).
 
-**Reserved** (documented and typed, always null until a later release): `DriveNodeListItem::$furtherMatches`
-(`DriveSearchPassages` of `DriveSearchPassage`: further places in the same file), `DriveSearchResult::$facets`
-(`DriveSearchFacets`: `families`, `spaces`, `periods` as `DriveSearchFacetValues` of `DriveSearchFacetValue`),
-`DriveSearchResult::$recognizedFilters` (`DriveSearchRecognizedFilters` of `DriveSearchRecognizedFilter`: filters
-recognised in the query's text) and `DriveSearchResult::$didYouMean`.
+### Release 2 of the search (drive service 3.10 and later)
+
+Asked per request (the request DTOs `DriveSearchGetRequestDto` and `DriveCrossSpaceSearchGetRequestDto` through
+`DriveSearchUnderstandingDtoTrait`, `DriveSearchRequest` in PHP, forwarded by `DriveSearchService::searchReadableSpaces()`
+and the admin routes); an older service ignores them and answers its defaults (null, false):
+
+| Request | Answer |
+|---|---|
+| `DriveSearchRequest::$recognizeFilters` | type words of the tenant languages and English (`pdf`, `bilder`), patterns (`*.pdf`, `.pdf`) and time words (`letzte Woche`, `heute`) become filters, their words leave the text: `DriveSearchResult::$recognizedFilters` (`DriveSearchRecognizedFilter`, built by `DriveSearchRecognizedFilter::create()`: `filterName` `kinds` or `DriveSearchRecognizedFilter::FILTER_CHANGED`, `value`, `queryText`, `DriveSearchRecognizedFilter::$recognizedAs` `DriveSearchRecognizedFilter::RECOGNIZED_AS_TYPE_WORD` / `DriveSearchRecognizedFilter::RECOGNIZED_AS_WILDCARD` / `DriveSearchRecognizedFilter::RECOGNIZED_AS_TIME_WORD`). A pattern alone (`*.pdf`) lists the type, newest change first |
+| `DriveSearchRequest::$declinedRecognizedFilters` (`filterName:value`, comma list; `DriveSearchRecognizedFilter::buildDeclineKey()`, `DriveSearchRequest::parseDeclinedRecognizedFilters()`) | the declined filter's words search as text again |
+| `DriveSearchRequest::$autoCorrect`, `DriveSearchRequest::$literalQuery` | words that find nothing literally (no hit, or only meaning / some-words / description hits) get `DriveSearchResult::$didYouMean` (a close name word, pg_trgm on names); with `autoCorrect` the answer is searched corrected: `DriveSearchResult::$correctedQuery`, `DriveSearchResult::$originalQueryHadNoHits`. `literalQuery` switches recognition, spelling and translation off |
+| `DriveSearchRequest::$placeCounts` | `DriveSearchResult::$placeCounts` (`DriveSearchPlaceCounts` of `DriveSearchPlaceCount`: `kind` FOLDER / SPACE / ALL_SPACES, `count`, `isAtLeast` when the candidate limit was reached; `DriveSearchPlaceCounts::findPlaceCountOfKind()`): the hits above the cut of the other places without their hits; connected drives are not counted (null). Also `DriveSearchResult::$unreadableFiles` |
+| `DriveSearchRequest::$facets`, `DriveSearchRequest::$timeZone` (`DriveSearchRequest::parseTimeZone()`) | `DriveSearchResult::$facets`: `families` (the `DriveFileFamily` names) and `DriveSearchFacets::$recentPeriods` (`DriveSearchFacets::RECENT_PERIODS`: `DriveSearchFacets::PERIOD_TODAY`, `DriveSearchFacets::PERIOD_LAST_7_DAYS`, `DriveSearchFacets::PERIOD_LAST_30_DAYS`, `DriveSearchFacets::PERIOD_THIS_YEAR`, days in the reader's zone); a family count respects the time filter and a period count the type filter |
+| `DriveSearchRequest::$unreadable` (SCANNED_PDF, PICTURE_WITHOUT_DESCRIPTION: `DriveSearchUnreadableFiles::KINDS`) | only those files: the way to list what the content search cannot read. `DriveSearchResult::$unreadableFiles` (`DriveSearchUnreadableFiles`: `totalCount`, `scannedPdfCount`, `pictureWithoutDescriptionCount`) splits `unreadableFileCount` |
+| `DriveSearchRequest::$translatedTerms` (`|`-separated on the wire, `DriveSearchRequest::parseTranslatedTerms()`: at most 6, 60 characters each) | the host's translations of the query, searched as words of a lower class: `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS`, `DriveNodeListItem::MATCHED_BY_TRANSLATION`, `DriveNodeListItem::$translatedTerm` (the „auge" ≈ „eye" of the row) |
+
+Further answer fields: `DriveNodeListItem::$folderNames` (the folders from the space's root down to the hit's folder),
+`DriveNodeListItem::$furtherMatches` (`DriveSearchPassages` of `DriveSearchPassage`: further passages of the same
+file, with page and highlights), `DriveNodeListItem::$meaningMatchText` with `DriveNodeListItem::$meaningMatchRange`
+(the sentence of the passage closest to the query, its range in UTF-16 code units),
+`DriveSearchResult::$isMeaningUncertain` (only meaning hits, too close together to tell a match from noise: all lie
+below the cut, `belowCutCount` names them: "nothing certain found, show N weak hits") and
+`DriveSearchResult::$queryTranslationSkippedReason` (`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_DEADLINE`,
+`DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED`: the host should have translated and could not).
+
+Two more rank classes: `DriveNodeListItem::RANK_CLASS_TRANSLATED_WORDS` (below the literal classes, above meaning) and
+`DriveNodeListItem::RANK_CLASS_DESCRIPTION_WORDS` (the words only in the description or tags, not in the name, the
+text or a machine caption, e.g. a stored generation prompt: below translated words, under the cut when the search has
+name or text hits, and always under it when the words stand there only inside compounds such as `hand-drawn`; a long
+description counts less). `DriveSearchResult::$facets` `spaces` and `periods` stay reserved (null).
+
+**Speed.** One request answers the list of its place, the other places' counts and the facets (measured on the
+reference server, 40 files, fake embedder: 91 ms plain, 116 ms with `placeCounts` and `facets`, 133 ms with every
+release 2 parameter). A screen that wants the list first asks without `placeCounts` / `facets` and asks them in a
+second call with `limit=1`.
+
+### Query translation by the host
+
+The drive service has no language model; the host translates. `DriveSearchQueryTranslationService` (setting
+`CloudDrive.settings.search.queryTranslation`, `DriveSearchQueryTranslationService::SETTINGS_PATH`: `model` = an AI
+model name of ddd-ai, null = off and nothing is sent anywhere; `languages` (`DriveSearchQueryTranslationService::DEFAULT_LANGUAGES`:
+de, en); `maxQueryWords` 3; `deadlineMilliseconds` 300; `cacheTtlSeconds` 30 days) translates a content query of at
+most three words into the index languages and sets `translatedTerms` (`DriveSearchQueryTranslationService::applyToRequest()`,
+`DriveSearchQueryTranslationService::translateQuery()` → `DriveSearchQueryTranslation`: `terms`, `skippedReason`,
+`isCached`). Both admin search routes call it (`CloudDriveControllerTrait::applyQueryTranslationToSearchRequestDto()`)
+when the caller sent `inContent=true`, no `translatedTerms` of its own and no `literalQuery`, and answer
+`queryTranslationSkippedReason`; `DriveSearchService::searchReadableSpaces()` (the agent's path) does the same.
+
+- The model call is `ArgusDriveQueryTranslation` (prompt `CloudDrive.Search.QueryTranslation`,
+  `config/app/AI/Prompts/CloudDrive/Search/QueryTranslation.md`; usage scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION` in
+  the AI usage log, never capped by an account's budget, routed to the fastest provider) through
+  `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with the deadline as its timeout. Both are
+  registered only beside ddd-ai (`CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`).
+- Names never wait: past the deadline the search runs without translations (`DEADLINE`); a failed call answers `FAILED`.
+  A cached answer costs no call; a failure is not cached.
+- Seams: `requestTranslatedTerms()`, `readCachedTerms()`, `storeCachedTerms()`, `readSetting()` (protected).
+
 A picture per hit is the existing `thumbnailUrl` / `tileUrl`.
 
 **The screen keeps the service's order.** Both admin search routes call `DriveSearchService::rankScreenContentHits()`:

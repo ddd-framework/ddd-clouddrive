@@ -236,6 +236,18 @@ export interface DriveNodesResponse {
   recognizedFilters?: { elements?: DriveSearchRecognizedFilter[] } | null;
   /** Files in the scope whose content cannot be read yet (pictures without description or caption, scans OCR did not read); null when unknown. */
   unreadableFileCount?: number | null;
+  /** The split of `unreadableFileCount` (asked with `unreadable` or `placeCounts`); null when unknown. */
+  unreadableFiles?: DriveSearchUnreadableFiles | null;
+  /** The query the answer was searched with after an auto-correction (`autoCorrect`); null when the words were searched as typed. */
+  correctedQuery?: string | null;
+  /** The words as typed found nothing; the answer is the one of `correctedQuery`. */
+  originalQueryHadNoHits?: boolean | null;
+  /** Hits above the cut per place, without their hits (asked with `placeCounts`). */
+  placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
+  /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
+  isMeaningUncertain?: boolean | null;
+  /** Why the host did not translate the short query (`DEADLINE`, `FAILED`); null when it did or does not translate. */
+  queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
 }
 
 /** Where a search looked (`DriveSearchScope`): a folder with its subfolders, a space, every space, a connected drive. */
@@ -247,24 +259,47 @@ export interface DriveSearchScope {
   spaceCount?: number | null;
 }
 
+/** Hits above the cut in one place of a search (`DriveSearchPlaceCount`); null count = not counted (a connected drive). */
+export interface DriveSearchPlaceCount {
+  kind: 'FOLDER' | 'SPACE' | 'ALL_SPACES' | 'CONNECTED_DRIVE' | string;
+  driveSpaceId?: number | null;
+  folderNodeId?: number | null;
+  count?: number | null;
+  /** `count` is a lower bound (the candidate limit was reached). */
+  isAtLeast?: boolean | null;
+}
+
+/** The files of a scope the content search cannot read yet, by kind (`DriveSearchUnreadableFiles`). */
+export interface DriveSearchUnreadableFiles {
+  totalCount: number;
+  /** PDFs without a text layer that OCR did not read. */
+  scannedPdfCount: number;
+  /** Pictures without a description or caption. */
+  pictureWithoutDescriptionCount: number;
+}
+
 /** Hits per value of one facet (`DriveSearchFacetValue`). */
 export interface DriveSearchFacetValue {
   value: string;
   count: number;
 }
 
-/** Reserved: hits per family, space and period (`Y-m`) of a search (`DriveSearchFacets`). */
+/** Hits per family, space and period of a search (`DriveSearchFacets`; asked with `facets`). */
 export interface DriveSearchFacets {
   families?: { elements?: DriveSearchFacetValue[] } | null;
+  /** The fixed periods TODAY, LAST_7_DAYS, LAST_30_DAYS, THIS_YEAR (in the request's `timeZone`). */
+  recentPeriods?: { elements?: DriveSearchFacetValue[] } | null;
   spaces?: { elements?: DriveSearchFacetValue[] } | null;
   periods?: { elements?: DriveSearchFacetValue[] } | null;
 }
 
-/** Reserved: a filter recognised in the query's text (`DriveSearchRecognizedFilter`): its parameter, value and words. */
+/** A filter recognised in the query's text (`DriveSearchRecognizedFilter`): its parameter, value and words. */
 export interface DriveSearchRecognizedFilter {
   filterName: string;
   value: string;
   queryText: string;
+  /** TYPE_WORD, WILDCARD, TIME_WORD. */
+  recognizedAs?: string | null;
 }
 
 /** Reserved: a further matched place of a file (`DriveSearchPassage`). */
@@ -283,7 +318,7 @@ export interface DriveTextRange {
 }
 
 /** The class of a content search hit, best first (`DriveNodeListItem::RANK_CLASSES`). */
-export type DriveSearchRankClass = 'EXACT_NAME' | 'NAME_PREFIX' | 'PHRASE' | 'ALL_WORDS' | 'MEANING' | 'SOME_WORDS';
+export type DriveSearchRankClass = 'EXACT_NAME' | 'NAME_PREFIX' | 'PHRASE' | 'ALL_WORDS' | 'TRANSLATED_WORDS' | 'DESCRIPTION_WORDS' | 'MEANING' | 'SOME_WORDS';
 
 export interface DriveNodeResponse {
   driveNode: DriveNode;
@@ -369,6 +404,24 @@ export interface DriveSearchArg extends Omit<DriveListFilters, 'query' | 'recurs
   includeBelowCut?: boolean;
   /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
+  /** Recognise type, wildcard and time words in the query (`pdf`, `*.pdf`, `letzte Woche`): they become filters. */
+  recognizeFilters?: boolean;
+  /** Recognised filters the reader declined (`filterName:value`, comma list): their words search as text. */
+  declinedRecognizedFilters?: string;
+  /** Search a close spelling instead when the words find nothing literally (`correctedQuery`). */
+  autoCorrect?: boolean;
+  /** Search the words exactly as typed: no recognition, no spelling, no translation. */
+  literalQuery?: boolean;
+  /** Count the hits of the other places (folder, space, all spaces) without their hits. */
+  placeCounts?: boolean;
+  /** Hits per family and fixed period. */
+  facets?: boolean;
+  /** The reader's IANA time zone (the periods' days and time words). */
+  timeZone?: string;
+  /** Only files the content search cannot read: SCANNED_PDF, PICTURE_WITHOUT_DESCRIPTION (comma list). */
+  unreadable?: string;
+  /** Translations of the query (`|`-separated; the admin route fills them from the host's model when it translates). */
+  translatedTerms?: string;
 }
 
 export interface DriveNodeIdArg {
@@ -597,12 +650,18 @@ export interface DriveNodeListItem {
   isReadByOcr?: boolean | null;
   /** Which part a content hit matched: PASSAGE or DESCRIPTION (name, path, description, tags); null for name hits. */
   matchedPart?: 'PASSAGE' | 'DESCRIPTION' | string | null;
-  /** Reserved: further matched places of the same file; null in this release. */
+  /** Further matched places of the same file (a content search's page). */
   furtherMatches?: { elements?: DriveSearchPassage[] } | null;
+  /** Where `meaningMatchText` stands in `passage` (UTF-16 code units). */
+  meaningMatchRange?: DriveTextRange | null;
+  /** The folders from the space's root down to the hit's folder (a search answer); empty at the root. */
+  folderNames?: string[] | null;
+  /** The translation of the query that found the file (`matchedBy` TRANSLATION: „auge" ≈ „eye"). */
+  translatedTerm?: string | null;
 }
 
 /** How a content search found a file (`DriveNodeListItem::MATCHED_BY_*`): its meaning, its words, its name. */
-export type DriveNodeMatchedBy = "MEANING" | "WORDS" | "NAME";
+export type DriveNodeMatchedBy = "MEANING" | "WORDS" | "NAME" | "TRANSLATION";
 
 /** What a space holds and allows (`DriveSpaceQuota`). */
 export interface DriveSpaceQuota {
@@ -1191,6 +1250,24 @@ export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
   includeBelowCut?: boolean;
   /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
+  /** Recognise type, wildcard and time words in the query (`pdf`, `*.pdf`, `letzte Woche`): they become filters. */
+  recognizeFilters?: boolean;
+  /** Recognised filters the reader declined (`filterName:value`, comma list): their words search as text. */
+  declinedRecognizedFilters?: string;
+  /** Search a close spelling instead when the words find nothing literally (`correctedQuery`). */
+  autoCorrect?: boolean;
+  /** Search the words exactly as typed: no recognition, no spelling, no translation. */
+  literalQuery?: boolean;
+  /** Count the hits of the other places (folder, space, all spaces) without their hits. */
+  placeCounts?: boolean;
+  /** Hits per family and fixed period. */
+  facets?: boolean;
+  /** The reader's IANA time zone (the periods' days and time words). */
+  timeZone?: string;
+  /** Only files the content search cannot read: SCANNED_PDF, PICTURE_WITHOUT_DESCRIPTION (comma list). */
+  unreadable?: string;
+  /** Translations of the query (`|`-separated; the admin route fills them from the host's model when it translates). */
+  translatedTerms?: string;
 }
 
 /** One page of hits over our spaces, each with its `driveSpaceId`. */
@@ -1219,6 +1296,18 @@ export interface DriveCrossSpaceSearchResponse {
   recognizedFilters?: { elements?: DriveSearchRecognizedFilter[] } | null;
   /** Files in the scope whose content cannot be read yet (pictures without description or caption, scans OCR did not read); null when unknown. */
   unreadableFileCount?: number | null;
+  /** The split of `unreadableFileCount` (asked with `unreadable` or `placeCounts`); null when unknown. */
+  unreadableFiles?: DriveSearchUnreadableFiles | null;
+  /** The query the answer was searched with after an auto-correction (`autoCorrect`); null when the words were searched as typed. */
+  correctedQuery?: string | null;
+  /** The words as typed found nothing; the answer is the one of `correctedQuery`. */
+  originalQueryHadNoHits?: boolean | null;
+  /** Hits above the cut per place, without their hits (asked with `placeCounts`). */
+  placeCounts?: { elements?: DriveSearchPlaceCount[] } | null;
+  /** Only meaning hits, too close together to tell a match from noise: every one lies below the cut. */
+  isMeaningUncertain?: boolean | null;
+  /** Why the host did not translate the short query (`DEADLINE`, `FAILED`); null when it did or does not translate. */
+  queryTranslationSkippedReason?: 'DEADLINE' | 'FAILED' | string | null;
 }
 
 /** One item with its path of display names (`/Reports/2026/Plan`; `/` = the root) and the folders above it, root first. */

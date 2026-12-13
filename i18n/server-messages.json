@@ -744,6 +744,14 @@
             "origins": [
                 "ExternalDriveAgentStoreService::buildOwnCopyPart"
             ]
+        },
+        {
+            "key": "timeZone is an IANA time zone name such as Europe/Berlin or UTC.",
+            "text": "timeZone is an IANA time zone name such as Europe/Berlin or UTC.",
+            "hint": "Search request refused: the reader time zone sent with the file search is not a known IANA zone name.",
+            "origins": [
+                "DriveSearchRequest::parseTimeZone"
+            ]
         }
     ]
 }

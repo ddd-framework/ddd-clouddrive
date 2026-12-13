@@ -24,8 +24,11 @@ class DriveNodeListItem extends ValueObject
     /** @var string A search hit matched by its name */
     public const string MATCHED_BY_NAME = 'NAME';
 
+    /** @var string A content search hit found by a translation of the query ({@see $translatedTerm}: "auge" ≈ "eye") */
+    public const string MATCHED_BY_TRANSLATION = 'TRANSLATION';
+
     /** @var string[] Every value of {@see $matchedBy} */
-    public const array MATCHED_BY_VALUES = [self::MATCHED_BY_MEANING, self::MATCHED_BY_WORDS, self::MATCHED_BY_NAME];
+    public const array MATCHED_BY_VALUES = [self::MATCHED_BY_MEANING, self::MATCHED_BY_WORDS, self::MATCHED_BY_NAME, self::MATCHED_BY_TRANSLATION];
 
     /** A content search hit found in a passage of the file's text */
     public const string MATCHED_PART_PASSAGE = 'PASSAGE';
@@ -45,6 +48,18 @@ class DriveNodeListItem extends ValueObject
     /** Rank class: every content word of the query is in the name or in the file (words of the index) */
     public const string RANK_CLASS_ALL_WORDS = 'ALL_WORDS';
 
+    /**
+     * Rank class: holds a translation of the query (the host's `translatedTerms`, e.g. "eye" for "auge") in its name or
+     * words; below the literal classes, above meaning
+     */
+    public const string RANK_CLASS_TRANSLATED_WORDS = 'TRANSLATED_WORDS';
+
+    /**
+     * Rank class: holds the query's words only in its description, tags or path, not in its name or text (a stored
+     * generation prompt, say); under the cut when the search has name or text hits, a long description counts less
+     */
+    public const string RANK_CLASS_DESCRIPTION_WORDS = 'DESCRIPTION_WORDS';
+
     /** Rank class: found by the meaning of the query (its embedding), not by all of its words */
     public const string RANK_CLASS_MEANING = 'MEANING';
 
@@ -54,7 +69,7 @@ class DriveNodeListItem extends ValueObject
     /** @var string[] The rank classes, best first: a search answers its hits in this order */
     public const array RANK_CLASSES = [
         self::RANK_CLASS_EXACT_NAME, self::RANK_CLASS_NAME_PREFIX, self::RANK_CLASS_PHRASE, self::RANK_CLASS_ALL_WORDS,
-        self::RANK_CLASS_MEANING, self::RANK_CLASS_SOME_WORDS,
+        self::RANK_CLASS_TRANSLATED_WORDS, self::RANK_CLASS_DESCRIPTION_WORDS, self::RANK_CLASS_MEANING, self::RANK_CLASS_SOME_WORDS,
     ];
 
     public int $id = 0;
@@ -257,9 +272,10 @@ class DriveNodeListItem extends ValueObject
     public ?int $line = null;
 
     /**
-     * @var string|null The part of a picture's machine caption the query matched (a sentence of the caption, its visible
-     *     text or a keyword; to mark "auge" ≈ "eye"), from services with captions; null for other hits (a passage hit's own
-     *     `passage` is the matched part). Foreign text from a vision model: shown as text, never interpreted
+     * @var string|null What the meaning of the query matched: the part of a picture's machine caption (a sentence of
+     *     the caption, its visible text or a keyword; to mark "auge" ≈ "eye"), or for a hit found by meaning in its text
+     *     the sentence of {@see $passage} closest to the query ({@see $meaningMatchRange} says where); null for other hits
+     *     and when the service could not tell within its deadline. Foreign text: shown as text, never interpreted
      */
     public ?string $meaningMatchText = null;
 
@@ -269,11 +285,34 @@ class DriveNodeListItem extends ValueObject
      */
     public bool $isReadByOcr = false;
 
-    /** @var DriveSearchPassages|null Reserved: further matched places in the same file; null in this release */
+    /**
+     * @var DriveTextRange|null Where {@see $meaningMatchText} lies in {@see $passage} (UTF-16 code units: the indices of
+     *     a JavaScript string); null when it is not in the passage (a caption word of a picture) or there is none
+     */
+    public ?DriveTextRange $meaningMatchRange = null;
+
+    /**
+     * @var DriveSearchPassages|null Further matched places in the same file beside the hit's own passage (other pages,
+     *     slides, sheets or lines), best first, each with its highlights; null when there are none and from services
+     *     before the one that sends them
+     */
     public ?DriveSearchPassages $furtherMatches = null;
 
     /**
-     * @var string|null The strongest way a search hit matched: MEANING, WORDS or NAME ({@see MATCHED_BY_VALUES}); null
+     * @var string[] The folders of a search hit from below its space's root down to the folder that holds it (the
+     *     breadcrumb: `['Team', 'assets']`; empty = the root); names of people's folders, shown as text. Empty outside a
+     *     search and from services before the one that sends it
+     */
+    public array $folderNames = [];
+
+    /**
+     * @var string|null The translation of the query that found the hit (`matchedBy` TRANSLATION, rank class
+     *     TRANSLATED_WORDS), to show "auge" ≈ "eye"; null for other hits and from services before the one that sends it
+     */
+    public ?string $translatedTerm = null;
+
+    /**
+     * @var string|null The strongest way a search hit matched: MEANING, WORDS, NAME or TRANSLATION ({@see MATCHED_BY_VALUES}); null
      *     outside a content search and from older services
      */
     public ?string $matchedBy = null;

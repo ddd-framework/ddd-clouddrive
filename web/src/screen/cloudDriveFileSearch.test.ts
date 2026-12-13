@@ -8,6 +8,7 @@ import {
   driveFileSearchAnswerOf,
   driveFileSearchArgOf,
   driveFileSearchHitOf,
+  driveFileSearchOtherPlacesOf,
   driveFolderNamesOf,
   driveTextRangesOf,
   externalDriveFileSearchArgOf,
@@ -118,7 +119,7 @@ describe('cloudDriveFileSearch', () => {
   });
 
   it('asks the folder with its subfolders, the area without a folder', () => {
-    assert.deepEqual(driveFileSearchArgOf(request({ families: ['PDF', 'NOPE'], changedFrom: '2026-01-01', includeBelowCut: true }), 300, 50), {
+    assert.deepEqual(driveFileSearchArgOf(request({ families: ['PDF', 'NOPE'], changedFrom: '2026-01-01', includeBelowCut: true, declinedRecognizedFilters: ['kinds:PDF'] }), 300, 50, 'Europe/Berlin'), {
       driveSpaceId: 3,
       query: 'offer',
       inContent: true,
@@ -126,9 +127,16 @@ describe('cloudDriveFileSearch', () => {
       families: ['PDF'],
       updatedFrom: '2026-01-01',
       includeBelowCut: true,
+      recognizeFilters: true,
+      declinedRecognizedFilters: 'kinds:PDF',
+      autoCorrect: true,
+      placeCounts: true,
+      facets: true,
+      timeZone: 'Europe/Berlin',
       limit: 50,
       includeSystem: false,
     });
+    assert.equal(driveFileSearchArgOf(request({ q: '', families: ['PDF'] }), 300, 50, undefined)?.query, '', 'a type filter alone lists its files');
     assert.equal(driveFileSearchArgOf(request({ place: 'area' }), 300, 50)?.inFolderId, undefined);
     assert.equal(driveFileSearchArgOf(request({ folderId: 300 }), 300, 50)?.inFolderId, undefined);
     assert.equal(driveFileSearchArgOf(request({ q: '  ' }), 300, 50), null);
@@ -136,12 +144,16 @@ describe('cloudDriveFileSearch', () => {
   });
 
   it('asks every area of ours in one request and a connected drive on its own', () => {
-    assert.deepEqual(driveCrossSpaceFileSearchArgOf(request({ place: 'all', families: ['IMAGE'], changedTo: '2026-12-01' }), [3, 4], 50), {
+    assert.deepEqual(driveCrossSpaceFileSearchArgOf(request({ place: 'all', families: ['IMAGE'], changedTo: '2026-12-01' }), [3, 4], 50, ''), {
       query: 'offer',
       spaceIds: '3,4',
       inContent: true,
       kinds: 'IMAGE',
       changedUntil: '2026-12-01',
+      recognizeFilters: true,
+      autoCorrect: true,
+      placeCounts: true,
+      facets: true,
       limit: 50,
       includeSystem: false,
     });
@@ -170,7 +182,10 @@ describe('cloudDriveFileSearch', () => {
       didYouMean: 'offers',
       recognizedFilters: [{ filterName: 'kinds', value: 'PDF', queryText: 'pdf' }],
       familyCounts: { PDF: 3 },
+      periodCounts: null,
       unreadable: { total: 2 },
+      correctedQuery: null,
+      isMeaningUncertain: false,
     });
     const paged = driveFileSearchAnswerOf({ driveNodes: {}, nextContinuation: 'x', belowCutCount: 0 }, hits);
     assert.equal(paged.count, null);
@@ -180,6 +195,38 @@ describe('cloudDriveFileSearch', () => {
     assert.equal(paged.familyCounts, null);
     assert.equal(paged.recognizedFilters, null);
     assert.equal(paged.unreadable, null);
+  });
+
+  it('maps the release 2 fields: periods, the unreadable split, the correction, the place counts, folders and translations', () => {
+    const answer = {
+      driveNodes: {},
+      scope: { kind: 'FOLDER', driveSpaceId: 3, folderNodeId: 31 },
+      nextContinuation: 'x',
+      isMeaningUncertain: true,
+      correctedQuery: 'offers',
+      originalQueryHadNoHits: true,
+      facets: { recentPeriods: { elements: [{ value: 'TODAY', count: 1 }, { value: 'LAST_7_DAYS', count: 2 }, { value: 'THIS_YEAR', count: 9 }] } },
+      unreadableFileCount: 3,
+      unreadableFiles: { totalCount: 3, scannedPdfCount: 1, pictureWithoutDescriptionCount: 2 },
+      placeCounts: {
+        elements: [
+          { kind: 'FOLDER', count: 12 },
+          { kind: 'SPACE', count: 40 },
+          { kind: 'ALL_SPACES', count: 50, isAtLeast: true },
+        ],
+      },
+    };
+    const fields = driveFileSearchAnswerOf(answer, []);
+    assert.equal(fields.count, 12, 'the service counted the place: the count stands although a next page exists');
+    assert.deepEqual(fields.periodCounts, { today: 1, week: 2, year: 9 });
+    assert.deepEqual(fields.unreadable, { total: 3, scannedPdfs: 1, picturesWithoutDescription: 2 });
+    assert.equal(fields.correctedQuery, 'offers');
+    assert.equal(fields.isMeaningUncertain, true);
+    assert.deepEqual(driveFileSearchOtherPlacesOf(answer, 'folder'), { area: { status: 'done', hits: [], count: 40 } }, 'a lower bound is no counter');
+
+    const hit = driveFileSearchHitOf(item(1, { folderNames: ['Team', 'assets'], translatedTerm: 'eye', rankClass: 'TRANSLATED_WORDS', matchedBy: 'TRANSLATION' }), space);
+    assert.deepEqual(hit.folderNames, ['Team', 'assets'], "the service's folders win over the screen's folder list");
+    assert.equal(hit.meaningMatchText, 'eye');
   });
 
   it('keeps the service order for best first and the weaker hits last in every order', () => {

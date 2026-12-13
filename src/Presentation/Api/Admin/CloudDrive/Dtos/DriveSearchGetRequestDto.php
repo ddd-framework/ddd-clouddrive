@@ -12,6 +12,8 @@ use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 /** Files and folders whose name contains the query (case and accents do not matter). */
 class DriveSearchGetRequestDto extends RequestDto
 {
+    use DriveSearchUnderstandingDtoTrait;
+
     /** @var int The drive space */
     #[Parameter(in: Parameter::PATH, required: true)]
     public int $driveSpaceId;
@@ -155,6 +157,7 @@ class DriveSearchGetRequestDto extends RequestDto
         $driveSearchRequest->limit = $this->limit;
         $driveSearchRequest->includeSystem = $this->includeSystem ?? false;
         $driveSearchRequest->includeBelowCut = $this->includeBelowCut ?? false;
+        $this->applySearchUnderstandingTo($driveSearchRequest);
         return $driveSearchRequest;
     }
 }

@@ -38,7 +38,7 @@ export interface CloudDriveFileSearchRequest {
   /** `best` (the service's order), `changed`, `name`, `size`. */
   sort: string;
   includeBelowCut: boolean;
-  /** Not sent: the service has no parameter for it yet. */
+  /** Recognised filters the reader took back (`filterName:value`): their words search as text again. */
   declinedRecognizedFilters?: readonly string[];
 }
 
@@ -82,6 +82,24 @@ export interface CloudDriveFileSearchRecognizedFilter {
   queryText: string;
 }
 
+/** The fixed periods of the manager's time filter (`FileSearchPeriod`). */
+export type CloudDriveFileSearchPeriod = 'today' | 'week' | 'month' | 'year';
+
+/** The service's period facet values by the manager's period. */
+export const DRIVE_SEARCH_PERIODS_BY_FILE_SEARCH_PERIOD: Readonly<Record<CloudDriveFileSearchPeriod, string>> = {
+  today: 'TODAY',
+  week: 'LAST_7_DAYS',
+  month: 'LAST_30_DAYS',
+  year: 'THIS_YEAR',
+};
+
+/** The place of the manager for a scope kind of the service (connected drives are counted by the screen, not here). */
+export const DRIVE_SEARCH_PLACES_BY_SCOPE_KIND: Readonly<Record<string, CloudDriveFileSearchPlace>> = {
+  FOLDER: 'folder',
+  SPACE: 'area',
+  ALL_SPACES: 'all',
+};
+
 /** The answer of one place (`FileSearchPlaceResult`). */
 export interface CloudDriveFileSearchPlaceResult {
   status: 'searching' | 'done' | 'error' | 'unavailable';
@@ -94,7 +112,12 @@ export interface CloudDriveFileSearchPlaceResult {
   didYouMean?: string | null;
   recognizedFilters?: readonly CloudDriveFileSearchRecognizedFilter[] | null;
   familyCounts?: Readonly<Record<string, number>> | null;
-  unreadable?: { total: number } | null;
+  periodCounts?: Partial<Record<CloudDriveFileSearchPeriod, number>> | null;
+  unreadable?: { total: number; scannedPdfs?: number | null; picturesWithoutDescription?: number | null } | null;
+  /** The words were corrected (`autoCorrect`): the hits are those of this query, the typed words found nothing. */
+  correctedQuery?: string | null;
+  /** Only meaning hits too close together to tell a match from noise: all below the cut ("nothing certain found"). */
+  isMeaningUncertain?: boolean;
   note?: string | null;
   onRetry?: () => void;
   durationMs?: number | null;
@@ -153,7 +176,7 @@ export const driveFileSearchHitOf = (item: DriveNodeListItem, space: DriveSpaceL
     file: driveFileViewOf(item, rootNodeId),
     areaKey: item.driveSpaceId,
     areaName: space ? driveSpaceNameOf(space) : `#${item.driveSpaceId}`,
-    folderNames: driveFolderNamesOf(item.parentNodeId, rootNodeId, folders),
+    folderNames: Array.isArray(item.folderNames) ? item.folderNames : driveFolderNamesOf(item.parentNodeId, rootNodeId, folders),
     folderParam: folderParamOf(item.parentNodeId, rootNodeId),
     score: item.searchScore ?? null,
     rankClass: item.rankClass ?? null,
@@ -164,7 +187,8 @@ export const driveFileSearchHitOf = (item: DriveNodeListItem, space: DriveSpaceL
     page: item.page ?? null,
     pageKind: item.pageKind ?? null,
     line: item.line ?? null,
-    meaningMatchText: item.meaningMatchText ?? null,
+    // a hit found by a translation of the query shows the translated term (the „auge" ≈ „eye" of the row)
+    meaningMatchText: item.meaningMatchText ?? (item.translatedTerm ? item.translatedTerm : null),
     furtherMatches: further.length > 0 ? further : null,
     ...(item.isBelowCut === true ? { isBelowCut: true } : {}),
   };
@@ -182,11 +206,42 @@ export const externalDriveFileSearchHitOf = (item: DriveExternalItem, place: Dri
   };
 };
 
+/** The reader's time zone (the periods' days and time words); undefined where the browser does not name one. */
+export const readerTimeZoneOf = (): string | undefined => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The understanding parameters of every search of ours: recognised filters (minus those declined), auto-correction,
+ * the other places' counts, facets and the reader's time zone.
+ */
+export const driveSearchUnderstandingOf = (request: CloudDriveFileSearchRequest, timeZone: string | undefined = readerTimeZoneOf()) => ({
+  recognizeFilters: true,
+  ...(request.declinedRecognizedFilters && request.declinedRecognizedFilters.length > 0 ? { declinedRecognizedFilters: request.declinedRecognizedFilters.join(',') } : {}),
+  autoCorrect: true,
+  placeCounts: true,
+  facets: true,
+  ...(timeZone ? { timeZone } : {}),
+});
+
+/** A request with no words but a type or a time filter: the files of the filters, newest first. */
+const hasOnlyFilters = (request: CloudDriveFileSearchRequest): boolean =>
+  request.q.trim() === '' && (request.families.length > 0 || Boolean(request.changedFrom) || Boolean(request.changedTo));
+
 /** The search of the folder place (`inFolderId`; the root = the whole space) or the area place, ranked by the service. */
-export const driveFileSearchArgOf = (request: CloudDriveFileSearchRequest, rootNodeId: number | null | undefined, limit: number): DriveSearchArg | null => {
+export const driveFileSearchArgOf = (
+  request: CloudDriveFileSearchRequest,
+  rootNodeId: number | null | undefined,
+  limit: number,
+  timeZone: string | undefined = readerTimeZoneOf()
+): DriveSearchArg | null => {
   const q = request.q.trim();
   const driveSpaceId = Number(request.areaKey);
-  if (q === '' || request.areaKey === null || !Number.isFinite(driveSpaceId) || driveSpaceId <= 0) return null;
+  if ((q === '' && !hasOnlyFilters(request)) || request.areaKey === null || !Number.isFinite(driveSpaceId) || driveSpaceId <= 0) return null;
   const folderNodeId = request.place === 'folder' && request.folderId !== null && request.folderId !== 'root' ? Number(request.folderId) : null;
   return {
     driveSpaceId,
@@ -197,15 +252,21 @@ export const driveFileSearchArgOf = (request: CloudDriveFileSearchRequest, rootN
     ...(request.changedFrom ? { updatedFrom: request.changedFrom } : {}),
     ...(request.changedTo ? { updatedTo: request.changedTo } : {}),
     ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
+    ...driveSearchUnderstandingOf(request, timeZone),
     limit,
     includeSystem: false,
   };
 };
 
 /** The search of every area of ours (`GET /search`, one request for all of them). */
-export const driveCrossSpaceFileSearchArgOf = (request: CloudDriveFileSearchRequest, ownSpaceIds: readonly number[], limit: number): DriveCrossSpaceSearchArg | null => {
+export const driveCrossSpaceFileSearchArgOf = (
+  request: CloudDriveFileSearchRequest,
+  ownSpaceIds: readonly number[],
+  limit: number,
+  timeZone: string | undefined = readerTimeZoneOf()
+): DriveCrossSpaceSearchArg | null => {
   const q = request.q.trim();
-  if (q === '' || ownSpaceIds.length === 0) return null;
+  if ((q === '' && !hasOnlyFilters(request)) || ownSpaceIds.length === 0) return null;
   const families = driveFamiliesOf(request.families);
   return {
     query: q,
@@ -215,6 +276,7 @@ export const driveCrossSpaceFileSearchArgOf = (request: CloudDriveFileSearchRequ
     ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
     ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
     ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
+    ...driveSearchUnderstandingOf(request, timeZone),
     limit,
     includeSystem: false,
   };
@@ -243,23 +305,59 @@ export const externalDriveFileSearchArgOf = (request: CloudDriveFileSearchReques
 export const driveFileSearchAnswerOf = (
   answer: DriveNodesResponse | DriveCrossSpaceSearchResponse | undefined,
   hits: readonly CloudDriveFileSearchHit[]
-): Pick<CloudDriveFileSearchPlaceResult, 'count' | 'belowCutCount' | 'hasMore' | 'didYouMean' | 'recognizedFilters' | 'familyCounts' | 'unreadable'> => {
+): Pick<
+  CloudDriveFileSearchPlaceResult,
+  'count' | 'belowCutCount' | 'hasMore' | 'didYouMean' | 'recognizedFilters' | 'familyCounts' | 'periodCounts' | 'unreadable' | 'correctedQuery' | 'isMeaningUncertain'
+> => {
   const hasMore = Boolean(answer?.nextContinuation);
   const familyCounts: Record<string, number> = {};
   for (const facet of answer?.facets?.families?.elements ?? []) {
     if (typeof facet.value === 'string' && facet.value !== '' && Number.isFinite(facet.count)) familyCounts[facet.value] = facet.count;
   }
+  const periodCounts: Partial<Record<CloudDriveFileSearchPeriod, number>> = {};
+  const recentPeriods = answer?.facets?.recentPeriods?.elements ?? [];
+  for (const [period, value] of Object.entries(DRIVE_SEARCH_PERIODS_BY_FILE_SEARCH_PERIOD) as [CloudDriveFileSearchPeriod, string][]) {
+    const facet = recentPeriods.find(candidate => candidate.value === value);
+    if (facet && Number.isFinite(facet.count)) periodCounts[period] = facet.count;
+  }
   const recognized = (answer?.recognizedFilters?.elements ?? []).filter(filter => filter.filterName !== '' && filter.queryText !== '');
-  const unreadable = answer?.unreadableFileCount;
+  const unreadableFiles = answer?.unreadableFiles;
+  const unreadable = unreadableFiles?.totalCount ?? answer?.unreadableFileCount;
+  // the place's own count from the service when it counted it (a page with more hits than shown); else the hits above the cut
+  const ownPlaceKind = answer?.scope?.kind;
+  const ownPlaceCount = (answer?.placeCounts?.elements ?? []).find(placeCount => placeCount.kind === ownPlaceKind && typeof placeCount.count === 'number');
   return {
-    count: hasMore ? null : hits.filter(hit => hit.isBelowCut !== true).length,
+    count: typeof ownPlaceCount?.count === 'number' ? ownPlaceCount.count : hasMore ? null : hits.filter(hit => hit.isBelowCut !== true).length,
     belowCutCount: answer?.isQualityCutApplied === true && typeof answer.belowCutCount === 'number' ? answer.belowCutCount : null,
     hasMore,
     didYouMean: answer?.didYouMean || null,
     recognizedFilters: recognized.length > 0 ? recognized.map(({ filterName, value, queryText }) => ({ filterName, value, queryText })) : null,
     familyCounts: Object.keys(familyCounts).length > 0 ? familyCounts : null,
-    unreadable: typeof unreadable === 'number' && unreadable > 0 ? { total: unreadable } : null,
+    periodCounts: Object.keys(periodCounts).length > 0 ? periodCounts : null,
+    unreadable:
+      typeof unreadable === 'number' && unreadable > 0
+        ? { total: unreadable, ...(unreadableFiles ? { scannedPdfs: unreadableFiles.scannedPdfCount, picturesWithoutDescription: unreadableFiles.pictureWithoutDescriptionCount } : {}) }
+        : null,
+    correctedQuery: answer?.correctedQuery || null,
+    isMeaningUncertain: answer?.isMeaningUncertain === true,
   };
+};
+
+/**
+ * The counts of the other places of our drive (`placeCounts`: folder, area, all areas) as answers without hits, so the
+ * tabs show their counters before they are opened; the place of the list itself and unknown counts are left out.
+ */
+export const driveFileSearchOtherPlacesOf = (
+  answer: DriveNodesResponse | DriveCrossSpaceSearchResponse | undefined,
+  listPlace: CloudDriveFileSearchPlace
+): Partial<Record<CloudDriveFileSearchPlace, CloudDriveFileSearchPlaceResult>> => {
+  const places: Partial<Record<CloudDriveFileSearchPlace, CloudDriveFileSearchPlaceResult>> = {};
+  for (const placeCount of answer?.placeCounts?.elements ?? []) {
+    const place = DRIVE_SEARCH_PLACES_BY_SCOPE_KIND[placeCount.kind];
+    if (!place || place === listPlace || typeof placeCount.count !== 'number' || placeCount.isAtLeast === true) continue;
+    places[place] = { status: 'done', hits: [], count: placeCount.count };
+  }
+  return places;
 };
 
 const changedOf = (hit: CloudDriveFileSearchHit): string => hit.file.updatedAt ?? hit.file.createdAt ?? '';

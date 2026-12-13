@@ -7,6 +7,7 @@ namespace DDD\Domain\CloudDrive\Entities\Nodes;
 use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Infrastructure\Base\DateTime\Date;
 use DDD\Infrastructure\Exceptions\BadRequestException;
+use DateTimeZone;
 
 /**
  * What a person's search asks, in one shape for every place: a space of ours, all spaces of ours at once, and an
@@ -119,6 +120,110 @@ class DriveSearchRequest extends ValueObject
      */
     public bool $includeBelowCut = false;
 
+    /**
+     * @var bool Recognise filters in the query's text and apply them (type words such as "pdf" or "Bild", `*.xlsx`,
+     *     time words such as "gestern" or "last week"): their words leave the searched text; the answer names them in
+     *     `recognizedFilters`. Default false: the text is searched as typed
+     */
+    public bool $recognizeFilters = false;
+
+    /**
+     * @var string[] Recognised filters taken back (`filterName:value`, {@see DriveSearchRecognizedFilter::buildDeclineKey()}):
+     *     their words are searched as text again
+     */
+    public array $declinedRecognizedFilters = [];
+
+    /**
+     * @var bool A query without any hit is searched once more with its spelling corrected by the names of the searched
+     *     spaces; the answer names it (`correctedQuery`, `originalQueryHadNoHits`). Default false: only `didYouMean`
+     */
+    public bool $autoCorrect = false;
+
+    /** @var bool Search exactly the typed query: no correction and no suggestion (wins over {@see $autoCorrect}) */
+    public bool $literalQuery = false;
+
+    /**
+     * @var string[] Translations of a short query into the index languages (the host's language model makes them, the
+     *     drive service has none): searched as words and names of a lower rank class (TRANSLATED_WORDS), at most 6
+     */
+    public array $translatedTerms = [];
+
+    /** @var bool Answer the hit counts of the search's places too (`placeCounts`: folder, space, every space) */
+    public bool $placeCounts = false;
+
+    /**
+     * @var bool Answer the facets of the hits too (`facets`: hits per type without the type filter, per recent period
+     *     without the time filter, per space)
+     */
+    public bool $facets = false;
+
+    /** @var string|null The IANA time zone of time words and of the period counts (`Europe/Berlin`); null = the service's */
+    public ?string $timeZone = null;
+
+    /**
+     * @var string[] Only the files whose content the index cannot read, of these kinds ({@see DriveSearchUnreadableFiles::KINDS}):
+     *     SCANNED_PDF, PICTURE_WITHOUT_DESCRIPTION; empty = every file
+     */
+    public array $unreadable = [];
+
+    /**
+     * The translated terms of a list separated by `|` (a term may hold a comma), trimmed, each once, at most 6 of at
+     * most 60 characters
+     *
+     * @return string[]
+     */
+    public static function parseTranslatedTerms(?string $translatedTermsText): array
+    {
+        $translatedTerms = [];
+        foreach (explode('|', (string)$translatedTermsText) as $translatedTerm) {
+            $translatedTerm = trim((string)preg_replace('/\s+/u', ' ', $translatedTerm));
+            if ($translatedTerm === '' || mb_strlen($translatedTerm) > 60 || in_array($translatedTerm, $translatedTerms, true)) {
+                continue;
+            }
+            $translatedTerms[] = $translatedTerm;
+            if (count($translatedTerms) >= 6) {
+                break;
+            }
+        }
+        return $translatedTerms;
+    }
+
+    /**
+     * The decline keys of a comma list (`kinds:PDF,changed:2026-11-30..2026-12-06`), each once, at most 20; a key
+     * without `:` is dropped
+     *
+     * @return string[]
+     */
+    public static function parseDeclinedRecognizedFilters(?string $declinedText): array
+    {
+        $declineKeys = [];
+        foreach (explode(',', (string)$declinedText) as $declineKey) {
+            $declineKey = trim($declineKey);
+            if ($declineKey === '' || !str_contains($declineKey, ':') || mb_strlen($declineKey) > 120) {
+                continue;
+            }
+            $declineKeys[] = $declineKey;
+        }
+        return array_slice(array_values(array_unique($declineKeys)), 0, 20);
+    }
+
+    /**
+     * A time zone name, null for none
+     *
+     * @throws BadRequestException an unknown time zone
+     */
+    public static function parseTimeZone(?string $timeZoneText): ?string
+    {
+        $timeZoneText = trim((string)$timeZoneText);
+        if ($timeZoneText === '') {
+            return null;
+        }
+        if (!in_array($timeZoneText, DateTimeZone::listIdentifiers(), true) && $timeZoneText !== 'UTC') {
+            throw new BadRequestException('timeZone is an IANA time zone name such as Europe/Berlin or UTC.');
+        }
+        return $timeZoneText;
+    }
+
     /** @return string[] The filters that carry a value, by their names in FILTERS */
     public function getGivenFilterNames(): array
     {
@@ -142,7 +247,7 @@ class DriveSearchRequest extends ValueObject
     /** True when a filter narrows the hits (`inContent` only widens or narrows the words, it filters nothing alone) */
     public function hasFilters(): bool
     {
-        return array_diff($this->getGivenFilterNames(), [self::FILTER_IN_CONTENT]) !== [];
+        return array_diff($this->getGivenFilterNames(), [self::FILTER_IN_CONTENT]) !== [] || $this->unreadable !== [];
     }
 
     /** True when every kind asked for is a provider's native kind: no space of ours holds a hit */

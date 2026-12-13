@@ -28,6 +28,7 @@ class CloudDriveModule extends DDDModule
         'DDD\\Domain\\CloudDrive\\Entities\\',
         'DDD\\Domain\\CloudDrive\\Exceptions\\',
         'DDD\\Domain\\CloudDrive\\MessageHandlers\\Anchors\\',
+        'DDD\\Domain\\CloudDrive\\Repo\\Argus\\Search\\',
         'DDD\\Domain\\CloudDrive\\Repo\\Remote\\',
         'DDD\\Domain\\CloudDrive\\Repo\\DB\\External\\',
         'DDD\\Domain\\CloudDrive\\Repo\\DB\\Feed\\',
@@ -75,6 +76,9 @@ class CloudDriveModule extends DDDModule
 
     /** @var string The storage facts port of ddd-agents: the drive's places for `describeStorage` register only beside it */
     public const string AGENT_STORAGE_FACTS_PROVIDER_CLASS = 'DDD\\Domain\\AI\\Services\\Storage\\AgentStorageFactsProvider';
+
+    /** @var string The language model ops of mgamadeus/ddd-ai: the search's query translation registers only beside them */
+    public const string AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS = 'DDD\\Domain\\AI\\Repo\\Argus\\Attributes\\ArgusLanguageModel';
 
     /** @var string The image captions of mgamadeus/ddd-ai (4.5.0+): the drive's machine captions of pictures need it */
     public const string AI_IMAGE_CAPTION_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\ImageCaptions\\AIImageCaptionService';
@@ -149,6 +153,9 @@ class CloudDriveModule extends DDDModule
             'DDD\\Presentation\\Mcp\\Client\\CloudDrive\\' => self::AGENTS_PACKAGE_CLASS,
             // the content search's rerank with a deadline extends ddd-ai's passage rerank
             'DDD\\Domain\\CloudDrive\\Services\\Search\\Rerank\\' => self::PASSAGE_RERANK_SERVICE_CLASS,
+            // the query translation's model call needs ddd-ai's language model ops
+            'DDD\\Domain\\CloudDrive\\Services\\Search\\QueryTranslation\\' => self::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS,
+            'DDD\\Domain\\CloudDrive\\Repo\\Argus\\Search\\QueryTranslation\\' => self::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS,
             // app:agent:check-installation of ddd-agents >= 0.5.0: the rendition check and the drive's table conditions
             'DDD\\Domain\\CloudDrive\\Services\\Installation\\' => self::FEATURE_TABLE_CONDITION_PROVIDER_CLASS,
         ];

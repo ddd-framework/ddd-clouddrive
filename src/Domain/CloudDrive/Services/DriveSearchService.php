@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace DDD\Domain\CloudDrive\Services;
 
+use DDD\Domain\CloudDrive\Services\Search\DriveSearchQueryTranslationService;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchFacets;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchPlaceCounts;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRecognizedFilters;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchUnreadableFiles;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRequest;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchResult;
@@ -85,6 +90,9 @@ class DriveSearchService extends Service
             throw new BadRequestException('A search needs words or a filter.');
         }
         static::parseContinuation($driveSearchRequest->continuation);
+        /** @var DriveSearchQueryTranslationService $driveSearchQueryTranslationService */
+        $driveSearchQueryTranslationService = DDDService::instance()->getService(DriveSearchQueryTranslationService::class);
+        $queryTranslationSkippedReason = $driveSearchQueryTranslationService->applyToRequest($driveSearchRequest);
         $onlySpaceIds = array_values(array_unique(array_filter(array_map('intval', $onlySpaceIds))));
         $driveServiceResponse = $this->readFromService('GET', '/search', [
             'query' => $driveSearchRequest->query,
@@ -99,6 +107,15 @@ class DriveSearchService extends Service
             'spaceIds' => $onlySpaceIds !== [] ? implode(',', $onlySpaceIds) : null,
             'includeSystem' => $driveSearchRequest->includeSystem,
             'includeBelowCut' => $driveSearchRequest->includeBelowCut ? true : null,
+            'recognizeFilters' => $driveSearchRequest->recognizeFilters ? true : null,
+            'declinedRecognizedFilters' => $driveSearchRequest->declinedRecognizedFilters !== [] ? implode(',', $driveSearchRequest->declinedRecognizedFilters) : null,
+            'autoCorrect' => $driveSearchRequest->autoCorrect ? true : null,
+            'literalQuery' => $driveSearchRequest->literalQuery ? true : null,
+            'placeCounts' => $driveSearchRequest->placeCounts ? true : null,
+            'facets' => $driveSearchRequest->facets ? true : null,
+            'translatedTerms' => $driveSearchRequest->translatedTerms !== [] ? implode('|', $driveSearchRequest->translatedTerms) : null,
+            'timeZone' => $driveSearchRequest->timeZone,
+            'unreadable' => $driveSearchRequest->unreadable !== [] ? implode(',', $driveSearchRequest->unreadable) : null,
         ]);
         $driveSearchResult = new DriveSearchResult();
         $driveSearchResult->items = $driveServiceResponse->hydrate('items', DriveNodeListItems::class) ?? new DriveNodeListItems();
@@ -113,9 +130,20 @@ class DriveSearchService extends Service
         $driveSearchResult->meaningSkippedReason = $driveSearchResult->isMeaningSkipped && is_string($meaningSkippedReason) && $meaningSkippedReason !== '' ? $meaningSkippedReason : null;
         $driveSearchResult->isQualityCutApplied = (bool)$driveServiceResponse->get('isQualityCutApplied');
         $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
+        $driveSearchResult->isMeaningUncertain = (bool)$driveServiceResponse->get('isMeaningUncertain');
+        $driveSearchResult->queryTranslationSkippedReason = $queryTranslationSkippedReason;
         $driveSearchResult->scope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
         $unreadableFileCount = $driveServiceResponse->get('unreadableFileCount');
         $driveSearchResult->unreadableFileCount = is_numeric($unreadableFileCount) ? max(0, (int)$unreadableFileCount) : null;
+        $driveSearchResult->unreadableFiles = $driveServiceResponse->hydrate('unreadableFiles', DriveSearchUnreadableFiles::class);
+        $driveSearchResult->facets = $driveServiceResponse->hydrate('facets', DriveSearchFacets::class);
+        $driveSearchResult->recognizedFilters = $driveServiceResponse->hydrate('recognizedFilters', DriveSearchRecognizedFilters::class);
+        $driveSearchResult->placeCounts = $driveServiceResponse->hydrate('placeCounts', DriveSearchPlaceCounts::class);
+        $didYouMean = $driveServiceResponse->get('didYouMean');
+        $driveSearchResult->didYouMean = is_string($didYouMean) && trim($didYouMean) !== '' ? $didYouMean : null;
+        $correctedQuery = $driveServiceResponse->get('correctedQuery');
+        $driveSearchResult->correctedQuery = is_string($correctedQuery) && trim($correctedQuery) !== '' ? $correctedQuery : null;
+        $driveSearchResult->originalQueryHadNoHits = (bool)$driveServiceResponse->get('originalQueryHadNoHits');
         $driveSearchResult->items = $this->rerankContentHitsWhenDue(
             $driveSearchRequest->query,
             $driveSearchRequest->inContent,

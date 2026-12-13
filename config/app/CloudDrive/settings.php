@@ -111,6 +111,17 @@ return [
         // the agent's findFiles leaves out content hits the rerank judged below this score (kept 1.0, left out 0.0)
         // and names how many; 0 keeps every hit
         'agentMinRerankScore' => 0.5,
+        // translations of short content queries (at most maxQueryWords words) into the index languages by a cheap text
+        // model of ddd-ai, sent to the drive service as translatedTerms (rank class TRANSLATED_WORDS: "auge" finds
+        // "body-eye.png"). model null = off (no call); the search waits at most deadlineMilliseconds for the model (past
+        // it: no translations, queryTranslationSkippedReason DEADLINE); answers cached per query for cacheTtlSeconds
+        'queryTranslation' => [
+            'model' => null,
+            'languages' => ['de', 'en'],
+            'maxQueryWords' => 3,
+            'deadlineMilliseconds' => 300,
+            'cacheTtlSeconds' => 2592000,
+        ],
     ],
     // machine captions of pictures without description (DriveCaptionsService, app:clouddrive:captions:generate; needs
     // mgamadeus/ddd-ai with a vision model: AI.vision.defaultModel or AI.imageCaption.model). ON by default wherever a

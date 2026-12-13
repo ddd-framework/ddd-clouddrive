@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace DDD\Presentation\Api\Admin\CloudDrive\Dtos;
 
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchFacets;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchPlaceCounts;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchUnreadableFiles;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRecognizedFilters;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
@@ -71,21 +73,66 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public int $belowCutCount = 0;
 
-    /** @var string|null Reserved for a spelling suggestion ("did you mean"); always null in this release */
+    /**
+     * @var bool The search found only meaning hits whose similarities lie too close together (or too low) to tell a
+     *     match from noise: none is shown above the cut, `belowCutCount` counts them ("nothing certain found, show N
+     *     weak hits"); false otherwise and from services before the one that sends it
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $isMeaningUncertain = false;
+
+    /**
+     * @var string|null Why the query was searched without translations although the host translates short queries:
+     *     DEADLINE (the language model did not answer in time), FAILED; null when it was translated, not short or the
+     *     host does not translate
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $queryTranslationSkippedReason = null;
+
+
+    /**
+     * @var string|null A spelling suggestion ("did you mean"): the query with a word of a name in the searched spaces in
+     *     place of a typed word that found nothing; null when the query found hits or with `literalQuery=true`
+     */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?string $didYouMean = null;
+
+    /**
+     * @var string|null The query searched instead of the typed one (it found nothing; `autoCorrect=true`); the screen
+     *     offers the typed query with `literalQuery=true`. Null when the typed query was searched
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?string $correctedQuery = null;
+
+    /** @var bool The typed query found no hit (with `correctedQuery`, or when only `didYouMean` is offered) */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public bool $originalQueryHadNoHits = false;
 
     /** @var DriveSearchScope|null Where the search looked: FOLDER (with subfolders), SPACE, ALL_SPACES or CONNECTED_DRIVE */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveSearchScope $scope = null;
 
-    /** @var DriveSearchFacets|null Reserved: hits per type, place and period; null in this release */
+    /**
+     * @var DriveSearchFacets|null Hits of the whole search per type (`families`, ignoring the type filter), space, month
+     *     (`periods`) and fixed period (`recentPeriods`: TODAY, LAST_7_DAYS, LAST_30_DAYS, THIS_YEAR, ignoring the time
+     *     filter); null without a content search
+     */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveSearchFacets $facets = null;
 
-    /** @var DriveSearchRecognizedFilters|null Reserved: filters recognised in the query's text; null in this release */
+    /**
+     * @var DriveSearchRecognizedFilters|null Filters recognised in the words and applied (`recognizeFilters=true`); null
+     *     when none was recognised
+     */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveSearchRecognizedFilters $recognizedFilters = null;
+
+    /**
+     * @var DriveSearchPlaceCounts|null Hit counts of the places (`placeCounts=true`): the folder with its subfolders, the
+     *     space, every space of ours (connected drives: count null)
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?DriveSearchPlaceCounts $placeCounts = null;
 
     /**
      * @var int|null Files in the scope whose content the index cannot read yet (pictures without description, tags or
@@ -93,4 +140,8 @@ class DriveCrossSpaceSearchGetResponseDto extends RestResponseDto
      */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?int $unreadableFileCount = null;
+
+    /** @var DriveSearchUnreadableFiles|null `unreadableFileCount` split into scanned PDFs and pictures (listed with `unreadable=…`) */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?DriveSearchUnreadableFiles $unreadableFiles = null;
 }

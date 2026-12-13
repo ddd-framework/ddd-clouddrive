@@ -75,11 +75,17 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive
   holds back nothing, its note and Retry stand at the list). Pure mapping in `cloudDriveFileSearch.ts`:
   `driveFileSearchHitOf()` (rank class, `searchScore`, name / passage highlights, page / slide / sheet / line,
-  `meaningMatchText`, `furtherMatches`, `isBelowCut`; the folders of the place path from the open space's folder
-  list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,
-  `driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()`, the answer `driveFileSearchAnswerOf()` (the
-  tab's count only for a complete answer, `belowCutCount` with the quality cut, `didYouMean`, `recognizedFilters`,
-  `facets.families`, `unreadableFileCount` only when sent: null hides the counter, chip or line) and
+  `meaningMatchText` (a translated hit: its `translatedTerm`), `furtherMatches`, `isBelowCut`; the folders of the place
+  path from the service's `folderNames`, else from the open space's folder list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,
+  `driveCrossSpaceFileSearchArgOf()`, `externalDriveFileSearchArgOf()` (ours ask `recognizeFilters`, `autoCorrect`,
+  `placeCounts`, `facets`, the reader's `timeZone` (`readerTimeZoneOf()`) and the declined filters:
+  `driveSearchUnderstandingOf()`; a type or time filter without words lists its files), the answer
+  `driveFileSearchAnswerOf()` (the tab's count from the service's `placeCounts` of its own place, else only for a
+  complete answer; `belowCutCount` with the quality cut, `didYouMean`, `correctedQuery`, `isMeaningUncertain`,
+  `recognizedFilters`, `facets.families` as `familyCounts`, `facets.recentPeriods` as `periodCounts`
+  (`DRIVE_SEARCH_PERIODS_BY_FILE_SEARCH_PERIOD`: TODAY → today, LAST_7_DAYS → week, LAST_30_DAYS → month, THIS_YEAR →
+  year), `unreadableFiles` as the unreadable split: null hides the counter, chip or line), the other places' counters
+  `driveFileSearchOtherPlacesOf()` (`DRIVE_SEARCH_PLACES_BY_SCOPE_KIND`; a lower bound is no counter) and
   `sortCloudDriveFileSearchHits()` (best first = the service's order; changed, name, size over the loaded hits; weaker
   hits last). Helpers `driveTextRangesOf()`, `driveSpaceNameOf()`, `CLOUD_DRIVE_FILE_SEARCH_PAGE_SIZE`. The shapes
   (`CloudDriveFileSearchRequest`, `CloudDriveFileSearchHit`, `CloudDriveFileSearchPassage`,

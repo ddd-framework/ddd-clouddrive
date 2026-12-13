@@ -132,11 +132,11 @@ export const buildCloudDriveRequests = (apiPrefix: string, externalApiPrefix?: s
         updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
       })}`,
     }),
-    search: ({ driveSpaceId, query, cursor, limit, includeSystem, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection, inContent, inFolderId, includeBelowCut }: DriveSearchArg): CloudDriveRequest => ({
+    search: ({ driveSpaceId, query, cursor, limit, includeSystem, family, families, createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origins, orderBy, orderDirection, inContent, inFolderId, includeBelowCut, ...understanding }: DriveSearchArg): CloudDriveRequest => ({
       url: `${prefix}/spaces/${idOf(driveSpaceId)}/search${driveQueryStringOf({
         // always sent: the service shows system nodes to a manager when it is absent
         query, cursor, limit, includeSystem: includeSystem ?? false, family, families: familiesParamOf(families), createdFrom, createdTo, createdByMe, updatedFrom, updatedTo, uploadedBy, origin: familiesParamOf(origins), orderBy, orderDirection,
-        inContent, inFolderId, includeBelowCut,
+        inContent, inFolderId, includeBelowCut, ...understanding,
       })}`,
     }),
     uploaders: ({ driveSpaceId, folderNodeId, recursive, includeSystem }: DriveUploadersArg): CloudDriveRequest => ({

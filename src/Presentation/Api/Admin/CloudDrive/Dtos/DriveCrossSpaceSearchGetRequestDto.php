@@ -12,6 +12,8 @@ use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 /** A search over every space of ours the caller reads, in the one request shape of every drive search. */
 class DriveCrossSpaceSearchGetRequestDto extends RequestDto
 {
+    use DriveSearchUnderstandingDtoTrait;
+
     /** @var string Words of the name (case and accents do not matter); empty with at least one filter */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public string $query = '';
@@ -80,6 +82,7 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
         $driveSearchRequest->limit = $this->limit;
         $driveSearchRequest->includeSystem = $this->includeSystem ?? false;
         $driveSearchRequest->includeBelowCut = $this->includeBelowCut ?? false;
+        $this->applySearchUnderstandingTo($driveSearchRequest);
         return $driveSearchRequest;
     }
 
