@@ -85,10 +85,11 @@ return [
         'writeSlotWaitSeconds' => 60,
     ],
     // copyFiles: the most Drive→Drive copies of one call sent side by side (each holds a write slot of agentFileSink
-    // while it runs); 1 = one after the other. Raise it only with a drive service that retries a deadlock of parallel
-    // writes into one folder (an older one answers such a copy with 500)
+    // while it runs); 1 = one after the other. 4 needs a drive service with the folder lock (ddd-clouddrive-server
+    // after 3.4.0): an older one deadlocks on parallel writes into one folder and answers 500, after which the client
+    // sends the rest of the call one at a time (DriveServiceClient::SIDE_BY_SIDE_DEGRADE_STATUS_CODE)
     'agentCopies' => [
-        'maxSideBySideCopies' => 1,
+        'maxSideBySideCopies' => 4,
     ],
     // the largest file DriveImportsService copies in from another file source; null = the default of 50 MB
     'maxImportBytes' => null,

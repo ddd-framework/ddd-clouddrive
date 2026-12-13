@@ -18,6 +18,15 @@
   `page`, `matchedBy` (`DriveNodeMatchedBy`) on `DriveNodeListItem` and the two flags on the search answers; the
   search screen shows the passage (`p. 3: …`) as the hit's snippet (`contentSnippetOf()`, i18n key `p. %page%: %passage%`).
 - **Host / operator:** nothing to configure; the content search needs a drive service with its content index.
+- **perf: `copyFiles` sends up to 4 copies side by side by default** (`agentCopies.maxSideBySideCopies` 1 → 4,
+  `CloudDriveAgentDriveStoreService::DEFAULT_SIDE_BY_SIDE_COPIES`). Needs the drive server whose writes into one folder
+  lock the folder first and retry a lost deadlock (ddd-clouddrive-server, the release after 3.4.0): an older server
+  answers the losing copy of parallel writes into one folder with a deadlock 500. Against it the client degrades: a
+  first attempt answered 500 is sent again alone and the rest of the call goes one at a time
+  (`DriveServiceClient::SIDE_BY_SIDE_DEGRADE_STATUS_CODE`).
+- **Host / operator:** with an older drive server set `CloudDrive.settings.agentCopies.maxSideBySideCopies` to 1, or
+  update the server; nothing to do otherwise.
+
 - **fix(security): `rescanDriveFileVersion` acts only on a version of the file the call names.** It took a bare
   `versionId` that getDriveFile never showed; a model passed the version NUMBER and the tool ran the scan of, and
   answered the state of, the version with that database id of another file. It now takes the file (`path` or

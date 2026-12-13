@@ -98,4 +98,31 @@ class DriveServiceCallsSideBySideTest extends TestCase
             self::assertTrue($driveServiceCall->response?->get('ok'));
         }
     }
+
+    public function testAFirstAttemptAnswered500SendsTheRestOfTheCallsOneAtATime(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        $this->answersByPath = [
+            '/api/drive/spaces/1/copies' => [new MockResponse('{"error":"deadlock"}', ['http_code' => 500]), new MockResponse('{"name":"one"}', ['http_code' => 200])],
+            '/api/drive/spaces/5/copies' => [new MockResponse('{"error":"deadlock"}', ['http_code' => 500]), new MockResponse('{"name":"five"}', ['http_code' => 200])],
+        ];
+        $driveServiceCalls = new DriveServiceCalls();
+        foreach ([1, 2, 3, 4, 5, 6] as $spaceId) {
+            $driveServiceCall = DriveServiceCall::create('POST', '/spaces/' . $spaceId . '/copies', ['name' => 'x']);
+            $driveServiceCalls->add($driveServiceCall);
+        }
+
+        $driveServiceClient->requestJsonSideBySide($driveServiceCalls, 4, DriveCallContext::forSystem('test'));
+
+        $sentPaths = array_map(static fn(string $sentRequest): string => explode(' ', $sentRequest)[1], $this->sentRequests);
+        self::assertSame([
+            '/api/drive/spaces/1/copies', '/api/drive/spaces/2/copies', '/api/drive/spaces/3/copies', '/api/drive/spaces/4/copies',
+            '/api/drive/spaces/1/copies',
+            // one at a time from here: the second try of 5 before 6 goes out
+            '/api/drive/spaces/5/copies', '/api/drive/spaces/5/copies', '/api/drive/spaces/6/copies',
+        ], $sentPaths);
+        $calls = $driveServiceCalls->getElements();
+        self::assertSame('one', $calls[0]->response?->get('name'));
+        self::assertSame('five', $calls[4]->response?->get('name'));
+    }
 }

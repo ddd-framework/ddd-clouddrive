@@ -92,6 +92,12 @@ class DriveServiceClient extends Service
      */
     public const array RETRYABLE_STATUS_CODES = [408, 429, 502, 503, 504];
 
+    /**
+     * @var int The status of a first attempt of {@see requestJsonSideBySide()} after which the remaining calls go one at
+     * a time: a drive server older than its folder lock answers a deadlock of writes into one folder with a 500
+     */
+    public const int SIDE_BY_SIDE_DEGRADE_STATUS_CODE = 500;
+
     /** @var int The longest wait before a retry, also for a longer `Retry-After` */
     public const int MAX_RETRY_DELAY_MILLISECONDS = 10000;
 
@@ -404,11 +410,16 @@ class DriveServiceClient extends Service
      * its retries, its waits and its exception, under the same operation key, so a mutating call the service already
      * applied is replayed, never applied twice. Fills each call's `response` or `failure`; never throws for one call.
      * A call without an operation key that is no GET gets one. `$driveCallContext` null: the call context of now.
+     *
+     * A first attempt answered {@see self::SIDE_BY_SIDE_DEGRADE_STATUS_CODE} (a drive server older than its folder lock
+     * answered a deadlock between writes into one folder so) sends the remaining calls one at a time.
      */
     public function requestJsonSideBySide(DriveServiceCalls $driveServiceCalls, int $maxConcurrentCalls, ?DriveCallContext $driveCallContext = null): void
     {
-        $pendingCalls = $driveServiceCalls->getElements();
-        foreach (array_chunk($pendingCalls, max(1, $maxConcurrentCalls)) as $windowCalls) {
+        $pendingCalls = array_values($driveServiceCalls->getElements());
+        $windowSize = max(1, $maxConcurrentCalls);
+        for ($windowStart = 0; $windowStart < count($pendingCalls); $windowStart += count($windowCalls)) {
+            $windowCalls = array_slice($pendingCalls, $windowStart, $windowSize);
             $startedResponsesByCallIndex = [];
             foreach ($windowCalls as $callIndex => $driveServiceCall) {
                 try {
@@ -425,9 +436,13 @@ class DriveServiceClient extends Service
             foreach ($startedResponsesByCallIndex as $callIndex => $startedResponse) {
                 $driveServiceCall = $windowCalls[$callIndex];
                 try {
-                    if ($startedResponse->getStatusCode() < 300) {
+                    $firstAttemptStatusCode = $startedResponse->getStatusCode();
+                    if ($firstAttemptStatusCode < 300) {
                         $driveServiceCall->response = $this->buildJsonResponse($startedResponse);
                         continue;
+                    }
+                    if ($firstAttemptStatusCode === static::SIDE_BY_SIDE_DEGRADE_STATUS_CODE) {
+                        $windowSize = 1;
                     }
                 } catch (TransportExceptionInterface) {
                     // no answer: the full way below tries again

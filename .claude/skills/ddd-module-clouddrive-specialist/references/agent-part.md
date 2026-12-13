@@ -239,11 +239,13 @@ window goes out before any answer is read, an answer of 300 and above takes the 
 `DriveServiceClient::requestJson()` once more under the same operation key) and reads the versions of all records in
 one call. At most `CloudDrive.settings.agentCopies.maxSideBySideCopies` run at once
 (`CloudDriveAgentDriveStoreService::getMaxSideBySideCopies()`, default
-`CloudDriveAgentDriveStoreService::DEFAULT_SIDE_BY_SIDE_COPIES` = 1, at most
+`CloudDriveAgentDriveStoreService::DEFAULT_SIDE_BY_SIDE_COPIES` = 4, at most
 `CloudDriveAgentDriveStoreService::MAX_SIDE_BY_SIDE_COPIES`), each holding a write slot of the agent file sink (one
 waited for, further ones only when free: `CloudDriveAgentFileSinkService::acquireFreeWriteSlot()`,
-`CloudDriveAgentFileSinkService::isWriteSlotLimitActive()`). Keep it at 1 against a drive service that does not retry a
-deadlock of parallel writes into one folder: such a service answers 500 for the losing copy. Two sources of one name
+`CloudDriveAgentFileSinkService::isWriteSlotLimitActive()`). The default 4 needs a drive service that locks the folder for
+writes into it (one older than that deadlocks on parallel writes into one folder and answers 500 for the losing copy):
+after a first attempt answered `DriveServiceClient::SIDE_BY_SIDE_DEGRADE_STATUS_CODE` (500) the losing copy is sent again
+alone and the rest of the call goes one at a time; set 1 to never send copies side by side. Two sources of one name
 are never in one batch (the second is checked after the first was written). A failure that is no refusal is thrown
 after the copies that went through are recorded. `AgentDriveServiceCallsService::buildCopyFileCall()` builds one copy's
 call (`DriveCopyOfSource`, `DriveCopiesOfSources`).

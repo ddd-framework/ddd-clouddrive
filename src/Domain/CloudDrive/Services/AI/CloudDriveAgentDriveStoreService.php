@@ -296,7 +296,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     }
 
     /** @var int The most Drive→Drive copies of one `copyFiles` sent side by side by default (`agentCopies.maxSideBySideCopies`) */
-    public const int DEFAULT_SIDE_BY_SIDE_COPIES = 1;
+    public const int DEFAULT_SIDE_BY_SIDE_COPIES = 4;
 
     /** @var int The upper bound of `agentCopies.maxSideBySideCopies` */
     public const int MAX_SIDE_BY_SIDE_COPIES = 8;
