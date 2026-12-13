@@ -294,6 +294,54 @@ class DrivePreviewUrlsUnitTest extends TestCase
         $this->assertSame(6, $countingProvider->buildCount, 'a list without files resolves nobody');
     }
 
+    public function testAnOverrideOfBuildContentTokenStillBuildsEveryTokenOfAList(): void
+    {
+        // a host that restricts its tokens in buildContentToken(): lists, cards and single URLs keep going through it
+        $restrictingHostUrlsService = new class extends DriveHostUrlsService {
+            public int $buildCount = 0;
+
+            protected function buildContentToken(int $driveNodeId, ?int $driveFileVersionId, string $purpose, ?int $expiresAt = null): DriveContentToken
+            {
+                $this->buildCount++;
+                $driveContentToken = parent::buildContentToken($driveNodeId, $driveFileVersionId, $purpose, $expiresAt);
+                $driveContentToken->audience = DriveCallContext::AUDIENCE_SHARED;
+                return $driveContentToken;
+            }
+        };
+        $driveNodeListItems = new DriveNodeListItems();
+        for ($itemNumber = 1; $itemNumber <= 3; $itemNumber++) {
+            $driveNodeListItem = $this->buildListItem('READY', ['THUMBNAIL', 'TILE', 'PREVIEW']);
+            $driveNodeListItem->id = $itemNumber;
+            $driveNodeListItems->add($driveNodeListItem);
+        }
+        $plainListItem = $this->buildListItem(null, []);
+        $plainListItem->id = 4;
+        $driveNodeListItems->add($plainListItem);
+        $driveFileCards = new DriveFileCards();
+        $driveFileCard = new DriveFileCard();
+        $driveFileCard->reference = 'drive/7';
+        $driveFileCard->contentType = 'image/jpeg';
+        $driveFileCard->previewState = 'READY';
+        $driveFileCard->previewKinds = ['TILE'];
+        $driveFileCard->previewVersionId = 44;
+        $driveFileCards->add($driveFileCard);
+
+        $restrictingHostUrlsService->applyToListItems($driveNodeListItems);
+        $this->assertSame(10, $restrictingHostUrlsService->buildCount, 'three previews of three pictures and the original of the fourth: each through the override');
+        $restrictingHostUrlsService->applyToFileCards($driveFileCards);
+        $this->assertSame(13, $restrictingHostUrlsService->buildCount, 'download, inline and tile of the card');
+        $singleUrl = $restrictingHostUrlsService->mintPreviewUrl(8, 44, DriveContentToken::DERIVATIVE_TILE);
+        $this->assertSame(14, $restrictingHostUrlsService->buildCount);
+
+        $mintedUrls = [$singleUrl, $driveFileCard->downloadUrl, $driveFileCard->inlineUrl, $driveFileCard->tileUrl, $plainListItem->thumbnailUrl];
+        foreach (array_slice($driveNodeListItems->getElements(), 0, 3) as $driveNodeListItem) {
+            array_push($mintedUrls, $driveNodeListItem->thumbnailUrl, $driveNodeListItem->tileUrl, $driveNodeListItem->previewUrl);
+        }
+        foreach ($mintedUrls as $mintedUrl) {
+            $this->assertSame(DriveCallContext::AUDIENCE_SHARED, $this->readTokenOfUrl((string)$mintedUrl)?->audience, 'the override\'s restriction holds for ' . $mintedUrl);
+        }
+    }
+
     protected function buildListItem(?string $previewState, array $previewKinds): DriveNodeListItem
     {
         $driveNodeListItem = new DriveNodeListItem();

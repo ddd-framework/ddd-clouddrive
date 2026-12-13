@@ -24,8 +24,10 @@
   PREVIEW. A host whose provider reads the account's roles and grants paid that on every children call (about 2.8 s
   for one folder). The principals are now resolved once per list (3 builds, 5 for the whole children call); the tokens
   carry the same claims as before. Measured through the host's route with a 5 ms provider: 3.4 s before, 0.16 s after.
-  A subclass that overrides `buildContentToken()` is still used for single URLs (`mintContentUrl()`, a grant, one list
-  item); for lists override `buildContentTokenPrincipals()` / `buildContentTokenWithPrincipals()`.
+  A host class that overrides `buildContentToken()` (claims added or restricted) keeps every token, of lists too, built
+  by its override (`isContentTokenBuildOverridden()`, by reflection): such a host keeps the old per-URL cost. To get the
+  fast path, move the override to `buildContentTokenWithPrincipals()` (and `buildContentTokenPrincipals()` for who the
+  token is for).
 
 ### Document previews
 
