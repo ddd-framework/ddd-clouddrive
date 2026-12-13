@@ -303,7 +303,9 @@ their purpose.
 Core's `JWTPayload` with a key derived from `APP_SECURITY_JWT_SIGNING_KEY`; minted by `DriveHostUrlsService::mintContentUrl()`;
 a list's URLs by `DriveHostUrlsService::applyToListItems()` / `applyToFileCards()`, which resolve who the tokens are for —
 account, audience, on behalf of, acting account: three builds of the host's call context — once for the list,
-`buildContentTokenPrincipals()`, not once per URL). It needs no cookie
+`buildContentTokenPrincipals()`, not once per URL; a host class that adds or restricts claims overrides
+`DriveHostUrlsService::buildContentTokenWithPrincipals()`, an override of `buildContentToken()` is still honoured for
+every token, lists included, at the old per-URL cost). It needs no cookie
 or `Authorization`, so it works in `<img>`, `<video>` and links. On **every** request, every range request included,
 `DriveContentStreamsService::createContentStreamResponse()` reads the token, builds the token account's current call
 context and asks the service for a fresh 60-second delivery (a right withdrawn since the URL was made refuses the next

@@ -32,7 +32,7 @@
 ### Document previews
 
 - **feat: a text file's list item and card carry its first lines.** `DriveNodeListItem::$previewExcerpt` and
-  `DriveFileCard::$previewExcerpt` pass on the excerpt of ddd-clouddrive-server (Unreleased): the first lines of a
+  `DriveFileCard::$previewExcerpt` pass on the excerpt of ddd-clouddrive-server 3.8.0: the first lines of a
   released text, code, CSV or Markdown file as plain text (at most 8 lines, 600 characters; controls written as
   `<U+XXXX>`), `previewState` its state, `previewKinds` empty. Foreign text: show it as text, never as markup. The web
   types carry it (`DriveNodeListItem.previewExcerpt`, `DriveFileCard.previewExcerpt`) and `driveFileViewOf()` hands it
@@ -42,7 +42,16 @@
 
 ### Host / operator
 
-- Nothing to change. With the next ddd-clouddrive-server release the delivery issue of a preview also runs on the server's preview lane.
+- Nothing to change, nothing breaks. With ddd-clouddrive-server 3.8.0 the delivery issue of a preview also runs on
+  the server's preview lane.
+- **A host class that overrides `DriveHostUrlsService::buildContentToken()`** keeps working (every token of a list is
+  still built by its override) but keeps the per-URL cost of the call context: move the override to
+  `buildContentTokenWithPrincipals()` (claims) and `buildContentTokenPrincipals()` (who the token is for) to get the
+  list's fast path.
+- **Behaviour change of the file manager's searches:** the admin search routes keep the service's order and no longer
+  rerank content hits with a model call (below); `CloudDrive.settings.search.rerankScreenContentHits: true` restores
+  the old order.
+
 ### Search answer fields
 
 - **feat: ranked answer fields of the content search** (drive service 3.8 and later; additive, null / false / 0 from

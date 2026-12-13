@@ -1,119 +1,138 @@
-# Knowledge check 2.7.0
+# Knowledge check 2.8.0
 
-Version: 2.7.0
-Since: v2.6.0
+Version: 2.8.0
+Since: v2.7.0
 
 ## Changelog entries
 
-- **feat: fewer drive calls per agent step.** One step of an agent conversation (the mounts of its context, a listing, a read, the cards of three files, a copy, the file states of the results) made 55–59 drive calls; it makes 27 now, 35 in the step that creates the conversation's working copy (`tests/Unit/Agents/AgentStepDriveCallsTest.php`, `DRIVE_STEP_REPORT=1` prints the table per step): - **Read memo of the client:** `DriveServiceClient` answers a repeated read of `GET /spaces/{id}`, `POST /spaces/query` and `GET /system/spaces/keys/{key}` (a missing key too: the fact is kept, every hit throws a fresh exception for its caller) from the process for 10 s, `GET /nodes/{id}` and `GET /spaces/{id}/resolve` for 3 s (`DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE`). Working copies are never kept (`DriveServiceClient::NEVER_MEMOIZED_ROUTE_PREFIXES`, whatever the settings say: the sandbox runner changes them directly). The key holds the tenant (URL and credential), the database scope and the call context's claims (principal, audience, grants): an answer is never reused for another caller. Every write of the client (anything but GET, HEAD and the query POSTs of `DriveServiceClient::READ_ONLY_POST_ROUTES`) empties it; the find-or-create of a working copy (`DriveServiceClient::WORKING_COPY_ENSURE_ROUTE`) only when it answers a working copy this process has not seen (`DriveServiceClient::MAX_SEEN_WORKING_COPIES`). A new worker job (`WorkerStateResetterInterface`), a new request of a long-running runtime and every consumed message (`kernel.reset`) and a switch of the database scope (`ScopeBoundServiceStateInterface`) empty it too. - **Emptied when the agent's tools may have written elsewhere** (ddd-agents 2.19.0+, `CloudDriveProcessReadCachesInvalidatorService`): at the start of every step of a turn and after the parallel tool calls of a step joined from their child processes, so the model never reads its own write stale. - **Paths of the file states by C6 alone** (`DriveNodesService::findNodeIdByPath()`): the states come from the one C1 batch by node ids after it, no `GET /nodes/{id}` per path. - **A read commits its uncommitted source with one read of the entries** (`commitUncommittedSources()`, as the cards and copies do), not two. — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (troubleshooting row "too many drive calls per agent step": the read memo, its routes and seconds, keys, what empties it, `DriveNodesService::findNodeIdByPath()`, `AgentStepDriveCallsTest`); README › settings `service` (`readMemoEnabled`, `readMemoSecondsByRoute`)
-- **feat: the drive's calls are counted by route:** `DriveServiceClient::findCallCountsOfProcess()` (`DriveRouteCallCounts`: sent attempts and memo hits per route since the process started). With ddd-agents 2.19.0 or later the turn's `turnEnd` event carries them as `outboundCalls.clouddrive` (`CloudDriveOutboundCallCountsProviderService`), printed per turn by `app:agent:inspect <id> --outbound-calls`. — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (same row: `findCallCountsOfProcess()`, `DriveRouteCallCounts`, the provider and `CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`); ddd-agents › observability skill › trace-and-turn-events.md ("The outbound calls of a turn") for the event side; version named (2.19.0) in this pass
-- **The read memo is on by default.** A read of the same caller within its seconds no longer reaches the service: a space, a node or a path another party changed is seen after at most 10 s (spaces), 3 s (nodes, paths), or at once after any write of this process. Settings (`CloudDrive.settings.service`): `readMemoEnabled` (true; false switches it off) and `readMemoSecondsByRoute` (route template → seconds; 0 removes a route). A host that knows of a change made elsewhere calls `DriveServiceClient::forgetReadMemo()`. Beside ddd-agents 2.19.0 the memo is emptied at every step start and after each fork join, so the parallel tool calls a step ran in child processes are read fresh; with ddd-agents 2.18.x (no such hook) a file a child moved, renamed or deleted can still resolve to its old node in the turn worker until the next write of this process or for up to 3 s: set `readMemoEnabled` false there, or move ddd-agents along. — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (same row) and README › settings; CHANGELOG › Host / operator (fork-join children of ddd-agents count as "elsewhere": added in this pass)
-- **Rights in the read memo:** a grant or right revoked by another process (another pod, the admin screen of another host process, the service itself) can still answer from the memo for up to 3 s (nodes, paths) or 10 s (spaces, space queries, space keys), at most until the next step start of an agent turn, and only to the same principal with the same audience and grants it was read for: the memo never answers another principal, tenant or database scope. A revoke made through this process empties the memo at once. A host that needs every read checked against the service's current rights sets `CloudDrive.settings.service.readMemoEnabled` to `false` (the strict mode); `readMemoSecondsByRoute` shortens single routes. — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (same row: rights effect, strict mode; a write of another process, also a fork-join child, does not empty it: added in this pass)
-- **Process state reset on a scope switch and per job:** a worker that switches database scopes (Core's `EntityManagerFactory::setActiveScope()`) now empties the drive caches keyed by ids of the scope database or of the tenant's drive (own drives by agent space, operator contexts and mount names by account, scan wait budgets, upload reservations, the call contexts and the operator behind an agent, the drive service's settings, space labels and offers, the agent's prefetched pages and remembered mounts); before, they could answer the next tenant's job with the same ids. The same caches are emptied per Messenger job: the client's read memo, the call contexts, the own drives, upload reservations, mount names and space labels before a consumed job whose handler resets the worker state (`WorkerStateResetterInterface`; Core's default, an `AppMessageHandler` with `RESET_WORKER_STATE_BEFORE_JOB` false keeps them), the agent's prefetched pages, remembered mounts, operator contexts and scan wait budgets after every consumed message (Symfony's `kernel.reset`). Classified in `config/process-state-classification.php`, enforced by `tests/ProcessStateInventoryTest.php`. — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (same row: `ScopeBoundServiceStateInterface`, `config/process-state-classification.php`, `ProcessStateInventoryTest`); Core › `ddd-service-specialist` › references/database-scopes.md (the interface, the resetter pass, the inventory); CHANGELOG › Host / operator (which caches reset before a job and which after a message: made precise in this pass)
-- **No floor on ddd-agents:** the provider registers only where ddd-agents' `AgentOutboundCallCountsProvider` exists (`CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`, below `Services\AI\CallCounts\`), the read memo's invalidator only where `AgentProcessReadCachesInvalidator` exists (`CloudDriveModule::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS`, below `Services\AI\ReadCaches\`); with ddd-agents 2.18.x (or without it) the classes are neither services nor loaded. `require` and `conflict` stay. — CHANGELOG › Host / operator (written in this pass, checked: the suite with ddd-agents 2.18.1 installed skips the provider test and passes; with ddd-agents HEAD it runs and passes)
-- **No public or protected signature changed** (`git diff v2.6.0..HEAD -- src web`: additions only). Eleven services gained interfaces (`ScopeBoundServiceStateInterface`, and `WorkerStateResetterInterface` or Symfony's `ResetInterface`): a host subclass of one of them that declares its own `reset()`, `resetStateForScopeChange()` or `resetWorkerStateForNewJob()` now has it called on a scope switch or per job; keep it idempotent and call the parent. — CHANGELOG › Host / operator (written in this pass, checked with `git diff v2.6.0..HEAD -- src web`)
-- **Route template of a working copy by key:** `DriveServiceClient::buildRouteTemplate()` names `PUT /spaces/{id}/workingCopies/<key>` as `PUT /spaces/{id}/workingCopies/{key}` (the request budget's message and the counts). — .claude/skills/ddd-module-clouddrive-specialist/SKILL.md (request budget row: `DriveServiceClient::buildRouteTemplate()`); CHANGELOG › Host / operator
-- **Narrow `previewState` / `previewKinds` when spreading generated rows into `DriveNodeListItem`:** a host whose generated API types give a drive row's `previewState` as `string` and `previewKinds` as `string[]` cannot spread such a row into the package's `DriveNodeListItem` as is, which types them as the unions `DrivePreviewState` and `DrivePreviewKind[]`. Map both fields to the union values (and drop unknown ones) before the spread. — CHANGELOG › Host / operator (checked against web/src/types.ts: `DrivePreviewState` is the union `PENDING | RUNNING | READY | FAILED | NOT_APPLICABLE`, `previewKinds?: DrivePreviewKind[]`); a host-side typing note, no package change
+- **fix(client): a tile no longer turns into a 503 when the drive has no free slot.** The delivery issue of a preview (E3, `POST /deliveries` without operation key) was never sent again, so a 429 "no free slot" of the drive server's gateway reached the browser as the host's 503 (about one tile in ten of a 20-picture folder). A refusal of the gateway itself (`DriveServiceClient::isGatewayRefusalAnswer()`: 429, 503 `GATEWAY_UNAVAILABLE`) changed nothing on the service: it is now retried and waited for (`service.maxAttempts`, `transientRefusalWaitSecondsInWebRequest`) on every call whose body can be sent again, a POST without operation key included. A 408 or 5xx of such a POST and an iterable upload are still not sent again. — README › retry paragraph (`DriveServiceClient::isGatewayRefusalAnswer()`); `ddd-module-clouddrive-specialist` retry paragraph and the 429 / 408 troubleshooting row; tests `DriveServiceClientTest`
+- **feat(web): a grid tile loads the smallest picture that covers it.** `driveFileViewOf()` hands the file manager `tileSources` (the THUMBNAIL and TILE previews with their pixel sizes, `driveTileSourcesOf()`, `DRIVE_PREVIEW_LONG_EDGES`) when both are READY; `@mgamadeus/ddd-admin-ui` with `FileView.tileSources` draws them as `srcset`, so a tile of up to about 320 px at pixel density 1 takes the 320 px thumbnail instead of the 960 px tile. — web/README.md (`tileSources`, `driveTileSourcesOf()`, `DRIVE_PREVIEW_LONG_EDGES`); admin-ui 0.20.0 › files-api.md (srcset)
+- test: the host's content route keeps the service's `Cache-Control: private, max-age, immutable` and `ETag` of a preview and answers its 304. — a test only (`tests/Unit/Core/PreviewDeliveryCallClassTest.php`); README names the preview cache headers (`immutable`)
+- **fix: a folder of pictures lists without a call context per URL.** `DriveHostUrlsService::applyToListItems()` and `applyToFileCards()` minted every content and preview URL with its own lookup of who it is for (account, audience, on behalf of, acting account), and each lookup built the host's call context (`DriveCallContextProvider::buildCallContext()`): 3 per URL, 542 for a page of 60 pictures with THUMBNAIL, TILE and PREVIEW. A host whose provider reads the account's roles and grants paid that on every children call (about 2.8 s for one folder). The principals are now resolved once per list (3 builds, 5 for the whole children call); the tokens carry the same claims as before. Measured through the host's route with a 5 ms provider: 3.4 s before, 0.16 s after. A host class that overrides `buildContentToken()` (claims added or restricted) keeps every token, of lists too, built by its override (`isContentTokenBuildOverridden()`, by reflection): such a host keeps the old per-URL cost. To get the fast path, move the override to `buildContentTokenWithPrincipals()` (and `buildContentTokenPrincipals()` for who the token is for). — README › Downloads (list tokens; the override path written in this pass); `ddd-module-clouddrive-specialist` troubleshooting row "the children list … is slow"
+- **feat: a text file's list item and card carry its first lines.** `DriveNodeListItem::$previewExcerpt` and `DriveFileCard::$previewExcerpt` pass on the excerpt of ddd-clouddrive-server 3.8.0: the first lines of a released text, code, CSV or Markdown file as plain text (at most 8 lines, 600 characters; controls written as `<U+XXXX>`), `previewState` its state, `previewKinds` empty. Foreign text: show it as text, never as markup. The web types carry it (`DriveNodeListItem.previewExcerpt`, `DriveFileCard.previewExcerpt`) and `driveFileViewOf()` hands it to the file manager (`FileView.previewExcerpt` of `@mgamadeus/ddd-admin-ui`; an older one ignores it). Office documents with pictures (the server's renditions on) need nothing here: their `tileUrl` / `previewUrl` come like a PDF's. — README › Previews (`DriveNodeListItem::$previewExcerpt`, `DriveFileCard::$previewExcerpt`); `ddd-module-clouddrive-specialist` Previews row; web/README.md (`FileView.previewExcerpt`)
+- Nothing to change, nothing breaks. With ddd-clouddrive-server 3.8.0 the delivery issue of a preview also runs on the server's preview lane. — server 3.8.0 named in this pass (was "the next ddd-clouddrive-server release")
+- **A host class that overrides `DriveHostUrlsService::buildContentToken()`** keeps working (every token of a list is still built by its override) but keeps the per-URL cost of the call context: move the override to `buildContentTokenWithPrincipals()` (claims) and `buildContentTokenPrincipals()` (who the token is for) to get the list's fast path. — README › Downloads (this pass); `ddd-module-clouddrive-specialist` troubleshooting row "the children list … is slow"
+- **Behaviour change of the file manager's searches:** the admin search routes keep the service's order and no longer rerank content hits with a model call (below); `CloudDrive.settings.search.rerankScreenContentHits: true` restores the old order. — README › search paragraph; references/external-drives-and-search.md › "The screen keeps the service's order"
+- **feat: ranked answer fields of the content search** (drive service 3.8 and later; additive, null / false / 0 from an older service). Per hit: `rankClass` (`EXACT_NAME`, `NAME_PREFIX`, `PHRASE`, `ALL_WORDS`, `MEANING`, `SOME_WORDS`, best first), `searchScore`, `nameHighlights` / `passageHighlights` (`DriveTextRanges`, UTF-16 code units; `DriveTextRanges::findWordRanges()`), `pageKind` (`PAGE`, `SLIDE`, `SHEET`), `line`, `isBelowCut`. Per answer: `isQualityCutApplied`, `belowCutCount`, `scope` (`DriveSearchScope`: `FOLDER` with subfolders, `SPACE`, `ALL_SPACES`, `CONNECTED_DRIVE`). Request: `includeBelowCut` (both search DTOs, `DriveSearchRequest`). Documented in the module skill's search reference and the OpenAPI of the admin routes. — references/external-drives-and-search.md › Ranked answer fields (table); README › search paragraph; web/README.md (answer fields)
+- **feat: reserved fields** (typed, documented, null in this release): `meaningMatchText`, `furtherMatches` (`DriveSearchPassages`), `facets` (`DriveSearchFacets`), `recognizedFilters` (`DriveSearchRecognizedFilters`), `didYouMean`, `unreadableFileCount`. — references/external-drives-and-search.md › Ranked answer fields › Reserved
+- **feat: the file manager's searches keep the service's order.** The admin search routes no longer rerank content hits with a model call (they cost the screen up to 3 s and showed the left-out hits anyway): new setting `CloudDrive.settings.search.rerankScreenContentHits` (default false; true = the old behaviour). The agent's `findFiles` keeps its rerank and `agentMinRerankScore`. — references/external-drives-and-search.md › "The screen keeps the service's order" (`DriveSearchService::rankScreenContentHits()`, `DriveSearchService::SETTING_RERANK_SCREEN_CONTENT_HITS`); README; `config/app/CloudDrive/settings.php`
+- **feat(web): "Here" searches names, words and meaning in the open folder.** Words in the file list's search went to `/children` as a name filter; they now go to the content search of the space with the folder and its subfolders (`driveContentSearchArgOf()`, `DriveSearchArg` `inContent`, `inFolderId`, `includeBelowCut`), in the service's ranked order. Without a content index the service answers by name, as before. Types of the new answer fields: `DriveSearchRankClass`, `DriveTextRange`, `DriveSearchScope`. — web/README.md ("Here" search, `driveContentSearchArgOf()`); admin-ui 0.20.0 (the field's name)
+- test: `DriveWritesUnderLoadTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also from a shutdown function; they outlived every run before. — a test only
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `CloudDriveModule::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `CloudDriveOutboundCallCountsProviderService` | src/Domain/CloudDrive/Services/AI/CallCounts/CloudDriveOutboundCallCountsProviderService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `CloudDriveProcessReadCachesInvalidatorService` | src/Domain/CloudDrive/Services/AI/ReadCaches/CloudDriveProcessReadCachesInvalidatorService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveNodesService::findNodeIdByPath()` | src/Domain/CloudDrive/Services/DriveNodesService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveRouteCallCount` | src/Domain/CloudDrive/Entities/Remote/DriveRouteCallCount.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveRouteCallCounts` | src/Domain/CloudDrive/Entities/Remote/DriveRouteCallCounts.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::DEFAULT_READ_MEMO_SECONDS_BY_ROUTE` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::MAX_READ_MEMO_ENTRIES` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::MAX_SEEN_WORKING_COPIES` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::NEVER_MEMOIZED_ROUTE_PREFIXES` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::READ_MEMO_NOT_FOUND_ROUTES` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::READ_ONLY_POST_ROUTES` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::WORKING_COPY_ENSURE_ROUTE` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::findCallCountsOfProcess()` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::findReadMemoSeconds()` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceClient::forgetReadMemo()` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveServiceReadMemoEntry` | src/Domain/CloudDrive/Services/Remote/DriveServiceReadMemoEntry.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DRIVE_PREVIEW_LONG_EDGES` | web/src/screen/index.ts | web/README.md |
+| `DriveCrossSpaceSearchGetRequestDto::$includeBelowCut` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
+| `DriveCrossSpaceSearchGetResponseDto::$belowCutCount` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$didYouMean` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$facets` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$isQualityCutApplied` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$recognizedFilters` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$scope` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveCrossSpaceSearchGetResponseDto::$unreadableFileCount` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
+| `DriveFileCard::$previewExcerpt` | src/Domain/CloudDrive/Entities/Content/DriveFileCard.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveNodeListItem::$furtherMatches` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$isBelowCut` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$line` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$meaningMatchText` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$nameHighlights` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$pageKind` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$passageHighlights` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$previewExcerpt` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveNodeListItem::$rankClass` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::$searchScore` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::PAGE_KIND_PAGE` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::PAGE_KIND_SHEET` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::PAGE_KIND_SLIDE` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASSES` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_ALL_WORDS` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_EXACT_NAME` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_MEANING` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_NAME_PREFIX` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_PHRASE` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListItem::RANK_CLASS_SOME_WORDS` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListItem.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodesGetResponseDto::$belowCutCount` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$didYouMean` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$facets` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$isQualityCutApplied` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$recognizedFilters` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$scope` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveNodesGetResponseDto::$unreadableFileCount` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
+| `DriveSearchFacetValue` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacetValue.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacetValues` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacetValues.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchFacets` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchFacets.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchGetRequestDto::$includeBelowCut` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveSearchGetRequestDto.php | left out: *RequestDto |
+| `DriveSearchPassage` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchPassage.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchPassages` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchPassages.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilter` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilter.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRecognizedFilters` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRecognizedFilters.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchRequest::$includeBelowCut` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$belowCutCount` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$didYouMean` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$facets` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$isQualityCutApplied` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$recognizedFilters` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$scope` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchResult::$unreadableFileCount` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchResult.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchScope` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchScope.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchService::SETTING_RERANK_SCREEN_CONTENT_HITS` | src/Domain/CloudDrive/Services/DriveSearchService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveSearchService::rankScreenContentHits()` | src/Domain/CloudDrive/Services/DriveSearchService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveTextRange` | src/Domain/CloudDrive/Entities/Nodes/DriveTextRange.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveTextRanges` | src/Domain/CloudDrive/Entities/Nodes/DriveTextRanges.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveTileSource` | web/src/screen/index.ts | web/README.md |
+| `driveContentSearchArgOf` | web/src/screen/index.ts | web/README.md |
+| `driveTileSourcesOf` | web/src/screen/index.ts | web/README.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Checked by a session that did not build the change, over `git diff v2.6.0..HEAD` (cdfe73d), `## Unreleased`, the
-clouddrive skill and README, Core's `ddd-service-specialist` › database-scopes.md, against `DriveServiceClient`,
-`DriveServiceReadMemoEntry`, `DriveNodesService`, the eleven services that gained reset interfaces,
-`CloudDriveModule`, `config/process-state-classification.php` and the new tests; the wiring was checked in a container
-compiled from ddd-agents' test kernel with `CloudDriveModule` added (Core 4.6.0, ddd-agents HEAD).
+Checked by a session that did not build the change, over `git diff v2.7.0..HEAD` (135b768), `## Unreleased`, the
+module skill and its search reference, README, web/README.md, against `DriveHostUrlsService`, `DriveServiceClient`
+(retry path), `DriveSearchService`, the new value objects of `Entities/Nodes/`, the admin search DTOs,
+`CloudDriveControllerTrait` and `web/src/screen/driveFileMapping.ts`, and against the server's 3.8.0 answer
+(`docs/api.md` 4.15 / 4.16 there).
 
-- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist` description
-  gained the trigger "stale reads" (1019 of 1024 characters) so a question about a drive read that lags a change
-  reaches the read memo row; the rest routes through "a drive call answers 4xx/503, busy or 429 rate" and "wiring
-  agent". All 16 new public symbols are named in SKILL.md.
-- References and READMEs updated: SKILL.md troubleshooting row and README › settings (in the change); SKILL.md (a
-  write of another process, fork-join children included, does not empty the memo), the description trigger, the
-  CHANGELOG Host / operator part (ddd-agents version 2.19.0 named, no floor, signature check, the reset moments per
-  service, fork-join staleness) in this pass.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
-  removed. "Beside the next ddd-agents release" replaced by 2.19.0; "the same caches are emptied before each Messenger
-  job" was too broad (four services reset after each consumed message through `kernel.reset`, the others before a job
-  whose handler resets the worker state), rewritten. The comments of `CloudDriveModule::AGENT_OUTBOUND_CALL_COUNTS_PROVIDER_CLASS`
-  and its namespace entry still say "its next release" (code, left for the builders). The `DriveSpacesService` comment
-  that a host's job reset calls `resetWorkerStateForNewJob()` was already corrected in the change. `ddd-standards`:
-  nothing concerned (the memo hashes the credential into an in-process key only; no token, link or setting moved to env).
+- **Version:** 2.8.0, a minor: new answer fields, request flag and setting, `previewExcerpt`, the gateway retry, the
+  list speedup. Additive on the wire (null / false / 0 from an older service). One behaviour change, named in Host /
+  operator in this pass: the admin search routes no longer rerank content hits (`search.rerankScreenContentHits`,
+  default false).
+- Skills new or updated, their `description` triggers: no new skill. `ddd-module-clouddrive-specialist` (with the
+  change: Previews row, search row, retry paragraph, troubleshooting rows for slow lists and gateway refusals). This
+  pass: the description now names "ranked content search" and the trigger "slow lists" (1024 characters, strict YAML
+  parse OK).
+- References and READMEs updated: `references/external-drives-and-search.md` › Ranked answer fields (with the change);
+  README (gateway retry, list tokens, previews, search) and web/README.md (`tileSources`, `previewExcerpt`, "Here"
+  search) with the change. This pass: README › Downloads names how a host subclass keeps the fast path
+  (`DriveHostUrlsService::buildContentTokenWithPrincipals()`; an override of `buildContentToken()` is honoured at the
+  old cost).
+- Stale knowledge removed: the changelog named "ddd-clouddrive-server (Unreleased)" and "the next ddd-clouddrive-server
+  release" → 3.8.0; Host / operator said only "Nothing to change" while a `buildContentToken()` override keeps the
+  slow path and the screen's search order changes: both named. Grep of README, web/README, skill and reference for
+  "rerankContentHitsWhenDue" on the admin routes, "search file names" and "Unreleased": the admin routes now point to
+  `DriveSearchService::rankScreenContentHits()`; nothing stale left.
+- Standards (`ddd-standards`): content URLs stay Core's `JWTPayload` purpose tokens (`DriveContentTokensService`, same
+  claims as before; only who they are for is resolved once per list); the new switch is a setting
+  (`CloudDrive.settings.search.rerankScreenContentHits` in `config/app/CloudDrive/settings.php`), no env variable.
+  `previewExcerpt` is documented as foreign text shown as text, never markup. Conventions: new classes have
+  `strict_types`, no `private` / `final`; sets are `ObjectSet`s (`DriveTextRanges`, `DriveSearchPassages`,
+  `DriveSearchFacetValues`, `DriveSearchRecognizedFilters`), no struct arrays on public surface.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "The agent moved a file but the next step still resolves the old path for a few seconds; why?" →
-    `ddd-module-clouddrive-specialist` (trigger "stale reads") › troubleshooting row: read memo, 3 s for paths, not
-    emptied by a write of another process (fork-join child), `readMemoEnabled` / `forgetReadMemo()`.
-  - "A multi-tenant worker switches database scopes; can the drive answer tenant B from tenant A's caches?" →
-    `ddd-module-clouddrive-specialist` (same row: scope switch empties every drive cache, the classification file) and
-    Core's `ddd-service-specialist` › database-scopes.md.
-- Review of the change (code, not knowledge), findings for the builders:
-  - Tenant isolation holds. The memo key carries the service URL and credential (hashed), the scope memo identity
-    (scope key with generation and close revision), the call context's claims (mode, principal, audience,
-    on-behalf-of, unrestricted rights, scope grants), method, service path, sorted query and body; only answers under
-    300 are kept (the send path throws for every other status) plus the 404 of a space key; a scope switch, a new job,
-    `setSettings()` and every write through `send()` / `startJsonAttempt()` (uploads by `sendBytes()`, forwarded admin
-    writes, side-by-side batches) empty it. No drive call bypasses the client. In the compiled container the ten
-    services of a build without ddd-agent-browser are in `ScopeBoundServiceStatesResetter` (the browser sink needs
-    ddd-agent-browser), the four `ResetInterface` services carry `kernel.reset` with method `reset`, and the
-    `WorkerStateResetterInterface` ones carry `ddd.worker_state_resetter`.
-  - Staleness across processes: a write in a ddd-agents fork-join child (parallel tool calls of one step run in child
-    console processes by default) does not empty the turn worker's memo; a moved, renamed or deleted node can still
-    resolve from it for up to 3 s, a space for 10 s. Documented in this pass; a child could report its writes, or the
-    parent could forget the memo after joining a batch with writes.
-  - `PUT /spaces/{id}/workingCopies/{key}` is memoized and neutral, but it may create a working copy, which can change
-    the answer of the memoized `GET /spaces/{id}/newestWorkingCopy` for up to 10 s; and the runner, which talks to the
-    service directly, can close a working copy the memo still hands out.
-  - The kept 404 of a space key stores the exception instance and rethrows the same object: a second caller gets the
-    first call's trace, message audience (`applyAnswerAudience()`) and its issues-log mark (`IssuesLogService::markLogged()`).
-  - The read memo is reset per job only for handlers that reset the worker state, and never by `kernel.reset`: in a
-    long-running HTTP runtime (worker mode) it lives across requests for its seconds (same principal only).
-  - The provider stays optional: the suite passes with ddd-agents 2.18.1 (820 tests, 86 skipped, the provider test
-    among them) and with ddd-agents HEAD (820 tests, 85 skipped).
-
-## Fixes after the knowledge pass (before the release, by the builders)
-
-Every finding of the pass above that concerns the read memo is fixed before the release; the entries above, the
-symbol table, SKILL.md (troubleshooting row "too many drive calls per agent step"), README › settings and the CHANGELOG
-were updated with the fixes.
-
-- FIXED: staleness across processes. Beside ddd-agents 2.19.0 the memo is emptied at every step start and after each
-  fork join (`CloudDriveProcessReadCachesInvalidatorService` implements ddd-agents' `AgentProcessReadCachesInvalidator`,
-  registered only beside it: `CloudDriveModule::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS`). Test:
-  `tests/Unit/Agents/CloudDriveProcessReadCachesInvalidatorTest.php` (a child's rename read stale without the hook,
-  fresh after it). With ddd-agents 2.18.x the limit stays as documented (strict mode `readMemoEnabled` false).
-- FIXED: working copies. No working-copy route is kept any more (`DriveServiceClient::NEVER_MEMOIZED_ROUTE_PREFIXES`,
-  even when `readMemoSecondsByRoute` names one); `READ_MEMO_ENSURE_ROUTES`, `READ_MEMO_NEUTRAL_WRITE_ROUTES` and
-  `isReadMemoEnsureRoute()` are removed (never released). The find-or-create (`DriveServiceClient::WORKING_COPY_ENSURE_ROUTE`)
-  empties the memo when it answers a working copy the process has not seen (created, or a new one after the runner
-  closed the old; `DriveServiceClient::MAX_SEEN_WORKING_COPIES`). Test: `DriveServiceReadMemoTest::testWorkingCopiesAreNeverKeptAndTheirCreationEmptiesTheMemo`.
-- FIXED: the kept 404 of a space key keeps the facts (message, reason, release, epoch), not the exception: every hit
-  throws a fresh `DriveServiceNotFoundException` with the caller's answer audience. Test:
-  `DriveServiceReadMemoTest::testAMissingSpaceKeyIsKeptUntilTheKeyIsCreatedAndEveryHitThrowsAFreshException`.
-- FIXED: `kernel.reset`. `DriveServiceClient` implements Symfony's `ResetInterface` (`reset()` empties the memo): no
-  kept answer carries across requests of a long-running runtime or messages of a worker. Test:
-  `DriveServiceReadMemoTest::testKernelResetEmptiesTheMemo`.
-- FIXED: the comments of `CloudDriveModule` name ddd-agents 2.19.0.
-- Per-step calls after the fixes (`DRIVE_STEP_REPORT=1`): 35 in the step that creates the conversation's working copy,
-  27 in every further step (memo emptied at its start); before the change 59 / 55.
+  - "Grid tiles of the drive sometimes show 503 when a folder of pictures opens" → `ddd-module-clouddrive-specialist`
+    (troubleshooting row for 429 / gateway refusals; README › retry; server side: `ddd-module-clouddrive-server-specialist`).
+  - "Opening a folder with 60 pictures takes three seconds in our host" → same skill (troubleshooting row "the children
+    list … is slow"; `buildContentTokenWithPrincipals()`).
+  - "How do I show the search hit's highlighted words / why the search left hits out?" → same skill (search row;
+    references/external-drives-and-search.md › Ranked answer fields: `DriveNodeListItem::$nameHighlights`,
+    `DriveSearchResult::$belowCutCount`, `includeBelowCut`).
+  - "The file manager's search order changed, it used to rerank" → same skill (`search.rerankScreenContentHits`).
+  - "Text files in the drive grid should show their first lines" → same skill (Previews row,
+    `DriveNodeListItem::$previewExcerpt`; web/README `FileView.previewExcerpt`), with `ddd-admin-ui-specialist` for the tile.
+  - "Tiles load the 960 px picture even when small" → web/README (`tileSources`, `driveTileSourcesOf()`) and
+    `ddd-admin-ui-specialist` (srcset).
+- Review findings (reported, not changed here): none in the client's code. `DriveHostUrlsService::isContentTokenBuildOverridden()`
+  reflects per URL on the override path only (cheap); the gateway retry sends a POST without operation key again only
+  for 429 / 503 `GATEWAY_UNAVAILABLE`, which the gateway answers before the service reads the call.
+- Gates: `vendor/bin/ddd-knowledge-check release` OK (61 new symbols: 45 named, 16 left out by the DTO patterns of
+  `knowledge-check.json`); `ddd-server-messages build --check` 0 problems; phpunit 834 tests OK (86 skipped);
+  web: typecheck, 318 tests, i18n check OK.
