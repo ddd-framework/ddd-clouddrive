@@ -515,6 +515,9 @@ sets them; the agent's threshold applies to them.
   (`CloudDriveAgentDriveFileFinderService::buildPrefetchKey()`), cut to the limit it asks for in the service's order,
   the continuation then starting after its kept hits. The mounts come from `CloudDriveAgentDriveStoreService::findRememberedMountsOfCall()`
   (what `findMountsOfCall()` answered for the same provenance object): no extra call. A failed space searches on its own.
+  With ddd-agents 2.25.2+ the first page of the spaces goes out as ONE cross-space request instead
+  (`CloudDriveAgentDriveGroupedMountSearchLoaderService`, `GET /search` with `spaceIds`), split into one page per
+  space: [agent-part.md](agent-part.md), "One request for many spaces".
 - **Weak hits are left out and counted** (`CloudDriveAgentDriveFileFinderService::isWeakContentHit()`): only a content
   or description hit (WORDS, MEANING) the rerank judged below `CloudDrive.settings.search.agentMinRerankScore`
   (`CloudDriveAgentDriveFileFinderService::SETTING_MIN_RERANK_SCORE`, default
@@ -534,10 +537,12 @@ sets them; the agent's threshold applies to them.
   `DriveNodeListItem::hasPassage()`): a MEANING hit reads `matched by meaning`, a WORDS hit `words found`.
 - **Notes** (`CloudDriveAgentDriveFileFinderService::buildSearchNotes()`, `CloudDriveAgentDriveFileFinderService::applySearchNotes()`):
   `N weak hits left out` and, when the service skipped its meaning part,
-  `CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE`. With hits they end the place's line; without a hit
-  the mount ends with "nothing found (…)", which ddd-agents names beside "(nothing found)". ddd-agents drops the
-  continuation of a mount that ends so; when the mount has more results the message carries a findFiles continuation
-  of that mount alone: "N weak hits left out; more results: <continuation> (pass it as continuation)"
+  `CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE`. With hits they end the place's line. Without a hit,
+  with ddd-agents 2.25.2+ the notes go into `AgentDriveFindResult::$nothingFoundNote`: the place counts as searched
+  and reads "searched, nothing found (N weak hits left out)", never as refused, and its continuation stays on the
+  result. With an older ddd-agents the mount ends with a `NotFoundException` "nothing found (…)", which ddd-agents
+  names as a refused place; it drops the continuation of a mount that ends so, so when the mount has more results the
+  message carries a findFiles continuation of that mount alone: "N weak hits left out; more results: <continuation> (pass it as continuation)"
   (`CloudDriveAgentDriveFileFinderService::MORE_RESULTS_NOTE`, `CloudDriveAgentDriveFileFinderService::buildPagingContinuationOfMount()`,
   encoded like ddd-agents' `AgentDriveFindService::encodeContinuation()`,
   `CloudDriveAgentDriveFileFinderService::AGENT_DRIVE_FIND_SERVICE_CLASS`), so the agent pages on in that place.

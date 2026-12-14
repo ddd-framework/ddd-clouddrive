@@ -1,76 +1,60 @@
-# Knowledge check 2.20.0
+# Knowledge check 2.20.1
 
-Version: 2.20.0
-Since: v2.19.0
+Version: 2.20.1
+Since: v2.20.0
 
 ## Changelog entries
 
-- **feat: the search of a mount of ours goes out through Argus beside the other places** when ddd-agents' `findFiles` searches several places (ddd-agents with the port `AgentDriveMountSearchLoader`): `CloudDriveAgentDriveMountSearchLoaderService` prepares the C3 call (`DriveServiceClient::prepareJsonRequest()`, `DrivePreparedRequest`: credential, a fresh call context, extra headers, timeout, client certificate) and reads the answer back (`buildJsonResponseOfAttemptAnswer()`); the pages of a first search by words over every mount are ranked together once, a failed answer is searched again the client's way. The finder is split into a plan and a result (`CloudDriveAgentDriveFileFinderService::buildSearchPlan()`, `DriveMountSearchPlan`, `buildFindResultOfPlan()`). — `ddd-module-clouddrive-specialist` › references/agent-part.md › "Side by side through Argus" (loader, prepared request, plan / page / result, joint ranking, retry the client's way); `CloudDriveModule::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS`
-- **feat: `findFiles` filters by created window, uploader and origin** (`createdSince`/`createdUntil` → `createdFrom`/ `createdTo`, `uploadedBy` `me` = the acting account's `account:<id>`, `origins` → `origin`) and searches names only with `inContent` false. — `ddd-module-clouddrive-specialist` › references/agent-part.md › "Side by side through Argus" (filter mapping, `ACCOUNT_PRINCIPAL_KEY_PREFIX`, `inContent` false); i18n/server-messages.json (the refusal of `uploadedBy` `me` without an account, with hint)
-- **fix: `kinds` applies on a connected drive with our file families** (`ExternalDriveAgentStoreService::matchesKindsOfItem()`): `TEXT` no longer answers SVG pictures (family VECTOR) of a Google Drive; a native Google Doc counts as a DOCUMENT. A connected drive names `uploadedBy` and `origins` as not applied, passes the created window to the provider, marks its mounts `isConnectedDrive` and stops its walk at the deadline of a search over several places (the answer names the place as not searched completely). — `ddd-module-clouddrive-specialist` › references/agent-part.md › "Connected drives" in `findFiles` (`matchesKindsOfItem()`, `findRequestedOwnDriveOnlyFilters()`, `isConnectedDrive`, deadline)
-- **feat: the cross-space `GET /search` takes `createdFrom`, `createdTo`, `uploadedBy`, `createdByMe` and `origin`** (passed to the drive server; one with the created window, uploader and origin in its cross-space and content search applies them). — `ddd-module-clouddrive-specialist` › references/external-drives-and-search.md › one search over our spaces (the filters of `DriveCrossSpaceSearchGetRequestDto`, older servers)
-- **feat(web): the drive screen's file search filters by source, space, uploader, created range and origin.** With an admin-ui that has `FileSearchOptions.filters` (0.23.0 or later; an older one ignores them) the screen turns them on: own drive, each connected drive or all; one, several or every space; "Uploaded by" (the space's uploaders) and "Me"; created; origin. Only the chosen sources are asked (side by side; one source is one request); a connected drive gets only the created window and the line above the list names what a source did not apply (`createCloudDriveUploadersHook()`, `driveFileSearchFilterArgsOf()`, `driveCrossSpaceIdsOf()`, `driveFileSearchUnappliedFiltersOf()`, `EXTERNAL_DRIVE_UNSUPPORTED_FILTERS`). New i18n key `Own drive`. — web/README.md › the filters of the file search (`createCloudDriveUploadersHook()`, `driveFileSearchFilterArgsOf()`, `driveCrossSpaceIdsOf()`, `driveFileSearchUnappliedFiltersOf()`, `EXTERNAL_DRIVE_UNSUPPORTED_FILTERS`); web/i18n-keys.json + web/i18n/hints.json (`Own drive`)
-- Host notes: no new setting here; the agent's settings are in ddd-agents (`AI.drives.findFiles.defaultSources`, `AI.drives.findFiles.mountDeadlineSeconds`). A content hit's line now comes with the line of the found word (ddd-agents reads `matchedLine` and the passage's marks, which this client already passes on). — host note only; the settings are taught by ddd-agents (tools reference agent-files-and-connected-drives.md, config-map.md)
-- Host notes: the full filter set needs the drive server ≥ 3.16.0 (created window, uploader and origin in its cross-space and content search; an older one names them in `unsupportedFilters` or ignores them), ddd-agents ≥ 2.25.0 (the side-by-side `findFiles` with `sources`, `spaces` and the filters; with an older one the drive is searched in process as before) and `@mgamadeus/ddd-admin-ui` ≥ 0.23.0 (the screen's filter buttons; an older one shows none). — host note only (versions of the peers); web/README.md names admin-ui 0.23.0
+- **feat: `findFiles` over many spaces of ours sends ONE request.** With ddd-agents 2.25.2+ (port `AgentDriveGroupedMountSearchLoader`) the new `CloudDriveAgentDriveGroupedMountSearchLoaderService` sends the first page of every space as one search across the spaces (`GET /search` with `spaceIds`) instead of one search per space (36 spaces: one request instead of 36) and splits the answer into the spaces' pages, so each place keeps its hits. An older ddd-agents keeps the per-space requests. — ddd-module-clouddrive-specialist › references/agent-part.md › "One request for many spaces"; references/external-drives-and-search.md › "One search over every space" (points there); SKILL.md routing row "Agent part"
+- **fix: a space with only weak hits is searched, not refused.** With ddd-agents 2.25.2+ the finder answers `AgentDriveFindResult::$nothingFoundNote` ("searched, nothing found (1 weak hit left out)") instead of throwing. — ddd-module-clouddrive-specialist › references/agent-part.md › "One request for many spaces"; references/external-drives-and-search.md › "Notes" (2.25.2+ vs older ddd-agents); SKILL.md troubleshooting row "nothing found (N weak hits left out)"
+- **fix: a connected drive's search ends at the deadline of `findFiles`.** Mirroring the hits (provider reads of their folders) stops at the search's deadline; the place is named as partial and goes on at the first hit not mirrored (`ExternalDriveAgentStoreService::isFindDeadlinePassed()`, ddd-agents' `AgentConnectionDriveItems::$continuationTokensBeforeItems`). — ddd-module-clouddrive-specialist › references/agent-part.md › "One request for many spaces" (mirroring stops at the deadline, `isFindDeadlinePassed()`); "Connected drives" in `findFiles`
+- **feat: connected mounts name their provider and connection** (`AgentDriveMount::$connectionProvider`, `$connectionProviderName`, `$connectionTitle`; `ExternalDriveAgentStoreService::buildDriveNameOfProvider()`), so `sources: ["google"]` reaches every mounted Google Drive root and the model's mount lines say which connection a root belongs to. Host notes: nothing to do; the new behaviour needs ddd-agents 2.25.2. — ddd-module-clouddrive-specialist › references/agent-part.md › "One request for many spaces" (provider and connection of connected mounts, `buildDriveNameOfProvider()`); SKILL.md routing row "Agent part"
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveAgentDriveFileFinderService::ACCOUNT_PRINCIPAL_KEY_PREFIX` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveFileFinderService::acceptJointlyRankedPages()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveFileFinderService::acceptReceivedPages()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveFileFinderService::buildFindResultOfPlan()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveFileFinderService::buildPlaceLineOfMount()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveFileFinderService::buildSearchPlan()` | src/Domain/CloudDrive/Services/AI/CloudDriveAgentDriveFileFinderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveAgentDriveMountSearchLoaderService` | src/Domain/CloudDrive/Services/AI/MountSearches/CloudDriveAgentDriveMountSearchLoaderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `CloudDriveModule::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveCrossSpaceSearchGetRequestDto::$createdByMe` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
-| `DriveCrossSpaceSearchGetRequestDto::$createdFrom` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
-| `DriveCrossSpaceSearchGetRequestDto::$createdTo` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
-| `DriveCrossSpaceSearchGetRequestDto::$origin` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
-| `DriveCrossSpaceSearchGetRequestDto::$uploadedBy` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetRequestDto.php | left out: *RequestDto |
-| `DriveMountSearchPlan` | src/Domain/CloudDrive/Entities/AI/Search/DriveMountSearchPlan.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DrivePreparedRequest` | src/Domain/CloudDrive/Entities/Remote/DrivePreparedRequest.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveServiceClient::buildJsonResponseOfAttemptAnswer()` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `DriveServiceClient::prepareJsonRequest()` | src/Domain/CloudDrive/Services/Remote/DriveServiceClient.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::findRequestedOwnDriveOnlyFilters()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
-| `ExternalDriveAgentStoreService::matchesKindsOfItem()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
+| `CloudDriveAgentDriveGroupedMountSearchLoaderService` | src/Domain/CloudDrive/Services/AI/MountSearches/Grouped/CloudDriveAgentDriveGroupedMountSearchLoaderService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `CloudDriveAgentDriveMountSearchLoaderService::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS` | src/Domain/CloudDrive/Services/AI/MountSearches/CloudDriveAgentDriveMountSearchLoaderService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
+| `CloudDriveModule::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
+| `ExternalDriveAgentStoreService::buildDriveNameOfProvider()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
+| `ExternalDriveAgentStoreService::isFindDeadlinePassed()` | src/Domain/CloudDrive/Services/AI/External/ExternalDriveAgentStoreService.php | .claude/skills/ddd-module-clouddrive-specialist/references/agent-part.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-Checked by a session that did not build the change, over `git diff v2.19.0..HEAD` (9c5b038, 06fe12c), `## Unreleased`,
-the skill `ddd-module-clouddrive-specialist` (references/agent-part.md, references/external-drives-and-search.md) and
-web/README.md, against `CloudDriveAgentDriveMountSearchLoaderService`, `CloudDriveAgentDriveFileFinderService`,
-`ExternalDriveAgentStoreService`, `DriveServiceClient`, `DriveCrossSpaceSearchGetRequestDto`, the web search hook
-(`useCloudDriveFileSearch.ts`, `cloudDriveFileSearch.ts`) and ddd-agents 2.25.0 (`AgentDriveMountSearchLoader`).
+Checked by a session that did not build the change, over `git diff v2.20.0..HEAD` (691f90c, 62f050d), `## Unreleased`,
+the skill `ddd-module-clouddrive-specialist` (SKILL.md, references/agent-part.md, references/external-drives-and-search.md)
+and README.md, against `CloudDriveAgentDriveGroupedMountSearchLoaderService`, `CloudDriveAgentDriveMountSearchLoaderService`,
+`CloudDriveAgentDriveFileFinderService::applySearchNotes()`, `ExternalDriveAgentStoreService` and ddd-agents 2.25.2
+(`AgentDriveGroupedMountSearchLoader`, `AgentDriveFindResult::$nothingFoundNote`, `AgentDriveMount` connection fields,
+`AgentConnectionDriveItems::$continuationTokensBeforeItems`).
 
-- **Version:** 2.20.0 (minor: a new optional service beside ddd-agents with the port, new optional query parameters,
-  web filters that need the host's admin-ui to offer them). No breaking change; without the port, an older drive server
-  or an older admin-ui everything works as before.
-- Skills new or updated, their `description` triggers: no new skill. The skill's description already names file search
-  and the agent part; its body routes the agent part and `findFiles` to agent-part.md and the cross-space search to
-  external-drives-and-search.md.
-- References and READMEs updated with the change: agent-part.md ("Side by side through Argus", "Connected drives" in
-  `findFiles`); external-drives-and-search.md (filters of the cross-space search, `spaceIds` narrows, never widens);
-  web/README.md (the screen's search filters). In this pass: the CHANGELOG and web/README.md name admin-ui 0.23.0
-  instead of "the release after 0.22.1", and a host note names the versions the full filter set needs (drive server
-  ≥ 3.16.0, ddd-agents ≥ 2.25.0, admin-ui ≥ 0.23.0).
-- Stale knowledge removed: none found; "the release after 0.22.1" replaced (above).
-- Standards: no token, signed link, secret or own HMAC format; the prepared request reuses the client's credential,
-  call context and client certificate (`DriveServiceClient::prepareJsonRequest()`), no second way to authenticate. The
-  new process state of the finder and the loader is classified in `config/process-state-classification.php`.
+- **Version:** 2.20.1 (patch: a new optional service beside ddd-agents 2.25.2+, new members; nothing removed or
+  renamed). No breaking change; with an older ddd-agents the per-space requests and the refusal of a place with only
+  weak hits stay as before (`property_exists()` / class checks).
+- Skills new or updated, their `description` triggers: no new skill, no description change (it already names file
+  search and the agent part). Added in this pass: the routing row "Agent part" of SKILL.md names the grouped request,
+  the provider and connection of connected mounts (`sources: ["google"]`) and the deadline of a connected drive's
+  search; the troubleshooting row of "nothing found (N weak hits left out)" says that with ddd-agents 2.25.2+ the place
+  reads "searched, nothing found (…)".
+- References and READMEs updated with the change: agent-part.md ("One request for many spaces"). In this pass:
+  external-drives-and-search.md › "One search over every space" points to the grouped request for ddd-agents 2.25.2+.
+- Stale knowledge removed: external-drives-and-search.md › "Notes" described a place without a hit only as a
+  `NotFoundException` whose continuation ddd-agents drops (a refused place); it now gives the 2.25.2+ behaviour first
+  (`AgentDriveFindResult::$nothingFoundNote`, searched, continuation kept on the result) and the old path for an older
+  ddd-agents. README.md ("side by side and reranked once per call") still holds.
+- Standards: no token, signed link, secret, setting or env variable; the grouped request reuses the client's prepared
+  request (credential, call context, client certificate). The new process state of the grouped loader
+  (`$groupedPlansByMountKey`) is classified in `config/process-state-classification.php`.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  - "findFiles over our drive and a Google Drive waits for the Google walk before our hits come" →
-    `ddd-module-clouddrive-specialist` (agent-part.md › Side by side through Argus; ddd-agents
-    `AI.drives.findFiles.mountDeadlineSeconds`).
-  - "The agent's `kinds: TEXT` search on Google Drive returns SVG files" → same skill (agent-part.md › Connected drives,
-    `matchesKindsOfItem()`).
-  - "How do I get the source and uploader filters on the drive screen's search?" → same skill (web/README.md, admin-ui
-    0.23.0, drive server 3.16.0).
-- Review findings: none blocking. The consistency check flagged `AgentDriveMountSearchLoader` (named in agent-part.md)
-  as declared by no code: it is the port of ddd-agents 2.25.0 and the dev dependency installs an older ddd-agents; this
-  pass adds it to `consistencyExceptions` in `knowledge-check.json`, beside the other ddd-agents ports. The web peer range of `@mgamadeus/ddd-admin-ui` (`>=0.22.0 <1`) stays as it is in
-  this pass; an older admin-ui ignores the filters.
-- Gates (versions bumped to 2.20.0 for the run, then restored): `ddd-knowledge-check release` OK; `ddd-server-messages
-  build --check` 0 problems; web `typecheck` OK, `test` 351 pass, 0 fail.
+  - "findFiles over our 36 spaces sends 36 search requests to the drive server; can it be one?" →
+    `ddd-module-clouddrive-specialist` (agent-part.md › One request for many spaces,
+    `CloudDriveAgentDriveGroupedMountSearchLoaderService`).
+  - "A space with only weak hits shows as refused in findFiles" → same skill (SKILL.md troubleshooting row;
+    external-drives-and-search.md › Notes, `applySearchNotes()`).
+  - "A Google Drive search in findFiles overruns its deadline while mirroring the hits" → same skill (agent-part.md,
+    `ExternalDriveAgentStoreService::isFindDeadlinePassed()`).
+- Review findings: none beyond the stale note fixed above.
+- Gates (versions bumped to 2.20.1 for the run, then restored): `ddd-knowledge-check release` OK (5 new symbols,
+  5 named, 0 left out, 0 not named; 1490 symbols and 25 links, 0 findings; no `consistencyExceptions` entry needed);
+  `ddd-server-messages build --check` 94 messages, 0 problems.
