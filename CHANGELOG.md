@@ -16,13 +16,20 @@
   mirrored subfolders, would miss files in folders the mirror does not know yet. `findFiles()` of an external mount is
   split into `buildFindPlan()` (`ExternalDriveFindPlan`) and `buildFindResultOfFoundItems()`; beside the port
   `CloudDriveAgentDriveFileFinderService::searchesMount()` leaves the external mounts to the new finder. Without
-  ddd-agents 2.26 nothing changes. Host notes: nothing to do.
+  ddd-agents 2.26 nothing changes. Host notes: move to `mgamadeus/ddd-agents` 2.26.0 or newer to get the one search
+  per connection (place-by-place `findFiles`); no configuration.
 - **feat(web): the connected drives of the drive screen answer as result sets.** Two or more connected drives on the
   drives tab answer one set each (`CloudDriveFileSearchPlaceResult.sets`, `CloudDriveFileSearchResultSet`,
   `cloudDriveFileSearchResultSetsOf()`, `CloudDriveFileSearchSourceAnswer`): own hits, count, "Show more" and retry per
   drive, the "Show more" of one drive never pages another; the requests still go out side by side
   (`connectedDrivesToSearchOf()`). admin-ui 0.24.0 draws them as sets; an older file manager shows the merged list as
   before. Host notes: move to `@mgamadeus/ddd-admin-ui` 0.24.0 to see the sets.
+- **Host notes (2.21.0 as a whole):** `mgamadeus/ddd-agents` 2.26.0+ for the one provider search per connection;
+  `@mgamadeus/ddd-admin-ui` 0.24.0+ to see each connected drive as its own result set; the content route of a connected
+  drive's file answers `state` PENDING with `reasonCode` `SCAN_PENDING` and `retryAfterSeconds` while the malware scan
+  runs (a host's own caller checks `state` before `grant`), so move the Composer and the npm package together; translate
+  the 8 new text keys of `web/i18n-keys.json` (contexts `drive-content-check`, `drive-reason`, listed below). No schema
+  change.
 
 - **fix: the first open of a connected drive's file is a waiting state, not an error.** With a drive service that
   scans in its queue, `POST …/external/items/{id}/content` threw 400 `"X.pdf" was not released by the intake

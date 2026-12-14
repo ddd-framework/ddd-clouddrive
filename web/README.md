@@ -60,7 +60,9 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   `/children`.
 - The file search (`FileManagerProps.search` of `@mgamadeus/ddd-admin-ui`, since 0.21.0; the peer floor is 0.22.0): the screen passes
   `createCloudDriveFileSearchHook(api, contextRef)` as `search`; one field over names, content and meaning, the place
-  as tabs (this folder with subfolders, the area, every area, each connected drive), one list best first. From drive
+  as tabs (this folder with subfolders, the area, every area, each connected drive), one list best first; from 2.21.0
+  two or more connected drives on the drives tab answer one result set each (own hits, count, "Show more", retry;
+  `CloudDriveFileSearchPlaceResult.sets`), drawn as sets by admin-ui 0.24.0+, as the merged list by an older one. From drive
   service 3.9 a hit also carries `isReadByOcr` (a scanned page read by OCR; null when not known, e.g. past the service's
   passage limit, so only false means "no scan"; typed, the file search draws no mark for it yet), `meaningMatchText` (the matched part of a picture's machine caption) and the answer `unreadableFileCount`.
   From 2.15.0 the hook also passes `orderedBy`, `originalQueryHadNoHits` and each hit's `translatedTerm` (admin-ui
@@ -187,6 +189,13 @@ export const cloudDriveApi = createCloudDriveApi({
   onOpenDriveNode? })`): folders from `/folders` (the list grows as folders are listed; it is read again when a
   listing names folders it lacks), files from `/children` by cursor, a name search from `/search` by continuation,
   download and preview through `/content` and `/rendition` (a native document of the provider previews as PDF).
+  `/content` answers `DriveExternalContentResponse` (from 2.20.2): `state` READY with `grant`, or PENDING
+  (`reasonCode` `SCAN_PENDING`, `retryAfterSeconds`) while the drive's malware check of the bytes fetched at the first
+  open runs; `getDownload` then asks again by itself (`requestExternalDriveContentGrant()`, at most about two minutes),
+  shows the loading notice "Being checked – the preview opens by itself" / "… the download starts by itself" and opens
+  the preview or starts the download. A blocked file (`CONTENT_INFECTED`, `CONTENT_BLOCKED`, `CONTENT_SCAN_FAILED`)
+  shows its reason. Code that calls `useExternalDriveContentMutation` itself checks `state` before it reads `grant`;
+  an npm package before 2.20.2 reads a PENDING answer as a missing link, so move it with the Composer package.
   Files count as released. No trash view, versions, activity, working copy, links, filters or location lookup.
   Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
   provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload

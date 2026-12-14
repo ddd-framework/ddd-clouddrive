@@ -225,7 +225,10 @@ acting account, `CloudDriveAgentDriveFileFinderService::ACCOUNT_PRINCIPAL_KEY_PR
 TEXT and CODE, an SVG is VECTOR, a native Google Doc is a DOCUMENT); `uploadedBy` and `origins` are named as not applied
 (`ExternalDriveAgentStoreService::findRequestedOwnDriveOnlyFilters()`); the created window goes to the provider where
 it takes it; with a deadline (`AgentDriveFindRequest::$searchDeadlineHr`) the walk over the provider stops there and the
-result says so (`AgentDriveFindResult::$isCutByDeadline`).
+result says so (`AgentDriveFindResult::$isCutByDeadline`). With ddd-agents 2.26+ the first pages of the folder roots of
+one connection are one provider search over the connection, hits assigned to their roots by ancestry, a shared-drive
+root searched alone, nothing outside the released roots answered (see "The roots of one connection, one provider
+search" above); with an older ddd-agents each root is one connection-wide query of its own.
 
 **System folders** (`work/`: the sandbox's scratch of every conversation, expires, not malware-scanned; `.agent/`: the
 agent's hidden material such as saved web pages, scanned; the service's `systemFolders` with `expiryDays`

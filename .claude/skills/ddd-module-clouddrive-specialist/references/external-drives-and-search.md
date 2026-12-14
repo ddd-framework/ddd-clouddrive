@@ -295,7 +295,9 @@ the service applies the filters.
 of ours the caller reads (space rights and audience; at most `DriveSearchService::MAX_SPACES` = 500, more set
 `isCut`), optionally only `spaceIds` (narrows, never widens), in one call of the service's search, offset pages (`DEFAULT_LIMIT` 50,
 `MAX_LIMIT` 200); the client fills the people's names. External spaces never: the screen searches each usable connected drive through
-its own route. No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
+its own route (`connectedDrivesToSearchOf()`, side by side) and, from 2.21.0, shows each as its own result set with
+admin-ui 0.24.0+ ([web-screen-and-places.md](web-screen-and-places.md)); the agent's `findFiles` searches the folder roots
+of one connection in one provider search ([agent-part.md](agent-part.md), "The roots of one connection, one provider search"). No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
 which set filters it did not). Answer: `items` (each with `driveSpaceId`), `nextContinuation`,
 `supportedSearchFilters`, `unsupportedFilters`, `isCut`, `isContentSearchAvailable`, `isMeaningSearchAvailable`.
 The filters of one space's search also apply here (`DriveCrossSpaceSearchGetRequestDto`): `createdFrom`, `createdTo`,
