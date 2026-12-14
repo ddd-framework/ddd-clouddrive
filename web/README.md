@@ -87,7 +87,7 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   `translateQuery: true` on `DriveSearchArg` / `DriveCrossSpaceSearchArg` the same way.
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
-- The filters of the file search (admin-ui with `FileSearchOptions.filters`, the release after 0.22.1; an older one
+- The filters of the file search (admin-ui 0.23.0 or later, `FileSearchOptions.filters`; an older one
   ignores them): the screen turns on the source filter (own drive, each connected drive, all; with connected drives),
   the space filter, "Uploaded by" with "Me" (choices from `createCloudDriveUploadersHook()`: the open space, or the one
   space of the space filter; `uploadersSpaceIdOf()`), the created range and the origin. Only the chosen sources are
