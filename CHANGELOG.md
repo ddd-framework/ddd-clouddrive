@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **feat: `findFiles` over many spaces of ours sends ONE request.** With ddd-agents 2.25.2+ (port
+  `AgentDriveGroupedMountSearchLoader`) the new `CloudDriveAgentDriveGroupedMountSearchLoaderService` sends the first
+  page of every space as one search across the spaces (`GET /search` with `spaceIds`) instead of one search per space
+  (36 spaces: one request instead of 36) and splits the answer into the spaces' pages, so each place keeps its hits.
+  An older ddd-agents keeps the per-space requests.
+- **fix: a space with only weak hits is searched, not refused.** With ddd-agents 2.25.2+ the finder answers
+  `AgentDriveFindResult::$nothingFoundNote` ("searched, nothing found (1 weak hit left out)") instead of throwing.
+- **fix: a connected drive's search ends at the deadline of `findFiles`.** Mirroring the hits (provider reads of
+  their folders) stops at the search's deadline; the place is named as partial and goes on at the first hit not
+  mirrored (`ExternalDriveAgentStoreService::isFindDeadlinePassed()`, ddd-agents'
+  `AgentConnectionDriveItems::$continuationTokensBeforeItems`).
+- **feat: connected mounts name their provider and connection** (`AgentDriveMount::$connectionProvider`,
+  `$connectionProviderName`, `$connectionTitle`; `ExternalDriveAgentStoreService::buildDriveNameOfProvider()`), so
+  `sources: ["google"]` reaches every mounted Google Drive root and the model's mount lines say which connection a root
+  belongs to. Host notes: nothing to do; the new behaviour needs ddd-agents 2.25.2.
+
 ## 2.20.0 (2026-12-14)
 
 ### findFiles over several places side by side, filters, connected-drive kinds

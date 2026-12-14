@@ -604,13 +604,14 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
 
     /**
      * Puts the notes where the model reads them: beside the place's line above its hits; without a hit, `findFiles`
-     * names the place with the notes and answers "(nothing found)" (ddd-agents names a refused place with its message,
-     * so the search ends here with {@see NotFoundException}). ddd-agents drops the continuation of a place that throws:
+     * names the place with the notes and answers "(nothing found)": with ddd-agents 2.25.2+ through
+     * `AgentDriveFindResult::$nothingFoundNote` (the place counts as searched); with an older one, which names a
+     * refused place with its message, the search ends here with {@see NotFoundException}. ddd-agents drops the continuation of a place that throws:
      * when the place has more results, the message carries a findFiles continuation of this place
      * (`$pagingContinuation`, {@see buildPagingContinuationOfMount()}), so the agent can page on.
      *
      * @param string[] $searchNotes
-     * @throws NotFoundException no hit is left, but notes are
+     * @throws NotFoundException no hit is left, but notes are (ddd-agents before 2.25.2)
      */
     public static function applySearchNotes(AgentDriveFindResult $agentDriveFindResult, array $searchNotes, ?string $pagingContinuation = null): void
     {
@@ -619,6 +620,12 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         }
         if ($agentDriveFindResult->agentDriveFiles->count() > 0) {
             $agentDriveFindResult->placeLine = ltrim($agentDriveFindResult->placeLine . ' · ' . implode(' · ', $searchNotes), ' ·');
+            return;
+        }
+        if (property_exists($agentDriveFindResult, 'nothingFoundNote')) {
+            // ddd-agents 2.25.2+: the place is named as searched with these notes, never as refused; its continuation
+            // stays on the result
+            $agentDriveFindResult->nothingFoundNote = implode('; ', $searchNotes);
             return;
         }
         if ($pagingContinuation !== null && $pagingContinuation !== '') {

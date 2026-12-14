@@ -339,6 +339,13 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $numberedNamesBySpaceId[(int)$driveSpace->id] = $externalDriveSpacesService->buildMountName($driveSpace);
         }
         $mountNamesBySpaceId = static::buildReadableMountNames($titlesBySpaceId, $numberedNamesBySpaceId);
+        // the provider and the connection of each mount (ddd-agents 2.25.2+: `sources: ["google"]`, the state line)
+        $connectionsById = [];
+        if (property_exists(AgentDriveMount::class, 'connectionTitle')) {
+            foreach ($this->getAgentConnectionsService()->findUsableConnectionsOfAccount($accountId, AgentConnectionReach::ofCall($callProvenance))->getElements() as $agentConnection) {
+                $connectionsById[(int)$agentConnection->id] = $agentConnection;
+            }
+        }
         $arePlaceFilesLevelsAvailable = $this->arePlaceFilesLevelsAvailable();
         foreach ($driveSpaces as $driveSpace) {
             $agentDriveMount = new AgentDriveMount();
@@ -362,10 +369,26 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
                 $agentDriveMount->isOutwardWriteConsentRequired = false;
             }
             $agentDriveMount->audienceDescription = static::buildAudienceDescriptionOfMode($agentDriveMount->mode);
+            $agentConnectionOfSpace = $connectionsById !== [] ? ($connectionsById[(int)($externalDriveSpacesService->findBindingOfSpace((int)$driveSpace->id)?->agentConnectionId ?? 0)] ?? null) : null;
+            if ($agentConnectionOfSpace !== null) {
+                // the FAKE provider stands in for Google Drive (evals): it answers to the same aliases
+                $agentDriveMount->connectionProvider = strtoupper((string)$agentConnectionOfSpace->provider) === 'FAKE' ? 'GOOGLE' : (string)$agentConnectionOfSpace->provider;
+                $agentDriveMount->connectionProviderName = static::buildDriveNameOfProvider((string)$agentConnectionOfSpace->provider);
+                $agentDriveMount->connectionTitle = DriveNode::escapeUnsafeNameCharacters($agentConnectionOfSpace->getLabel());
+            }
             $agentDriveMounts->add($agentDriveMount);
         }
         $this->addOmissionNotesOfOwnConnections($agentDriveMounts, $accountId, AgentConnectionReach::ofCall($callProvenance), $onlyProvider);
         return $agentDriveMounts;
+    }
+
+    /** The name of a provider's drive for people (`GOOGLE` → `Google Drive`; another provider: its name and "drive") */
+    public static function buildDriveNameOfProvider(string $provider): string
+    {
+        return match (strtoupper($provider)) {
+            'GOOGLE', 'FAKE' => 'Google Drive',
+            default => ucfirst(strtolower($provider)) . ' drive',
+        };
     }
 
     /** The audience line of an EXTERNAL mount by its mode ({@see buildMountModeOfFilesLevel()}) */
@@ -752,9 +775,20 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         if (property_exists($agentDriveFindResult, 'isCutByDeadline') && property_exists($foundItems, 'isCutByDeadline')) {
             $agentDriveFindResult->isCutByDeadline = $foundItems->isCutByDeadline;
         }
-        foreach ($foundItems->getElements() as $foundItem) {
+        $agentDriveFindResult->continuation = $foundItems->nextPageToken !== null && $foundItems->nextPageToken !== '' ? $foundItems->nextPageToken : null;
+        $continuationTokensBeforeItems = property_exists($foundItems, 'continuationTokensBeforeItems') ? $foundItems->continuationTokensBeforeItems : [];
+        foreach (array_values($foundItems->getElements()) as $foundItemIndex => $foundItem) {
             if ($foundItem->isTrashed || $foundItem->itemId === $rootItemId) {
                 continue;
+            }
+            // mirroring a hit with its folders costs provider reads: past the search's deadline the place answers the
+            // hits mirrored so far, named as partial, and goes on at this hit
+            if (static::isFindDeadlinePassed($agentDriveFindRequest) && isset($continuationTokensBeforeItems[$foundItemIndex])) {
+                $agentDriveFindResult->continuation = $continuationTokensBeforeItems[$foundItemIndex];
+                if (property_exists($agentDriveFindResult, 'isCutByDeadline')) {
+                    $agentDriveFindResult->isCutByDeadline = true;
+                }
+                break;
             }
             $driveExternalItem = $contentService->mirrorItemWithAncestors($driveSpace, $driveReach, $foundItem, $accountId);
             if ($driveExternalItem === null || ($onlyFiles && $driveExternalItem->isFolder())) {
@@ -771,9 +805,15 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveExternalItem);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
-        $agentDriveFindResult->continuation = $foundItems->nextPageToken !== null && $foundItems->nextPageToken !== '' ? $foundItems->nextPageToken : null;
         $agentDriveFindResult->unappliedFilters = [...$agentDriveFindResult->unappliedFilters, ...$unappliedFilters];
         return $agentDriveFindResult;
+    }
+
+    /** Whether the deadline of a search over several places (ddd-agents' `AgentDriveFindRequest::$searchDeadlineHr`) has passed */
+    public static function isFindDeadlinePassed(AgentDriveFindRequest $agentDriveFindRequest): bool
+    {
+        $searchDeadlineHr = property_exists($agentDriveFindRequest, 'searchDeadlineHr') ? $agentDriveFindRequest->searchDeadlineHr : null;
+        return $searchDeadlineHr !== null && hrtime(true) >= $searchDeadlineHr;
     }
 
     /**

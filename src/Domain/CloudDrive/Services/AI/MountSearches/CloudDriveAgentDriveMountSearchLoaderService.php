@@ -42,8 +42,23 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
     /** @var array<string, DriveMountSearchPlan> The plans of the call's prepared searches, by mount key (implementation cache, never serialized) */
     protected array $plansByMountKey = [];
 
+    /** @var string The port of ddd-agents 2.25.2+ for one request over several mounts ({@see Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService}) */
+    public const string AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedMountSearchLoader';
+
     public function getStoreName(): string
     {
+        return $this->getServedStoreName();
+    }
+
+    /**
+     * The drive store, or '' for this class itself beside a ddd-agents with the grouped port: then its subclass
+     * {@see Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService} serves the store (one loader per store)
+     */
+    protected function getServedStoreName(): string
+    {
+        if (static::class === self::class && interface_exists(static::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS)) {
+            return '';
+        }
         return CloudDriveAgentDriveStoreService::STORE_NAME;
     }
 

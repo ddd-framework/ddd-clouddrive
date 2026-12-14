@@ -170,6 +170,20 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
+**One request for many spaces** (ddd-agents 2.25.2+, port `AgentDriveGroupedMountSearchLoader`):
+`CloudDriveAgentDriveGroupedMountSearchLoaderService` (namespace `MountSearches\Grouped\`, a service only beside that
+port; the plain loader then steps back, `CloudDriveAgentDriveMountSearchLoaderService::getServedStoreName()`) sends the
+first page of every space of ours as ONE search across the spaces
+(`CloudDriveAgentDriveGroupedMountSearchLoaderService::buildCrossSpaceSearchCall()`: `GET /search` with `spaceIds`)
+and splits the answer into one page per space
+(`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`; each space with more hits
+goes on alone behind its hits, an answer with `isCut` is not used). A space with only weak hits answers
+`AgentDriveFindResult::$nothingFoundNote` (searched, nothing found) instead of the refusal of older ddd-agents
+(`CloudDriveAgentDriveFileFinderService::applySearchNotes()`). Connected mounts carry their provider and connection
+(`AgentDriveMount::$connectionProvider`, `$connectionProviderName` by
+`ExternalDriveAgentStoreService::buildDriveNameOfProvider()`, `$connectionTitle`); their search stops mirroring hits at
+the search's deadline and goes on at the first hit not mirrored (`ExternalDriveAgentStoreService::isFindDeadlinePassed()`).
+
 **Side by side through Argus** (ddd-agents' `findFiles` over several places, port `AgentDriveMountSearchLoader`):
 `CloudDriveAgentDriveMountSearchLoaderService` (a service only beside a ddd-agents
 with the port, `CloudDriveModule::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS`) prepares the C3 call of a mount of ours as one

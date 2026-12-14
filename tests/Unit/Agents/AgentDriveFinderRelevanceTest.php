@@ -47,9 +47,7 @@ class AgentDriveFinderRelevanceTest extends TestCase
         }
         $finder = static::buildFinder($hits);
 
-        $this->expectException(NotFoundException::class);
-        $this->expectExceptionMessage('nothing found (5 weak hits left out).');
-        $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest(static::FIELD_QUERY));
+        $this->assertNothingFound(static fn (): AgentDriveFindResult => $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest(static::FIELD_QUERY)), '5 weak hits left out');
     }
 
     public function testAPageOfWeakHitsOnlyKeepsTheWayToTheNextPage(): void
@@ -59,6 +57,14 @@ class AgentDriveFinderRelevanceTest extends TestCase
             $hits[] = static::buildHit($nodeId, 'notes-' . $nodeId . '.pdf', DriveNodeListItem::MATCHED_BY_WORDS, 'mit und', 0.0);
         }
         $agentDriveMount = static::buildMount();
+        if (property_exists(AgentDriveFindResult::class, 'nothingFoundNote')) {
+            // ddd-agents 2.25.2+: the place is searched with 0 hits, its continuation stays on the result
+            $agentDriveFindResult = static::buildFinder($hits, false, '50')->findFiles(new AgentToolCallProvenance(), $agentDriveMount, static::buildRequest(static::FIELD_QUERY));
+            self::assertSame(0, $agentDriveFindResult->agentDriveFiles->count());
+            self::assertSame('3 weak hits left out', $agentDriveFindResult->nothingFoundNote);
+            self::assertSame('50', $agentDriveFindResult->continuation, 'the way to the next page');
+            return;
+        }
         try {
             static::buildFinder($hits, false, '50')->findFiles(new AgentToolCallProvenance(), $agentDriveMount, static::buildRequest(static::FIELD_QUERY));
             self::fail('a page of weak hits only ends with nothing found');
@@ -69,6 +75,23 @@ class AgentDriveFinderRelevanceTest extends TestCase
 
         $this->expectExceptionMessage('nothing found (3 weak hits left out).');
         static::buildFinder($hits)->findFiles(new AgentToolCallProvenance(), $agentDriveMount, static::buildRequest(static::FIELD_QUERY));
+    }
+
+    /**
+     * A place without a hit worth showing: with ddd-agents 2.25.2+ a result with 0 hits and the note (named as
+     * searched), with an older one the refusal "nothing found (…)"
+     */
+    protected function assertNothingFound(callable $runSearch, string $expectedNote): void
+    {
+        if (property_exists(AgentDriveFindResult::class, 'nothingFoundNote')) {
+            $agentDriveFindResult = $runSearch();
+            self::assertSame(0, $agentDriveFindResult->agentDriveFiles->count());
+            self::assertSame($expectedNote, $agentDriveFindResult->nothingFoundNote);
+            return;
+        }
+        $this->expectException(NotFoundException::class);
+        $this->expectExceptionMessage('nothing found (' . $expectedNote . ').');
+        $runSearch();
     }
 
     public function testTheKeptHitStaysAndThePlaceLineNamesTheLeftOutOnes(): void
@@ -168,9 +191,7 @@ class AgentDriveFinderRelevanceTest extends TestCase
         self::assertStringContainsString(CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE, $agentDriveFindResult->placeLine);
 
         $emptyFinder = static::buildFinder([], true);
-        $this->expectException(NotFoundException::class);
-        $this->expectExceptionMessage('nothing found (' . CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE . ').');
-        $emptyFinder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('lease'));
+        $this->assertNothingFound(static fn (): AgentDriveFindResult => $emptyFinder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('lease')), CloudDriveAgentDriveFileFinderService::MEANING_SKIPPED_NOTE);
     }
 
     /**

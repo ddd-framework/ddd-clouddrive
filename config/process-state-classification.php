@@ -23,6 +23,7 @@ return [
         'DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService->$receivedPagesBySpaceId' => 'pages of one call: emptied with the prefetch',
         'DDD\Domain\CloudDrive\Services\AI\MountSearches\CloudDriveAgentDriveMountSearchLoaderService->$planCallProvenance' => 'the call of the remembered plans, compared by identity: forgotten on a scope switch and per job',
         'DDD\Domain\CloudDrive\Services\AI\MountSearches\CloudDriveAgentDriveMountSearchLoaderService->$plansByMountKey' => 'plans of one call: forgotten with the call',
+        'DDD\Domain\CloudDrive\Services\AI\MountSearches\Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService->$groupedPlansByMountKey' => 'plans of the grouped search of one call: taken by its answer, forgotten on a scope switch and per job',
         'DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService->$prefetchedScanStatusesByVersionId' => 'scan states of one listed page: forgetStateOfCalls() on a scope switch and per job',
         'DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService->$lastMountsCallProvenance' => 'the call of the remembered mounts, compared by identity: forgotten on a scope switch and per job',
         'DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService->$mountsOfLastCall' => 'the mounts of the last call: forgotten on a scope switch and per job',

@@ -125,6 +125,9 @@ class CloudDriveModule extends DDDModule
         return [...parent::getExcludePatterns(), 'Dtos', 'Modules', 'Testing'];
     }
 
+    /** @var string The grouped mount search port of ddd-agents 2.25.2+ (one request over several mounts) */
+    public const string AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedMountSearchLoader';
+
     public static function getNamespacesRequiringClasses(): array
     {
         return [
@@ -141,6 +144,8 @@ class CloudDriveModule extends DDDModule
             // a class below FileSink\\ needs the file sink port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\' => self::AGENT_FILE_SINK_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\' => self::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS,
+            // a class below MountSearches\Grouped\ needs the grouped mount search port of ddd-agents 2.25.2+
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\Grouped\\' => self::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
             // machine captions of pictures need ddd-ai's image captions (the service and its command)
