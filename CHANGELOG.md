@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.21.0 (2026-12-14)
 
 - **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**
   With ddd-agents 2.26.0 (place-by-place `findFiles`, grouped finder port `AgentDriveGroupedFileFinder`) the new
@@ -30,6 +30,8 @@
   runs (a host's own caller checks `state` before `grant`), so move the Composer and the npm package together; translate
   the 8 new text keys of `web/i18n-keys.json` (contexts `drive-content-check`, `drive-reason`, listed below). No schema
   change.
+
+## 2.20.2 (2026-12-14)
 
 - **fix: the first open of a connected drive's file is a waiting state, not an error.** With a drive service that
   scans in its queue, `POST …/external/items/{id}/content` threw 400 `"X.pdf" was not released by the intake
