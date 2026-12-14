@@ -1,61 +1,48 @@
-# Knowledge check 2.18.0
+# Knowledge check 2.19.0
 
-Version: 2.18.0
-Since: v2.17.0
+Version: 2.19.0
+Since: v2.18.0
 
 ## Changelog entries
 
-- **feat: the screen's searches ask the host's language model only for a query the typing rested on.** Before, every request of a short query not yet cached started a model call after the response, so "auge" typed with pauses sent "au", "aug" and "auge" to the external model (each cached for 30 days), and the prefixes of names likewise. Now the first request of a query never starts a call: it answers `queryTranslationPending` with the new `queryTranslationRestMilliseconds`, and only a request with the new query parameter `translateQuery=true` (sent by the screen after that rest time when the query is still the same) starts it. A known (cached) translation applies at once, with or without the flag. The answer of the flagged request stays pending; the screen asks once more for the translated hits (`CLOUD_DRIVE_TRANSLATION_REQUERY_DELAY_MS`). PHP: `DriveSearchUnderstandingDtoTrait::$translateQuery` (host only, never sent to the drive service: `CloudDriveControllerTrait::HOST_ONLY_SEARCH_PARAMETER_NAMES`), `queryTranslationRestMilliseconds` on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto`, `DriveSearchQueryTranslationService::translateTypedQuery()`, `findRestMilliseconds()`, `countLetters()`, `translateQueryWithModelCallDecision()` (protected; `translateQuery()` keeps its signature and delegates to it), `DriveSearchQueryTranslation::$isAwaitingRestedQuery`, `CloudDriveControllerTrait::getDriveSearchQueryTranslationService()`. Web: `queryTranslationRequeryOf()`, `translationRequeryArgOf()`, `CLOUD_DRIVE_TRANSLATION_REST_DEFAULT_MS`, `CLOUD_DRIVE_TRANSLATION_MAX_REQUERIES`, type `CloudDriveTranslationRequery`, `translateQuery` on `DriveSearchArg` and `DriveCrossSpaceSearchArg`, `queryTranslationRestMilliseconds` on both answers; `shouldRequeryForQueryTranslation()` is gone (it was not exported). — `references/external-drives-and-search.md` › Query translation by the host (build commit: `translateTypedQuery()`, the flag, `HOST_ONLY_SEARCH_PARAMETER_NAMES`, `findRestMilliseconds()`, `translateQueryWithModelCallDecision()`, `isAwaitingRestedQuery`, the seam `getDriveSearchQueryTranslationService()`; this pass: `queryTranslationPending` in the answer fields no longer says "the next search is translated", the general deferral paragraph names the flag, the `translateQuery()` override signature and the `applyQueryTranslationToSearchRequestDto()` override); `references/web-screen-and-places.md` file search paragraph (build commit: the web helpers and constants); web/README.md (build commit; this pass: helper names, both packages together, an older screen triggers no model call); SKILL.md overview row and troubleshooting (this pass)
-- **feat: settings `search.queryTranslation.minQueryLetters` (3) and `search.queryTranslation.restMilliseconds` (1200).** A query with fewer letters (digits and signs not counted) is never translated, by no caller and not with the flag; the rest time is how long the screen waits before it says the typing rested. — `references/external-drives-and-search.md` settings paragraph (build commit: `DEFAULT_MIN_QUERY_LETTERS`, `DEFAULT_REST_MILLISECONDS`, `countLetters()`); this pass: the agent's path is named as affected (`minQueryLetters` 0 restores it), SKILL.md overview row and the new troubleshooting row; `config/app/CloudDrive/settings.php` comment (build commit)
+- **feat: `CloudDrive.settings.search.queryTranslation.reasoningEffort`** (default null): the reasoning effort of the query translation's model (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`; `ArgusDriveQueryTranslation::REASONING_EFFORT_SETTING_PATH`). Null keeps the model's default; an unknown value is logged once and ignored, never failing the search. Read through the effort hook of `mgamadeus/ddd-ai` 4.6.0 (suggested version raised to ^4.6); with an older ddd-ai the setting has no effect. — skill `ddd-module-clouddrive-specialist` › references/external-drives-and-search.md › "Query translation by the host" (with the feature); SKILL.md troubleshooting row "the query translation on a reasoning model … is slow or costly" (new in this pass); `config/app/CloudDrive/settings.php` (commented default); `composer.json` suggest (ddd-ai ^4.6)
+- Nothing changes by default. A host that translates with a reasoning model sets e.g. `'model' => 'OPENAI.GPT6_LUNA'` and `'reasoningEffort' => 'none'` under `search.queryTranslation` in its `config/app/CloudDrive/settings.php` (or a stage file), and updates `mgamadeus/ddd-ai` to 4.6.0 or later. No code, no subclass. — same reference and troubleshooting row (host config, ddd-ai 4.6.0 or later); the mechanism itself: ddd-ai skill `ddd-module-ai-specialist` › "Effort as a host setting"
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveControllerTrait::HOST_ONLY_SEARCH_PARAMETER_NAMES` | src/Presentation/Api/Admin/CloudDrive/CloudDriveControllerTrait.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveCrossSpaceSearchGetResponseDto::$queryTranslationRestMilliseconds` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveCrossSpaceSearchGetResponseDto.php | left out: *ResponseDto |
-| `DriveNodesGetResponseDto::$queryTranslationRestMilliseconds` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveNodesGetResponseDto.php | left out: *ResponseDto |
-| `DriveSearchQueryTranslation::$isAwaitingRestedQuery` | src/Domain/CloudDrive/Entities/Nodes/DriveSearchQueryTranslation.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::DEFAULT_MIN_QUERY_LETTERS` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::DEFAULT_REST_MILLISECONDS` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::countLetters()` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::findRestMilliseconds()` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::translateTypedQuery()` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchUnderstandingDtoTrait::$translateQuery` | src/Presentation/Api/Admin/CloudDrive/Dtos/DriveSearchUnderstandingDtoTrait.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `ArgusDriveQueryTranslation::REASONING_EFFORT_SETTING_PATH` | src/Domain/CloudDrive/Repo/Argus/Search/QueryTranslation/ArgusDriveQueryTranslation.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` (SKILL.md overview row of
-  the search, troubleshooting: the 2.11.0 row points to the new behaviour, one new row "typing starts no translation
-  call / short queries no longer translated"; references `external-drives-and-search.md`, `web-screen-and-places.md`).
-  No new capability area: the description already names "file search (query translation …)" and sits near the length
-  limit; the troubleshooting row routes the question to the reference. Unchanged.
-- References and READMEs updated: `references/external-drives-and-search.md` (build commit: the settings, the rested
-  query paragraph; this pass: the answer field `queryTranslationPending`, the deferral paragraph, the compatibility of
-  overrides and of the agent's path); `references/web-screen-and-places.md` (build commit); web/README.md (build
-  commit; this pass: the helpers by name, an older screen with a 2.18.0 host gets no model call, update both packages);
-  SKILL.md (this pass); CHANGELOG host notes (this pass; then: `translateQuery()` keeps its 2.17.0 signature, the logic moved to the protected `translateQueryWithModelCallDecision()`).
-  README.md (PHP side): no route list or setting of the query translation there, no change.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): SKILL.md overview row
-  said a new query "is translated after the response, the screen asks again after 1.5 s" (every typed query
-  translated): rewritten. The reference's answer field `queryTranslationPending` said "the next search of the query is
-  translated": rewritten; its deferral paragraph said the model call runs after the response for every first query:
-  qualified by the flag. web/README.md said "a host without the flag": clarified as a host before 2.18.0.
-  The web helpers (`queryTranslationRequeryOf()`, `translationRequeryArgOf()`, the two constants,
-  `CloudDriveTranslationRequery`) are not exported from `./screen` (hence not in the symbol table): web/README.md and
-  the CHANGELOG now say so. `shouldRequeryForQueryTranslation()` was never exported and is named nowhere in the docs. Searched the skill, its
-  references, README.md, web/README.md and AGENTS.md for "queryTranslation", "translated after", "1.5 s",
-  "new query", "translatedTerms": no other contradiction.
-- ddd-standards: two settings in the config file (`Config::getSetting()` via `readSetting()`), no env variable, token,
-  link or secret; nothing to send back.
+Checked by a session that did not build the change, over `git show 53a37af` (the only commit since v2.18.0 at the
+time of the pass), `## Unreleased`, the skill, its reference, the README and `config/app/CloudDrive/settings.php`.
+
+- **Code against docs (checked):** `ArgusDriveQueryTranslation` overrides ddd-ai's protected
+  `getReasoningEffortSettingPath()` with `REASONING_EFFORT_SETTING_PATH`
+  (`CloudDrive.settings.search.queryTranslation.reasoningEffort`); the default in `settings.php` is null, so nothing
+  changes by default. With ddd-ai below 4.6.0 the method is an unused extra (the trait never calls it) and the model's
+  default applies, as the changelog and the reference say. Validation, normalisation and the log-once of an unknown
+  value live in ddd-ai (`resolveReasoningEffort()`, its 4.6.0 pass). `DriveSearchQueryTranslationService`'s class
+  doc names the key. Matches the reference and changelog.
+- **ddd-standards:** a setting in config (`Config::getSetting()` through ddd-ai, stage files apply), no env variable,
+  no token or secret.
+- **Code rules:** no `private` / `final`; no new array surface.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` — reference
+  "Query translation by the host" (with the feature) and a new troubleshooting row in SKILL.md (this pass). The
+  description already routes "file search (query translation …)"; at 1,015 characters it has no room for more and
+  needs none.
+- References and READMEs updated: references/external-drives-and-search.md, SKILL.md (troubleshooting), CHANGELOG.md.
+  The README teaches no query-translation settings (the reference does); web/README.md only the rest time, unchanged.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none. ddd-ai 4.6.0's
+  skill names "the drive's query translation in `mgamadeus/ddd-clouddrive`" as a user of the hook: consistent.
+- Server messages: unchanged (93 messages, 0 problems).
+- Version fields of the release: `composer.json` and `web/package.json` `version`.
 
 ## Trigger questions
 
-- "Since the drive update, typing a search in the drive screen no longer makes any translation call in the AI usage
-  log — is query translation broken?" -> `ddd-module-clouddrive-specialist` (SKILL.md troubleshooting ->
-  `references/external-drives-and-search.md` › Query translation by the host: `translateQuery`,
-  `queryTranslationRestMilliseconds`, update the npm package with the Composer package).
-- "How do I stop the drive search from sending every prefix of a typed word to the language model, and how long does
-  the screen wait before it asks?" -> `ddd-module-clouddrive-specialist` (`references/external-drives-and-search.md`:
-  `search.queryTranslation.restMilliseconds`, `minQueryLetters`; `references/web-screen-and-places.md`:
-  `queryTranslationRequeryOf()`, `translationRequeryArgOf()`).
+| Question | Skill picked |
+|---|---|
+| "The drive search translates queries with a reasoning model and the translated hits come late; can we lower the model's reasoning effort?" | `ddd-module-clouddrive-specialist` ("file search (query translation …)" → troubleshooting row → references/external-drives-and-search.md › "Query translation by the host": `search.queryTranslation.reasoningEffort`, ddd-ai 4.6.0 or later) |
+| "We set `reasoningEffort` for the drive's query translation but the request still carries no effort; why?" | `ddd-module-clouddrive-specialist` (same row: ddd-ai below 4.6.0 ignores it, an unknown value is logged once and ignored, the effort goes only to a model with `isReasoningModel`) |
