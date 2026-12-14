@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.2 (2026-12-14)
 
 - **fix: the first open of a connected drive's file is a waiting state, not an error.** With a drive service that
   scans in its queue, `POST …/external/items/{id}/content` threw 400 `"X.pdf" was not released by the intake
