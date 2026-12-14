@@ -218,6 +218,8 @@ export interface DriveNodesResponse {
   nextCursor?: string | null;
   /** The continuation of a search (`GET /spaces/{id}/search`); absent at the end. */
   nextContinuation?: string | null;
+  /** Filters of a search that were set but not applied (named under the place's hits). */
+  unsupportedFilters?: string[] | null;
   /** The content (`inContent`) was searched: the drive service has its content index for this tenant. */
   isContentSearchAvailable?: boolean | null;
   /** The content was searched by meaning, too (the embedder answered); false: by words only. */
@@ -1276,6 +1278,15 @@ export interface DriveCrossSpaceSearchArg extends DriveSearchFilters {
   spaceIds?: string;
   /** Also the hits below the quality cut, marked `isBelowCut`, after the others. */
   includeBelowCut?: boolean;
+  /** Created (uploaded) on or after / before these days (`YYYY-MM-DD`, inclusive). */
+  createdFrom?: string;
+  createdTo?: string;
+  /** Only what this principal uploaded (a principal key of the uploaders route, `account:7`). */
+  uploadedBy?: string;
+  /** Only what the reader uploaded. */
+  createdByMe?: boolean;
+  /** Only files of these origins, comma list: UPLOAD, AGENT, COPY, IMPORT, MIGRATED. */
+  origin?: string;
   /** System nodes (`work/`, `.agent/`): true shows them, false or absent hides them (the request always sends the flag, false when absent). */
   includeSystem?: boolean;
   /** Recognise type, wildcard and time words in the query (`pdf`, `*.pdf`, `letzte Woche`): they become filters. */

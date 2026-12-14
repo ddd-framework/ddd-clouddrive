@@ -230,5 +230,6 @@
   "%count% file__other": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts; the same key ddd-agents asks for file counts): how many files the folder holds, for every count other than one (translate the plural; %count% is the number). German: \"%count% Dateien\".",
   "%count% folder__one": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts): how many subfolders the folder holds, for a count of one; %count% is the number. German: \"%count% Ordner\".",
   "%count% folder__other": "Agent chat, folder card of the drive, through the chat's own text function (AgentsEnvironment.texts): how many subfolders the folder holds, for every count other than one (translate the plural; %count% is the number). German: \"%count% Ordner\".",
-  "p. %page%: %passage%": "Search results, under a file found by its content: the page of the document and the passage where it was found (%passage% is text from the file). German: „S. %page%: %passage%“"
+  "p. %page%: %passage%": "Search results, under a file found by its content: the page of the document and the passage where it was found (%passage% is text from the file). German: „S. %page%: %passage%“",
+  "Own drive": "Drive screen, file search: the name of our own drive (all spaces of ours, not the connected drives) in the line that names a source which did not apply some filters, e.g. \"Own drive: Created not applied\". German: \"Eigenes Laufwerk\"."
 }

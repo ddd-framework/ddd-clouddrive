@@ -19,7 +19,7 @@ import { cloudDriveNavigatorOf, cloudDrivePlacesOf } from './cloudDriveNavigator
 import { CloudDriveOverview, ExternalDrivePlaceLock } from './CloudDriveOverview.tsx';
 import { CloudDriveSpacePicker } from './CloudDriveSpacePicker.tsx';
 import { type CloudDriveAreaSearchContext, createCloudDriveAreaSearchHook } from './useCloudDriveAreaSearch.ts';
-import { type CloudDriveFileSearchContext, createCloudDriveFileSearchHook } from './useCloudDriveFileSearch.ts';
+import { type CloudDriveFileSearchContext, createCloudDriveFileSearchHook, createCloudDriveUploadersHook } from './useCloudDriveFileSearch.ts';
 import { DRIVE_EVENT_LABELS } from './driveFileMapping.ts';
 import { driveDeepLinkWritesOf, isDriveDeepLinkPending } from './driveDeepLink.ts';
 import { externalDriveDeleteConfirmOf } from './externalDriveActions.ts';
@@ -427,10 +427,28 @@ export const CloudDriveScreen = ({
   const fileSearchContextRef = useRef<CloudDriveFileSearchContext>({ spaces: [] });
   fileSearchContextRef.current = { spaces: spaceItems ?? [] };
   const useFileSearch = useMemo(() => createCloudDriveFileSearchHook(api, fileSearchContextRef), [api]);
-  const fileSearchProps = useMemo(
-    () => (areaSearch ? { search: { ...fileSearch, useFileSearch, ...(listsExternalDrives ? { connectedDrives: { label: externalGroupLabel } } : {}) } } : {}),
-    [areaSearch, useFileSearch, listsExternalDrives, externalGroupLabel, fileSearch]
+  const useUploaders = useMemo(() => createCloudDriveUploadersHook(api, fileSearchContextRef), [api]);
+  const connectedDriveKeysOfSearch = useMemo(
+    () => (spaceItems ?? []).filter(space => isExternalDriveSpace(space) && space.external.status === 'CONNECTED').map(space => space.id),
+    [spaceItems]
   );
+  const fileSearchProps = useMemo(() => {
+    if (!areaSearch) return {};
+    // the source, space, uploaded-by, created and origin filters (admin-ui with `FileSearchOptions.filters`; an older
+    // one ignores them): every filter the drive applies; a connected drive names uploader and origin as not applied.
+    // A host's `fileSearch.filters` wins key by key.
+    const searchFilters = {
+      ...(listsExternalDrives && connectedDriveKeysOfSearch.length > 0 ? { sources: { connectedDriveKeys: connectedDriveKeysOfSearch } } : {}),
+      spaces: true,
+      uploadedByMe: true,
+      useUploaders,
+      created: true,
+      origins: true,
+      ...((fileSearch as { filters?: Record<string, unknown> } | undefined)?.filters ?? {}),
+    };
+    const filtersOption = { filters: searchFilters };
+    return { search: { ...fileSearch, ...filtersOption, useFileSearch, ...(listsExternalDrives ? { connectedDrives: { label: externalGroupLabel } } : {}) } };
+  }, [areaSearch, useFileSearch, useUploaders, connectedDriveKeysOfSearch, listsExternalDrives, externalGroupLabel, fileSearch]);
   const places = useMemo(
     () => (placeNavigator ? cloudDrivePlacesOf(placeSpaceItems ?? [], connections, placeNavigator.pinnedDisplayGroups, placeNavigator.displayGroupIcons) : null),
     [placeNavigator, placeSpaceItems, connections]

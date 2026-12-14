@@ -1002,6 +1002,14 @@
       "hint": "Drive screen: why a file or folder was left out of a copy, a move, a bulk action or a ZIP; shown after its name in the notice „… wurde übersprungen: <Name> (<Grund>)“. Here: the ZIP reached its limit of files or bytes before this entry. German: „Über der Grenze des Archivs.“"
     },
     {
+      "key": "Own drive",
+      "text": "Own drive",
+      "files": [
+        "screen/useCloudDriveFileSearch.ts"
+      ],
+      "hint": "Drive screen, file search: the name of our own drive (all spaces of ours, not the connected drives) in the line that names a source which did not apply some filters, e.g. \"Own drive: Created not applied\". German: \"Eigenes Laufwerk\"."
+    },
+    {
       "key": "Path__file-origin",
       "text": "Path",
       "context": "file-origin",

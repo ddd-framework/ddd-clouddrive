@@ -22,6 +22,13 @@
 - **feat: the cross-space `GET /search` takes `createdFrom`, `createdTo`, `uploadedBy`, `createdByMe` and `origin`**
   (passed to the drive server; one with the created window, uploader and origin in its cross-space and content search
   applies them).
+- **feat(web): the drive screen's file search filters by source, space, uploader, created range and origin.** With an
+  admin-ui that has `FileSearchOptions.filters` (the release after 0.22.1; an older one ignores them) the screen turns
+  them on: own drive, each connected drive or all; one, several or every space; "Uploaded by" (the space's uploaders) and
+  "Me"; created; origin. Only the chosen sources are asked (side by side; one source is one request); a connected drive
+  gets only the created window and the line above the list names what a source did not apply
+  (`createCloudDriveUploadersHook()`, `driveFileSearchFilterArgsOf()`, `driveCrossSpaceIdsOf()`,
+  `driveFileSearchUnappliedFiltersOf()`, `EXTERNAL_DRIVE_UNSUPPORTED_FILTERS`). New i18n key `Own drive`.
 - Host notes: no new setting here; the agent's settings are in ddd-agents (`AI.drives.findFiles.defaultSources`,
   `AI.drives.findFiles.mountDeadlineSeconds`). A content hit's line now comes with the line of the found word
   (ddd-agents reads `matchedLine` and the passage's marks, which this client already passes on).

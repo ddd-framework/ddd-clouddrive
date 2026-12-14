@@ -87,6 +87,16 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   `translateQuery: true` on `DriveSearchArg` / `DriveCrossSpaceSearchArg` the same way.
 - `CloudDriveScreenProps.fileSearch`: the file search box's options besides its data hook (`assistantName` → "Ask Mia",
   `onAsk`, `askLabel`, `showErrorDetails`, … of admin-ui's `FileSearchOptions`); keep the object stable.
+- The filters of the file search (admin-ui with `FileSearchOptions.filters`, the release after 0.22.1; an older one
+  ignores them): the screen turns on the source filter (own drive, each connected drive, all; with connected drives),
+  the space filter, "Uploaded by" with "Me" (choices from `createCloudDriveUploadersHook()`: the open space, or the one
+  space of the space filter; `uploadersSpaceIdOf()`), the created range and the origin. Only the chosen sources are
+  asked, side by side (our spaces in one `GET /search` narrowed to `spaceIds`, each connected drive on its own route);
+  one source is one request. The filters go out as `createdFrom`, `createdTo`, `uploadedBy`, `createdByMe`, `origin`
+  (`driveFileSearchFilterArgsOf()`; `driveCrossSpaceIdsOf()` narrows, never widens); a connected drive gets the created
+  window only (`EXTERNAL_DRIVE_UNSUPPORTED_FILTERS`), and every filter a source did not apply (its `unsupportedFilters`)
+  is named above the list (`unappliedFilters`, `driveFileSearchUnappliedFiltersOf()`). A host's `fileSearch.filters`
+  wins key by key. Size has no button.
 - A newest version above the size limit of the malware check reads as its own state, never the raw reason:
   `driveFileViewOf()` fills the file manager's `newestVersionReasonCode` and `newestVersionScanLimitBytes` from the
   list item's `latestVersionStateReasonCode` / `latestVersionScanLimitBytes`, else from the readable reason

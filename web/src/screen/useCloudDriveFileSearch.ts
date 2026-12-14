@@ -29,6 +29,8 @@ import {
   driveFileSearchHitOf,
   driveFileSearchOtherPlacesOf,
   driveSpaceNameOf,
+  driveFileSearchUnappliedFiltersOf,
+  EXTERNAL_DRIVE_UNSUPPORTED_FILTERS,
   externalDriveFileSearchArgOf,
   externalDriveFileSearchHitOf,
   driveSearchSkippedCounts,
@@ -57,9 +59,11 @@ interface SourceProgress {
   isLoadingMore: boolean;
   answer?: DriveCrossSpaceSearchResponse;
   reason?: string;
+  /** The filters the source's answer named as not applied (`unsupportedFilters`). */
+  unsupportedFilters?: readonly string[];
 }
 
-type SourceCall = ApiMutationCall<{ own: DriveNodeListItem[]; external: DriveExternalItem[]; nextContinuation?: string | null; answer?: DriveCrossSpaceSearchResponse }>;
+type SourceCall = ApiMutationCall<{ own: DriveNodeListItem[]; external: DriveExternalItem[]; nextContinuation?: string | null; answer?: DriveCrossSpaceSearchResponse; unsupportedFilters?: readonly string[] }>;
 
 const NO_CALL = () => [() => ({ unwrap: () => Promise.reject(new Error('not available')), abort: () => undefined }), { isLoading: false }] as const;
 const EMPTY_FOLDERS: DriveNodeListItem[] = [];
@@ -151,7 +155,8 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
           const started = fetchOwn({ ...arg, ...(continuation ? { continuation } : {}), ...(translateQuery ? { translateQuery: true } : {}) });
           return {
             abort: started.abort,
-            unwrap: () => started.unwrap().then(answer => ({ own: answer.items?.elements ?? [], external: [], nextContinuation: answer.nextContinuation, answer })),
+            unwrap: () =>
+              started.unwrap().then(answer => ({ own: answer.items?.elements ?? [], external: [], nextContinuation: answer.nextContinuation, answer, unsupportedFilters: answer.unsupportedFilters ?? [] })),
           };
         }
         const arg = externalDriveFileSearchArgOf(request, Number(key), sourceLimit);
@@ -162,7 +167,14 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         const started = fetchExternal({ ...arg, ...inFolder, ...(continuation ? { continuation } : {}) });
         return {
           abort: started.abort,
-          unwrap: () => started.unwrap().then(answer => ({ own: [], external: answer.items?.elements ?? [], nextContinuation: answer.nextContinuation })),
+          unwrap: () =>
+            started.unwrap().then(answer => ({
+              own: [],
+              external: answer.items?.elements ?? [],
+              nextContinuation: answer.nextContinuation,
+              // uploader and origin were never sent to it (`EXTERNAL_DRIVE_UNSUPPORTED_FILTERS`): named as not applied too
+              unsupportedFilters: [...new Set([...(answer.unsupportedFilters ?? []), ...EXTERNAL_DRIVE_UNSUPPORTED_FILTERS])],
+            })),
         };
       },
       // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
@@ -203,6 +215,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
                 continuation: answer.nextContinuation ?? null,
                 isLoadingMore: false,
                 answer: answer.answer ?? current?.answer,
+                unsupportedFilters: answer.unsupportedFilters ?? current?.unsupportedFilters,
               };
             });
           },
@@ -223,11 +236,14 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
 
     const sourceKeys = useMemo((): { asked: string[]; unusable: DriveExternalSpaceListItem[] } => {
       if (!request) return { asked: [], unusable: [] };
-      if (request.place === 'all') return { asked: [OWN_KEY], unusable: [] };
+      // the source filter: our spaces only while it keeps them, the connected drives it names (all without a filter)
+      if (request.place === 'all') return { asked: request.sources && !request.sources.ownSpaces ? [] : [OWN_KEY], unusable: [] };
       if (request.q.trim() === '' && !hasOnlyFilters(request)) return { asked: [], unusable: [] };
       if (request.place === 'drives') {
+        const chosen = request.sources?.connectedDriveKeys ?? null;
+        const isChosen = (space: DriveExternalSpaceListItem) => chosen === null || chosen.includes(String(space.id));
         const { usable, unusable } = connectedPlacesOf(spaces);
-        return { asked: usable.map(space => String(space.id)), unusable };
+        return { asked: usable.filter(isChosen).map(space => String(space.id)), unusable: unusable.filter(isChosen) };
       }
       if (openSpace && isExternalDriveSpace(openSpace)) {
         return openSpace.external.status === 'CONNECTED' ? { asked: [String(openSpace.id)], unusable: [] } : { asked: [], unusable: [openSpace] };
@@ -300,6 +316,8 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
           // the failure's text only behind an admin's "Details"; the screen says a plain sentence
           ...(spaceQuery.isError ? { errorDetail: t(searchFailureTextOf(spaceQuery.error)), onRetry: () => void spaceQuery.refetch() } : {}),
         };
+        const spaceUnapplied = driveFileSearchUnappliedFiltersOf(request, answer?.unsupportedFilters);
+        if (spaceUnapplied.length > 0 && ownOpenSpace) result.unappliedFilters = [{ sourceLabel: driveSpaceNameOf(ownOpenSpace), filters: spaceUnapplied }];
         return { places: { ...driveFileSearchOtherPlacesOf(answer, request.place), [request.place]: result } };
       }
 
@@ -309,8 +327,15 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
       const hits: CloudDriveFileSearchHit[] = [];
       const notes: string[] = [];
       const failures: string[] = [];
+      const unappliedFilters: { sourceLabel: string; filters: string[] }[] = [];
       let answer: DriveCrossSpaceSearchResponse | undefined;
       for (const [key, progress] of entries) {
+        const unapplied = progress.status === 'done' ? driveFileSearchUnappliedFiltersOf(request, progress.unsupportedFilters) : [];
+        if (unapplied.length > 0) {
+          const place = key === OWN_KEY ? undefined : spaceById.get(Number(key));
+          const sourceLabel = key === OWN_KEY ? t('Own drive') : place && isExternalDriveSpace(place) ? place.external.rootName || driveSpaceNameOf(place) : place ? driveSpaceNameOf(place) : key;
+          unappliedFilters.push({ sourceLabel, filters: unapplied });
+        }
         if (key === OWN_KEY) {
           answer = progress.answer;
           for (const item of progress.own) hits.push(driveFileSearchHitOf(item, spaceById.get(item.driveSpaceId), item.driveSpaceId === ownOpenSpace?.id ? folders : undefined));
@@ -341,11 +366,67 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
             onLoadMore: loadMoreSources,
             note: notes.length > 0 ? notes.join(' ') : null,
             errorDetail: failures.length > 0 ? failures.join(' ') : null,
+            unappliedFilters: unappliedFilters.length > 0 ? unappliedFilters : null,
             ...(statuses.includes('error') ? { onRetry: retrySources } : {}),
           },
         },
       };
       // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
     }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, spaceRequeryCount, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
+  };
+};
+
+/** The query of the "Uploaded by" choices (`FileSearchUploadersQuery` of the file manager). */
+export interface CloudDriveFileSearchUploadersQuery {
+  place: string;
+  areaKey: string | number | null;
+  folderId: string | number | null;
+  spaceKeys: readonly string[] | null;
+}
+
+/** The "Uploaded by" choices (`FileQueryState<FileUploadersView>` of the file manager). */
+export interface CloudDriveFileSearchUploadersState {
+  data: { uploaders: { key: string; name: string; fileCount?: number | null }[]; isTruncated?: boolean } | undefined;
+  isLoading: boolean;
+  isFetching?: boolean;
+  isError: boolean;
+  refetch?: () => void;
+}
+
+/** The space whose uploaders a query lists: the open space (folder and area places), else the one space of the space filter. */
+export const uploadersSpaceIdOf = (query: CloudDriveFileSearchUploadersQuery | null, ownSpaceIds: readonly number[]): number | null => {
+  if (query === null) return null;
+  const candidate = query.place === 'folder' || query.place === 'area' ? Number(query.areaKey) : query.spaceKeys && query.spaceKeys.length === 1 ? Number(query.spaceKeys[0]) : NaN;
+  return Number.isFinite(candidate) && ownSpaceIds.includes(candidate) ? candidate : null;
+};
+
+/**
+ * Builds the "Uploaded by" choices of the file search (`FileSearchFilterOptions.useUploaders`): who uploaded files in the
+ * open space (its subtree from the open folder) or in the one space of the space filter (`GET /spaces/{id}/uploaders`);
+ * across several spaces no list (the menu offers "Me"). Create it once per api (`useMemo`).
+ */
+export const createCloudDriveUploadersHook = (api: CloudDriveApi, contextRef: { current: CloudDriveFileSearchContext }) => {
+  return (query: CloudDriveFileSearchUploadersQuery | null): CloudDriveFileSearchUploadersState => {
+    const ownSpaceIds = contextRef.current.spaces.filter(space => !isExternalDriveSpace(space)).map(space => space.id);
+    const driveSpaceId = uploadersSpaceIdOf(query, ownSpaceIds);
+    const folderNodeId = query && query.place === 'folder' && query.folderId !== null && query.folderId !== 'root' ? Number(query.folderId) : null;
+    const uploadersQuery = api.useDriveUploadersQuery(
+      { driveSpaceId: driveSpaceId ?? 0, ...(folderNodeId !== null && Number.isFinite(folderNodeId) ? { folderNodeId } : {}), recursive: true, includeSystem: false },
+      { skip: driveSpaceId === null }
+    );
+    if (driveSpaceId === null) return { data: { uploaders: [] }, isLoading: false, isError: false };
+    const answer = uploadersQuery.data;
+    return {
+      data: answer
+        ? {
+            uploaders: (answer.items?.elements ?? []).filter(uploader => uploader.principalKey !== null).map(uploader => ({ key: String(uploader.principalKey), name: uploader.name ?? String(uploader.principalKey), fileCount: uploader.fileCount })),
+            isTruncated: answer.isTruncated,
+          }
+        : undefined,
+      isLoading: uploadersQuery.isLoading,
+      isFetching: uploadersQuery.isFetching,
+      isError: uploadersQuery.isError,
+      refetch: () => void uploadersQuery.refetch(),
+    };
   };
 };

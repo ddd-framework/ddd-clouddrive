@@ -42,7 +42,66 @@ export interface CloudDriveFileSearchRequest {
   declinedRecognizedFilters?: readonly string[];
   /** "Search for X instead" after a correction: the words exactly as typed (no recognition, spelling or translation). */
   literalQuery?: boolean;
+  /** The source and space filter (`FileSearchRequest.sources`); absent = every source, every area. */
+  sources?: CloudDriveFileSearchSources;
+  /** Uploaded by this principal (`uploadedBy`). */
+  uploadedBy?: string;
+  /** Uploaded by the reader (`createdByMe`). */
+  createdByMe?: boolean;
+  /** `YYYY-MM-DD`, both ends inclusive. */
+  createdFrom?: string;
+  createdTo?: string;
+  /** Only files of these origins (`origin`). */
+  origins?: readonly string[];
 }
+
+/** Which sources a search asks (`FileSearchSourceSelection` of the file manager). */
+export interface CloudDriveFileSearchSources {
+  /** Our spaces are searched. */
+  ownSpaces: boolean;
+  /** Only these of our spaces (space ids as keys); `null` = every space the reader reads. */
+  spaceKeys: readonly string[] | null;
+  /** Only these connected drives (space ids as keys); `null` = every one, `[]` = none. */
+  connectedDriveKeys: readonly string[] | null;
+}
+
+/** The parameters of the further filters by their drive names. */
+export interface CloudDriveFileSearchFilterArgs {
+  uploadedBy?: string;
+  createdByMe?: boolean;
+  createdFrom?: string;
+  createdTo?: string;
+  /** Comma list of origins. */
+  origin?: string;
+}
+
+/** The filters a connected drive cannot apply (a provider's drive knows no uploader and no origin): never sent to it, named. */
+export const EXTERNAL_DRIVE_UNSUPPORTED_FILTERS: readonly (keyof CloudDriveFileSearchFilterArgs)[] = ['uploadedBy', 'createdByMe', 'origin'];
+
+/** The further filters of a request as parameters, without `leftOut` (the filters a source cannot apply). */
+export const driveFileSearchFilterArgsOf = (request: CloudDriveFileSearchRequest, leftOut: readonly string[] = []): CloudDriveFileSearchFilterArgs => {
+  const skip = new Set(leftOut);
+  const args: CloudDriveFileSearchFilterArgs = {};
+  if (request.uploadedBy && !skip.has('uploadedBy')) args.uploadedBy = request.uploadedBy;
+  if (request.createdByMe && !skip.has('createdByMe')) args.createdByMe = true;
+  if (request.createdFrom && !skip.has('createdFrom')) args.createdFrom = request.createdFrom;
+  if (request.createdTo && !skip.has('createdTo')) args.createdTo = request.createdTo;
+  if (request.origins && request.origins.length > 0 && !skip.has('origin')) args.origin = request.origins.join(',');
+  return args;
+};
+
+/** The asked filters of a request a source did not apply (of its `unsupportedFilters`, in the order of the parameters). */
+export const driveFileSearchUnappliedFiltersOf = (request: CloudDriveFileSearchRequest, unsupported: readonly string[] | null | undefined): string[] => {
+  if (!unsupported || unsupported.length === 0) return [];
+  return Object.keys(driveFileSearchFilterArgsOf(request)).filter(name => unsupported.includes(name));
+};
+
+/** The space ids of the cross-space search: the space filter's spaces among ours, else all of ours. */
+export const driveCrossSpaceIdsOf = (request: CloudDriveFileSearchRequest, ownSpaceIds: readonly number[]): number[] => {
+  const spaceKeys = request.sources?.spaceKeys ?? null;
+  if (spaceKeys === null) return [...ownSpaceIds];
+  return ownSpaceIds.filter(spaceId => spaceKeys.includes(String(spaceId)));
+};
 
 export interface CloudDriveFileSearchTextRange {
   start: number;
@@ -137,6 +196,8 @@ export interface CloudDriveFileSearchPlaceResult {
   note?: string | null;
   onRetry?: () => void;
   durationMs?: number | null;
+  /** Sources of the place that did not apply some filters (`FileSearchPlaceResult.unappliedFilters`): named above the list. */
+  unappliedFilters?: readonly { sourceLabel: string; filters: readonly string[] }[] | null;
 }
 
 /** What the hook answers (`FileSearchState`). */
@@ -287,7 +348,8 @@ export const driveSearchUnderstandingOf = (request: CloudDriveFileSearchRequest,
 
 /** A request with no words but a type or a time filter: the files of the filters, newest first (every place, `query=`). */
 export const hasOnlyFilters = (request: CloudDriveFileSearchRequest): boolean =>
-  request.q.trim() === '' && (request.families.length > 0 || Boolean(request.changedFrom) || Boolean(request.changedTo));
+  request.q.trim() === '' &&
+  (request.families.length > 0 || Boolean(request.changedFrom) || Boolean(request.changedTo) || Object.keys(driveFileSearchFilterArgsOf(request)).length > 0);
 
 /** The search of the folder place (`inFolderId`; the root = the whole space) or the area place, ranked by the service. */
 export const driveFileSearchArgOf = (
@@ -309,10 +371,17 @@ export const driveFileSearchArgOf = (
     ...(request.changedFrom ? { updatedFrom: request.changedFrom } : {}),
     ...(request.changedTo ? { updatedTo: request.changedTo } : {}),
     ...(request.includeBelowCut ? { includeBelowCut: true } : {}),
+    ...driveSpaceSearchFilterArgsOf(request),
     ...driveSearchUnderstandingOf(request, timeZone),
     limit,
     includeSystem: false,
   };
+};
+
+/** The further filters in the names of one space's search (`origins` as a list) */
+const driveSpaceSearchFilterArgsOf = (request: CloudDriveFileSearchRequest): Pick<DriveSearchArg, 'uploadedBy' | 'createdByMe' | 'createdFrom' | 'createdTo' | 'origins'> => {
+  const { origin, ...args } = driveFileSearchFilterArgsOf(request);
+  return { ...args, ...(origin ? { origins: origin.split(',') as DriveSearchArg['origins'] } : {}) };
 };
 
 /** The families that are kinds too (`DriveSearchRequest::KINDS`): a connected drive applies these. */
@@ -334,11 +403,13 @@ export const driveCrossSpaceFileSearchArgOf = (
   timeZone: string | undefined = readerTimeZoneOf()
 ): DriveCrossSpaceSearchArg | null => {
   const q = request.q.trim();
-  if ((q === '' && !hasOnlyFilters(request)) || ownSpaceIds.length === 0) return null;
+  const spaceIds = driveCrossSpaceIdsOf(request, ownSpaceIds);
+  if ((q === '' && !hasOnlyFilters(request)) || spaceIds.length === 0) return null;
   const families = driveFamiliesOf(request.families);
   return {
     query: q,
-    spaceIds: ownSpaceIds.join(','),
+    spaceIds: spaceIds.join(','),
+    ...driveFileSearchFilterArgsOf(request),
     inContent: true,
     // families for a drive service from 3.15.0, the nearest kinds for an older one (an unknown kind answers 400)
     ...(families ? { families, kinds: [...new Set(families.map(driveKindOfFamily))].join(',') } : {}),
@@ -369,6 +440,9 @@ export const externalDriveFileSearchArgOf = (request: CloudDriveFileSearchReques
     ...(otherFamilies.length > 0 ? { families: otherFamilies } : {}),
     ...(request.changedFrom ? { changedSince: request.changedFrom } : {}),
     ...(request.changedTo ? { changedUntil: request.changedTo } : {}),
+    // the created window goes to the provider; uploader and origin are no facts of its drive (named, never sent)
+    ...(request.createdFrom ? { createdFrom: request.createdFrom } : {}),
+    ...(request.createdTo ? { createdTo: request.createdTo } : {}),
   };
 };
 
