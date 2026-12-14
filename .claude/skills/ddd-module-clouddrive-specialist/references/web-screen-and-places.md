@@ -74,7 +74,12 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
   `askLabel`, `showErrorDetails`, … of `FileSearchOptions`) as `CloudDriveScreenProps.fileSearch`; the screen sets the data hook. Only the place of the list is asked: the open folder with its subfolders and
   the open area are one ranked `GET /spaces/{id}/search` (`inContent`, `inFolderId`, `includeBelowCut`; "Show more"
   grows the page), every area of ours one `GET /search`, each connected drive its own request at once (a failing drive
-  holds back nothing, its Retry stands at the list and its text is `errorDetail`, behind an admin's "Details"). Pure mapping in `cloudDriveFileSearch.ts`:
+  holds back nothing, its Retry stands at the list and its text is `errorDetail`, behind an admin's "Details"). The
+  drives asked on the drives tab come from `connectedDrivesToSearchOf()` (every usable chosen drive, the others with
+  their reason). Two or more connected drives answer as independent result sets (`CloudDriveFileSearchPlaceResult.sets`,
+  `CloudDriveFileSearchResultSet`, built by `cloudDriveFileSearchResultSetsOf()` from each drive's
+  `CloudDriveFileSearchSourceAnswer`): each drive its own hits, count, "Show more" and retry (the next page of that
+  drive only); admin-ui 0.24.0+ draws them as sets, an older file manager the merged list as before. Pure mapping in `cloudDriveFileSearch.ts`:
   `driveFileSearchHitOf()` (rank class, `searchScore`, name / passage highlights, page / slide / sheet / line,
   `meaningMatchText` (a translated hit: its `translatedTerm`), `furtherMatches`, `isBelowCut`; the folders of the place
   path from the service's `folderNames`, else from the open space's folder list, `driveFolderNamesOf()`), `externalDriveFileSearchHitOf()`, the requests `driveFileSearchArgOf()`,

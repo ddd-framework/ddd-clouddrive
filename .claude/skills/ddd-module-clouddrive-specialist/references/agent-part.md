@@ -184,6 +184,25 @@ goes on alone behind its hits, an answer with `isCut` is not used). A space with
 `ExternalDriveAgentStoreService::buildDriveNameOfProvider()`, `$connectionTitle`); their search stops mirroring hits at
 the search's deadline and goes on at the first hit not mirrored (`ExternalDriveAgentStoreService::isFindDeadlinePassed()`).
 
+**The roots of one connection, one provider search** (ddd-agents 2.26+, its grouped finder port, named by
+`CloudDriveModule::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS` and `CloudDriveAgentDriveFileFinderService::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS`):
+ddd-agents answers `findFiles` place by place (our drive one set, each connected root its own set with its own
+continuation). Beside that port `ExternalDriveAgentDriveGroupedFileFinderService` (namespace `External\GroupedFinders\`)
+is the finder of the external mounts; `CloudDriveAgentDriveFileFinderService::searchesMount()` then leaves them to it
+(a direct `findFiles()` of an external mount still answers). The first pages of the folder roots of ONE connection and
+reach (`ExternalDriveAgentStoreService::findFindGroupKeyOfMount()`, key `ExternalDriveAgentStoreService::FIND_GROUP_KEY_PREFIX`) go out as ONE query
+over the connection (`ExternalDriveAgentStoreService::findFilesOfMountsInOneSearch()`, ddd-agents'
+`searchInsideRootsOfConnection()`, `ExternalDriveAgentStoreService::SEARCH_INSIDE_ROOTS_OF_CONNECTION_METHOD`): Google cannot search a folder tree
+recursively, so the hits are assigned to the roots by their ancestry, the mirror's known folders first
+(`ExternalDriveFindPlan::$knownInsideItemIds` per root), the rest read in the same parallel rounds under the deadline;
+a hit under no released root is dropped before anything else; a small root whose hits come on a later page is paged on
+within the deadline, else named "not searched completely" with its "more". A root that is a shared drive (the
+connection's root entry has `AgentConnectionDriveRoot::KIND_SHARED_DRIVE`), a rule root, a continued page and a folder
+named with `in` are searched per mount (a shared drive in one `corpora=drive` request). Every mount still gets its own
+result and continuation. The plan of a mount's search is `ExternalDriveAgentStoreService::buildFindPlan()`
+(`ExternalDriveFindPlan`: space, reach, root, words, filters, unapplied filters, known folders), the result from the
+provider's hits `ExternalDriveAgentStoreService::buildFindResultOfFoundItems()` (mirroring, kinds, `*.ext`, deadline).
+
 **Side by side through Argus** (ddd-agents' `findFiles` over several places, port `AgentDriveMountSearchLoader`):
 `CloudDriveAgentDriveMountSearchLoaderService` (a service only beside a ddd-agents
 with the port, `CloudDriveModule::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS`) prepares the C3 call of a mount of ours as one

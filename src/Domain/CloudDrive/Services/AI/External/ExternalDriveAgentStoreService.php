@@ -25,10 +25,13 @@ use DDD\Domain\AI\Services\Connections\AgentConnectionOperationsService;
 use DDD\Domain\AI\Exceptions\Connections\AgentConnectionRefusedException;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveSearchFilters;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindResult;
+use DDD\Domain\AI\Entities\Drives\AgentDriveFindResults;
+use DDD\Domain\AI\Entities\Connections\Adapters\AgentConnectionDriveRootSearches;
 use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\AI\Search\ExternalDriveFindPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversationWidget;
@@ -649,6 +652,53 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
      */
     public function findFiles(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResult
     {
+        $externalDriveFindPlan = $this->buildFindPlan($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+        $driveReach = $externalDriveFindPlan->driveReach;
+        /** @var AgentConnectionOperationsService $operationsService */
+        $operationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
+        /** @var AgentConnectionDriveScopeService $driveScopeService */
+        $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
+        // a search over several places has a deadline (ddd-agents' `findFiles`): the walk over the provider stops there
+        // and answers what it found with a continuation
+        $searchDeadlineHr = property_exists($agentDriveFindRequest, 'searchDeadlineHr') ? $agentDriveFindRequest->searchDeadlineHr : null;
+        $searchDeadlineHrBefore = $searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr') ? $driveScopeService->setSearchDeadlineHr($searchDeadlineHr) : null;
+        try {
+            /** @var AgentConnectionDriveItems $foundItems */
+            $foundItems = $operationsService->runRead(
+                $this->getContentService()->buildReadOperation($driveReach, $externalDriveFindPlan->accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
+                AgentConnectionProviderCall::of(
+                    $driveScopeService,
+                    'searchInsideRoots',
+                    $driveReach->driveAdapter,
+                    $driveReach->agentConnection,
+                    $driveReach->agentConnectionAccess,
+                    $externalDriveFindPlan->providerQuery,
+                    $agentDriveFindRequest->limit,
+                    $agentDriveFindRequest->continuation,
+                    $externalDriveFindPlan->rootItemId,
+                    $externalDriveFindPlan->knownInsideItemIds,
+                    $externalDriveFindPlan->searchFilters
+                ),
+                'search'
+            );
+        } finally {
+            if ($searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr')) {
+                $driveScopeService->setSearchDeadlineHr($searchDeadlineHrBefore);
+            }
+        }
+        return $this->buildFindResultOfFoundItems($agentDriveFindRequest, $externalDriveFindPlan, $foundItems);
+    }
+
+    /**
+     * The plan of one external mount's search before the provider is called: the reach of the call (level, roots, the
+     * gate's read), the root, the provider's words and filters (a filter the provider does not take is named as not
+     * applied, never sent), what the answer is checked against (`*.ext` words, FILE alone), the folders the mirror
+     * knows inside the root.
+     *
+     * @throws BadRequestException|ForbiddenException|NotFoundException
+     */
+    public function buildFindPlan(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): ExternalDriveFindPlan
+    {
         $accountId = $this->requireActingAccountId($callProvenance);
         $agentDrivePath = new AgentDrivePath();
         $agentDrivePath->agentDriveMount = $agentDriveMount;
@@ -737,38 +787,38 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         foreach ($contentService->findKnownFolders($driveSpace, static::MAXIMUM_KNOWN_FOLDERS)->getElements() as $knownFolderItem) {
             $knownInsideItemIds[] = (string)$knownFolderItem->providerItemId;
         }
-        /** @var AgentConnectionOperationsService $operationsService */
-        $operationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
-        /** @var AgentConnectionDriveScopeService $driveScopeService */
-        $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
-        // a search over several places has a deadline (ddd-agents' `findFiles`): the walk over the provider stops there
-        // and answers what it found with a continuation
-        $searchDeadlineHr = property_exists($agentDriveFindRequest, 'searchDeadlineHr') ? $agentDriveFindRequest->searchDeadlineHr : null;
-        $searchDeadlineHrBefore = $searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr') ? $driveScopeService->setSearchDeadlineHr($searchDeadlineHr) : null;
-        try {
-            /** @var AgentConnectionDriveItems $foundItems */
-            $foundItems = $operationsService->runRead(
-                $contentService->buildReadOperation($driveReach, $accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
-                AgentConnectionProviderCall::of(
-                    $driveScopeService,
-                    'searchInsideRoots',
-                    $driveReach->driveAdapter,
-                    $driveReach->agentConnection,
-                    $driveReach->agentConnectionAccess,
-                    $providerQuery,
-                    $agentDriveFindRequest->limit,
-                    $agentDriveFindRequest->continuation,
-                    $rootItemId,
-                    $knownInsideItemIds,
-                    $searchFilters->isEmpty() ? null : $searchFilters
-                ),
-                'search'
-            );
-        } finally {
-            if ($searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr')) {
-                $driveScopeService->setSearchDeadlineHr($searchDeadlineHrBefore);
-            }
-        }
+        $externalDriveFindPlan = new ExternalDriveFindPlan();
+        $externalDriveFindPlan->agentDriveMount = $agentDriveMount;
+        $externalDriveFindPlan->driveSpace = $driveSpace;
+        $externalDriveFindPlan->driveReach = $driveReach;
+        $externalDriveFindPlan->accountId = $accountId;
+        $externalDriveFindPlan->rootItemId = $rootItemId;
+        $externalDriveFindPlan->providerQuery = $providerQuery;
+        $externalDriveFindPlan->extensions = $extensions;
+        $externalDriveFindPlan->onlyFiles = $onlyFiles;
+        $externalDriveFindPlan->inFolderId = $inFolderId;
+        $externalDriveFindPlan->searchFilters = $searchFilters->isEmpty() ? null : $searchFilters;
+        $externalDriveFindPlan->unappliedFilters = $unappliedFilters;
+        $externalDriveFindPlan->knownInsideItemIds = $knownInsideItemIds;
+        return $externalDriveFindPlan;
+    }
+
+    /**
+     * The mount's result from the provider's hits inside its root: each hit mirrored with its ancestors (its path and
+     * `external/<id>` reference hold), checked against FILE, the `*.ext` words and the kinds; past the deadline the
+     * place answers the hits mirrored so far, named as partial, and goes on at the next hit.
+     */
+    public function buildFindResultOfFoundItems(AgentDriveFindRequest $agentDriveFindRequest, ExternalDriveFindPlan $externalDriveFindPlan, AgentConnectionDriveItems $foundItems): AgentDriveFindResult
+    {
+        $agentDriveMount = $externalDriveFindPlan->agentDriveMount;
+        $driveSpace = $externalDriveFindPlan->driveSpace;
+        $driveReach = $externalDriveFindPlan->driveReach;
+        $contentService = $this->getContentService();
+        $accountId = $externalDriveFindPlan->accountId;
+        $rootItemId = $externalDriveFindPlan->rootItemId;
+        $onlyFiles = $externalDriveFindPlan->onlyFiles;
+        $extensions = $externalDriveFindPlan->extensions;
+        $unappliedFilters = $externalDriveFindPlan->unappliedFilters;
         $agentDriveFindResult = new AgentDriveFindResult();
         $agentDriveFindResult->agentDriveMount = $agentDriveMount;
         $agentDriveFindResult->placeLine = $this->buildPlaceLine($agentDriveMount, $driveReach, (string)$driveSpace->title);
@@ -807,6 +857,116 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         }
         $agentDriveFindResult->unappliedFilters = [...$agentDriveFindResult->unappliedFilters, ...$unappliedFilters];
         return $agentDriveFindResult;
+    }
+
+    /** @var string The prefix of the group key of the external mounts searched with one provider search (connection and reach follow) */
+    public const string FIND_GROUP_KEY_PREFIX = 'connection:';
+
+    /** @var string The method of ddd-agents 2.26+ that searches several roots of one connection with one query */
+    public const string SEARCH_INSIDE_ROOTS_OF_CONNECTION_METHOD = 'searchInsideRootsOfConnection';
+
+    /**
+     * The group of an external mount whose first page is searched with the other roots of its connection in ONE
+     * provider search (ddd-agents' `AgentDriveGroupedFileFinder`): the connection and the reach of the call. Null —
+     * the mount is searched alone — for a continued page, a folder named with `in`, and a root that is no folder root
+     * (a shared drive as root is searched in one request of its own, `corpora=drive`; a rule root alone). The kind
+     * comes from the connection's root entry, never from the provider.
+     *
+     * @throws BadRequestException|ForbiddenException|NotFoundException
+     */
+    public function findFindGroupKeyOfMount(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): ?string
+    {
+        if (!static::isExternalMount($agentDriveMount) || ($agentDriveFindRequest->continuation ?? '') !== '' || $agentDriveFindRequest->pathInMount !== '') {
+            return null;
+        }
+        /** @var AgentConnectionDriveScopeService $driveScopeService */
+        $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
+        if (!method_exists($driveScopeService, static::SEARCH_INSIDE_ROOTS_OF_CONNECTION_METHOD)) {
+            return null;
+        }
+        $accountId = $this->requireActingAccountId($callProvenance);
+        $agentDrivePath = new AgentDrivePath();
+        $agentDrivePath->agentDriveMount = $agentDriveMount;
+        $driveSpace = $this->requireSpaceOfPath($agentDrivePath);
+        $driveReach = $this->getSpacesService()->requireReachOfSpace($driveSpace, $accountId, $callProvenance);
+        $rootItemId = (string)$this->getSpacesService()->findRootItemIdOfSpace($driveSpace);
+        $rootKind = null;
+        foreach ($this->findRootsOfConnection($driveReach->agentConnection)->getElements() as $agentConnectionDriveRoot) {
+            if ($agentConnectionDriveRoot->isActive() && trim((string)$agentConnectionDriveRoot->itemId) === $rootItemId) {
+                $rootKind = $agentConnectionDriveRoot->rootKind;
+                break;
+            }
+        }
+        if ($rootItemId === '' || $rootKind !== AgentConnectionDriveRoot::KIND_FOLDER) {
+            return null;
+        }
+        return static::FIND_GROUP_KEY_PREFIX . (int)$driveReach->agentConnection->id . ':' . $driveReach->agentConnectionAccess->fingerprint($driveReach->agentConnection);
+    }
+
+    /**
+     * The first page of several folder roots of ONE connection (the mounts of one group of
+     * {@see findFindGroupKeyOfMount()}) with ONE provider search over the connection (ddd-agents'
+     * `AgentConnectionDriveScopeService::searchInsideRootsOfConnection()`): each hit assigned to its root by its
+     * ancestry (the mirror's known folders first), a hit under no root dropped, a small root paged until its hits come
+     * or named as not searched completely at the deadline. Every mount gets its own result and continuation (the one
+     * its search alone reads on).
+     *
+     * @throws BadRequestException|ForbiddenException|NotFoundException
+     */
+    public function findFilesOfMountsInOneSearch(AgentToolCallProvenance $callProvenance, AgentDriveMounts $agentDriveMounts, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResults
+    {
+        $externalDriveFindPlans = [];
+        foreach ($agentDriveMounts->getElements() as $agentDriveMount) {
+            $externalDriveFindPlans[] = $this->buildFindPlan($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+        }
+        $agentDriveFindResults = new AgentDriveFindResults();
+        if ($externalDriveFindPlans === []) {
+            return $agentDriveFindResults;
+        }
+        $firstPlan = $externalDriveFindPlans[0];
+        $driveReach = $firstPlan->driveReach;
+        $rootItemIds = [];
+        $knownInsideItemIdsByRoot = [];
+        foreach ($externalDriveFindPlans as $externalDriveFindPlan) {
+            $rootItemIds[] = $externalDriveFindPlan->rootItemId;
+            $knownInsideItemIdsByRoot[$externalDriveFindPlan->rootItemId] = $externalDriveFindPlan->knownInsideItemIds;
+        }
+        /** @var AgentConnectionOperationsService $operationsService */
+        $operationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
+        /** @var AgentConnectionDriveScopeService $driveScopeService */
+        $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
+        $searchDeadlineHrBefore = $driveScopeService->setSearchDeadlineHr($agentDriveFindRequest->searchDeadlineHr);
+        try {
+            /** @var AgentConnectionDriveRootSearches $rootSearches */
+            $rootSearches = $operationsService->runRead(
+                $this->getContentService()->buildReadOperation($driveReach, $firstPlan->accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
+                AgentConnectionProviderCall::of(
+                    $driveScopeService,
+                    static::SEARCH_INSIDE_ROOTS_OF_CONNECTION_METHOD,
+                    $driveReach->driveAdapter,
+                    $driveReach->agentConnection,
+                    $driveReach->agentConnectionAccess,
+                    $firstPlan->providerQuery,
+                    $agentDriveFindRequest->limit,
+                    $rootItemIds,
+                    $knownInsideItemIdsByRoot,
+                    $firstPlan->searchFilters
+                ),
+                'search'
+            );
+        } finally {
+            $driveScopeService->setSearchDeadlineHr($searchDeadlineHrBefore);
+        }
+        foreach ($externalDriveFindPlans as $externalDriveFindPlan) {
+            $rootSearch = $rootSearches->findByRootItemId($externalDriveFindPlan->rootItemId);
+            if ($rootSearch === null) {
+                // no answer for this root: ddd-agents searches the mount alone
+                continue;
+            }
+            $agentDriveFindResult = $this->buildFindResultOfFoundItems($agentDriveFindRequest, $externalDriveFindPlan, $rootSearch->driveItems);
+            $agentDriveFindResults->add($agentDriveFindResult);
+        }
+        return $agentDriveFindResults;
     }
 
     /** Whether the deadline of a search over several places (ddd-agents' `AgentDriveFindRequest::$searchDeadlineHr`) has passed */

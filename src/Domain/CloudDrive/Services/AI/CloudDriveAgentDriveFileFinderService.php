@@ -134,10 +134,21 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         return CloudDriveAgentDriveStoreService::STORE_NAME;
     }
 
-    /** A space of ours (its key is its id) or an external mount */
+    /** @var string The grouped finder port of ddd-agents 2.26+: beside it the external mounts have their own finder */
+    public const string AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedFileFinder';
+
+    /**
+     * A space of ours (its key is its id) or an external mount; beside ddd-agents 2.26+ the external mounts are
+     * searched by {@see External\GroupedFinders\ExternalDriveAgentDriveGroupedFileFinderService} (the roots of one
+     * connection with one provider search), so this finder leaves them out. A direct {@see findFiles()} of an external
+     * mount still answers.
+     */
     public function searchesMount(AgentDriveMount $agentDriveMount): bool
     {
-        return ExternalDriveAgentStoreService::isExternalMount($agentDriveMount) || ctype_digit($agentDriveMount->spaceKey);
+        if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
+            return static::class !== self::class || !interface_exists(static::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS);
+        }
+        return ctype_digit($agentDriveMount->spaceKey);
     }
 
     public function findFiles(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResult

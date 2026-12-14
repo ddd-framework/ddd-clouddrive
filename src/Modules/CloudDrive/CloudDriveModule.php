@@ -128,6 +128,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The grouped mount search port of ddd-agents 2.25.2+ (one request over several mounts) */
     public const string AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedMountSearchLoader';
 
+    /** @var string The grouped finder port of ddd-agents 2.26+ (the roots of one connection with one provider search) */
+    public const string AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedFileFinder';
+
     public static function getNamespacesRequiringClasses(): array
     {
         return [
@@ -157,6 +160,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\ReadCaches\\' => self::AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS,
             // external drives (spaces of a drive connection) need AgentConnections of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\External\\' => self::AGENT_CONNECTIONS_CLASS,
+            // a class below External\GroupedFinders\ needs the grouped finder port of ddd-agents 2.26+ (all matching prefixes apply)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\External\\GroupedFinders\\' => self::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS,
             'DDD\\Domain\\CloudDrive\\Services\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Entities\\External\\' => self::AGENT_CONNECTIONS_CLASS,
             'DDD\\Domain\\CloudDrive\\Repo\\DB\\External\\' => self::AGENT_CONNECTIONS_CLASS,

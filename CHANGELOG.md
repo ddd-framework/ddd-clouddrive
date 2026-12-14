@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**
+  With ddd-agents 2.26.0 (place-by-place `findFiles`, grouped finder port `AgentDriveGroupedFileFinder`) the new
+  `ExternalDriveAgentDriveGroupedFileFinderService` searches the first pages of the folder roots of one connection with
+  one query over the connection (`ExternalDriveAgentStoreService::findFilesOfMountsInOneSearch()`, grouped by
+  `findFindGroupKeyOfMount()`) instead of one connection-wide query per root; every root keeps its own result and
+  continuation. Google cannot search a folder tree recursively in one query; the choice and its conditions: (1) a
+  shared drive as root is searched in one request of its own (`corpora=drive`) and joins no group, the kind read from
+  the connection's root entry; (2) a hit under no released root is dropped before anything else — not counted, not
+  stored, not shown; (3) a small root whose hits come on a later page is paged on within the deadline, else named "not
+  searched completely" with its "more", never "nothing found"; (4) the ancestry comes from the mirror first, the rest
+  is read in the same parallel rounds under the same deadline. The alternative, `parents` over the root and its
+  mirrored subfolders, would miss files in folders the mirror does not know yet. `findFiles()` of an external mount is
+  split into `buildFindPlan()` (`ExternalDriveFindPlan`) and `buildFindResultOfFoundItems()`; beside the port
+  `CloudDriveAgentDriveFileFinderService::searchesMount()` leaves the external mounts to the new finder. Without
+  ddd-agents 2.26 nothing changes. Host notes: nothing to do.
+- **feat(web): the connected drives of the drive screen answer as result sets.** Two or more connected drives on the
+  drives tab answer one set each (`CloudDriveFileSearchPlaceResult.sets`, `CloudDriveFileSearchResultSet`,
+  `cloudDriveFileSearchResultSetsOf()`, `CloudDriveFileSearchSourceAnswer`): own hits, count, "Show more" and retry per
+  drive, the "Show more" of one drive never pages another; the requests still go out side by side
+  (`connectedDrivesToSearchOf()`). admin-ui 0.24.0 draws them as sets; an older file manager shows the merged list as
+  before. Host notes: move to `@mgamadeus/ddd-admin-ui` 0.24.0 to see the sets.
+
 ## 2.20.1 (2026-12-14)
 
 - **feat: `findFiles` over many spaces of ours sends ONE request.** With ddd-agents 2.25.2+ (port

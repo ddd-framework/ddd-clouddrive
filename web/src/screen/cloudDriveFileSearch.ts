@@ -7,7 +7,7 @@
 // from them is assignable to `FileSearchOptions.useFileSearch`.
 import type { FileAreaKey, FileView } from '@mgamadeus/ddd-admin-ui/files';
 import { driveFamiliesOf, driveFileViewOf } from './driveFileMapping.ts';
-import { externalDriveFileViewOf } from './externalDriveMapping.ts';
+import { externalDriveFileViewOf, isExternalDriveSpace } from './externalDriveMapping.ts';
 import { externalDriveHitFolderOf } from './cloudDriveAreaSearch.ts';
 import type {
   DriveCrossSpaceSearchArg,
@@ -198,7 +198,89 @@ export interface CloudDriveFileSearchPlaceResult {
   durationMs?: number | null;
   /** Sources of the place that did not apply some filters (`FileSearchPlaceResult.unappliedFilters`): named above the list. */
   unappliedFilters?: readonly { sourceLabel: string; filters: readonly string[] }[] | null;
+  /**
+   * The place's answer in independent sets, one per connected drive (`FileSearchPlaceResult.sets`, admin-ui 0.24.0+):
+   * each with its own hits, count, "Show more" and retry. An older file manager ignores it and draws the merged list.
+   */
+  sets?: readonly CloudDriveFileSearchResultSet[] | null;
 }
+
+/** One connected drive's set of a place (`FileSearchResultSetView`): its own hits and paging. */
+export interface CloudDriveFileSearchResultSet {
+  /** The drive's space id. */
+  key: string;
+  label: string;
+  status: 'searching' | 'done' | 'error' | 'unavailable';
+  hits: readonly CloudDriveFileSearchHit[];
+  count?: number | null;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+  /** The next page of THIS drive only. */
+  onLoadMore?: () => void;
+  note?: string | null;
+  errorDetail?: string | null;
+  onRetry?: () => void;
+  unappliedFilters?: readonly { sourceLabel: string; filters: readonly string[] }[] | null;
+}
+
+/** What one connected drive of a place answered so far (the hook's progress of that drive). */
+export interface CloudDriveFileSearchSourceAnswer {
+  key: string;
+  label: string;
+  status: 'searching' | 'done' | 'error' | 'unavailable';
+  hits: readonly CloudDriveFileSearchHit[];
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  /** Why it answered nothing or only in part (a drive that cannot be asked, a failure). */
+  reason?: string | null;
+  unappliedFilters?: readonly string[];
+}
+
+/**
+ * One set per connected drive of a place, in the order of the drives: its hits in the place's order, a count only once
+ * it is final, "Show more" and retry of THAT drive (`loadMoreOf` / `retryOf` get its key); a drive that cannot be asked
+ * keeps its reason as the note, a failure as the error.
+ */
+export const cloudDriveFileSearchResultSetsOf = (
+  sources: readonly CloudDriveFileSearchSourceAnswer[],
+  sort: string,
+  loadMoreOf: (key: string) => void,
+  retryOf: (key: string) => void
+): CloudDriveFileSearchResultSet[] =>
+  sources.map(source => ({
+    key: source.key,
+    label: source.label,
+    status: source.status,
+    hits: sortCloudDriveFileSearchHits([...source.hits], sort),
+    count: source.status === 'done' && !source.hasMore ? source.hits.length : null,
+    hasMore: source.status === 'done' && source.hasMore,
+    isLoadingMore: source.isLoadingMore,
+    ...(source.status === 'done' && source.hasMore ? { onLoadMore: () => loadMoreOf(source.key) } : {}),
+    note: source.status === 'unavailable' ? (source.reason ?? null) : null,
+    errorDetail: source.status === 'error' ? (source.reason ?? null) : null,
+    ...(source.status === 'error' ? { onRetry: () => retryOf(source.key) } : {}),
+    unappliedFilters: source.unappliedFilters && source.unappliedFilters.length > 0 ? [{ sourceLabel: source.label, filters: source.unappliedFilters }] : null,
+  }));
+
+/**
+ * The connected drives the drives tab asks: every usable chosen drive (all without a source filter), each with ONE
+ * request of its own, all sent at once (a slow drive holds back nothing); the chosen drives that cannot be asked are
+ * answered with their reason.
+ */
+export const connectedDrivesToSearchOf = (
+  request: Pick<CloudDriveFileSearchRequest, 'sources'>,
+  spaces: readonly DriveSpaceListItem[]
+): { asked: string[]; unusable: DriveExternalSpaceListItem[] } => {
+  const chosen = request.sources?.connectedDriveKeys ?? null;
+  const asked: string[] = [];
+  const unusable: DriveExternalSpaceListItem[] = [];
+  for (const space of spaces) {
+    if (!isExternalDriveSpace(space) || (chosen !== null && !chosen.includes(String(space.id)))) continue;
+    if (space.external.status === 'CONNECTED') asked.push(String(space.id));
+    else unusable.push(space);
+  }
+  return { asked, unusable };
+};
 
 /** What the hook answers (`FileSearchState`). */
 export interface CloudDriveFileSearchState {

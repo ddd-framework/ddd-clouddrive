@@ -3,7 +3,8 @@
 // The search hook of the drive screen for the file manager's file search (`FileManagerProps.search.useFileSearch`):
 // it asks the place of the list only. The open folder (with its subfolders) and the open area are one ranked search of
 // the space (`GET /spaces/{id}/search`, `inContent`, `inFolderId`); every area of ours is one request over all of them
-// (`GET /search`); the connected drives are asked each on its own, at once, a slow or failing drive holds back nothing.
+// (`GET /search`); the connected drives are asked each on its own, at once, a slow or failing drive holds back nothing,
+// and two or more of them answer as independent sets (`sets`, one per drive with its own "Show more").
 // The answer is mapped by `cloudDriveFileSearch.ts`; fields the service leaves null hide their counter, chip or line.
 // A word met for the first time is answered before its translation (`queryTranslationPending`) and the host asks its
 // model only for a query the typing rested on: the search is asked again with `translateQuery` after the host's rest time
@@ -20,6 +21,9 @@ import {
   type CloudDriveFileSearchHit,
   type CloudDriveFileSearchPlaceResult,
   type CloudDriveFileSearchRequest,
+  type CloudDriveFileSearchSourceAnswer,
+  cloudDriveFileSearchResultSetsOf,
+  connectedDrivesToSearchOf,
   type CloudDriveFileSearchState,
   driveCrossSpaceFileSearchArgOf,
   driveFileSearchAnswerOf,
@@ -68,17 +72,6 @@ type SourceCall = ApiMutationCall<{ own: DriveNodeListItem[]; external: DriveExt
 const NO_CALL = () => [() => ({ unwrap: () => Promise.reject(new Error('not available')), abort: () => undefined }), { isLoading: false }] as const;
 const EMPTY_FOLDERS: DriveNodeListItem[] = [];
 const EMPTY_STATE: CloudDriveFileSearchState = { places: {} };
-
-/** The connected drives of a request's place: those asked, those that cannot be asked. */
-const connectedPlacesOf = (spaces: readonly DriveSpaceListItem[]) => {
-  const usable: DriveExternalSpaceListItem[] = [];
-  const unusable: DriveExternalSpaceListItem[] = [];
-  for (const space of spaces) {
-    if (!isExternalDriveSpace(space)) continue;
-    (space.external.status === 'CONNECTED' ? usable : unusable).push(space);
-  }
-  return { usable, unusable };
-};
 
 /**
  * Builds the file search hook of the drive screen for `api`; `contextRef` holds the spaces of the last render. Create
@@ -239,12 +232,7 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
       // the source filter: our spaces only while it keeps them, the connected drives it names (all without a filter)
       if (request.place === 'all') return { asked: request.sources && !request.sources.ownSpaces ? [] : [OWN_KEY], unusable: [] };
       if (request.q.trim() === '' && !hasOnlyFilters(request)) return { asked: [], unusable: [] };
-      if (request.place === 'drives') {
-        const chosen = request.sources?.connectedDriveKeys ?? null;
-        const isChosen = (space: DriveExternalSpaceListItem) => chosen === null || chosen.includes(String(space.id));
-        const { usable, unusable } = connectedPlacesOf(spaces);
-        return { asked: usable.filter(isChosen).map(space => String(space.id)), unusable: unusable.filter(isChosen) };
-      }
+      if (request.place === 'drives') return connectedDrivesToSearchOf(request, spaces);
       if (openSpace && isExternalDriveSpace(openSpace)) {
         return openSpace.external.status === 'CONNECTED' ? { asked: [String(openSpace.id)], unusable: [] } : { asked: [], unusable: [openSpace] };
       }
@@ -279,6 +267,27 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         run(key, progress.continuation, generationRef.current);
       }
     }, [sources, run]);
+
+    // one connected drive's next page: its set pages on its own, the other drives stay as they are
+    const loadMoreSource = useCallback(
+      (key: string) => {
+        const progress = sources.progress[key];
+        if (!progress || progress.status !== 'done' || progress.continuation === null || progress.isLoadingMore) return;
+        setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { ...progress, isLoadingMore: true } } }));
+        run(key, progress.continuation, generationRef.current);
+      },
+      [sources, run]
+    );
+
+    const retrySource = useCallback(
+      (key: string) => {
+        const progress = sources.progress[key];
+        if (!progress || progress.status !== 'error') return;
+        setSources(previous => ({ ...previous, progress: { ...previous.progress, [key]: { ...progress, status: 'searching', reason: undefined } } }));
+        run(key, null, generationRef.current);
+      },
+      [sources, run]
+    );
 
     const retrySources = useCallback(() => {
       for (const [key, progress] of Object.entries(sources.progress)) {
@@ -349,6 +358,23 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
         }
         if (key === OWN_KEY && progress.reason) failures.push(progress.reason);
       }
+      // several connected drives: each its own set (its hits, count and "Show more"), no merged list to page
+      const driveEntries = entries.filter(([key]) => key !== OWN_KEY);
+      const sourceAnswers: CloudDriveFileSearchSourceAnswer[] = driveEntries.map(([key, progress]) => {
+        const place = spaceById.get(Number(key));
+        const isConnectedPlace = place !== undefined && isExternalDriveSpace(place);
+        return {
+          key,
+          label: isConnectedPlace ? place.external.rootName || driveSpaceNameOf(place) : place ? driveSpaceNameOf(place) : key,
+          status: progress.status,
+          hits: isConnectedPlace ? progress.external.map(item => externalDriveFileSearchHitOf(item, place)) : [],
+          hasMore: progress.continuation !== null,
+          isLoadingMore: progress.isLoadingMore,
+          reason: progress.reason ?? null,
+          unappliedFilters: progress.status === 'done' ? driveFileSearchUnappliedFiltersOf(request, progress.unsupportedFilters) : [],
+        };
+      });
+      const resultSets = driveEntries.length > 1 && driveEntries.length === entries.length ? cloudDriveFileSearchResultSetsOf(sourceAnswers, sort, loadMoreSource, retrySource) : null;
       const statuses = entries.map(([, progress]) => progress.status);
       const status = statuses.includes('searching') ? 'searching' : statuses.every(value => value === 'unavailable') ? 'unavailable' : statuses.every(value => value === 'error' || value === 'unavailable') ? 'error' : 'done';
       const hasMore = entries.some(([, progress]) => progress.status === 'done' && progress.continuation !== null);
@@ -368,11 +394,12 @@ export const createCloudDriveFileSearchHook = (api: CloudDriveApi, contextRef: {
             errorDetail: failures.length > 0 ? failures.join(' ') : null,
             unappliedFilters: unappliedFilters.length > 0 ? unappliedFilters : null,
             ...(statuses.includes('error') ? { onRetry: retrySources } : {}),
+            ...(resultSets !== null ? { sets: resultSets } : {}),
           },
         },
       };
       // biome-ignore lint/correctness/useExhaustiveDependencies: the request is read through its key
-    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, spaceRequeryCount, nextLimit, loadMoreSpace, loadMoreSources, retrySources, t]);
+    }, [requestKey, spaces, spaceArg === null, spaceQuery.currentData, spaceQuery.data, spaceQuery.isFetching, spaceQuery.isError, countsAnswer, folders, sources, planKey, limit, spaceRequeryCount, nextLimit, loadMoreSpace, loadMoreSources, loadMoreSource, retrySources, retrySource, t]);
   };
 };
 
