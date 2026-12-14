@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\CloudDrive\Services\Remote;
 
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveCallContext;
+use DDD\Domain\CloudDrive\Entities\Remote\DrivePreparedRequest;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveRouteCallCount;
@@ -742,6 +743,52 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
                 }
             }
         }
+    }
+
+    /**
+     * The first attempt of a JSON call as a complete request for another transport (ddd-agents sends the searches of a
+     * `findFiles` call over several places through Argus): the URL, the headers of {@see requestJson()}'s first
+     * attempt (the client's extra headers, the call class, the credential, a fresh call context), the body, the
+     * timeout and a gateway's client certificate. Counted against the request budget like a sent call. An answer of
+     * that transport is read with {@see buildJsonResponseOfAttemptAnswer()}; a failed attempt goes the way of
+     * {@see requestJson()} (retries, exceptions), as in {@see requestJsonSideBySide()}.
+     *
+     * @throws Exception the client is not configured
+     */
+    public function prepareJsonRequest(DriveServiceCall $driveServiceCall, ?DriveCallContext $driveCallContext = null): DrivePreparedRequest
+    {
+        $servicePath = $this->resolveServicePath($driveServiceCall->path);
+        $this->forgetReadMemoBeforeWrite($driveServiceCall->method, $servicePath);
+        $this->countRequestAgainstBudget($driveServiceCall->method, $servicePath);
+        $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
+        $httpClientOptions = $this->buildHttpClientOptions();
+        $configuredHeaders = is_array($httpClientOptions['headers'] ?? null) ? $httpClientOptions['headers'] : [];
+        $drivePreparedRequest = new DrivePreparedRequest();
+        $drivePreparedRequest->method = strtoupper($driveServiceCall->method);
+        $drivePreparedRequest->url = $this->buildUrl($servicePath, $driveServiceCall->query);
+        $drivePreparedRequest->headers = $this->buildAttemptHeaders($configuredHeaders + ['Content-Type' => 'application/json', 'Accept' => 'application/json'], $drivePreparedRequest->method, $servicePath, $driveServiceCall->operationKey, $driveCallContext);
+        $drivePreparedRequest->body = $driveServiceCall->body === null ? null : (string)json_encode($driveServiceCall->body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $drivePreparedRequest->timeoutSeconds = (float)$this->getSetting('timeoutSeconds', 30);
+        $clientCertificatePath = (string)$this->getSetting('clientCertificatePath', '');
+        $drivePreparedRequest->clientCertificatePath = $clientCertificatePath !== '' ? $clientCertificatePath : null;
+        $clientKeyPath = (string)$this->getSetting('clientKeyPath', '');
+        $drivePreparedRequest->clientKeyPath = $clientKeyPath !== '' ? $clientKeyPath : null;
+        return $drivePreparedRequest;
+    }
+
+    /**
+     * The answer of a request of {@see prepareJsonRequest()} sent by another transport, read like {@see requestJson()}
+     * reads its answer (the service's object types mapped)
+     *
+     * @param string[] $headers lower-case names, several values joined
+     */
+    public function buildJsonResponseOfAttemptAnswer(int $statusCode, array $headers, string $rawBody): DriveServiceResponse
+    {
+        $headerValuesByName = [];
+        foreach ($headers as $headerName => $headerValue) {
+            $headerValuesByName[strtolower((string)$headerName)] = [(string)$headerValue];
+        }
+        return $this->buildJsonResponseOfRawBody($statusCode, $headerValuesByName, $rawBody);
     }
 
     /**

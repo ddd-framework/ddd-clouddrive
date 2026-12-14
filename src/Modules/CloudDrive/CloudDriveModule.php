@@ -89,6 +89,12 @@ class CloudDriveModule extends DDDModule
     /** @var string The process read caches port of ddd-agents (2.19.0+): the drive's read memo is emptied at each step start and fork join */
     public const string AGENT_PROCESS_READ_CACHES_INVALIDATOR_CLASS = 'DDD\\Domain\\AI\\Services\\Conversations\\OutboundCalls\\AgentProcessReadCachesInvalidator';
 
+    /**
+     * @var string The mount search port of ddd-agents (with the side-by-side `findFiles`): the C3 search of a mount of
+     *     ours goes out through Argus beside the other places
+     */
+    public const string AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveMountSearchLoader';
+
     /** @var string The passage rerank of ddd-ai: the drive search's rerank with a deadline registers only beside it */
     public const string PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Texts\\Rerank\\AIPassageRerankService';
 
@@ -134,6 +140,7 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\ConversationFiles\\' => self::AGENT_CONVERSATION_FILES_CLASS,
             // a class below FileSink\\ needs the file sink port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\FileSink\\' => self::AGENT_FILE_SINK_CLASS,
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\' => self::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
             // machine captions of pictures need ddd-ai's image captions (the service and its command)

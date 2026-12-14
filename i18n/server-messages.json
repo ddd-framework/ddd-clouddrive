@@ -759,6 +759,14 @@
             "origins": [
                 "DriveSearchRequest::parseTimeZone"
             ]
+        },
+        {
+            "key": "uploadedBy `me` needs the account of this call, and there is none.",
+            "text": "uploadedBy `me` needs the account of this call, and there is none.",
+            "hint": "The agent searched for files the person uploaded (uploadedBy me), but the call runs without an account; uploadedBy is a parameter name, keep it.",
+            "origins": [
+                "CloudDriveAgentDriveFileFinderService::buildCreationAndOriginParameters"
+            ]
         }
     ]
 }

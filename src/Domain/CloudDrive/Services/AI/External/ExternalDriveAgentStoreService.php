@@ -29,6 +29,8 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveFindRequest;
 use DDD\Domain\AI\Services\Drives\AgentDriveReferenceResolver;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
+use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
 use DDD\Domain\CloudDrive\Entities\AI\Conversations\Widgets\DriveFolderConversationWidget;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNameQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
@@ -343,6 +345,10 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $agentDriveMount->storeName = CloudDriveAgentDriveStoreService::STORE_NAME;
             $agentDriveMount->mountName = $mountNamesBySpaceId[(int)$driveSpace->id];
             $agentDriveMount->spaceKey = static::SPACE_KEY_PREFIX . $driveSpace->id;
+            if (property_exists($agentDriveMount, 'isConnectedDrive')) {
+                // ddd-agents' `findFiles` keeps it out of the source `own` (a connected drive is searched over the provider's API)
+                $agentDriveMount->isConnectedDrive = true;
+            }
             // the title is the provider's folder name: a control, text-direction or invisible character in it is written
             // as `<U+202E>` wherever the model or a card shows it
             $agentDriveMount->title = DriveNode::escapeUnsafeNameCharacters((string)$driveSpace->title);
@@ -665,10 +671,16 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         // a filter the provider does not take is named as not applied, never sent (the search would be refused)
         $supportedFilters = $driveReach->driveAdapter->getSupportedDriveItemSearchFilters();
         $unappliedFilters = $agentDriveFindRequest->tags !== [] ? ['tags'] : [];
+        // who uploaded a file and how it came in are facts of our drive: a provider's drive has neither
+        foreach (static::findRequestedOwnDriveOnlyFilters($agentDriveFindRequest) as $ownDriveOnlyFilter) {
+            $unappliedFilters[] = $ownDriveOnlyFilter;
+        }
         $optionalFilters = [
             AgentConnectionDriveSearchFilters::FILTER_MODIFIED_TO => ['changedUntil', $agentDriveFindRequest->changedUntil?->format('Y-m-d')],
             AgentConnectionDriveSearchFilters::FILTER_MIN_SIZE_BYTES => ['minSizeBytes', $agentDriveFindRequest->minSizeBytes],
             AgentConnectionDriveSearchFilters::FILTER_MAX_SIZE_BYTES => ['maxSizeBytes', $agentDriveFindRequest->maxSizeBytes],
+            AgentConnectionDriveSearchFilters::FILTER_CREATED_FROM => ['createdSince', property_exists($agentDriveFindRequest, 'createdSince') ? $agentDriveFindRequest->createdSince?->format('Y-m-d') : null],
+            AgentConnectionDriveSearchFilters::FILTER_CREATED_TO => ['createdUntil', property_exists($agentDriveFindRequest, 'createdUntil') ? $agentDriveFindRequest->createdUntil?->format('Y-m-d') : null],
         ];
         $appliedOptionalFilters = [];
         foreach ($optionalFilters as $filterName => [$requestName, $filterValue]) {
@@ -685,6 +697,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             $searchFilters = new AgentConnectionDriveSearchFilters(
                 modifiedFrom: $agentDriveFindRequest->changedSince?->format('Y-m-d'),
                 modifiedTo: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MODIFIED_TO] ?? null,
+                createdFrom: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_CREATED_FROM] ?? null,
+                createdTo: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_CREATED_TO] ?? null,
                 types: array_values(array_unique($searchTypes)),
                 minSizeBytes: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MIN_SIZE_BYTES] ?? null,
                 maxSizeBytes: $appliedOptionalFilters[AgentConnectionDriveSearchFilters::FILTER_MAX_SIZE_BYTES] ?? null,
@@ -704,27 +718,40 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
         $operationsService = DDDService::instance()->getService(AgentConnectionOperationsService::class);
         /** @var AgentConnectionDriveScopeService $driveScopeService */
         $driveScopeService = DDDService::instance()->getService(AgentConnectionDriveScopeService::class);
-        /** @var AgentConnectionDriveItems $foundItems */
-        $foundItems = $operationsService->runRead(
-            $contentService->buildReadOperation($driveReach, $accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
-            AgentConnectionProviderCall::of(
-                $driveScopeService,
-                'searchInsideRoots',
-                $driveReach->driveAdapter,
-                $driveReach->agentConnection,
-                $driveReach->agentConnectionAccess,
-                $providerQuery,
-                $agentDriveFindRequest->limit,
-                $agentDriveFindRequest->continuation,
-                $rootItemId,
-                $knownInsideItemIds,
-                $searchFilters->isEmpty() ? null : $searchFilters
-            ),
-            'search'
-        );
+        // a search over several places has a deadline (ddd-agents' `findFiles`): the walk over the provider stops there
+        // and answers what it found with a continuation
+        $searchDeadlineHr = property_exists($agentDriveFindRequest, 'searchDeadlineHr') ? $agentDriveFindRequest->searchDeadlineHr : null;
+        $searchDeadlineHrBefore = $searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr') ? $driveScopeService->setSearchDeadlineHr($searchDeadlineHr) : null;
+        try {
+            /** @var AgentConnectionDriveItems $foundItems */
+            $foundItems = $operationsService->runRead(
+                $contentService->buildReadOperation($driveReach, $accountId, AgentConnectionAction::OPERATION_SEARCH, 'findFiles'),
+                AgentConnectionProviderCall::of(
+                    $driveScopeService,
+                    'searchInsideRoots',
+                    $driveReach->driveAdapter,
+                    $driveReach->agentConnection,
+                    $driveReach->agentConnectionAccess,
+                    $providerQuery,
+                    $agentDriveFindRequest->limit,
+                    $agentDriveFindRequest->continuation,
+                    $rootItemId,
+                    $knownInsideItemIds,
+                    $searchFilters->isEmpty() ? null : $searchFilters
+                ),
+                'search'
+            );
+        } finally {
+            if ($searchDeadlineHr !== null && method_exists($driveScopeService, 'setSearchDeadlineHr')) {
+                $driveScopeService->setSearchDeadlineHr($searchDeadlineHrBefore);
+            }
+        }
         $agentDriveFindResult = new AgentDriveFindResult();
         $agentDriveFindResult->agentDriveMount = $agentDriveMount;
         $agentDriveFindResult->placeLine = $this->buildPlaceLine($agentDriveMount, $driveReach, (string)$driveSpace->title);
+        if (property_exists($agentDriveFindResult, 'isCutByDeadline') && property_exists($foundItems, 'isCutByDeadline')) {
+            $agentDriveFindResult->isCutByDeadline = $foundItems->isCutByDeadline;
+        }
         foreach ($foundItems->getElements() as $foundItem) {
             if ($foundItem->isTrashed || $foundItem->itemId === $rootItemId) {
                 continue;
@@ -736,12 +763,85 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             if ($extensions !== [] && ($driveExternalItem->isFolder() || !DriveNameQuery::hasOneOfExtensions((string)$driveExternalItem->displayName, $extensions))) {
                 continue;
             }
+            // the provider's type filter is coarse (`text/*`, `image/*`): the kinds are checked with the file families
+            // of our drive, so TEXT, IMAGE … mean the same files in every place
+            if (!static::matchesKindsOfItem($driveExternalItem, $agentDriveFindRequest->kinds)) {
+                continue;
+            }
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveExternalItem);
             $agentDriveFindResult->agentDriveFiles->add($agentDriveFile);
         }
         $agentDriveFindResult->continuation = $foundItems->nextPageToken !== null && $foundItems->nextPageToken !== '' ? $foundItems->nextPageToken : null;
         $agentDriveFindResult->unappliedFilters = [...$agentDriveFindResult->unappliedFilters, ...$unappliedFilters];
         return $agentDriveFindResult;
+    }
+
+    /**
+     * The filters of the request that only our drive knows (who uploaded a file, how it came in), by their `findFiles`
+     * names: a provider's drive names them as not applied
+     *
+     * @return string[]
+     */
+    public static function findRequestedOwnDriveOnlyFilters(AgentDriveFindRequest $agentDriveFindRequest): array
+    {
+        $ownDriveOnlyFilters = [];
+        if ((property_exists($agentDriveFindRequest, 'uploadedByMe') && $agentDriveFindRequest->uploadedByMe)
+            || (property_exists($agentDriveFindRequest, 'uploadedBy') && $agentDriveFindRequest->uploadedBy !== null)) {
+            $ownDriveOnlyFilters[] = 'uploadedBy';
+        }
+        if (property_exists($agentDriveFindRequest, 'origins') && $agentDriveFindRequest->origins !== []) {
+            $ownDriveOnlyFilters[] = 'origins';
+        }
+        return $ownDriveOnlyFilters;
+    }
+
+    /**
+     * Whether an item of a connected drive is of one of the kinds (empty = every kind), with the file families of our
+     * drive ({@see CloudDriveAgentDriveFileFinderService::FAMILIES_BY_KIND}, from the name and the content type): FILE
+     * every file, FOLDER every folder, a family kind the files of that family, a provider's native kind its documents
+     *
+     * @param string[] $kinds
+     */
+    public static function matchesKindsOfItem(DriveExternalItem $driveExternalItem, array $kinds): bool
+    {
+        if ($kinds === []) {
+            return true;
+        }
+        foreach ($kinds as $kind) {
+            if ($kind === AgentDriveFindRequest::KIND_FOLDER && $driveExternalItem->isFolder()) {
+                return true;
+            }
+            if ($driveExternalItem->isFolder()) {
+                continue;
+            }
+            if ($kind === AgentDriveFindRequest::KIND_FILE) {
+                return true;
+            }
+            if (in_array($kind, CloudDriveAgentDriveFileFinderService::PROVIDER_ONLY_KINDS, true)) {
+                if ($driveExternalItem->kind === static::SEARCH_TYPES_BY_KIND[$kind] || ($driveExternalItem->kind !== null && strtoupper((string)$driveExternalItem->kind) === $kind)) {
+                    return true;
+                }
+                continue;
+            }
+            if (isset(CloudDriveAgentDriveFileFinderService::FAMILIES_BY_KIND[$kind])) {
+                if ($driveExternalItem->isNativeDocument()) {
+                    // a native Google Doc, Sheet or Slides is a document, a spreadsheet, a presentation of ours
+                    $nativeKindsByKind = [
+                        AgentDriveFindRequest::KIND_DOCUMENT => AgentConnectionDriveItem::KIND_GOOGLE_DOC,
+                        AgentDriveFindRequest::KIND_SPREADSHEET => AgentConnectionDriveItem::KIND_GOOGLE_SHEET,
+                        AgentDriveFindRequest::KIND_PRESENTATION => AgentConnectionDriveItem::KIND_GOOGLE_SLIDES,
+                    ];
+                    if (isset($nativeKindsByKind[$kind]) && $driveExternalItem->kind === $nativeKindsByKind[$kind]) {
+                        return true;
+                    }
+                    continue;
+                }
+                if (in_array(DriveFileFamily::findFamily($driveExternalItem->mimeType, (string)$driveExternalItem->displayName), CloudDriveAgentDriveFileFinderService::FAMILIES_BY_KIND[$kind], true)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The identity card of an external mount: its path, the drive root, the connection and the account it reads as */

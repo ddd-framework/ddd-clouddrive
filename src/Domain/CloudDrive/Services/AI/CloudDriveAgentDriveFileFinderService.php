@@ -14,6 +14,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Entities\Drives\AgentDriveTextRanges;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
+use DDD\Domain\CloudDrive\Entities\AI\Search\DriveMountSearchPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
@@ -32,6 +33,7 @@ use DDD\Domain\CloudDrive\Services\DriveSpacesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Infrastructure\Untrusted\UnsafeNameCharacters;
@@ -100,6 +102,18 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** @var string The note of a content search whose meaning part the service skipped */
     public const string MEANING_SKIPPED_NOTE = 'meaning search skipped, found by words and names only';
 
+    /** @var string The principal key prefix of an account in the drive service (`account:7`) */
+    public const string ACCOUNT_PRINCIPAL_KEY_PREFIX = 'account:';
+
+    /** @var AgentToolCallProvenance|null The call whose side-by-side pages were received (compared by identity) */
+    protected ?AgentToolCallProvenance $receivedCallProvenance = null;
+
+    /**
+     * @var array<int, DriveNodeListPage> The pages a side-by-side search received and no mount took yet, by space id
+     *     (implementation cache of one `findFiles` call, never serialized)
+     */
+    protected array $receivedPagesBySpaceId = [];
+
     /** @var AgentToolCallProvenance|null The call whose search pages are prefetched (compared by identity) */
     protected ?AgentToolCallProvenance $prefetchCallProvenance = null;
 
@@ -128,28 +142,48 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
 
     public function findFiles(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): AgentDriveFindResult
     {
-        // `in` as a reference (`drive/<id>`) names a folder of any space: it arrives with the own drive's mount, the
-        // search runs in the mount of that folder's space (resolved like listFiles and readDocument resolve it)
+        if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
+            /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+            $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+            return $externalDriveAgentStoreService->findFiles($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+        }
+        $driveMountSearchPlan = $this->buildSearchPlan($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+        if ($driveMountSearchPlan->earlyResult !== null) {
+            return $driveMountSearchPlan->earlyResult;
+        }
+        if ($driveMountSearchPlan->agentDriveMount !== null && ExternalDriveAgentStoreService::isExternalMount($driveMountSearchPlan->agentDriveMount)) {
+            /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
+            $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
+            return $externalDriveAgentStoreService->findFiles($callProvenance, $driveMountSearchPlan->agentDriveMount, $agentDriveFindRequest);
+        }
+        return $this->buildFindResultOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan, $this->findSearchPageOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan));
+    }
+
+    /**
+     * The C3 search of one mount of ours as a plan, before the call: `in` as a reference (`drive/<id>`) names a folder
+     * of any space, so the search runs in the mount of that folder's space (an external mount's plan names that mount
+     * and nothing else); only native documents of a provider asked: the answer without a call.
+     *
+     * @throws BadRequestException|NotFoundException
+     */
+    public function buildSearchPlan(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest): DriveMountSearchPlan
+    {
+        $driveMountSearchPlan = new DriveMountSearchPlan();
         $inFolderNode = null;
         if (static::isReference($agentDriveFindRequest->pathInMount)) {
             $driveMountedNode = $this->requireReferencedFolder($callProvenance, $agentDriveMount, $agentDriveFindRequest->pathInMount);
             $agentDriveMount = $driveMountedNode->agentDriveMount;
             $inFolderNode = $driveMountedNode->driveNode;
         }
+        $driveMountSearchPlan->agentDriveMount = $agentDriveMount;
         if (ExternalDriveAgentStoreService::isExternalMount($agentDriveMount)) {
-            /** @var ExternalDriveAgentStoreService $externalDriveAgentStoreService */
-            $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
-            return $externalDriveAgentStoreService->findFiles($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+            return $driveMountSearchPlan;
         }
-        $agentDriveFindResult = new AgentDriveFindResult();
-        $agentDriveFindResult->agentDriveMount = $agentDriveMount;
-        $agentDriveFindResult->placeLine = $agentDriveMount->isOwnDrive
-            ? 'own drive' . ($agentDriveMount->title !== '' ? ' · ' . $agentDriveMount->title : '')
-            : rtrim($agentDriveMount->getPathPrefix(), '/') . ' · ' . $agentDriveMount->title . ($agentDriveMount->audienceDescription !== null ? ' · ' . $agentDriveMount->audienceDescription : '');
         $requestedKinds = $agentDriveFindRequest->kinds;
         if ($requestedKinds !== [] && array_diff($requestedKinds, static::PROVIDER_ONLY_KINDS) === []) {
             // only native documents of a provider asked: none lie here
-            return $agentDriveFindResult;
+            $driveMountSearchPlan->earlyResult = $this->buildEmptyFindResult($agentDriveMount);
+            return $driveMountSearchPlan;
         }
         $driveSpace = $this->requireSpace((int)$agentDriveMount->spaceKey);
         $limit = max(1, min(AgentDriveServiceCallsService::MAX_SEARCH_LIMIT, $agentDriveFindRequest->limit));
@@ -168,6 +202,9 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             'minSizeBytes' => $agentDriveFindRequest->minSizeBytes,
             'maxSizeBytes' => $agentDriveFindRequest->maxSizeBytes,
         ];
+        foreach ($this->buildCreationAndOriginParameters($callProvenance, $agentDriveFindRequest) as $parameterName => $parameterValue) {
+            $searchParameters[$parameterName] = $parameterValue;
+        }
         // only family kinds asked: the service filters by their families (FILE / FOLDER mixed in are filtered here)
         $familyKinds = array_values(array_intersect($requestedKinds, array_keys(static::FAMILIES_BY_KIND)));
         $families = $familyKinds !== [] && count($familyKinds) === count($requestedKinds)
@@ -194,21 +231,157 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $searchParameters['includeSystem'] = static::includesSystemNodesBelow($inFolderNode);
         $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
         $searchParameters['continuation'] = $continuation;
-        // words search the files' text, too: a service without content index answers by name and says so
-        // (`isContentSearchAvailable` false), an older service ignores the parameter
-        $searchParameters['inContent'] = $nameQuery !== '' ? true : null;
-        $driveNodeListPage = $this->findPrefetchedSearchPage($callProvenance, $agentDriveFindRequest, (int)$driveSpace->id, $nameQuery, $searchParameters);
-        if ($driveNodeListPage === null) {
-            $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace((int)$driveSpace->id, $searchParameters);
-            static::fillNodesOfItems($driveNodeListPage);
-            $this->rerankContentHits($nameQuery, $driveNodeListPage);
+        // words search the files' text, too (unless the call asks for names only): a service without content index
+        // answers by name and says so (`isContentSearchAvailable` false), an older service ignores the parameter
+        $isNamesOnly = property_exists($agentDriveFindRequest, 'inContent') && $agentDriveFindRequest->inContent === false;
+        $searchParameters['inContent'] = $nameQuery !== '' && !$isNamesOnly ? true : null;
+        $driveMountSearchPlan->driveSpaceId = (int)$driveSpace->id;
+        $driveMountSearchPlan->searchParameters = $searchParameters;
+        $driveMountSearchPlan->nameQuery = $nameQuery;
+        $driveMountSearchPlan->extensions = $extensions;
+        $driveMountSearchPlan->continuation = $continuation;
+        $driveMountSearchPlan->limit = $limit;
+        return $driveMountSearchPlan;
+    }
+
+    /**
+     * The C3 filters of the created window, the uploader and the origin (ddd-agents with
+     * `AgentDriveFindRequest::$createdSince`; with an older one none): `uploadedBy` `me` is the acting account's
+     * principal key (`account:<id>`)
+     *
+     * @return array<string, mixed>
+     */
+    protected function buildCreationAndOriginParameters(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest): array
+    {
+        if (!property_exists($agentDriveFindRequest, 'createdSince')) {
+            return [];
         }
+        $parameters = [
+            'createdFrom' => $agentDriveFindRequest->createdSince?->format('Y-m-d'),
+            'createdTo' => $agentDriveFindRequest->createdUntil?->format('Y-m-d'),
+            'origin' => $agentDriveFindRequest->origins !== [] ? implode(',', $agentDriveFindRequest->origins) : null,
+        ];
+        $uploaderPrincipalKey = $agentDriveFindRequest->uploadedBy;
+        if ($agentDriveFindRequest->uploadedByMe) {
+            $authAccountId = AuthService::instance()->getAccount()?->id;
+            $actingAccountId = $callProvenance->getConversationOwnerAccountIdOrAuthAccountId($authAccountId !== null ? (int)$authAccountId : null);
+            if ($actingAccountId === null) {
+                throw new BadRequestException('uploadedBy `me` needs the account of this call, and there is none.');
+            }
+            $uploaderPrincipalKey = static::ACCOUNT_PRINCIPAL_KEY_PREFIX . $actingAccountId;
+        }
+        $parameters['uploadedBy'] = $uploaderPrincipalKey;
+        return array_filter($parameters, static fn(mixed $parameterValue): bool => $parameterValue !== null);
+    }
+
+    /** The answer of a mount without a hit and without a call */
+    protected function buildEmptyFindResult(AgentDriveMount $agentDriveMount): AgentDriveFindResult
+    {
+        $agentDriveFindResult = new AgentDriveFindResult();
+        $agentDriveFindResult->agentDriveMount = $agentDriveMount;
+        $agentDriveFindResult->placeLine = static::buildPlaceLineOfMount($agentDriveMount);
+        return $agentDriveFindResult;
+    }
+
+    /** The identity line of a mount of ours: `own drive · <title>`, else its path, title and audience */
+    public static function buildPlaceLineOfMount(AgentDriveMount $agentDriveMount): string
+    {
+        return $agentDriveMount->isOwnDrive
+            ? 'own drive' . ($agentDriveMount->title !== '' ? ' · ' . $agentDriveMount->title : '')
+            : rtrim($agentDriveMount->getPathPrefix(), '/') . ' · ' . $agentDriveMount->title . ($agentDriveMount->audienceDescription !== null ? ' · ' . $agentDriveMount->audienceDescription : '');
+    }
+
+    /**
+     * The C3 page of a plan: the page a side-by-side search received for this space ({@see acceptReceivedPages()},
+     * reranked here), the page of a joint search of every space of the call ({@see findPrefetchedSearchPage()}), else
+     * the service's answer to the call now
+     */
+    protected function findSearchPageOfPlan(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest, DriveMountSearchPlan $driveMountSearchPlan): DriveNodeListPage
+    {
+        $driveNodeListPage = $this->takeReceivedSearchPage($callProvenance, $driveMountSearchPlan->driveSpaceId);
+        if ($driveNodeListPage !== null) {
+            $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
+            return $driveNodeListPage;
+        }
+        $driveNodeListPage = $this->findPrefetchedSearchPage($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->nameQuery, $driveMountSearchPlan->searchParameters);
+        if ($driveNodeListPage === null) {
+            $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->searchParameters);
+            static::fillNodesOfItems($driveNodeListPage);
+            $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
+        }
+        return $driveNodeListPage;
+    }
+
+    /**
+     * The pages a side-by-side search of the call received for spaces of ours (ddd-agents' `findFiles` over several
+     * places, through Argus): each is taken once by the mount's {@see findFiles()} of the same call
+     *
+     * @param array<int, DriveNodeListPage> $driveNodeListPagesBySpaceId method-local map of the caller
+     */
+    public function acceptReceivedPages(AgentToolCallProvenance $callProvenance, array $driveNodeListPagesBySpaceId): void
+    {
+        if ($this->receivedCallProvenance !== $callProvenance) {
+            $this->receivedPagesBySpaceId = [];
+        }
+        $this->receivedCallProvenance = $callProvenance;
+        foreach ($driveNodeListPagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
+            $this->receivedPagesBySpaceId[(int)$driveSpaceId] = $driveNodeListPage;
+        }
+    }
+
+    /**
+     * The pages a side-by-side search received for every space of a search over every mount by words, ranked once
+     * together as {@see prefetchSearchPagesOfMounts()} does; each mount's {@see findFiles()} then takes its page cut to
+     * its limit ({@see findPrefetchedSearchPage()})
+     *
+     * @param array<int, DriveNodeListPage> $driveNodeListPagesBySpaceId method-local map of the caller
+     * @param array<string, mixed> $searchParameters the parameters of the searches (one of them)
+     */
+    public function acceptJointlyRankedPages(AgentToolCallProvenance $callProvenance, array $driveNodeListPagesBySpaceId, string $nameQuery, array $searchParameters): void
+    {
+        $this->resetPrefetch();
+        foreach ($driveNodeListPagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
+            $this->prefetchedPagesBySpaceId[(int)$driveSpaceId] = $driveNodeListPage;
+        }
+        $this->rerankPrefetchedPages($nameQuery);
+        $this->prefetchCallProvenance = $callProvenance;
+        $this->prefetchKey = static::buildPrefetchKey($searchParameters);
+    }
+
+    /** The received page of the space for this call, taken once; null when none */
+    protected function takeReceivedSearchPage(AgentToolCallProvenance $callProvenance, int $driveSpaceId): ?DriveNodeListPage
+    {
+        if ($this->receivedCallProvenance !== $callProvenance || !isset($this->receivedPagesBySpaceId[$driveSpaceId])) {
+            return null;
+        }
+        $driveNodeListPage = $this->receivedPagesBySpaceId[$driveSpaceId];
+        unset($this->receivedPagesBySpaceId[$driveSpaceId]);
+        return $driveNodeListPage;
+    }
+
+    /**
+     * The result of a plan from its C3 page: kinds, tags and extensions filtered here, the stem matches of a name
+     * merged, weak content hits left out and counted, passage hits first, the notes beside the place line
+     *
+     * @throws NotFoundException no hit is left, but notes are ({@see applySearchNotes()})
+     */
+    public function buildFindResultOfPlan(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest, DriveMountSearchPlan $driveMountSearchPlan, DriveNodeListPage $driveNodeListPage): AgentDriveFindResult
+    {
+        $agentDriveMount = $driveMountSearchPlan->agentDriveMount;
+        $agentDriveFindResult = $this->buildEmptyFindResult($agentDriveMount);
+        $requestedKinds = $agentDriveFindRequest->kinds;
+        $searchParameters = $driveMountSearchPlan->searchParameters;
+        $nameQuery = $driveMountSearchPlan->nameQuery;
+        $extensions = $driveMountSearchPlan->extensions;
+        $continuation = $driveMountSearchPlan->continuation;
+        $limit = $driveMountSearchPlan->limit;
+        $driveSpaceId = $driveMountSearchPlan->driveSpaceId;
         $foundNodes = $driveNodeListPage->driveNodes;
         $nextContinuation = $driveNodeListPage->nextContinuation;
         $hitNodes = $foundNodes;
         $driveNameQuery = DriveNameQuery::fromQuery($nameQuery);
         if ($continuation === null && $foundNodes->count() < $limit && $driveNameQuery->hasStemWord() && !$driveNodeListPage->isContentSearchAvailable) {
-            $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates((int)$driveSpace->id, $searchParameters, $driveNameQuery), $driveNameQuery, $limit);
+            $hitNodes = static::mergeStemHits($foundNodes, $this->findStemCandidates($driveSpaceId, $searchParameters, $driveNameQuery), $driveNameQuery, $limit);
         }
         $itemsByNodeId = [];
         foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
@@ -670,6 +843,8 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** Forgets the prefetched pages of an earlier call */
     protected function resetPrefetch(): void
     {
+        $this->receivedCallProvenance = null;
+        $this->receivedPagesBySpaceId = [];
         $this->prefetchCallProvenance = null;
         $this->prefetchKey = null;
         $this->prefetchedPagesBySpaceId = [];

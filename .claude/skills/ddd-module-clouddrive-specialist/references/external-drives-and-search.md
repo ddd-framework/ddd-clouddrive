@@ -265,11 +265,15 @@ the service applies the filters.
 
 `CloudDriveControllerTrait::searchDriveNodesAcrossSpaces()` → `DriveSearchService::searchReadableSpaces()`: every space
 of ours the caller reads (space rights and audience; at most `DriveSearchService::MAX_SPACES` = 500, more set
-`isCut`), optionally only `spaceIds`, in one call of the service's search, offset pages (`DEFAULT_LIMIT` 50,
+`isCut`), optionally only `spaceIds` (narrows, never widens), in one call of the service's search, offset pages (`DEFAULT_LIMIT` 50,
 `MAX_LIMIT` 200); the client fills the people's names. External spaces never: the screen searches each usable connected drive through
 its own route. No words and no filter is a 400. The service answers a `DriveSearchResult` (hits as the file manager draws them, how to go on, what the search applied,
 which set filters it did not). Answer: `items` (each with `driveSpaceId`), `nextContinuation`,
 `supportedSearchFilters`, `unsupportedFilters`, `isCut`, `isContentSearchAvailable`, `isMeaningSearchAvailable`.
+The filters of one space's search also apply here (`DriveCrossSpaceSearchGetRequestDto`): `createdFrom`, `createdTo`,
+`uploadedBy` (a principal key), `createdByMe`, `origin` (UPLOAD, AGENT, COPY, IMPORT, MIGRATED), passed to the service
+(a drive server with the created window, uploader and origin in its cross-space and content search; an older one
+names them in `unsupportedFilters` or ignores them).
 
 ## Content search of our spaces (`inContent=true`)
 

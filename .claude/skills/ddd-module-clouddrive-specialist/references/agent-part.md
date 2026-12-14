@@ -170,6 +170,30 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
+**Side by side through Argus** (ddd-agents' `findFiles` over several places, port `AgentDriveMountSearchLoader`):
+`CloudDriveAgentDriveMountSearchLoaderService` (a service only beside a ddd-agents
+with the port, `CloudDriveModule::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS`) prepares the C3 call of a mount of ours as one
+request: the finder's plan (`CloudDriveAgentDriveFileFinderService::buildSearchPlan()` → `DriveMountSearchPlan`), the
+request with the credential, a fresh call context, the client's extra headers, timeout and a gateway's client
+certificate (`DriveServiceClient::prepareJsonRequest()` → `DrivePreparedRequest`, counted against the request budget).
+ddd-agents sends it through Argus; an external mount gets no request (searched in this process). The answers
+(`DriveServiceClient::buildJsonResponseOfAttemptAnswer()`) become pages of the finder: a first search by words over
+every mount is ranked together once (`CloudDriveAgentDriveMountSearchLoaderService::areRankedTogether()`,
+`CloudDriveAgentDriveFileFinderService::acceptJointlyRankedPages()`), any other page per mount
+(`CloudDriveAgentDriveFileFinderService::acceptReceivedPages()`); the mount's `findFiles()` takes its page (`findSearchPageOfPlan()`), and a failed answer is
+searched again the client's way (retries, its exception), as in `requestJsonSideBySide()`.
+`CloudDriveAgentDriveFileFinderService::buildFindResultOfPlan()` builds the result from a page;
+`CloudDriveAgentDriveFileFinderService::buildPlaceLineOfMount()` is the place line. The filters `createdSince` / `createdUntil`, `uploadedBy` (`me` = the
+acting account, `CloudDriveAgentDriveFileFinderService::ACCOUNT_PRINCIPAL_KEY_PREFIX`) and `origins` go to C3 as `createdFrom`, `createdTo`, `uploadedBy`,
+`origin`; `inContent` false searches names only.
+
+**Connected drives** in `findFiles`: their mounts carry `AgentDriveMount::$isConnectedDrive` (kept out of the source
+`own`); the kinds are checked with our file families (`ExternalDriveAgentStoreService::matchesKindsOfItem()`: TEXT is
+TEXT and CODE, an SVG is VECTOR, a native Google Doc is a DOCUMENT); `uploadedBy` and `origins` are named as not applied
+(`ExternalDriveAgentStoreService::findRequestedOwnDriveOnlyFilters()`); the created window goes to the provider where
+it takes it; with a deadline (`AgentDriveFindRequest::$searchDeadlineHr`) the walk over the provider stops there and the
+result says so (`AgentDriveFindResult::$isCutByDeadline`).
+
 **System folders** (`work/`: the sandbox's scratch of every conversation, expires, not malware-scanned; `.agent/`: the
 agent's hidden material such as saved web pages, scanned; the service's `systemFolders` with `expiryDays`
 and `scan` decide the lifetime and the scan, never a number in a text: see "Storage facts"; a file moved out of one becomes an ordinary file, and what was never scanned is scanned first, pending

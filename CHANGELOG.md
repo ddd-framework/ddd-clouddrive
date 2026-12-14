@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### findFiles over several places side by side, filters, connected-drive kinds
+
+- **feat: the search of a mount of ours goes out through Argus beside the other places** when ddd-agents' `findFiles`
+  searches several places (ddd-agents with the port `AgentDriveMountSearchLoader`):
+  `CloudDriveAgentDriveMountSearchLoaderService` prepares the C3 call (`DriveServiceClient::prepareJsonRequest()`,
+  `DrivePreparedRequest`: credential, a fresh call context, extra headers, timeout, client certificate) and reads the
+  answer back (`buildJsonResponseOfAttemptAnswer()`); the pages of a first search by words over every mount are ranked
+  together once, a failed answer is searched again the client's way. The finder is split into a plan and a result
+  (`CloudDriveAgentDriveFileFinderService::buildSearchPlan()`, `DriveMountSearchPlan`, `buildFindResultOfPlan()`).
+- **feat: `findFiles` filters by created window, uploader and origin** (`createdSince`/`createdUntil` → `createdFrom`/
+  `createdTo`, `uploadedBy` `me` = the acting account's `account:<id>`, `origins` → `origin`) and searches names only
+  with `inContent` false.
+- **fix: `kinds` applies on a connected drive with our file families** (`ExternalDriveAgentStoreService::matchesKindsOfItem()`):
+  `TEXT` no longer answers SVG pictures (family VECTOR) of a Google Drive; a native Google Doc counts as a DOCUMENT.
+  A connected drive names `uploadedBy` and `origins` as not applied, passes the created window to the provider, marks
+  its mounts `isConnectedDrive` and stops its walk at the deadline of a search over several places (the answer names
+  the place as not searched completely).
+- **feat: the cross-space `GET /search` takes `createdFrom`, `createdTo`, `uploadedBy`, `createdByMe` and `origin`**
+  (passed to the drive server; one with the created window, uploader and origin in its cross-space and content search
+  applies them).
+- Host notes: no new setting here; the agent's settings are in ddd-agents (`AI.drives.findFiles.defaultSources`,
+  `AI.drives.findFiles.mountDeadlineSeconds`). A content hit's line now comes with the line of the found word
+  (ddd-agents reads `matchedLine` and the passage's marks, which this client already passes on).
+
 ## 2.19.0 (2026-12-14)
 
 ### Added

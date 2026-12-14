@@ -41,6 +41,26 @@ class DriveCrossSpaceSearchGetRequestDto extends RequestDto
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?string $changedUntil = null;
 
+    /** @var string|null Created on or after this day (`Y-m-d`); a drive service before the created range in its search ignores it */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $createdFrom = null;
+
+    /** @var string|null Created on or before this day (`Y-m-d`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $createdTo = null;
+
+    /** @var string|null Only what this principal created (uploaded): a `principalKey` of the uploaders route (e.g. `account:7`) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $uploadedBy = null;
+
+    /** @var bool|null Only what the caller created (uploaded) */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?bool $createdByMe = null;
+
+    /** @var string|null Only files of these node origins, one or a comma list: UPLOAD, AGENT, COPY, IMPORT, MIGRATED (an unknown value answers 400); folders are then left out */
+    #[Parameter(in: Parameter::QUERY, required: false)]
+    public ?string $origin = null;
+
     /** @var int|null Files of at least this many bytes */
     #[Parameter(in: Parameter::QUERY, required: false)]
     public ?int $minSizeBytes = null;
