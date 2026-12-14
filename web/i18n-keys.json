@@ -257,6 +257,24 @@
       "hint": "Drive screen, head of a World space: screen-reader name of the switch between the World's spaces (Internal / Shared with partners); %name% is the World. German: „Bereich von %name%“."
     },
     {
+      "key": "Being checked – the download starts by itself__drive-content-check",
+      "text": "Being checked – the download starts by itself",
+      "context": "drive-content-check",
+      "files": [
+        "screen/externalDriveContent.ts"
+      ],
+      "hint": "Drive screen of a connected drive (e.g. Google Drive): loading notice with a spinner while the drive's malware check of a file the person wants to download runs; the download then starts on its own. Plain and calm, no error tone. German: \"Wird geprüft – der Download startet von selbst\"."
+    },
+    {
+      "key": "Being checked – the preview opens by itself__drive-content-check",
+      "text": "Being checked – the preview opens by itself",
+      "context": "drive-content-check",
+      "files": [
+        "screen/externalDriveContent.ts"
+      ],
+      "hint": "Drive screen of a connected drive (e.g. Google Drive): loading notice with a spinner while the drive's malware check of a file the person just opened runs (the first open fetches the file and checks it, which takes a few seconds); the preview then opens on its own. Plain and calm, no error tone. German: \"Wird geprüft – die Vorschau öffnet sich von selbst\"."
+    },
+    {
       "key": "Being checked__drive-card-state",
       "text": "Being checked",
       "context": "drive-card-state",
@@ -1280,6 +1298,15 @@
       "hint": "Drive screen, connected drive: sentence in the confirmation before a rename or a move; %provider% is the product name (Google Drive). German: \"Die Änderung erfolgt direkt in %provider%.\""
     },
     {
+      "key": "The check of “%name%” takes longer than usual. Try again in a few minutes.__drive-content-check",
+      "text": "The check of “%name%” takes longer than usual. Try again in a few minutes.",
+      "context": "drive-content-check",
+      "files": [
+        "screen/externalDriveContent.ts"
+      ],
+      "hint": "Drive screen of a connected drive: error after about two minutes of waiting for the malware check of a file the person opened or downloads; %name% is the file name. German: \"Die Prüfung von „%name%“ dauert länger als üblich. Versuchen Sie es in ein paar Minuten erneut.\""
+    },
+    {
       "key": "The connected account may no longer open this folder. Nothing was deleted here.",
       "text": "The connected account may no longer open this folder. Nothing was deleted here.",
       "files": [
@@ -1359,6 +1386,15 @@
         "screen/driveFileActions.ts"
       ],
       "hint": "Drive screen, notice after \"Copy to …\" into another space: the copied files are scanned for malware in the target space first and can be opened only once they are released. German: „Die Kopien werden im Ziel erst geprüft und lassen sich öffnen, sobald sie freigegeben sind.“"
+    },
+    {
+      "key": "The drive answered without a content link.__drive-content-check",
+      "text": "The drive answered without a content link.",
+      "context": "drive-content-check",
+      "files": [
+        "screen/externalDriveContent.ts"
+      ],
+      "hint": "Drive screen of a connected drive: rare error when the server answered the request to open or download a file without the link to its content (an integration fault). German: \"Das Laufwerk hat ohne Link zum Inhalt geantwortet.\""
     },
     {
       "key": "The drive answered without the file.",
@@ -1651,12 +1687,48 @@
       "hint": "Drive screen: shown to developers when the server's drive module is too old for this screen; keep the package name and version as they are."
     },
     {
+      "key": "This file cannot be opened yet: its malware check could not run. It is checked again later.__drive-reason",
+      "text": "This file cannot be opened yet: its malware check could not run. It is checked again later.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen of a connected drive: error text in the preview or after Download when the drive's malware check of the file could not run (reason CONTENT_SCAN_FAILED); the drive repeats the check later by itself. German: \"Diese Datei kann noch nicht geöffnet werden: Ihre Schadsoftware-Prüfung konnte nicht laufen. Sie wird später erneut geprüft.\""
+    },
+    {
+      "key": "This file cannot be opened: it was blocked by the malware check or the type rules.__drive-reason",
+      "text": "This file cannot be opened: it was blocked by the malware check or the type rules.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen of a connected drive: error text in the preview or after Download when the drive blocked the file (its type is not allowed, or it is too large for the malware check; reason CONTENT_BLOCKED). German: \"Diese Datei kann nicht geöffnet werden: Sie wurde von der Schadsoftware-Prüfung oder den Dateityp-Regeln gesperrt.\""
+    },
+    {
+      "key": "This file cannot be opened: the malware check found malware in it.__drive-reason",
+      "text": "This file cannot be opened: the malware check found malware in it.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen of a connected drive: error text in the preview or after Download when the drive's malware check found malware in the file (reason CONTENT_INFECTED); it can never be opened here. German: \"Diese Datei kann nicht geöffnet werden: Die Prüfung hat Schadsoftware darin gefunden.\""
+    },
+    {
       "key": "This file is not available. It was removed, or you may not open it.",
       "text": "This file is not available. It was removed, or you may not open it.",
       "files": [
         "canvas/CloudDriveFileCanvasBody.tsx"
       ],
       "hint": "File canvas beside the agent chat: the drive file no longer exists, is a folder, or the reader has no right to it."
+    },
+    {
+      "key": "This file is still being checked for malware. Try again in a moment.__drive-reason",
+      "text": "This file is still being checked for malware. Try again in a moment.",
+      "context": "drive-reason",
+      "files": [
+        "screen/driveReasonTexts.ts"
+      ],
+      "hint": "Drive screen of a connected drive: error text when a file cannot be opened yet because the drive's malware check of it is still running (reason SCAN_PENDING). German: \"Diese Datei wird noch auf Schadsoftware geprüft. Versuchen Sie es gleich noch einmal.\""
     },
     {
       "key": "This folder is not available. It was removed, or you may not open it.",

@@ -33,10 +33,10 @@ use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Modules\CloudDrive\CloudDriveModule;
-use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveContentGrantResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalChildrenGetResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentPostRequestDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyFromDriveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveRequestDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalCopyToDriveResponseDto;
@@ -280,7 +280,10 @@ trait CloudDriveExternalControllerTrait
      * A short-lived content URL of an item: DOWNLOAD (the original as an attachment; a Google Doc, Sheet or Slides as
      * its PDF export) or INLINE (a preview; a native document as its text view). The bytes are fetched from the
      * provider once per revision, scanned, and served by the backend; the URL holds a signed token and every fetch
-     * checks the account's reach, the item's place in the released folders and its revision again.
+     * checks the account's reach, the item's place in the released folders and its revision again. `state` READY
+     * carries the grant; PENDING (`reasonCode` SCAN_PENDING) means the malware scan of the fetched bytes still runs:
+     * ask again after `retryAfterSeconds` (no new provider download). A blocked file answers 400 with `reasonCode`
+     * CONTENT_INFECTED, CONTENT_BLOCKED or CONTENT_SCAN_FAILED.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -289,13 +292,11 @@ trait CloudDriveExternalControllerTrait
      */
     #[Post('/items/{driveExternalItemId}/content')]
     #[Summary('DriveExternalItem Content')]
-    public function createExternalDriveItemContent(DriveExternalContentPostRequestDto $requestDto): DriveContentGrantResponseDto
+    public function createExternalDriveItemContent(DriveExternalContentPostRequestDto $requestDto): DriveExternalContentResponseDto
     {
         $accountId = $this->prepareCloudDriveExternalAction();
         $purpose = strtoupper((string)($requestDto->purpose ?? DriveContentGrant::PURPOSE_DOWNLOAD));
-        $responseDto = new DriveContentGrantResponseDto();
-        $responseDto->grant = $this->getExternalDriveAdminService()->createContentGrant($requestDto->driveExternalItemId, $accountId, $purpose);
-        return $responseDto;
+        return DriveExternalContentResponseDto::fromAnswer($this->getExternalDriveAdminService()->requestContentGrant($requestDto->driveExternalItemId, $accountId, $purpose));
     }
 
     /**

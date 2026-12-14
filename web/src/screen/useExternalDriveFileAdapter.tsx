@@ -21,12 +21,13 @@ import type {
   FolderView,
 } from '@mgamadeus/ddd-admin-ui/files';
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import { formatDateTime, useConfirm } from '@mgamadeus/ddd-admin-ui/logic';
+import { formatDateTime, notify, useConfirm } from '@mgamadeus/ddd-admin-ui/logic';
 import type { ApiQueryHook } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import type { CloudDriveApi } from '../api.ts';
 import { ExternalDriveCopyDialog, ExternalDriveOpenDialog } from './ExternalDriveDialogs.tsx';
 import { externalDriveListFailureOf, externalDriveReasonCodeOf, isExternalDriveItemGone, isExternalDrivePlaceReason } from './externalDriveFailures.ts';
 import { buildExternalDriveFileActions, type ExternalDriveFileActionTriggers } from './externalDriveActions.ts';
+import type { ExternalContentCheckAnnouncer } from './externalDriveContent.ts';
 import {
   EXTERNAL_DRIVE_SEARCH_PAGE_SIZE,
   type ExternalDriveItemFact,
@@ -456,6 +457,14 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
     };
   };
 
+  // while the drive checks a file the person opened or downloads: a loading notice (spinner) with the plain line, one
+  // per file and purpose (a repeated question replaces it), closed when the preview opens, the download starts or it fails
+  const announceExternalContentCheck: ExternalContentCheckAnnouncer = notice => {
+    const noticeId = `drive-content-check:${notice.driveExternalItemId}:${notice.purpose}`;
+    notify.loading(notice.text, { id: noticeId, description: notice.fileName });
+    return () => notify.dismiss(noticeId);
+  };
+
   const useActions = (): FileManagerActions => {
     const space = useSpaceItem(spaceId);
     const confirm = useConfirm();
@@ -494,6 +503,7 @@ export const createExternalDriveFileAdapter = (api: CloudDriveApi, spaceId: numb
           itemFacts,
           confirm,
           onChanged: writeCounter.bump,
+          announceContentCheck: announceExternalContentCheck,
         }),
       [rootNodeId, confirm, reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder, moveItems, copyItems, trashItemsBulk, createArchive]
     );

@@ -47,6 +47,7 @@ use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalConnectionListItem;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentAnswer;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentDelivery;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalConnectionListItems;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
@@ -71,6 +72,7 @@ use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaces;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalAccessDeniedAtProviderException;
+use DDD\Domain\CloudDrive\Exceptions\DriveExternalContentNotReleasedException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalNotFoundAtProviderException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalProviderUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
@@ -1310,6 +1312,39 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
      */
     public function createContentGrant(int $driveExternalItemId, int $accountId, string $purpose = DriveContentGrant::PURPOSE_DOWNLOAD): DriveContentGrant
     {
+        $driveExternalContentAnswer = $this->requestContentGrant($driveExternalItemId, $accountId, $purpose);
+        if (!$driveExternalContentAnswer->isReady()) {
+            $driveExternalItem = $this->requireItem($driveExternalItemId);
+            $exception = DriveExternalContentNotReleasedException::forReason(
+                DriveExternalContentNotReleasedException::REASON_SCAN_PENDING,
+                sprintf('"%s" is still being checked for malware; ask again in a few seconds.', (string)$driveExternalItem->displayName),
+                null,
+                (int)$driveExternalItem->driveSpaceId,
+                (int)$driveExternalItem->id
+            );
+            $exception->retryAfterSeconds = $driveExternalContentAnswer->retryAfterSeconds;
+            throw $exception;
+        }
+        return $driveExternalContentAnswer->grant;
+    }
+
+    /**
+     * {@see createContentGrant()} that answers a running malware scan as a state instead of an error: READY with the
+     * content URL, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` from {@see getContentScanRetryAfterSeconds()})
+     * while the drive's intake still scans the bytes fetched at the first call. A repeated call during the scan reads
+     * the blob's state only: the bytes are fetched from the provider once per revision and format
+     * ({@see ExternalDriveContentService::findOrStartMaterialization()}). A blocked file or one whose scan could not
+     * run is refused with {@see DriveExternalContentNotReleasedException} (`CONTENT_INFECTED`, `CONTENT_BLOCKED`,
+     * `CONTENT_SCAN_FAILED`).
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException a folder, a native type without a view
+     * @throws DriveExternalContentNotReleasedException a blocked or unscanned file
+     * @throws InternalErrorException
+     */
+    public function requestContentGrant(int $driveExternalItemId, int $accountId, string $purpose = DriveContentGrant::PURPOSE_DOWNLOAD): DriveExternalContentAnswer
+    {
         if (!in_array($purpose, static::CONTENT_PURPOSES, true)) {
             throw new BadRequestException('Content of an external drive is granted for DOWNLOAD or INLINE.');
         }
@@ -1320,10 +1355,23 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         $format = $purpose === DriveContentGrant::PURPOSE_DOWNLOAD && in_array((string)$driveExternalItem->kind, static::KINDS_WITH_PDF_EXPORT, true)
             ? DriveExternalRendition::FORMAT_PDF
             : $viewFormat;
-        $driveExternalRendition = $this->getContentService()->materializeAs($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        $driveExternalMaterialization = $this->getContentService()->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        if ($driveExternalMaterialization->isScanPending()) {
+            return DriveExternalContentAnswer::scanPending($this->getContentScanRetryAfterSeconds());
+        }
+        if (!$driveExternalMaterialization->isReleased()) {
+            throw DriveExternalContentNotReleasedException::forItemAndBlob($driveExternalItem, $driveExternalMaterialization->driveBlob, (int)$driveReach->agentConnection->id);
+        }
+        $driveExternalRendition = $driveExternalMaterialization->driveExternalRendition;
         $driveExternalItem = $this->requireItem($driveExternalItemId);
         $driveContentDelivery = $this->buildContentDelivery($driveExternalItem, $driveExternalRendition, $purpose, false);
-        return $this->buildContentGrant($driveExternalItem, $driveExternalRendition, $driveContentDelivery, $accountId, false);
+        return DriveExternalContentAnswer::ready($this->buildContentGrant($driveExternalItem, $driveExternalRendition, $driveContentDelivery, $accountId, false));
+    }
+
+    /** After how many seconds the screen asks again for content whose malware scan still runs (the answer's `retryAfterSeconds`) */
+    protected function getContentScanRetryAfterSeconds(): int
+    {
+        return ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS;
     }
 
     /**

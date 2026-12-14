@@ -39,15 +39,28 @@ const DRIVE_REASON_TEXTS: Readonly<Record<string, string>> = {
   NAME_UNSAFE_CHARACTERS: m('The name contains invisible or control characters. Please choose another name.', { context: 'drive-reason' }),
   // a write into a place of a connected drive its owner set to read only (403 of the file manager and of the gate)
   PLACE_READ_ONLY: m('This place is set to read only: nothing can be uploaded, created, copied into, renamed, moved or deleted here.', { context: 'drive-reason' }),
+  // a file of a connected drive the drive's malware check did not release (400 of its content route)
+  SCAN_PENDING: m('This file is still being checked for malware. Try again in a moment.', { context: 'drive-reason' }),
+  CONTENT_INFECTED: m('This file cannot be opened: the malware check found malware in it.', { context: 'drive-reason' }),
+  CONTENT_BLOCKED: m('This file cannot be opened: it was blocked by the malware check or the type rules.', { context: 'drive-reason' }),
+  CONTENT_SCAN_FAILED: m('This file cannot be opened yet: its malware check could not run. It is checked again later.', { context: 'drive-reason' }),
 };
 
 /**
  * The codes of a refused request whose text the screen shows instead of the server's sentence: a name with invisible
- * characters (400; rename, new folder, upload and "Copy to" in our spaces and in connected drives) and a write into a
+ * characters (400; rename, new folder, upload and "Copy to" in our spaces and in connected drives), a write into a
  * place of a connected drive set to read only (403 `PLACE_READ_ONLY`: new folder, upload, copy into, rename, move,
- * trash).
+ * trash) and a file of a connected drive the malware check did not release (400 of the content route: preview and
+ * download).
  */
-const DRIVE_REFUSAL_REASON_CODES: ReadonlySet<string> = new Set(['NAME_UNSAFE_CHARACTERS', 'PLACE_READ_ONLY']);
+const DRIVE_REFUSAL_REASON_CODES: ReadonlySet<string> = new Set([
+  'NAME_UNSAFE_CHARACTERS',
+  'PLACE_READ_ONLY',
+  'SCAN_PENDING',
+  'CONTENT_INFECTED',
+  'CONTENT_BLOCKED',
+  'CONTENT_SCAN_FAILED',
+]);
 
 /** The text of a write into a place of a connected drive set to read only (`PLACE_READ_ONLY`), in the person's language. */
 export const drivePlaceReadOnlyText = (): string => driveReasonTextOf('PLACE_READ_ONLY', null);

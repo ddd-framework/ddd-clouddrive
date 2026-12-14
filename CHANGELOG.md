@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- **fix: the first open of a connected drive's file is a waiting state, not an error.** With a drive service that
+  scans in its queue, `POST …/external/items/{id}/content` threw 400 `"X.pdf" was not released by the intake
+  (PENDING)` and every later open fetched the file from the provider again. Now the route answers 200 with
+  `DriveExternalContentResponseDto`: `state` READY with `grant`, or PENDING with `reasonCode` SCAN_PENDING and
+  `retryAfterSeconds` (also the `Retry-After` header). The rendition row of the first fetch is kept by item, provider
+  revision and format while its blob is in the scan (`ExternalDriveContentService::findOrStartMaterialization()`,
+  `DriveExternalMaterialization`), so a repeated open reads the blob's state only and never downloads the bytes again.
+  The malware scan itself is unchanged.
+- **fix: a blocked file is refused with a readable reason code.** `DriveExternalContentNotReleasedException` (400,
+  the refusal shape of connected drives plus `stateReasonCode`, `retryAfterSeconds`): `CONTENT_INFECTED`,
+  `CONTENT_BLOCKED`, `CONTENT_SCAN_FAILED` (and `SCAN_PENDING` from `createContentGrant()` and `materializeAs()`, which
+  keep throwing for agent reads, ZIPs and copies); the sentence never names the raw blob state.
+- **feat (web): the drive screen waits for the check by itself.** `getDownload` of the connected-drive adapter asks
+  again after `retryAfterSeconds` (bounded to about two minutes, `requestExternalDriveContentGrant()`), shows a
+  loading notice "Being checked – the preview opens by itself" / "Being checked – the download starts by itself",
+  then opens the preview or starts the download; blocked files show their reason in the reader's language.
+- Additive API: `ExternalDriveAdminService::requestContentGrant()`, `DriveExternalContentAnswer`,
+  `DriveExternalContentResponseDto` (the route's return type; the OpenAPI schema gains `state`, `reasonCode`,
+  `retryAfterSeconds`, `grant` becomes optional), web type `DriveExternalContentResponse` (the hook
+  `useExternalDriveContentMutation` answers it; code that read `grant` directly checks `state` first),
+  `ExternalDriveFileActionContext::announceContentCheck` / `waitForContentCheck`.
+- **Host notes:** update the Composer and the npm package together (an older screen reads a PENDING answer as a
+  missing link). New text keys to translate (`web/i18n-keys.json`, each with a translator hint):
+  `Being checked – the preview opens by itself__drive-content-check`,
+  `Being checked – the download starts by itself__drive-content-check`,
+  `The check of “%name%” takes longer than usual. Try again in a few minutes.__drive-content-check`,
+  `The drive answered without a content link.__drive-content-check`, and with context `drive-reason`:
+  `This file is still being checked for malware. Try again in a moment.`,
+  `This file cannot be opened: the malware check found malware in it.`,
+  `This file cannot be opened: it was blocked by the malware check or the type rules.`,
+  `This file cannot be opened yet: its malware check could not run. It is checked again later.` New server message
+  texts in `i18n/server-messages.json`. No schema change.
+
 ## 2.20.1 (2026-12-14)
 
 - **feat: `findFiles` over many spaces of ours sends ONE request.** With ddd-agents 2.25.2+ (port

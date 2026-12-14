@@ -9,6 +9,7 @@ import type { CloudDriveApi } from '../api.ts';
 import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
 import { drivePlaceReadOnlyText, driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
+import { type ExternalContentCheckAnnouncer, requestExternalDriveContentGrant } from './externalDriveContent.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
 import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
@@ -57,6 +58,13 @@ export interface ExternalDriveFileActionContext {
   getPlaceLine?: () => string;
   /** Facts of the items the lists showed, by mirror item id. */
   itemFacts: Map<number, ExternalDriveItemFact>;
+  /**
+   * Shows that the drive still checks a file the person opened or downloads (a loading notice with the line of
+   * `notice.text`); answers the function that ends it. Absent = nothing is shown while the screen waits.
+   */
+  announceContentCheck?: ExternalContentCheckAnnouncer;
+  /** Waits between two questions while a check runs (tests); default a timer. */
+  waitForContentCheck?: (ms: number) => Promise<void>;
   /** Asks the person (`useConfirm()` of the host's provider); resolves `false` when declined. */
   confirm: (options: ConfirmOptions) => Promise<boolean>;
   /** A write went through: lists that were read page by page are read again. */
@@ -179,7 +187,7 @@ export const externalDriveDeleteConfirmOf = (options: ConfirmOptions, providerNa
 export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionTriggers, context: ExternalDriveFileActionContext): FileManagerActions => {
   const { reserveUpload, putUploadContent, putUploadPart, completeUpload, requestContent, requestRendition, moveItem, trashItem, createFolder, moveItems, copyItems, trashItemsBulk, createArchive } =
     triggers;
-  const { spaceId, rootNodeId, getSpaceRights, getProviderName, getPlaceLine, itemFacts, confirm, onChanged } = context;
+  const { spaceId, rootNodeId, getSpaceRights, getProviderName, getPlaceLine, itemFacts, confirm, onChanged, announceContentCheck, waitForContentCheck } = context;
 
   const rememberItems = (items: readonly DriveExternalItem[]) => rememberExternalDriveItems(itemFacts, items);
   /** The mirror item id of a folder of the manager (`null` = the root). */
@@ -354,7 +362,14 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
         }
         return { url: '', fileName: '', state: rendition.state === 'FAILED' ? 'failed' : 'pending', message: rendition.reason ?? null };
       }
-      const { grant } = await requestContent({ driveExternalItemId, purpose: externalDrivePurposeOf(options) }).unwrap();
+      // while the drive's malware check of the file runs, the route answers PENDING: asked again until it is released
+      const grant = await requestExternalDriveContentGrant({
+        request: arg => requestContent(arg).unwrap(),
+        arg: { driveExternalItemId, purpose: externalDrivePurposeOf(options) },
+        fileName: nameOf(driveExternalItemId),
+        announce: announceContentCheck,
+        wait: waitForContentCheck,
+      });
       if (options.variant === 'SANITIZED_IMAGE') {
         // only a sanitised copy is a picture; the provider's bytes of an SVG never reach an <img>
         return isSanitizedImageGrant(grant)
