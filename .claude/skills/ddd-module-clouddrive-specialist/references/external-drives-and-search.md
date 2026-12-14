@@ -363,7 +363,10 @@ second call with `limit=1`.
 
 The drive service has no language model; the host translates. `DriveSearchQueryTranslationService` (setting
 `CloudDrive.settings.search.queryTranslation`, `DriveSearchQueryTranslationService::SETTINGS_PATH`: `model` = an AI
-model name of ddd-ai, null = off and nothing is sent anywhere; `languages` (`DriveSearchQueryTranslationService::DEFAULT_LANGUAGES`:
+model name of ddd-ai, null = off and nothing is sent anywhere; `reasoningEffort` = the model's reasoning effort
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`; null = the model's default; an unknown value is logged once and
+ignored; `ArgusDriveQueryTranslation::REASONING_EFFORT_SETTING_PATH`, read by ddd-ai 4.6 or later through the trait's
+`getReasoningEffortSettingPath()`, before that the model's default applies); `languages` (`DriveSearchQueryTranslationService::DEFAULT_LANGUAGES`:
 de, en); `maxQueryWords` 3; `minQueryLetters` 3 (`DriveSearchQueryTranslationService::DEFAULT_MIN_QUERY_LETTERS`: a
 query with fewer letters, digits and signs not counted, `DriveSearchQueryTranslationService::countLetters()`, is never
 translated, by no caller); `restMilliseconds` 1200 (`DriveSearchQueryTranslationService::DEFAULT_REST_MILLISECONDS`:

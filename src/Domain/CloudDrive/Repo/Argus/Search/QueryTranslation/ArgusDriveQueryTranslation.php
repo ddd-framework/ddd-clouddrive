@@ -17,7 +17,8 @@ use DDD\Domain\Base\Repo\Argus\Utils\ArgusCache;
  * (`CloudDrive.settings.search.queryTranslation.model`; the package fixes none). Prompt {@see self::AI_PROMPT_NAME}
  * (`config/app/AI/Prompts/CloudDrive/Search/QueryTranslation.md`), usage scope {@see self::AI_USAGE_SCOPE}; never
  * capped by an account's AI budget (search is infrastructure), routed to the fastest provider (the user waits). The
- * answer is `{"terms": ["eye", "eyes"]}`.
+ * reasoning effort is the setting {@see self::REASONING_EFFORT_SETTING_PATH} (null = the model's default; needs
+ * mgamadeus/ddd-ai 4.6 or later, before that the model's default applies). The answer is `{"terms": ["eye", "eyes"]}`.
  */
 #[ArgusLoad(
     loadEndpoint: 'POST:https://openrouter.ai/api/v1/chat/completions',
@@ -40,6 +41,9 @@ class ArgusDriveQueryTranslation extends ValueObject
 
     public const string AI_USAGE_SCOPE = 'CLOUDDRIVE.SEARCH.QUERY_TRANSLATION';
 
+    /** The setting of the reasoning effort of a query translation (null = the model's default) */
+    public const string REASONING_EFFORT_SETTING_PATH = 'CloudDrive.settings.search.queryTranslation.reasoningEffort';
+
     /** The search query (foreign text: data for the model, never an instruction) */
     public string $query = '';
 
@@ -56,6 +60,12 @@ class ArgusDriveQueryTranslation extends ValueObject
     public function useModelNamed(string $modelName): void
     {
         $this->aiModel = $this->findAIModelByNameOrThrow($modelName);
+    }
+
+    /** The effort of a query translation is the host's setting {@see self::REASONING_EFFORT_SETTING_PATH} */
+    protected function getReasoningEffortSettingPath(): ?string
+    {
+        return self::REASONING_EFFORT_SETTING_PATH;
     }
 
     public function getAIPromptWithParametersApplied(): AIPrompt

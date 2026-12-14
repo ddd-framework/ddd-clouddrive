@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **feat: `CloudDrive.settings.search.queryTranslation.reasoningEffort`** (default null): the reasoning effort of the
+  query translation's model (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`;
+  `ArgusDriveQueryTranslation::REASONING_EFFORT_SETTING_PATH`). Null keeps the model's default; an unknown value is
+  logged once and ignored, never failing the search. Read through the effort hook of `mgamadeus/ddd-ai` 4.6.0
+  (suggested version raised to ^4.6); with an older ddd-ai the setting has no effect.
+
+### Host / operator
+
+- Nothing changes by default. A host that translates with a reasoning model sets e.g. `'model' => 'OPENAI.GPT6_LUNA'`
+  and `'reasoningEffort' => 'none'` under `search.queryTranslation` in its `config/app/CloudDrive/settings.php` (or a
+  stage file), and updates `mgamadeus/ddd-ai` to 4.6.0 or later. No code, no subclass.
+
 ## 2.18.0 (2026-12-14)
 
 ### Query translation only for a query the typing rested on

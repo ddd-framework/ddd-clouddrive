@@ -122,9 +122,11 @@ return [
         // starts no call (pending); the screen asks again restMilliseconds later with translateQuery=true when the
         // query is still the same, and only that request starts the call. A known translation applies at once. The
         // agent's search and commands translate at once. minQueryLetters: a query with fewer letters (digits and signs
-        // not counted) is never translated
+        // not counted) is never translated. reasoningEffort: the model's reasoning effort (none, minimal, low, medium,
+        // high, xhigh; null = the model's default; an unknown value is logged once and ignored; needs ddd-ai 4.6)
         'queryTranslation' => [
             'model' => null,
+            'reasoningEffort' => null,
             'languages' => ['de', 'en'],
             'maxQueryWords' => 3,
             'minQueryLetters' => 3,

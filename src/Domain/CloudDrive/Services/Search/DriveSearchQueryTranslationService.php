@@ -34,7 +34,9 @@ use Throwable;
  * the prefixes of a word typed with pauses ("au", "aug") never reach the model. A known translation applies at once.
  *
  * Settings `CloudDrive.settings.search.queryTranslation`: `model` (an AI model name of ddd-ai; null = off, nothing is
- * sent anywhere), `languages` (the index languages, default de and en), `maxQueryWords` (3), `minQueryLetters` (3:
+ * sent anywhere), `reasoningEffort` (the model's effort, e.g. `none`; null = the model's default;
+ * {@see \DDD\Domain\CloudDrive\Repo\Argus\Search\QueryTranslation\ArgusDriveQueryTranslation::REASONING_EFFORT_SETTING_PATH}),
+ * `languages` (the index languages, default de and en), `maxQueryWords` (3), `minQueryLetters` (3:
  * a query with fewer letters, digits and signs not counted, is never translated), `restMilliseconds` (1200: how long
  * the screen waits after a pending answer before it asks with `translateQuery=true`), `deadlineMilliseconds`
  * (300: how long a search waits for a call another request started), `modelTimeoutMilliseconds` (8000: the model
