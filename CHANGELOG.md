@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.1 (2026-12-14)
 
 - **feat: `findFiles` over many spaces of ours sends ONE request.** With ddd-agents 2.25.2+ (port
   `AgentDriveGroupedMountSearchLoader`) the new `CloudDriveAgentDriveGroupedMountSearchLoaderService` sends the first
