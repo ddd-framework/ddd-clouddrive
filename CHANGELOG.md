@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.0 (2026-12-14)
 
 ### findFiles over several places side by side, filters, connected-drive kinds
 
