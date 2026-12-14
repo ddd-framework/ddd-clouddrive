@@ -147,7 +147,7 @@
             "text": "Content of an external drive is granted for DOWNLOAD or INLINE.",
             "hint": "Error message from the server in the file manager of an external drive (a drive of a connected account, e.g. a Google Drive), shown in a toast or above the list when a file link asks for an unknown kind of access. DOWNLOAD and INLINE are technical values; keep them unchanged.",
             "origins": [
-                "ExternalDriveAdminService::createContentGrant"
+                "ExternalDriveAdminService::requestContentGrant"
             ]
         },
         {

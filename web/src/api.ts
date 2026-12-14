@@ -64,6 +64,7 @@ import type {
   DriveExternalChildrenArg,
   DriveExternalChildrenResponse,
   DriveExternalContentArg,
+  DriveExternalContentResponse,
   DriveExternalCopyToDriveArg,
   DriveExternalCopyToDriveResponse,
   DriveExternalFolderCreateArg,
@@ -198,7 +199,7 @@ export interface CloudDriveApi {
   /** `GET {external}/items/{id}`: one item, read fresh from the provider, with its path and the folders above it. */
   useExternalDriveItemQuery: ApiQueryHook<DriveExternalItemIdArg, DriveExternalItemResponse>;
   /** `POST {external}/items/{id}/content`: a short-lived content URL (not cached). */
-  useExternalDriveContentMutation: ApiMutationHook<DriveExternalContentArg, DriveContentGrantResponse>;
+  useExternalDriveContentMutation: ApiMutationHook<DriveExternalContentArg, DriveExternalContentResponse>;
   /** `GET {external}/items/{id}/rendition`: the PDF of an Office or native document, or its state (not cached). */
   useExternalDriveRenditionMutation: ApiMutationHook<DriveExternalItemIdArg, DriveRenditionResponse>;
   /** `POST {external}/spaces/{id}/folders`. */

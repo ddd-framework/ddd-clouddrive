@@ -21,8 +21,10 @@ use Symfony\Component\Validator\Constraints\Length;
 
 /**
  * The cached bytes of one external item at one revision in one format (the original, a PDF, a CSV, the structured
- * read as markdown): a host row pointing at a RELEASED blob of the EXTERNAL space in the drive service. Deleted with
- * the space's mirror on revoke (our copies only; the blobs go with K8).
+ * read as markdown): a host row pointing at a blob of the EXTERNAL space in the drive service, written at the first
+ * fetch whatever the intake answered (released, still in its malware scan, blocked), so a repeated open never fetches
+ * the bytes from the provider again; the blob's state is read on every use and only a RELEASED blob is served
+ * ({@see DriveExternalMaterialization}). Deleted with the space's mirror on revoke (our copies only; the blobs go with K8).
  *
  * @property DriveExternalRenditions $parent
  * @method DriveExternalRenditions getParent()

@@ -23,10 +23,12 @@ use DDD\Domain\CloudDrive\Entities\External\DriveExternalFolderNames;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItem;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalSpaceFacts;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalItems;
+use DDD\Domain\CloudDrive\Entities\External\DriveExternalMaterialization;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRenditions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Exceptions\DriveExternalContentNotReleasedException;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalItemsService;
 use DDD\Domain\CloudDrive\Services\External\DriveExternalRenditionsService;
@@ -54,6 +56,9 @@ class ExternalDriveContentService extends Service
     public const int FOLDER_REFRESH_SECONDS = 120;
 
     public const int MAXIMUM_FOLDER_ITEMS = 2000;
+
+    /** After how many seconds a caller asks again for content whose malware scan still runs (a scan takes seconds to a minute) */
+    public const int CONTENT_SCAN_RETRY_AFTER_SECONDS = 3;
 
         public const int MAXIMUM_READ_CHARACTERS = 200000;
 
@@ -390,7 +395,7 @@ class ExternalDriveContentService extends Service
      * is read at the provider and proved inside the roots of the reach ({@see refreshItem()}): an item moved out of
      * them is never delivered from the cache.
      *
-     * @throws BadRequestException a blocked or unscanned rendition
+     * @throws DriveExternalContentNotReleasedException a rendition still in its scan, blocked, or not scanned
      * @throws NotFoundException an item that no longer lies inside the roots
      */
     public function materialize(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, int $actingAccountId): DriveExternalRendition
@@ -418,12 +423,45 @@ class ExternalDriveContentService extends Service
 
     /**
      * {@see materialize()} in one format: the item's view format, or {@see DriveExternalRendition::FORMAT_PDF} for a
-     * Google Doc, Sheet or Slides (the provider's PDF export, the preview and download of a native document).
+     * Google Doc, Sheet or Slides (the provider's PDF export, the preview and download of a native document). Answers
+     * only a released rendition; a rendition still in its scan or refused by the intake throws
+     * {@see DriveExternalContentNotReleasedException} (`SCAN_PENDING` with a retry time, or the refusal's code).
+     * {@see findOrStartMaterialization()} answers the state instead.
      *
-     * @throws BadRequestException a format the item has not, a blocked or unscanned rendition
+     * @throws BadRequestException a format the item has not
+     * @throws DriveExternalContentNotReleasedException a rendition still in its scan, blocked, or not scanned
      * @throws NotFoundException an item that no longer lies inside the roots
      */
     public function materializeAs(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): DriveExternalRendition
+    {
+        $driveExternalMaterialization = $this->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        if (!$driveExternalMaterialization->isReleased()) {
+            throw DriveExternalContentNotReleasedException::forItemAndBlob(
+                $driveExternalItem,
+                $driveExternalMaterialization->driveBlob,
+                isset($driveReach->agentConnection->id) ? (int)$driveReach->agentConnection->id : null,
+                static::CONTENT_SCAN_RETRY_AFTER_SECONDS
+            );
+        }
+        return $driveExternalMaterialization->driveExternalRendition;
+    }
+
+    /**
+     * Where the bytes of an item at its current revision in one format stand ({@see materializeAs()} for the format
+     * rules), without waiting for the intake's scan:
+     *
+     * - a rendition row of the item, revision and format exists: its blob's state is read from the drive service; the
+     *   bytes are NOT fetched from the provider again (a repeated open while the scan runs costs no provider download);
+     * - none exists (or its blob is gone, its upload failed or it is being purged): the bytes are fetched once, pass
+     *   the intake (type policy, malware scan exactly as before) and the rendition row is written at once, whatever
+     *   the intake answered (released, still in its scan, blocked), unless the upload failed.
+     *
+     * The item is read at the provider and proved inside the roots first ({@see refreshItem()}), every time.
+     *
+     * @throws BadRequestException a folder, a native type without a view, a format the item has not
+     * @throws NotFoundException an item that no longer lies inside the roots
+     */
+    public function findOrStartMaterialization(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): DriveExternalMaterialization
     {
         $viewFormat = static::findViewFormat($driveExternalItem);
         $isPdfExport = $format === DriveExternalRendition::FORMAT_PDF && $driveExternalItem->isNativeDocument();
@@ -433,16 +471,17 @@ class ExternalDriveContentService extends Service
         $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
         $existingRendition = $this->findRendition($driveExternalItem, $format);
         if ($existingRendition !== null) {
-            return $existingRendition;
+            $existingBlob = $this->getExternalDriveBlobsService()->findBlob((int)$existingRendition->driveBlobId);
+            if ($existingBlob !== null && DriveExternalMaterialization::isBlobKeptAsRendition($existingBlob)) {
+                return DriveExternalMaterialization::fromRenditionAndBlob($existingRendition, $existingBlob, false);
+            }
+            // the blob is gone, its upload failed or it is purged: fetch the bytes once more
+            $this->deleteWithoutRights($existingRendition);
         }
         $renditionFileName = $isPdfExport ? mb_substr((string)$driveExternalItem->displayName, 0, 250) . '.pdf' : (string)$driveExternalItem->filesystemName;
         $driveDownload = $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
         $content = $driveDownload->content;
         $driveBlob = $this->getExternalDriveBlobsService()->storeThroughIntake((int)$driveSpace->id, $content, $driveDownload->contentType, $renditionFileName);
-        if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
-            $stateReason = $driveBlob->findReadableStateReason();
-            throw new BadRequestException(sprintf('"%s" was not released by the intake (%s)%s', $driveExternalItem->displayName, $driveBlob->state, $stateReason !== null ? ': ' . $stateReason : ''));
-        }
         $driveExternalRendition = DriveExternalRendition::newInstance();
         $driveExternalRendition->driveExternalItemId = (int)$driveExternalItem->id;
         $driveExternalRendition->providerRevision = (string)$driveExternalItem->providerRevision;
@@ -452,9 +491,12 @@ class ExternalDriveContentService extends Service
         $driveExternalRendition->sizeBytes = strlen($content);
         $driveExternalRendition->driveBlobId = (int)$driveBlob->id;
         $driveExternalRendition->fileName = $renditionFileName;
+        if (!DriveExternalMaterialization::isBlobKeptAsRendition($driveBlob)) {
+            return DriveExternalMaterialization::fromRenditionAndBlob($driveExternalRendition, $driveBlob, true);
+        }
         /** @var DriveExternalRendition $storedRendition */
         $storedRendition = $this->storeWithoutRights($driveExternalRendition);
-        return $storedRendition;
+        return DriveExternalMaterialization::fromRenditionAndBlob($storedRendition, $driveBlob, true);
     }
 
     /** The content of an item for the agent's document tools: the native view as text, a binary's released bytes */

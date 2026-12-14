@@ -1,8 +1,8 @@
 # External drives (connected drives) in the file manager, and the search over every place
 
 Contents: what an external space is · a place set to READ for a person · mounting the admin routes · the routes ·
-connections in the list · an unusable place · the copy into our spaces · the mirror and how it follows the agent · the
-search request shape · `GET …/search` over our spaces · traps.
+connections in the list · an unusable place · the copy into our spaces · the mirror and how it follows the agent ·
+content while the scan runs · the search request shape · `GET …/search` over our spaces · traps.
 
 Needs mgamadeus/ddd-agents with AgentConnections (the classes below `…\External\` register only while
 `CloudDriveModule::AGENT_CONNECTIONS_CLASS` exists) and `AI.agentConnections.enabled`.
@@ -113,7 +113,8 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /spaces/list` | `listExternalDriveSpaces`: `items` (`DriveExternalSpaceListItems`, each with `external`: `DriveExternalSpaceFacts`) and `connections` (`DriveExternalConnectionListItems`) |
 | `GET /spaces/{id}` | one space with its facts (`statusSince`, `canReconnect`, `agentMountName`, `rootPath`, `canWrite`, `canTrash`, …) |
 | `GET /spaces/{id}/children`, `/folders`, `/search` | items as `DriveExternalNodeListItem` (`agentPath`, `modifiedByName`) |
-| `GET /items/{id}`, `POST /items/{id}/content`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), a content grant, the PDF rendition |
+| `GET /items/{id}`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), the PDF rendition |
+| `POST /items/{id}/content` | `createExternalDriveItemContent` → `DriveExternalContentResponseDto` (`ExternalDriveAdminService::requestContentGrant()`): `state` READY with `grant`, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header) while the drive's malware scan of the fetched bytes runs; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
 | `POST /spaces/{id}/items/move`, `POST /spaces/{id}/items/trash` | `moveExternalDriveItems`, `trashExternalDriveItems`: up to 200 items, `ExternalDriveAdminService::moveItems()` / `trashItems()`, a `DriveExternalBulkItemResult` per item (`isOk` or `reasonCode` NOT_FOUND, FORBIDDEN, PLACE_READ_ONLY (`DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY`: the item lies in a place set to READ), INVALID, NAME_UNSAFE_CHARACTERS, PROVIDER_ERROR) |
@@ -235,6 +236,33 @@ tag): after a rename, move or trash a connection tool made (`renameFile`, `moveI
 bound to that connection that knows the item takes the new name, folder and path from the provider's answer without a
 further provider call; a renamed or moved folder drops what the mirror held below it; an item moved into an unknown
 folder or trashed leaves the mirror. The root of a space keeps our name.
+
+## Content while the scan runs
+
+The first open of a file fetches its bytes from the provider and hands them to the drive's intake (type policy,
+malware scan; unchanged). A drive service that scans in its queue answers the blob PENDING at once, so
+`ExternalDriveContentService::findOrStartMaterialization()` writes the item's `DriveExternalRendition` row at once
+(item, provider revision, format) whatever the intake answered and answers a `DriveExternalMaterialization`
+(`DriveExternalMaterialization::STATE_RELEASED`, `STATE_SCAN_PENDING`, `STATE_REFUSED`; the row and the blob). A later
+call reads that blob's state (K10) and never fetches the bytes again; a blob the service no longer has, whose upload
+failed (`FAILED`) or that is being purged is dropped and fetched once more
+(`DriveExternalMaterialization::isBlobKeptAsRendition()`).
+
+| Caller | Pending scan | Blocked or not scanned |
+|---|---|---|
+| content route (`requestContentGrant()` → `DriveExternalContentAnswer`: `DriveExternalContentAnswer::ready()` / `DriveExternalContentAnswer::scanPending()`) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (`ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS`, hook `getContentScanRetryAfterSeconds()`) | 400 `DriveExternalContentNotReleasedException` |
+| `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies) | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
+
+`DriveExternalContentNotReleasedException` carries the refusal shape (`reasonCode`, `agentConnectionId`,
+`driveSpaceId`, `driveExternalItemId`) plus `stateReasonCode` (the blob's `DriveBlob::STATE_REASON_CODES`) and
+`retryAfterSeconds`; `reasonCode` is `DriveExternalContentNotReleasedException::REASON_SCAN_PENDING`,
+`REASON_CONTENT_INFECTED` (the scan found malware), `REASON_CONTENT_BLOCKED` (type policy, too large for the scan) or
+`REASON_CONTENT_SCAN_FAILED` (the scan could not run; the maintenance scans again). The sentence never names the raw
+blob state. Web: `getDownload` of the connected-drive adapter asks again after `retryAfterSeconds` (1–15 s, at most
+`EXTERNAL_CONTENT_CHECK_MAX_WAIT_MS`, 2 minutes; `requestExternalDriveContentGrant()`), shows a loading notice with
+"Being checked – the preview opens by itself" / "… the download starts by itself" (context `drive-content-check`,
+`ExternalDriveFileActionContext::announceContentCheck`), then opens the preview or starts the download; the four reason
+codes show their own text (`driveReasonTexts.ts`, context `drive-reason`).
 
 ## One request shape for every search (`DriveSearchRequest`)
 

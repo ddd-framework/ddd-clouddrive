@@ -59,6 +59,9 @@ class InMemoryDriveService extends ExternalDriveBlobsService
 
     public int $ingestCount = 0;
 
+    /** @var bool True: the intake queues the scan like a multi-tenant service, a fresh blob stays PENDING until {@see finishQueuedScans()} */
+    public bool $isScanQueued = false;
+
     protected int $nextBlobId = 500;
 
     protected int $nextSpaceId = 800;
@@ -182,6 +185,13 @@ class InMemoryDriveService extends ExternalDriveBlobsService
         if (!in_array($driveBlob->state, [DriveBlob::STATE_PENDING, DriveBlob::STATE_SCAN_FAILED], true)) {
             return $driveBlob;
         }
+        if ($this->isScanQueued) {
+            $content = $this->contentByBlobId[$driveBlobId] ?? '';
+            $driveBlob->sha256 = hash('sha256', $content);
+            $driveBlob->sizeBytes = strlen($content);
+            $driveBlob->state = DriveBlob::STATE_PENDING;
+            return $driveBlob;
+        }
         $this->ingestCount++;
         $content = $this->contentByBlobId[$driveBlobId] ?? '';
         $driveBlob->sha256 = hash('sha256', $content);
@@ -209,6 +219,17 @@ class InMemoryDriveService extends ExternalDriveBlobsService
         $driveBlob->state = DriveBlob::STATE_RELEASED;
         $driveBlob->stateReason = null;
         return $driveBlob;
+    }
+
+    /** The queued scans decide now (as the service's ingest worker): every PENDING blob is released, blocked or failed */
+    public function finishQueuedScans(): void
+    {
+        $this->isScanQueued = false;
+        foreach ($this->blobsById as $driveBlobId => $driveBlob) {
+            if ($driveBlob->state === DriveBlob::STATE_PENDING) {
+                $this->ingestBlob((int)$driveBlobId, null);
+            }
+        }
     }
 
     public function readBlobContent(int $driveBlobId, ?int $maxBytes = null): string

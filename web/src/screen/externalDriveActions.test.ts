@@ -18,6 +18,7 @@ import type {
   DriveExternalItem,
   DriveExternalItemMoveArg,
   DriveExternalItemResponse,
+  DriveExternalContentResponse,
   DriveExternalUploadCompleteArg,
   DriveRenditionResponse,
 } from '../types.ts';
@@ -67,6 +68,11 @@ interface Recorded {
   trashed: number[];
   createdFolders: unknown[];
   contentRequests: unknown[];
+  /** The lines shown while a check ran, and how often they were ended. */
+  contentChecks: { text: string; purpose: string; fileName: string }[];
+  endedContentChecks: number;
+  /** The pauses between two questions, in ms. */
+  contentWaits: number[];
   renditionRequests: unknown[];
   confirmations: ConfirmOptions[];
   bulk: { kind: 'move' | 'copy' | 'trash' | 'archive'; arg: { driveSpaceId: number; driveExternalItemIds: number[]; targetParentItemId?: number | null } }[];
@@ -85,11 +91,13 @@ interface Setup {
   facts?: [number, ExternalDriveItemFact][];
   rendition?: DriveRenditionResponse;
   grant?: DriveContentGrant;
+  /** The answers of the content route in order (the last one repeats); an `Error`-like `{ status, data }` rejects. */
+  contentAnswers?: (DriveExternalContentResponse | { status: number; data: Record<string, unknown> })[];
   failingMoveIds?: number[];
 }
 
 const setup = (options: Setup = {}) => {
-  const recorded: Recorded = { reserved: [], sentBodies: [], completed: [], moved: [], trashed: [], createdFolders: [], contentRequests: [], renditionRequests: [], confirmations: [], bulk: [] };
+  const recorded: Recorded = { reserved: [], sentBodies: [], completed: [], moved: [], trashed: [], createdFolders: [], contentRequests: [], contentChecks: [], endedContentChecks: 0, contentWaits: [], renditionRequests: [], confirmations: [], bulk: [] };
   const completions = options.completions ?? [itemResponse()];
   const confirmAnswers = [...(options.confirmAnswers ?? [])];
   let changes = 0;
@@ -115,6 +123,12 @@ const setup = (options: Setup = {}) => {
     },
     requestContent: (arg: unknown) => {
       recorded.contentRequests.push(arg);
+      const contentAnswers = options.contentAnswers;
+      if (contentAnswers && contentAnswers.length > 0) {
+        const contentAnswer = contentAnswers[Math.min(recorded.contentRequests.length, contentAnswers.length) - 1];
+        if (contentAnswer && 'status' in contentAnswer) return { unwrap: async () => Promise.reject(contentAnswer) };
+        return answer(contentAnswer);
+      }
       return answer({ grant: options.grant ?? { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } });
     },
     requestRendition: (arg: unknown) => {
@@ -172,6 +186,15 @@ const setup = (options: Setup = {}) => {
     },
     onChanged: () => {
       changes += 1;
+    },
+    announceContentCheck: notice => {
+      recorded.contentChecks.push({ text: notice.text, purpose: notice.purpose, fileName: notice.fileName });
+      return () => {
+        recorded.endedContentChecks += 1;
+      };
+    },
+    waitForContentCheck: async ms => {
+      recorded.contentWaits.push(ms);
     },
   });
   return { actions, recorded, itemFacts, changeCount: () => changes };
@@ -424,6 +447,52 @@ describe('content of a connected drive', () => {
 
     const failed = setup({ rendition: { state: 'FAILED', reason: 'No PDF rendition for this file.' } });
     assert.deepEqual(await failed.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'failed', message: 'No PDF rendition for this file.' });
+  });
+  it('waits while the malware check of the file runs, says so, then opens the preview by itself', async () => {
+    const pendingAnswer: DriveExternalContentResponse = { state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 3 };
+    const { actions, recorded } = setup({
+      contentAnswers: [pendingAnswer, pendingAnswer, { state: 'READY', grant: { purpose: 'INLINE', url: '/drive/content/inline', fileName: 'Plan.pdf', isInline: true } }],
+    });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'inline', variant: 'PREVIEW' }), { url: '/drive/content/inline', fileName: 'Plan.pdf', expiresAt: null });
+    assert.equal(recorded.contentRequests.length, 3, 'asked again until the check released the file');
+    assert.deepEqual(recorded.contentWaits, [3000, 3000], 'after the time the server named');
+    assert.deepEqual(recorded.contentChecks, [{ text: 'Being checked – the preview opens by itself', purpose: 'INLINE', fileName: 'Plan.pdf' }], 'one line for the whole wait');
+    assert.equal(recorded.endedContentChecks, 1, 'and it ends when the preview opens');
+  });
+
+  it('starts the download by itself once the check released the file', async () => {
+    const { actions, recorded } = setup({
+      contentAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 2 }, { state: 'READY', grant: { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } }],
+    });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'attachment' }), { url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: null });
+    assert.deepEqual(recorded.contentChecks.map(check => check.text), ['Being checked – the download starts by itself']);
+    assert.equal(recorded.endedContentChecks, 1);
+  });
+
+  it('gives up after about two minutes with a sentence, not a raw state', async () => {
+    const { actions, recorded } = setup({ contentAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 10 }] });
+    await assert.rejects(actions.getDownload(812, { disposition: 'attachment' }), /The check of “Plan.pdf” takes longer than usual/);
+    assert.equal(recorded.contentWaits.reduce((sum, ms) => sum + ms, 0), 120_000, 'bounded to two minutes');
+    assert.equal(recorded.endedContentChecks, 1, 'the waiting line ends with the failure');
+  });
+
+  it('shows the readable reason of a blocked file instead of the server text', async () => {
+    const blocked = setup({ contentAnswers: [{ status: 400, data: { error: '"Plan.pdf" cannot be opened: the malware check found malware in it.', reasonCode: 'CONTENT_INFECTED' } }] });
+    await assert.rejects(blocked.actions.getDownload(812, { disposition: 'inline', variant: 'PREVIEW' }), (error: { status?: number; data?: { error?: string; reasonCode?: string } }) => {
+      assert.equal(error.status, 400);
+      assert.equal(error.data?.reasonCode, 'CONTENT_INFECTED');
+      assert.equal(error.data?.error, 'This file cannot be opened: the malware check found malware in it.');
+      return true;
+    });
+    assert.deepEqual(blocked.recorded.contentChecks, [], 'a refusal is no waiting state');
+    const typePolicy = setup({ contentAnswers: [{ status: 400, data: { error: 'raw', reasonCode: 'CONTENT_BLOCKED' } }] });
+    await assert.rejects(typePolicy.actions.getDownload(812, { disposition: 'attachment' }), (error: { data?: { error?: string } }) => /blocked by the malware check or the type rules/.test(error.data?.error ?? ''));
+  });
+
+  it('takes the grant of a server before 2.20.2 (no state) as it is', async () => {
+    const { actions, recorded } = setup({ contentAnswers: [{ grant: { purpose: 'DOWNLOAD', url: '/drive/content/old', fileName: 'Plan.pdf' } }] });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'attachment' }), { url: '/drive/content/old', fileName: 'Plan.pdf', expiresAt: null });
+    assert.deepEqual(recorded.contentChecks, []);
   });
 });
 

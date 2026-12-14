@@ -1437,6 +1437,24 @@ export interface DriveExternalItemIdArg {
   driveExternalItemId: number;
 }
 
+/**
+ * `POST …/external/items/{id}/content`: `READY` with the content URL, or `PENDING` while the drive's malware check of
+ * the file's bytes still runs (`reasonCode` `SCAN_PENDING`; ask again after `retryAfterSeconds`, the server does not
+ * fetch the file from the provider again). A blocked file answers 400 with `reasonCode` `CONTENT_INFECTED`,
+ * `CONTENT_BLOCKED` or `CONTENT_SCAN_FAILED`. A server before ddd-clouddrive 2.20.2 sends `grant` only (no `state`).
+ */
+export interface DriveExternalContentResponse {
+  state?: DriveExternalContentState;
+  /** `PENDING` only: `SCAN_PENDING`. */
+  reasonCode?: string | null;
+  /** `PENDING` only: after how many seconds to ask again. */
+  retryAfterSeconds?: number | null;
+  /** `READY` only. */
+  grant?: DriveContentGrant | null;
+}
+
+export type DriveExternalContentState = 'READY' | 'PENDING';
+
 export interface DriveExternalContentArg {
   driveExternalItemId: number;
   /** `DOWNLOAD` (default): the original, a native document as its PDF export; `INLINE`: the view a preview shows. */
