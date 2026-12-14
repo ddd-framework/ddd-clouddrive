@@ -170,7 +170,7 @@ families TEXT and CODE) and `kinds`, tags and a mix of FILE / FOLDER with family
 for an external mount, through `ExternalDriveAgentStoreService::findFiles()` (the provider's name and content search
 inside the space's root).
 
-**One request for many spaces** (ddd-agents 2.25.2+, port `AgentDriveGroupedMountSearchLoader`):
+**One request for many spaces** (ddd-agents 2.25.2+, its grouped mount search port, named by `CloudDriveModule::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS` and `CloudDriveAgentDriveMountSearchLoaderService::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS`):
 `CloudDriveAgentDriveGroupedMountSearchLoaderService` (namespace `MountSearches\Grouped\`, a service only beside that
 port; the plain loader then steps back, `CloudDriveAgentDriveMountSearchLoaderService::getServedStoreName()`) sends the
 first page of every space of ours as ONE search across the spaces
