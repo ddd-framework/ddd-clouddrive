@@ -14,6 +14,33 @@ import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDr
 import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
+/**
+ * The download options with the wait the file manager listens to (`FileDownloadOptions.onWaiting`, admin-ui 0.25.0;
+ * an older manager sends none).
+ */
+export type ExternalDriveDownloadOptions = FileDownloadOptions & {
+  onWaiting?: (notice: { text?: string | null }) => (() => void) | void;
+};
+
+/**
+ * The announcer of a content check that also tells the file manager the download waits: both start at the first
+ * PENDING answer and both end with the answer. Without a listener the host's announcer alone.
+ */
+export const externalContentCheckAnnouncerWithWaiting = (
+  announce: ExternalContentCheckAnnouncer | undefined,
+  onWaiting: ExternalDriveDownloadOptions['onWaiting'] | undefined
+): ExternalContentCheckAnnouncer | undefined => {
+  if (!onWaiting) return announce;
+  return notice => {
+    const endNotice = announce?.(notice);
+    const endWaiting = onWaiting({ text: notice.text });
+    return () => {
+      endNotice?.();
+      if (typeof endWaiting === 'function') endWaiting();
+    };
+  };
+};
+
 type TriggerOf<THook> = THook extends () => readonly [infer TTrigger, unknown] ? TTrigger : never;
 
 /** The mutation triggers the writes call (the first element of each mutation hook). */
@@ -362,12 +389,13 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
         }
         return { url: '', fileName: '', state: rendition.state === 'FAILED' ? 'failed' : 'pending', message: rendition.reason ?? null };
       }
-      // while the drive's malware check of the file runs, the route answers PENDING: asked again until it is released
+      // while the drive's malware check of the file runs, the route answers PENDING: asked again until it is released;
+      // the file manager (admin-ui 0.25.0, `onWaiting`) disables the drawer's Download with a spinner meanwhile
       const grant = await requestExternalDriveContentGrant({
         request: arg => requestContent(arg).unwrap(),
         arg: { driveExternalItemId, purpose: externalDrivePurposeOf(options) },
         fileName: nameOf(driveExternalItemId),
-        announce: announceContentCheck,
+        announce: externalContentCheckAnnouncerWithWaiting(announceContentCheck, (options as ExternalDriveDownloadOptions).onWaiting),
         wait: waitForContentCheck,
       });
       if (options.variant === 'SANITIZED_IMAGE') {

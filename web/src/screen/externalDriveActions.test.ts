@@ -5,6 +5,7 @@ import type { ConfirmOptions } from '@mgamadeus/ddd-admin-ui/logic';
 
 import {
   buildExternalDriveFileActions,
+  type ExternalDriveDownloadOptions,
   type ExternalDriveFileActionTriggers,
   type ExternalDriveSpaceRights,
   externalDriveDeleteConfirmOf,
@@ -467,6 +468,28 @@ describe('content of a connected drive', () => {
     assert.deepEqual(await actions.getDownload(812, { disposition: 'attachment' }), { url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: null });
     assert.deepEqual(recorded.contentChecks.map(check => check.text), ['Being checked – the download starts by itself']);
     assert.equal(recorded.endedContentChecks, 1);
+  });
+
+  it('tells the file manager the download waits, and when it ends (the drawer disables Download meanwhile)', async () => {
+    const { actions, recorded } = setup({
+      contentAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 2 }, { state: 'READY', grant: { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } }],
+    });
+    const waits: string[] = [];
+    const options: ExternalDriveDownloadOptions = {
+      disposition: 'attachment',
+      onWaiting: notice => {
+        waits.push(`start: ${notice.text}`);
+        return () => waits.push('end');
+      },
+    };
+    assert.deepEqual(await actions.getDownload(812, options), { url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: null });
+    assert.deepEqual(waits, ['start: Being checked – the download starts by itself', 'end'], 'one wait, ended with the answer');
+    assert.equal(recorded.endedContentChecks, 1, 'the host’s own line still comes and goes');
+
+    const released = setup({ contentAnswers: [{ state: 'READY', grant: { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } }] });
+    const noWaits: string[] = [];
+    await released.actions.getDownload(812, { disposition: 'attachment', onWaiting: () => void noWaits.push('start') } as ExternalDriveDownloadOptions);
+    assert.deepEqual(noWaits, [], 'a released file never waits');
   });
 
   it('gives up after about two minutes with a sentence, not a raw state', async () => {

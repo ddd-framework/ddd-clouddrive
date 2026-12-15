@@ -14,6 +14,12 @@
   (`CloudDriveFileSearchHit.matchedPart`), so admin-ui 0.25.0 shows a description or caption match in full in the
   preview instead of two lines.
 
+- **feat(web): the drawer's Download waits for a connected drive's malware check.** While the content route of a
+  connected drive's file answers PENDING (`SCAN_PENDING`), `getDownload` also tells the file manager
+  (`FileDownloadOptions.onWaiting` of admin-ui 0.25.0, `externalContentCheckAnnouncerWithWaiting()`): the drawer's
+  Download is disabled with a spinner until the download starts (closes the gap left in 2.21.0). The loading notice
+  stays. An older file manager sends no `onWaiting`: unchanged.
+
 ## 2.21.0 (2026-12-14)
 
 - **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**

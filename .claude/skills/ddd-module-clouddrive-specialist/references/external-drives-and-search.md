@@ -262,7 +262,10 @@ blob state. Web: `getDownload` of the connected-drive adapter asks again after `
 `EXTERNAL_CONTENT_CHECK_MAX_WAIT_MS`, 2 minutes; `requestExternalDriveContentGrant()`), shows a loading notice with
 "Being checked – the preview opens by itself" / "… the download starts by itself" (context `drive-content-check`,
 `ExternalDriveFileActionContext::announceContentCheck`), then opens the preview or starts the download; the four reason
-codes show their own text (`driveReasonTexts.ts`, context `drive-reason`).
+codes show their own text (`driveReasonTexts.ts`, context `drive-reason`). From 2.22.0 the wait also reaches the file
+manager: `getDownload` calls the manager's `FileDownloadOptions.onWaiting` at the first PENDING answer and ends it with
+the answer (`externalContentCheckAnnouncerWithWaiting()`, `ExternalDriveDownloadOptions`), so admin-ui 0.25.0 disables
+the drawer's Download with a spinner until the download starts.
 
 ## One request shape for every search (`DriveSearchRequest`)
 
