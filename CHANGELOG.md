@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.1 (2026-12-15)
 
 - **fix: the rendition route of a connected drive's file answers a running malware scan as a state.**
   `GET …/external/items/{id}/rendition` (`ExternalDriveAdminService::requestRendition()`) answered the queued scan of
