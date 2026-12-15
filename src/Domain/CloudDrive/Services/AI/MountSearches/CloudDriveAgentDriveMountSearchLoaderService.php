@@ -45,6 +45,9 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
     /** @var string The port of ddd-agents 2.25.2+ for one request over several mounts ({@see Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService}) */
     public const string AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedMountSearchLoader';
 
+    /** @var string The port of ddd-agents 2.26.1+ for a quick answer after the deadline ({@see TimedOut\CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService}) */
+    public const string AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveTimedOutMountSearchCompleter';
+
     public function getStoreName(): string
     {
         return $this->getServedStoreName();
@@ -57,6 +60,11 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
     protected function getServedStoreName(): string
     {
         if (static::class === self::class && interface_exists(static::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS)) {
+            return '';
+        }
+        // the grouped loader itself beside a ddd-agents with the port of a quick answer after the deadline: its subclass
+        // TimedOut\CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService serves the store
+        if (static::class === Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService::class && interface_exists(static::AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS)) {
             return '';
         }
         return CloudDriveAgentDriveStoreService::STORE_NAME;
@@ -76,7 +84,7 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
             || ($driveMountSearchPlan->agentDriveMount !== null && ExternalDriveAgentStoreService::isExternalMount($driveMountSearchPlan->agentDriveMount))) {
             return null;
         }
-        $driveServiceCall = AgentDriveServiceCallsService::buildSearchSpaceCall($driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->searchParameters);
+        $driveServiceCall = AgentDriveServiceCallsService::buildSearchSpaceCall($driveMountSearchPlan->driveSpaceId, static::withServiceDeadline($driveMountSearchPlan->searchParameters, $agentDriveFindRequest));
         $drivePreparedRequest = $this->getDriveServiceClient()->prepareJsonRequest($driveServiceCall);
         if ($this->planCallProvenance !== $callProvenance) {
             $this->plansByMountKey = [];
@@ -93,6 +101,23 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
         $agentDriveMountSearch->clientCertificatePath = $drivePreparedRequest->clientCertificatePath;
         $agentDriveMountSearch->clientKeyPath = $drivePreparedRequest->clientKeyPath;
         return $agentDriveMountSearch;
+    }
+
+    /**
+     * The search parameters of a content search with the call's remaining time as `deadlineMilliseconds` (drive server
+     * 3.16.1: it answers within it, the passages that came in time; an older server ignores it); unchanged without words
+     * in the content or without a deadline. Added to the request only, never to the plan (plans are compared)
+     *
+     * @param array<string, mixed> $searchParameters
+     * @return array<string, mixed>
+     */
+    public static function withServiceDeadline(array $searchParameters, AgentDriveFindRequest $agentDriveFindRequest): array
+    {
+        $serviceDeadlineMilliseconds = CloudDriveAgentDriveFileFinderService::findServiceDeadlineMilliseconds($agentDriveFindRequest);
+        if (($searchParameters['inContent'] ?? null) === true && $serviceDeadlineMilliseconds !== null) {
+            $searchParameters['deadlineMilliseconds'] = $serviceDeadlineMilliseconds;
+        }
+        return $searchParameters;
     }
 
     public function acceptMountSearchAnswers(AgentToolCallProvenance $callProvenance, AgentDriveMountSearches $agentDriveMountSearches): void

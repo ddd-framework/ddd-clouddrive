@@ -102,6 +102,21 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** @var string The note of a content search whose meaning part the service skipped */
     public const string MEANING_SKIPPED_NOTE = 'meaning search skipped, found by words and names only';
 
+    /** The note of hits whose passages the drive service read too late, for a ddd-agents without `AgentDriveFindResult::$partialReason`; %d the hits */
+    public const string PASSAGES_NOT_LOADED_NOTE = 'content passages of %d hits not loaded in time';
+
+    /** `AgentDriveFindResult::PARTIAL_REASON_PASSAGES_NOT_LOADED` of ddd-agents 2.26.1 */
+    public const string PARTIAL_REASON_PASSAGES_NOT_LOADED = 'PASSAGES_NOT_LOADED';
+
+    /** `AgentDriveFindResult::PARTIAL_REASON_NAMES_ONLY` of ddd-agents 2.26.1 */
+    public const string PARTIAL_REASON_NAMES_ONLY = 'NAMES_ONLY';
+
+    /** Milliseconds of a search's deadline kept for the way back (the answer's transfer, the host's own work) */
+    public const int DEADLINE_RETURN_MARGIN_MILLISECONDS = 1000;
+
+    /** The least `deadlineMilliseconds` sent to the drive service (its own floor) */
+    public const int MIN_SERVICE_DEADLINE_MILLISECONDS = 500;
+
     /** @var string The principal key prefix of an account in the drive service (`account:7`) */
     public const string ACCOUNT_PRINCIPAL_KEY_PREFIX = 'account:';
 
@@ -431,9 +446,19 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $agentDriveFindResult->belowCutCount = $driveNodeListPage->belowCutCount;
             $agentDriveFindResult->scope = $driveNodeListPage->scopeKind;
         }
+        $searchNotes = static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped);
+        // hits whose passages the service read too late (its passages' time or the call's deadline): named, never hidden
+        $passagesNotLoadedCount = static::countHitsWithPassagesNotLoaded($driveNodeListPage);
+        if ($passagesNotLoadedCount > 0) {
+            if (property_exists($agentDriveFindResult, 'partialReason')) {
+                $agentDriveFindResult->partialReason = static::PARTIAL_REASON_PASSAGES_NOT_LOADED;
+            } else {
+                $searchNotes[] = sprintf(static::PASSAGES_NOT_LOADED_NOTE, $passagesNotLoadedCount);
+            }
+        }
         static::applySearchNotes(
             $agentDriveFindResult,
-            static::buildSearchNotes($weakHitCount, $driveNodeListPage->isMeaningSkipped),
+            $searchNotes,
             static::buildPagingContinuationOfMount($agentDriveMount, $nextContinuation)
         );
         return $agentDriveFindResult;
@@ -550,11 +575,12 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
      * rerank judged below the setting {@see SETTING_MIN_RERANK_SCORE}. A hit without a rerank score (no ddd-ai, the
      * rerank off or past its deadline, a page of one hit, a hit beyond the rerank's candidates) stays: the drive service
      * matched it through its stemmer, accent folding and the folder path, so its verdict stands. A NAME hit stays
-     * whatever its score; the rerank only orders it lower.
+     * whatever its score; the rerank only orders it lower. A hit whose passage the service did not send
+     * (`passageOmittedReason`) stays too: the rerank judged its name only.
      */
     public static function isWeakContentHit(DriveNodeListItem $driveNodeListItem, float $minRerankScore): bool
     {
-        if ($driveNodeListItem->rerankScore === null) {
+        if ($driveNodeListItem->rerankScore === null || $driveNodeListItem->passageOmittedReason !== null) {
             return false;
         }
         $matchedBy = $driveNodeListItem->findKnownMatchedBy();
@@ -611,6 +637,35 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $searchNotes[] = static::MEANING_SKIPPED_NOTE;
         }
         return $searchNotes;
+    }
+
+    /** The hits of a page that come without their passage because the service read their text too late (`BUDGET`) */
+    public static function countHitsWithPassagesNotLoaded(DriveNodeListPage $driveNodeListPage): int
+    {
+        $passagesNotLoadedCount = 0;
+        foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
+            if ($driveNodeListItem->passageOmittedReason === DriveNodeListItem::PASSAGE_OMITTED_REASON_BUDGET) {
+                $passagesNotLoadedCount++;
+            }
+        }
+        return $passagesNotLoadedCount;
+    }
+
+    /**
+     * The `deadlineMilliseconds` to send with a search of a `findFiles` call over several places: what is left of the
+     * call's deadline (ddd-agents' `AgentDriveFindRequest::$searchDeadlineHr`) less the way back
+     * ({@see DEADLINE_RETURN_MARGIN_MILLISECONDS}, at most a fifth of it), at least {@see MIN_SERVICE_DEADLINE_MILLISECONDS};
+     * null without a deadline (one place: no deadline)
+     */
+    public static function findServiceDeadlineMilliseconds(AgentDriveFindRequest $agentDriveFindRequest, ?int $nowHr = null): ?int
+    {
+        $searchDeadlineHr = property_exists($agentDriveFindRequest, 'searchDeadlineHr') ? $agentDriveFindRequest->searchDeadlineHr : null;
+        if (!is_int($searchDeadlineHr)) {
+            return null;
+        }
+        $remainingMilliseconds = (int)floor(($searchDeadlineHr - ($nowHr ?? hrtime(true))) / 1_000_000);
+        $returnMarginMilliseconds = min(static::DEADLINE_RETURN_MARGIN_MILLISECONDS, intdiv(max(0, $remainingMilliseconds), 5));
+        return max(static::MIN_SERVICE_DEADLINE_MILLISECONDS, $remainingMilliseconds - $returnMarginMilliseconds);
     }
 
     /**

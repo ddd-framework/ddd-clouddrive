@@ -101,6 +101,9 @@ class DriveSearchResult extends ValueObject
     /** The content search did not answer (its index failed or timed out): names only */
     public const string SKIPPED_STAGE_CONTENT = 'CONTENT';
 
+    /** Some hits come without their passage: the service read their texts too late (`passageOmittedReason` BUDGET; server 3.16.1) */
+    public const string SKIPPED_STAGE_PASSAGES = 'PASSAGES';
+
     /**
      * @var string[] What the service left out of this answer to stay fast or because a part did not answer: `MEANING`
      *     (no query vector in time: words and names only), `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,

@@ -825,6 +825,14 @@ For the agent the spaces are searched side by side and reranked once per call, w
 never a hit without a rerank score),
 passage hits come before name hits and hits found by their description alone, and a skipped meaning search is named
 (skill reference `external-drives-and-search.md`, "The agent's `findFiles` over a content search").
+From 2.21.1 a slow drive service no longer costs the agent its hits: the search of our spaces sends what is left of the
+call's deadline as `deadlineMilliseconds` (`DriveSearchRequest::$deadlineMilliseconds`; drive server 3.16.1 then
+answers in time with the ranked hits and the passages that came, an older server ignores it). A hit whose passage came
+too late (`DriveNodeListItem::$passageOmittedReason` `BUDGET`) stays, is never left out as weak, and the place says
+"content passages not loaded in time". With mgamadeus/ddd-agents 2.26.1 a search that still passes the deadline is
+answered by ONE search by name over the same spaces (one attempt within 2 s): its hits come marked "content not
+searched in time" instead of "not searched in time" with nothing (skill reference `agent-part.md`, "A slow drive
+service"). Hosts: update to ddd-agents 2.26.1 for that fallback; nothing to configure.
 
 ## Agent part (with mgamadeus/ddd-agents)
 

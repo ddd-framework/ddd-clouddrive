@@ -117,6 +117,13 @@ class DriveSearchRequest extends ValueObject
     public ?int $limit = null;
 
     /**
+     * @var int|null Milliseconds the caller still waits for the answer (`deadlineMilliseconds`, drive server 3.16.1:
+     *     the ranking in full, passages while time is left, enrichments skipped past it; an older server ignores it);
+     *     null = no deadline
+     */
+    public ?int $deadlineMilliseconds = null;
+
+    /**
      * @var bool System nodes (`work/`, `.agent/`) of our spaces: true shows them, false (default) hides them; always
      *     sent, so a service from 0.5.0 never applies its own rule (shown where the caller manages); a service before
      *     0.5.0 never shows them

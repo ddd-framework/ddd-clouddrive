@@ -253,6 +253,22 @@ class DriveNodeListItem extends ValueObject
      */
     public ?string $passage = null;
 
+    /** {@see $passageOmittedReason}: the drive service read the hit's text too late (its passages' time or the call's deadline) */
+    public const string PASSAGE_OMITTED_REASON_BUDGET = 'BUDGET';
+
+    /** {@see $passageOmittedReason}: the passage lies past the part of a long text the service reads */
+    public const string PASSAGE_OMITTED_REASON_READ_CAP = 'READ_CAP';
+
+    /** {@see $passageOmittedReason}: the hit is past the hits of a page that get a passage */
+    public const string PASSAGE_OMITTED_REASON_PAGE_LIMIT = 'PAGE_LIMIT';
+
+    /**
+     * @var string|null A content hit found in a passage of its text that comes without it, and why: `BUDGET`,
+     *     `READ_CAP` or `PAGE_LIMIT` (drive server 3.16.1); null with a passage, for a name hit and from older services.
+     *     The hit itself is never dropped for it
+     */
+    public ?string $passageOmittedReason = null;
+
     /** @var int|null The 1-based page of {@see $passage} in the document; null when unknown or without passage */
     public ?int $page = null;
 
@@ -393,11 +409,15 @@ class DriveNodeListItem extends ValueObject
 
     /**
      * Whether a content search found the file by its facts only (path, name, description, tags; e.g. a picture by its
-     * caption): matched by words or meaning, but without a passage of its text
+     * caption): matched by words or meaning, but without a passage of its text. A hit whose passage the drive service
+     * left out ({@see $passageOmittedReason}: read too late, past the read cap or the page's passage hits) was found in
+     * its text and is no facts-only hit.
      */
     public function isFactsOnlyHit(): bool
     {
-        return in_array($this->findKnownMatchedBy(), [self::MATCHED_BY_WORDS, self::MATCHED_BY_MEANING], true) && !$this->hasPassage();
+        return in_array($this->findKnownMatchedBy(), [self::MATCHED_BY_WORDS, self::MATCHED_BY_MEANING], true)
+            && !$this->hasPassage()
+            && trim((string)($this->passageOmittedReason ?? '')) === '';
     }
 
     public function uniqueKey(): string

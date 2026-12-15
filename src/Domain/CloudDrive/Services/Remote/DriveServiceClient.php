@@ -792,6 +792,29 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
     }
 
     /**
+     * ONE attempt of a JSON read within `$maxSeconds` (2.21.1): no retry, no wait budget; the answer whatever its status
+     * (the caller reads the status), or a transport exception when none came in time. For a quick second answer after
+     * a slower call passed its deadline (an agent's search by name only), where a retry would only add to the wait.
+     *
+     * @throws TransportExceptionInterface no answer within `$maxSeconds`
+     * @throws Exception the client is not configured
+     */
+    public function requestJsonOnceWithin(DriveServiceCall $driveServiceCall, float $maxSeconds, ?DriveCallContext $driveCallContext = null): DriveServiceResponse
+    {
+        $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
+        $servicePath = $this->resolveServicePath($driveServiceCall->path);
+        $this->countRequestAgainstBudget($driveServiceCall->method, $servicePath);
+        $requestHeaders = $this->buildAttemptHeaders(['Accept' => 'application/json'], $driveServiceCall->method, $servicePath, $driveServiceCall->operationKey, $driveCallContext);
+        $response = $this->getHttpClient()->request($driveServiceCall->method, $this->buildUrl($servicePath, $driveServiceCall->query), [
+            'headers' => $requestHeaders,
+            'timeout' => max(0.1, $maxSeconds),
+            'max_duration' => max(0.1, $maxSeconds),
+            'max_redirects' => 0,
+        ]);
+        return $this->buildJsonResponse($response);
+    }
+
+    /**
      * The first attempt of a call of {@see requestJsonSideBySide()}: sent, not yet read (the HTTP client sends the
      * attempts of a window together and reads them as they come)
      *

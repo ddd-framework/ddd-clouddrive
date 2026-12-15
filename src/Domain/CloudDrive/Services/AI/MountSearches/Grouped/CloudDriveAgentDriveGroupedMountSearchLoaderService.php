@@ -62,7 +62,7 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
             return null;
         }
         $driveSpaceIds = array_map(static fn (DriveMountSearchPlan $driveMountSearchPlan): int => $driveMountSearchPlan->driveSpaceId, array_values($plansByMountKey));
-        $driveServiceCall = static::buildCrossSpaceSearchCall($driveSpaceIds, $searchParameters);
+        $driveServiceCall = static::buildCrossSpaceSearchCall($driveSpaceIds, static::withServiceDeadline($searchParameters, $agentDriveFindRequest));
         $drivePreparedRequest = $this->getDriveServiceClient()->prepareJsonRequest($driveServiceCall);
         if ($this->planCallProvenance !== $callProvenance) {
             $this->plansByMountKey = [];
@@ -118,6 +118,9 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
     {
         $groupedPlans = array_values($this->groupedPlansByMountKey);
         $this->groupedPlansByMountKey = [];
+        if (!$agentDriveMountSearch->isAnswered) {
+            $this->keepPlansOfUnansweredGroup($callProvenance, $agentDriveMountSearch, $groupedPlans);
+        }
         if (!$agentDriveMountSearch->isAnswered || $agentDriveMountSearch->responseStatusCode === null
             || $agentDriveMountSearch->responseStatusCode < 200 || $agentDriveMountSearch->responseStatusCode >= 300 || $groupedPlans === []) {
             return;
@@ -185,9 +188,41 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
         return $pagesBySpaceId;
     }
 
+    /** @var AgentToolCallProvenance|null The call of the unanswered groups below (compared by identity) */
+    protected ?AgentToolCallProvenance $unansweredGroupCallProvenance = null;
+
+    /**
+     * @var array<string, DriveMountSearchPlan[]> The plans of the call's grouped searches that did not answer, by group
+     *     key (implementation cache, never serialized): a quick answer after the deadline reads them
+     *     ({@see \DDD\Domain\CloudDrive\Services\AI\MountSearches\TimedOut\CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService})
+     */
+    protected array $unansweredGroupPlansByGroupKey = [];
+
+    /** @var array<string, array<int, DriveNodeListPage>|null> The quick pages of an unanswered group by space id, by group key; null: the quick search failed (implementation cache) */
+    protected array $quickPagesBySpaceIdByGroupKey = [];
+
+    /**
+     * Keeps the plans of a grouped search that did not answer for the call (it may still be answered quickly another
+     * way after the deadline)
+     *
+     * @param DriveMountSearchPlan[] $groupedPlans
+     */
+    protected function keepPlansOfUnansweredGroup(AgentToolCallProvenance $callProvenance, AgentDriveMountSearch $agentDriveMountSearch, array $groupedPlans): void
+    {
+        if ($this->unansweredGroupCallProvenance !== $callProvenance) {
+            $this->unansweredGroupCallProvenance = $callProvenance;
+            $this->unansweredGroupPlansByGroupKey = [];
+            $this->quickPagesBySpaceIdByGroupKey = [];
+        }
+        $this->unansweredGroupPlansByGroupKey[$agentDriveMountSearch->mountKey] = $groupedPlans;
+    }
+
     public function resetStateForScopeChange(): void
     {
         parent::resetStateForScopeChange();
         $this->groupedPlansByMountKey = [];
+        $this->unansweredGroupCallProvenance = null;
+        $this->unansweredGroupPlansByGroupKey = [];
+        $this->quickPagesBySpaceIdByGroupKey = [];
     }
 }
