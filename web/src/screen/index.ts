@@ -13,6 +13,7 @@ export {
 } from './useCloudDriveFileAdapter.ts';
 export type { UseCloudDriveFileAdapterOptions } from './useCloudDriveFileAdapter.ts';
 export { buildCloudDriveFileActions, drivePurposeOf } from './driveFileActions.ts';
+export { driveAiDescriptionViewOf, type CloudDriveFileAiDescriptionView, type CloudDriveFileDetailView } from './driveAiDescription.ts';
 export { DRIVE_COPY_SOURCE_EXTERNAL, driveCopyChipLabelOf, driveCopyOriginViewOf, type DriveCopyOriginContext } from './driveCopyOrigin.ts';
 export {
   DRIVE_EMPTY_TRASH_MAX_CALLS,

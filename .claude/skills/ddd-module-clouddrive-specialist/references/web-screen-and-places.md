@@ -133,6 +133,12 @@ The reconnect link may use the deep link of ddd-agents' connections panel (`?con
 - **Details drawer** of a connected-drive file (`externalDriveFileDetailsOf()`): origin, the reader's access, the agent
   path. A native document (Google Doc, Sheet, Slides) has no size: `externalDriveFileViewOf()` sets `hasNoSize`.
 - **Copy origin** of our files: `driveCopyOriginViewOf()`, `driveCopyChipLabelOf()` ([copy-origin.md](copy-origin.md)).
+- **AI description** of a picture (2.22.0): the node answer's `aiDescription` (PHP `DriveNodeAiDescription` on
+  `DriveNodeGetResponseDto` and `DriveNodeDetails`, from drive service 3.17.0: text, `generatedAt`, `model`,
+  `isAiGenerated`, `languageCode`) becomes the drawer's `aiDescription` (`driveAiDescriptionViewOf()`,
+  `CloudDriveFileAiDescriptionView`, `CloudDriveFileDetailView`); admin-ui 0.25.0 shows it as the plain-text block
+  "Description (AI)", an older file manager ignores it. Search hits carry `matchedPart` (`PASSAGE` / `DESCRIPTION`), so
+  admin-ui 0.25.0 shows a description match in full in the preview.
 - **Parents and roles:** a group whose spaces name a parent (`parentGroupKey`) gets its own section with one collapsed
   node per parent, its spaces named by their role; the parent is the first crumb (`cloudDriveParentsOf()`,
   `orderCloudDriveParents()`: recently opened first). The groups after it follow without a heading.

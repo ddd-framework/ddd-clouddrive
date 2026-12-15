@@ -89,6 +89,7 @@ describe('cloudDriveFileSearch', () => {
         page: 3,
         pageKind: 'SLIDE',
         meaningMatchText: 'the offer of May',
+        matchedPart: 'PASSAGE',
         furtherMatches: { elements: [{ passage: 'second offer', page: 7, highlights: { elements: [{ start: 7, length: 5 }] } }, { passage: '' }] },
         isBelowCut: true,
       }),
@@ -106,6 +107,7 @@ describe('cloudDriveFileSearch', () => {
     assert.equal(hit.page, 3);
     assert.equal(hit.pageKind, 'SLIDE');
     assert.equal(hit.meaningMatchText, 'the offer of May');
+    assert.equal(hit.matchedPart, 'PASSAGE');
     assert.deepEqual(hit.furtherMatches, [{ passage: 'second offer', highlights: [{ start: 7, length: 5 }], page: 7, pageKind: null, line: null }]);
     assert.equal(hit.isBelowCut, true);
   });

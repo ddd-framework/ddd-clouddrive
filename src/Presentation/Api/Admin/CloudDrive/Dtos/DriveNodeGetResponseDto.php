@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Presentation\Api\Admin\CloudDrive\Dtos;
 
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeAiDescription;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileCopyOrigin;
@@ -38,6 +39,13 @@ class DriveNodeGetResponseDto extends RestResponseDto
     /** @var DriveFileCopyOrigin|null Where the file was copied from (a copy with a typed import origin, internal audience only) */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveFileCopyOrigin $copyOrigin = null;
+
+    /**
+     * @var DriveNodeAiDescription|null What a vision model saw in the picture (its machine caption, drive service 3.17.0):
+     *     foreign text, shown as plain text; null for a file without one, a folder, or an older drive service
+     */
+    #[Parameter(in: Parameter::RESPONSE, required: false)]
+    public ?DriveNodeAiDescription $aiDescription = null;
 
     /** @var bool|null A completed upload found a newer version: nothing was written */
     #[Parameter(in: Parameter::RESPONSE, required: false)]

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **feat: the node answer carries the picture's AI description.** `DriveNodeGetResponseDto::$aiDescription` and
+  `DriveNodeDetails::$aiDescription` (`DriveNodeAiDescription`: `text`, `generatedAt`, `model`, `isAiGenerated`,
+  `languageCode`) hold the machine caption drive service 3.17.0 answers on `GET …/nodes/{id}` for a captioned picture;
+  absent (null) otherwise and with an older service. The admin route forwards it, `DriveNodesService::hydrateNodeDetails()`
+  reads it. Model output: show it as plain text only.
+- **feat(web): the drawer gets the AI description, the search the matched part.** `DriveNodeResponse.aiDescription`
+  (`DriveNodeAiDescription`) is mapped by `driveAiDescriptionViewOf()` into the file detail's `aiDescription`
+  (`CloudDriveFileDetailView`, `CloudDriveFileAiDescriptionView`; admin-ui 0.25.0 shows the block "Description (AI)"
+  with its AI mark and date, an older file manager ignores the field). A search hit carries `matchedPart`
+  (`CloudDriveFileSearchHit.matchedPart`), so admin-ui 0.25.0 shows a description or caption match in full in the
+  preview instead of two lines.
+
 ## 2.21.0 (2026-12-14)
 
 - **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**

@@ -133,6 +133,11 @@ export interface CloudDriveFileSearchHit {
   pageKind?: string | null;
   line?: number | null;
   meaningMatchText?: string | null;
+  /**
+   * Which part of the file the hit matched: `PASSAGE` or `DESCRIPTION` (the facts: description, tags, the picture's
+   * machine caption); null for a name hit. admin-ui 0.25.0 shows a description match in full in the preview.
+   */
+  matchedPart?: string | null;
   /** The query word as the service translated it (rank class `TRANSLATED_WORDS`: "via translation: eye"). */
   translatedTerm?: string | null;
   /** How close the hit's meaning is to the query (0–1); carried, not shown. */
@@ -388,6 +393,7 @@ export const driveFileSearchHitOf = (item: DriveNodeListItem, space: DriveSpaceL
     // a hit found by a translation of the query shows the translated term (the „auge" ≈ „eye" of the row)
     meaningMatchText: item.meaningMatchText ?? (item.translatedTerm ? item.translatedTerm : null),
     translatedTerm: item.translatedTerm || null,
+    matchedPart: item.matchedPart ?? null,
     ...(typeof item.meaningSimilarity === 'number' ? { meaningSimilarity: item.meaningSimilarity } : {}),
     furtherMatches: further.length > 0 ? further : null,
     ...(item.isBelowCut === true ? { isBelowCut: true } : {}),

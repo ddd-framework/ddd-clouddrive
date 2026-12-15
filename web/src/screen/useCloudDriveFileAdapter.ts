@@ -25,6 +25,7 @@ import type {
 import type { FileAreaKey, FileAreaView, FileDetailView, FileEventView, FileItemId, FolderView } from '@mgamadeus/ddd-admin-ui/files';
 import { fileTypeCountsOf, isFileBeingChecked } from '@mgamadeus/ddd-admin-ui/files';
 import type { CloudDriveApi } from '../api.ts';
+import { driveAiDescriptionViewOf, type CloudDriveFileDetailView } from './driveAiDescription.ts';
 import { driveCopyOriginViewOf } from './driveCopyOrigin.ts';
 import { driveListPollingIntervalOf } from './driveListPolling.ts';
 import { buildCloudDriveFileActions, type CloudDriveFileActionTriggers, type DriveNodeFact, rememberDriveNodes } from './driveFileActions.ts';
@@ -261,12 +262,14 @@ export const createCloudDriveFileAdapter = (api: CloudDriveApi, spaceId: number,
     const eventsQuery = api.useDriveEventsQuery({ driveNodeId, limit: DRIVE_ACTIVITY_LIMIT, eventGroup: 'changes' }, { skip });
     const item = nodeQuery.data?.item ?? undefined;
     const space = useSpaceItem(item?.driveSpaceId);
-    const data = useMemo((): FileDetailView | undefined => {
+    const data = useMemo((): CloudDriveFileDetailView | undefined => {
       if (!item || item.nodeType !== 'FILE') return undefined;
       rememberNodes([item]);
       return {
         ...driveFileViewOf(item, space.item?.rootNodeId),
         origin: driveCopyOriginViewOf(nodeQuery.data?.copyOrigin, { translate: translateText, formatDateTime: value => formatDateTime(value) }),
+        // the picture's AI description (drive service 3.17.0): the drawer of admin-ui 0.25.0 shows it as plain text
+        aiDescription: driveAiDescriptionViewOf(nodeQuery.data?.aiDescription),
         sha256: nodeQuery.data?.driveNode.sha256 ?? null,
         versions: versionsQuery.data?.items?.elements?.map(driveVersionViewOf),
         events: eventsQuery.data?.items?.elements?.map(driveEventViewOf),

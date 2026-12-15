@@ -444,7 +444,8 @@ forwards to the service route of the same shape under the caller's context and a
   `scanWaitSeconds`, `agentConversationId`; a conflict answers `isConflict`). The browser's upload is recorded as
   `UPLOAD` whatever `fileWrite.origin` it names (`CloudDriveControllerTrait::findOriginOfPersonUpload()`): AGENT,
   COPY, IMPORT and MIGRATED come only from server-side writers.
-- Nodes: `GET /nodes/{id}` (`ancestors`, `copyOrigin`), `…/content` (`purpose` DOWNLOAD, INLINE, THUMBNAIL; byte
+- Nodes: `GET /nodes/{id}` (`ancestors`, `copyOrigin`, `aiDescription`: a picture's machine caption from drive service
+  3.17.0, `DriveNodeAiDescription`), `…/content` (`purpose` DOWNLOAD, INLINE, THUMBNAIL; byte
   answers carry `etag`), `…/rendition` (READY, PENDING, FAILED), `…/move`, `…/metadata`, `…/trash`, `…/restore`,
   `…/versions`, `…/versions/{versionId}/restore`, `…/events`; `POST /spaces/{id}/folders`; `POST /cards` (a POST that
   only reads).

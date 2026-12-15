@@ -10,6 +10,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveLocationReference;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveLocationResolution;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeAiDescription;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeBulkResult;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeDetails;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
@@ -920,6 +921,7 @@ class DriveNodesService extends EntitiesService
         $driveNodeDetails->ancestors = $driveServiceResponse->hydrate('ancestors', DriveNodes::class);
         $driveNodeDetails->driveFileVersions = $driveServiceResponse->hydrate('driveFileVersions', DriveFileVersions::class);
         $driveNodeDetails->copyOrigin = $driveServiceResponse->hydrate('copyOrigin', DriveFileCopyOrigin::class);
+        $driveNodeDetails->aiDescription = $driveServiceResponse->hydrate('aiDescription', DriveNodeAiDescription::class);
         $driveNodeDetails->isConflict = (bool)$driveServiceResponse->get('isConflict');
         $driveNodeDetails->conflictReason = $driveServiceResponse->get('conflictReason');
         $this->getDriveActorNamesService()->fillNames([$driveNodeDetails->item, $driveNodeDetails->copyOrigin]);
