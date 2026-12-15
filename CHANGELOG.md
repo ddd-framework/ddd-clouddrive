@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.21.1 (2026-12-15)
 
 - **fix: a content hit whose passage the drive service left out keeps its rank.** `DriveNodeListItem::isFactsOnlyHit()`
   no longer counts a hit with `passageOmittedReason` (read too late, past the read cap, past the page's passage hits)
