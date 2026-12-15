@@ -44,6 +44,12 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   tokens and drawn as text); a Markdown file shows "Preview" and "Source" with `renderMarkdown` (`MarkdownPreview
   untrusted` of `@mgamadeus/ddd-admin-ui/markdown`: no raw HTML, no pictures loaded) and its source alone without it.
   Pictures zoom, MP4 / WebM / MP3 … play in the browser's player. All three loaders are optional.
+- The drawer's AI description of a picture (from 2.22.0, drive service 3.17.0, admin-ui 0.25.0): the node answer's
+  `aiDescription` (`DriveNodeAiDescription`: `text`, `generatedAt`, `model`, `isAiGenerated`, `languageCode`) becomes
+  the file detail's `aiDescription` (`driveAiDescriptionViewOf()`, `CloudDriveFileAiDescriptionView`,
+  `CloudDriveFileDetailView`), shown as the plain-text block "Description (AI)" with its AI mark and date. Model output:
+  never rendered as HTML or markdown. Absent with an older drive service, for a picture without caption and for every
+  other file; an older file manager ignores the field.
 - Pasted files and whole folders (since 0.14.1, admin-ui's `FileManager` ≥ 0.15.0): ⌘ / Ctrl+V in the screen uploads
   the pasted files into the open folder; a dropped folder and "Upload folder" bring its subfolders along. Folders are
   created with the adapter's `createFolder` (`useCreateDriveFolderMutation`), files through the normal upload; no new
@@ -79,6 +85,9 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   2.21.1 changes nothing here: a hit's `passageOmittedReason` (drive service 3.16.1: why a content hit comes without
   its passage) is not typed yet, and `skippedStages` may hold `PASSAGES` (typed as a string); the screen's search sends
   no `deadlineMilliseconds`.
+  From 2.22.0 each hit carries `matchedPart` (`CloudDriveFileSearchHit.matchedPart`: `PASSAGE`, or `DESCRIPTION` for a
+  match in the facts: description, tags, a picture's machine caption; null for a name hit), so admin-ui 0.25.0 shows a
+  description or caption match in full in the preview instead of two lines; an older file manager ignores it.
 - Query translation and typing: the host asks its language model only for a query the typing rested on. The first
   search of a new query goes without `translateQuery`; an answer with `queryTranslationPending` is asked again after the
   host's `queryTranslationRestMilliseconds` (setting `search.queryTranslation.restMilliseconds`, 1200 when the host names
@@ -199,6 +208,10 @@ export const cloudDriveApi = createCloudDriveApi({
   the preview or starts the download. A blocked file (`CONTENT_INFECTED`, `CONTENT_BLOCKED`, `CONTENT_SCAN_FAILED`)
   shows its reason. Code that calls `useExternalDriveContentMutation` itself checks `state` before it reads `grant`;
   an npm package before 2.20.2 reads a PENDING answer as a missing link, so move it with the Composer package.
+  From 2.22.0 the wait also reaches the file manager: `getDownload` calls `FileDownloadOptions.onWaiting` (admin-ui
+  0.25.0) at the first PENDING answer and ends it with the answer (`externalContentCheckAnnouncerWithWaiting()`), so the
+  drawer's Download stays disabled with a spinner until the download starts; the loading notice stays. An older file
+  manager sends no `onWaiting`: unchanged.
   Files count as released. No trash view, versions, activity, working copy, links, filters or location lookup.
   Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
   provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload

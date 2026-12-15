@@ -596,6 +596,10 @@ sets them; the agent's threshold applies to them.
 
 Pictures without a description are found by what they show: the host captions them with its vision model and the
 drive service indexes the caption with the file's facts (a MEANING hit names the matched part in `meaningMatchText`).
+From 2.22.0 (drive service 3.17.0) the node read answers the caption of the picture a file shows now as
+`aiDescription` (`DriveNodeAiDescription` on `DriveNodeGetResponseDto::$aiDescription` / `DriveNodeDetails::$aiDescription`),
+never on lists; the drawer shows it as "Description (AI)" with admin-ui 0.25.0
+([web-screen-and-places.md](web-screen-and-places.md)). A new version has no caption until the next run.
 
 > **Privacy: pictures go to the configured vision provider.** Decide per tenant before the first run; start with
 > `--dryRun` (lists, sends nothing).

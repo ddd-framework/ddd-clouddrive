@@ -20,6 +20,12 @@
   Download is disabled with a spinner until the download starts (closes the gap left in 2.21.0). The loading notice
   stays. An older file manager sends no `onWaiting`: unchanged.
 
+Host notes: nothing to configure, no schema change, no new text key. 2.22.0 pairs with drive server 3.17.0 (the
+`aiDescription` of the node read; an older server answers none and the drawer shows no block) and with
+`@mgamadeus/ddd-admin-ui` 0.25.0 (the drawer's "Description (AI)" block, a description match in full in the preview,
+the Download that waits for the malware check). The peer range stays `>=0.24.0`: with admin-ui 0.24.0 the new fields
+are ignored. Move the Composer and the npm package together.
+
 ## 2.21.1 (2026-12-15)
 
 - **fix: a content hit whose passage the drive service left out keeps its rank.** `DriveNodeListItem::isFactsOnlyHit()`
