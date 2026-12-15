@@ -9,14 +9,14 @@ import type { CloudDriveApi } from '../api.ts';
 import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
 import { drivePlaceReadOnlyText, driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
-import { type ExternalContentCheckAnnouncer, requestExternalDriveContentGrant } from './externalDriveContent.ts';
+import { type ExternalContentCheckAnnouncer, requestExternalDriveContentGrant, requestExternalDriveRendition } from './externalDriveContent.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
 import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
 /**
- * The download options with the wait the file manager listens to (`FileDownloadOptions.onWaiting`, admin-ui 0.25.0;
- * an older manager sends none).
+ * The download options with the wait the file manager listens to (`FileDownloadOptions.onWaiting`, admin-ui 0.25.0
+ * for a download, 0.25.1 for the preview box; an older manager sends none).
  */
 export type ExternalDriveDownloadOptions = FileDownloadOptions & {
   onWaiting?: (notice: { text?: string | null }) => (() => void) | void;
@@ -383,7 +383,15 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
     getDownload: async (fileId, options) => {
       const driveExternalItemId = Number(fileId);
       if (options.variant === 'PDF_RENDITION') {
-        const rendition = await requestRendition({ driveExternalItemId }).unwrap();
+        // while the drive's malware check of the file runs, the route answers PENDING (`SCAN_PENDING`): asked again until
+        // it is released, the preview box waits with its line (admin-ui 0.25.1, `onWaiting`) and opens by itself
+        const rendition = await requestExternalDriveRendition({
+          request: arg => requestRendition(arg).unwrap(),
+          arg: { driveExternalItemId },
+          fileName: nameOf(driveExternalItemId),
+          announce: externalContentCheckAnnouncerWithWaiting(announceContentCheck, (options as ExternalDriveDownloadOptions).onWaiting),
+          wait: waitForContentCheck,
+        });
         if (rendition.state === 'READY' && rendition.grant) {
           return { url: rendition.grant.url, fileName: rendition.grant.fileName, expiresAt: rendition.grant.expiresAt ?? null, state: 'ready' };
         }

@@ -412,6 +412,13 @@ export interface DriveRenditionResponse {
   /** Why none could be made (`FAILED`), in plain words. */
   reason?: string | null;
   grant?: DriveContentGrant | null;
+  /**
+   * `PENDING` of a connected drive's file only: `SCAN_PENDING` while the drive's malware check of its bytes still
+   * runs (ddd-clouddrive ≥ 2.22.1; before, that answered 400). Absent while the server converts the document.
+   */
+  reasonCode?: string | null;
+  /** `PENDING` with `reasonCode` `SCAN_PENDING` only: after how many seconds to ask again. */
+  retryAfterSeconds?: number | null;
 }
 
 export interface DriveRenditionArg {

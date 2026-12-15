@@ -1377,11 +1377,16 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
     /**
      * Where the PDF rendition of an item stands: an Office file is fetched once and converted by the worker
      * (K14 of the drive service: READY, PENDING or FAILED); a Google Doc, Sheet
-     * or Slides is the provider's PDF export, READY at once.
+     * or Slides is the provider's PDF export, READY at once. While the drive's intake still scans the fetched bytes
+     * it answers PENDING with `reasonCode` SCAN_PENDING and `retryAfterSeconds`
+     * ({@see DriveOfficeRendition::scanPending()}), like {@see requestContentGrant()}: a repeated call reads the blob's
+     * state only, nothing is fetched from the provider again. Blocked or unscanned bytes are refused with
+     * {@see DriveExternalContentNotReleasedException}.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
      * @throws BadRequestException an item the server offers no rendition for
+     * @throws DriveExternalContentNotReleasedException a blocked or unscanned file
      * @throws InternalErrorException
      */
     public function requestRendition(int $driveExternalItemId, int $accountId): DriveOfficeRendition
@@ -1392,15 +1397,21 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         if (!$this->isPdfRenditionOffered($driveExternalItem)) {
             throw new BadRequestException('This file has no PDF rendition.');
         }
-        $contentService = $this->getContentService();
-        if ($driveExternalItem->isNativeDocument()) {
-            $driveExternalRendition = $contentService->materializeAs($driveSpace, $driveReach, $driveExternalItem, DriveExternalRendition::FORMAT_PDF, $accountId);
-            $driveExternalItem = $this->requireItem($driveExternalItemId);
+        $isNativeDocument = $driveExternalItem->isNativeDocument();
+        $format = $isNativeDocument ? DriveExternalRendition::FORMAT_PDF : DriveExternalRendition::FORMAT_ORIGINAL;
+        $driveExternalMaterialization = $this->getContentService()->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        if ($driveExternalMaterialization->isScanPending()) {
+            return DriveOfficeRendition::scanPending($this->getContentScanRetryAfterSeconds());
+        }
+        if (!$driveExternalMaterialization->isReleased()) {
+            throw DriveExternalContentNotReleasedException::forItemAndBlob($driveExternalItem, $driveExternalMaterialization->driveBlob, (int)$driveReach->agentConnection->id);
+        }
+        $driveExternalRendition = $driveExternalMaterialization->driveExternalRendition;
+        $driveExternalItem = $this->requireItem($driveExternalItemId);
+        if ($isNativeDocument) {
             $driveContentDelivery = $this->buildContentDelivery($driveExternalItem, $driveExternalRendition, DriveContentGrant::PURPOSE_RENDITION, false);
             return DriveOfficeRendition::create(DriveOfficeRendition::STATE_READY, null, $this->buildContentGrant($driveExternalItem, $driveExternalRendition, $driveContentDelivery, $accountId, false));
         }
-        $driveExternalRendition = $contentService->materializeAs($driveSpace, $driveReach, $driveExternalItem, DriveExternalRendition::FORMAT_ORIGINAL, $accountId);
-        $driveExternalItem = $this->requireItem($driveExternalItemId);
         $driveOfficeRendition = $this->getExternalDriveBlobsService()->requestRendition((int)$this->requireReleasedBlob($driveExternalRendition)->id, (string)$driveExternalItem->displayName);
         if ($driveOfficeRendition->state !== DriveOfficeRendition::STATE_READY) {
             // the service's grant (if any) is never handed on: its URL is the service's internal path

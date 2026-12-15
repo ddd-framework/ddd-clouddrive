@@ -8,6 +8,7 @@
     "consistencyExceptions": [
         {"pattern": "FileManager", "reason": "a component of the peer package @mgamadeus/ddd-admin-ui (its files entry)"},
         {"pattern": "AdminUiProvider", "reason": "the provider component of the peer package @mgamadeus/ddd-admin-ui"},
+        {"pattern": "FilePreviewWaiting", "reason": "the waiting preview box of the peer package @mgamadeus/ddd-admin-ui 0.25.1 (its files entry); the dev dependency may be older"},
         {"pattern": "FileListFailure", "reason": "a type of the peer package @mgamadeus/ddd-admin-ui (its files entry): the list state of a failed read"},
         {"pattern": "AgentsLink", "reason": "the link component of the peer package @mgamadeus/ddd-agents (its provider entry), used by the DriveLocation widget"},
         {"pattern": "AgentFileSink", "reason": "the file sink port of mgamadeus/ddd-agents (a dev dependency; the sink registers only beside it), implemented by CloudDriveAgentFileSinkService"},

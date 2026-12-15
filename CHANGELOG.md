@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **fix: the rendition route of a connected drive's file answers a running malware scan as a state.**
+  `GET …/external/items/{id}/rendition` (`ExternalDriveAdminService::requestRendition()`) answered the queued scan of
+  the fetched bytes of an Office file (and of a Google Doc's PDF export) with 400 `SCAN_PENDING`, so the drawer's
+  preview showed a static "Try again in a moment" and never opened. It now answers like the content route since
+  2.20.2: 200 `state` PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and a `Retry-After` header
+  (`DriveOfficeRendition::scanPending()`, `DriveOfficeRendition::$reasonCode` / `$retryAfterSeconds`,
+  `DriveRenditionResponseDto::fromRendition()` and its new optional `reasonCode` / `retryAfterSeconds`); a poll reads
+  the blob's state only (no new provider download, no conversion request before the release); on release it answers
+  the rendition as before. Blocked, infected and unscanned bytes stay a 400 with their reason codes. A conversion that
+  runs keeps its old answer (PENDING without `reasonCode`).
+- **fix(web): the drawer's preview of a connected drive's document waits and opens by itself.** `getDownload` with
+  `PDF_RENDITION` asks the rendition route through the new `requestExternalDriveRendition()` (`isExternalRenditionScanPending()`):
+  while it answers `SCAN_PENDING` it asks again after `retryAfterSeconds` (1–15 s, at most about 2 minutes), shows the
+  loading notice and calls the file manager's `onWaiting`, then hands on the rendition; past the limit the "takes
+  longer than usual" sentence. `DriveRenditionResponse` gains `reasonCode` and `retryAfterSeconds`.
+
+Host notes: nothing to configure, no schema change, no new text key. Move the Composer and the npm package together.
+With `@mgamadeus/ddd-admin-ui` 0.25.1 the preview box shows a spinner and "Being checked – the preview opens by itself"
+(`FilePreviewWaiting`) while it waits; with 0.24.0 / 0.25.0 the box shows its loading placeholder and the loading
+notice says the same, and it still opens by itself. A host that calls the rendition route itself reads
+`reasonCode` SCAN_PENDING as "ask again after `retryAfterSeconds`", not as a failure.
+
 ## 2.22.0 (2026-12-15)
 
 - **feat: the node answer carries the picture's AI description.** `DriveNodeGetResponseDto::$aiDescription` and

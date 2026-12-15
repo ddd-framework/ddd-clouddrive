@@ -113,7 +113,8 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /spaces/list` | `listExternalDriveSpaces`: `items` (`DriveExternalSpaceListItems`, each with `external`: `DriveExternalSpaceFacts`) and `connections` (`DriveExternalConnectionListItems`) |
 | `GET /spaces/{id}` | one space with its facts (`statusSince`, `canReconnect`, `agentMountName`, `rootPath`, `canWrite`, `canTrash`, …) |
 | `GET /spaces/{id}/children`, `/folders`, `/search` | items as `DriveExternalNodeListItem` (`agentPath`, `modifiedByName`) |
-| `GET /items/{id}`, `GET /items/{id}/rendition` | details (`DriveExternalItemDetails`), the PDF rendition |
+| `GET /items/{id}` | details (`DriveExternalItemDetails`) |
+| `GET /items/{id}/rendition` | `getExternalDriveItemRendition` → `DriveRenditionResponseDto::fromRendition()` (`ExternalDriveAdminService::requestRendition()`): `state` READY with `grant`, PENDING while the drive service converts an Office file, or PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header while the malware scan of the fetched bytes runs (from 2.22.1; before, a 400); FAILED with `reason`; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /items/{id}/content` | `createExternalDriveItemContent` → `DriveExternalContentResponseDto` (`ExternalDriveAdminService::requestContentGrant()`): `state` READY with `grant`, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header) while the drive's malware scan of the fetched bytes runs; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
@@ -251,7 +252,13 @@ failed (`FAILED`) or that is being purged is dropped and fetched once more
 | Caller | Pending scan | Blocked or not scanned |
 |---|---|---|
 | content route (`requestContentGrant()` → `DriveExternalContentAnswer`: `DriveExternalContentAnswer::ready()` / `DriveExternalContentAnswer::scanPending()`) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (`ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS`, hook `getContentScanRetryAfterSeconds()`) | 400 `DriveExternalContentNotReleasedException` |
+| rendition route (`requestRendition()` → `DriveOfficeRendition`: `DriveOfficeRendition::scanPending()` sets `DriveOfficeRendition::$reasonCode` and `DriveOfficeRendition::$retryAfterSeconds`; 2.22.1) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook), `Retry-After` header; no conversion is asked for before the bytes are released | 400 `DriveExternalContentNotReleasedException` |
 | `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies) | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
+
+The screen reaches an unreleased blob only through these two routes: connected-drive items have no thumbnail or
+preview-picture route (the drawer previews a picture or PDF through the content route `INLINE`, an Office or native
+document through the rendition route). The ZIP skips a file still in its scan with its sentence (`EXPORT_FAILED`), a
+copy into our spaces refuses it with `SCAN_PENDING` and `retryAfterSeconds`; both are actions, not views that wait.
 
 `DriveExternalContentNotReleasedException` carries the refusal shape (`reasonCode`, `agentConnectionId`,
 `driveSpaceId`, `driveExternalItemId`) plus `stateReasonCode` (the blob's `DriveBlob::STATE_REASON_CODES`) and
@@ -265,7 +272,13 @@ blob state. Web: `getDownload` of the connected-drive adapter asks again after `
 codes show their own text (`driveReasonTexts.ts`, context `drive-reason`). From 2.22.0 the wait also reaches the file
 manager: `getDownload` calls the manager's `FileDownloadOptions.onWaiting` at the first PENDING answer and ends it with
 the answer (`externalContentCheckAnnouncerWithWaiting()`, `ExternalDriveDownloadOptions`), so admin-ui 0.25.0 disables
-the drawer's Download with a spinner until the download starts.
+the drawer's Download with a spinner until the download starts. From 2.22.1 the preview of an Office or native document
+waits the same way: `getDownload` with `PDF_RENDITION` asks the rendition route through `requestExternalDriveRendition()`
+(the same pause, limit and line, `isExternalRenditionScanPending()`), calls `onWaiting` (admin-ui 0.25.1 then shows
+`FilePreviewWaiting` in the preview box: spinner and "Being checked – the preview opens by itself") and opens the PDF
+by itself; a conversion that runs afterwards (PENDING without `reasonCode`) is handed to the file manager's own poll,
+past the limit the "takes longer than usual" sentence shows. "Try again in a moment" (the `SCAN_PENDING` reason text)
+only appears for a 400 of a server before 2.22.1.
 
 ## One request shape for every search (`DriveSearchRequest`)
 

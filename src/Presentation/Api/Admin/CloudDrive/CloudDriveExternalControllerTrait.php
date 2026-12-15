@@ -302,8 +302,11 @@ trait CloudDriveExternalControllerTrait
     /**
      * The PDF rendition of an item, with the contract of the node rendition route: READY with a short-lived inline
      * URL, PENDING while a worker converts an Office file (ask again every few seconds) or FAILED with a reason. A
-     * Google Doc, Sheet or Slides is the provider's PDF export, READY at once. `hasPdfRendition` of the item says
-     * whether the route is worth calling; for any other file it answers 400.
+     * Google Doc, Sheet or Slides is the provider's PDF export, READY at once. While the malware scan of the fetched
+     * bytes still runs it answers PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and a `Retry-After`
+     * header (no new provider download); a blocked file answers 400 with `reasonCode` CONTENT_INFECTED,
+     * CONTENT_BLOCKED or CONTENT_SCAN_FAILED. `hasPdfRendition` of the item says whether the route is worth calling;
+     * for any other file it answers 400.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -315,12 +318,7 @@ trait CloudDriveExternalControllerTrait
     public function getExternalDriveItemRendition(DriveExternalItemGetRequestDto $requestDto): DriveRenditionResponseDto
     {
         $accountId = $this->prepareCloudDriveExternalAction();
-        $driveOfficeRendition = $this->getExternalDriveAdminService()->requestRendition($requestDto->driveExternalItemId, $accountId);
-        $responseDto = new DriveRenditionResponseDto();
-        $responseDto->state = $driveOfficeRendition->state;
-        $responseDto->reason = $driveOfficeRendition->reason;
-        $responseDto->grant = $driveOfficeRendition->grant;
-        return $responseDto;
+        return DriveRenditionResponseDto::fromRendition($this->getExternalDriveAdminService()->requestRendition($requestDto->driveExternalItemId, $accountId));
     }
 
     /**

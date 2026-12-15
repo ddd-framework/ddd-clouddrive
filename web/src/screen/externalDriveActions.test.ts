@@ -91,6 +91,8 @@ interface Setup {
   rights?: ExternalDriveSpaceRights | null;
   facts?: [number, ExternalDriveItemFact][];
   rendition?: DriveRenditionResponse;
+  /** The answers of the rendition route in order (the last one repeats); an `Error`-like `{ status, data }` rejects. */
+  renditionAnswers?: (DriveRenditionResponse | { status: number; data: Record<string, unknown> })[];
   grant?: DriveContentGrant;
   /** The answers of the content route in order (the last one repeats); an `Error`-like `{ status, data }` rejects. */
   contentAnswers?: (DriveExternalContentResponse | { status: number; data: Record<string, unknown> })[];
@@ -134,6 +136,12 @@ const setup = (options: Setup = {}) => {
     },
     requestRendition: (arg: unknown) => {
       recorded.renditionRequests.push(arg);
+      const renditionAnswers = options.renditionAnswers;
+      if (renditionAnswers && renditionAnswers.length > 0) {
+        const renditionAnswer = renditionAnswers[Math.min(recorded.renditionRequests.length, renditionAnswers.length) - 1];
+        if (renditionAnswer && 'status' in renditionAnswer) return { unwrap: async () => Promise.reject(renditionAnswer) };
+        return answer(renditionAnswer);
+      }
       return answer(options.rendition ?? { state: 'PENDING' });
     },
     moveItem: (arg: DriveExternalItemMoveArg) => {
@@ -510,6 +518,56 @@ describe('content of a connected drive', () => {
     assert.deepEqual(blocked.recorded.contentChecks, [], 'a refusal is no waiting state');
     const typePolicy = setup({ contentAnswers: [{ status: 400, data: { error: 'raw', reasonCode: 'CONTENT_BLOCKED' } }] });
     await assert.rejects(typePolicy.actions.getDownload(812, { disposition: 'attachment' }), (error: { data?: { error?: string } }) => /blocked by the malware check or the type rules/.test(error.data?.error ?? ''));
+  });
+
+  it('waits in the preview box while the malware check of a document runs, then opens its PDF by itself', async () => {
+    const scanPending: DriveRenditionResponse = { state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 3 };
+    const { actions, recorded } = setup({
+      facts: [[812, fact({ name: 'Budget.docx' })]],
+      renditionAnswers: [scanPending, scanPending, { state: 'READY', grant: { purpose: 'RENDITION', url: '/drive/content/pdf', fileName: 'Budget.pdf' } }],
+    });
+    const waits: string[] = [];
+    const options: ExternalDriveDownloadOptions = {
+      disposition: 'inline',
+      variant: 'PDF_RENDITION',
+      onWaiting: notice => {
+        waits.push(`start: ${notice.text}`);
+        return () => waits.push('end');
+      },
+    };
+    assert.deepEqual(await actions.getDownload(812, options), { url: '/drive/content/pdf', fileName: 'Budget.pdf', expiresAt: null, state: 'ready' });
+    assert.equal(recorded.renditionRequests.length, 3, 'asked again until the check released the file');
+    assert.deepEqual(recorded.contentWaits, [3000, 3000], 'after the time the server named');
+    assert.deepEqual(waits, ['start: Being checked – the preview opens by itself', 'end'], 'the preview box waits once, with the line, and the wait ends with the answer');
+    assert.deepEqual(recorded.contentChecks, [{ text: 'Being checked – the preview opens by itself', purpose: 'INLINE', fileName: 'Budget.docx' }]);
+    assert.equal(recorded.endedContentChecks, 1);
+    assert.ok(!waits.join(' ').includes('Try again in a moment'), 'never "try again" while the screen asks again by itself');
+  });
+
+  it('hands a conversion that runs to the file manager after the check, and clamps the server pause', async () => {
+    const { actions, recorded } = setup({ renditionAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 600 }, { state: 'PENDING' }] });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'pending', message: null });
+    assert.deepEqual(recorded.contentWaits, [15_000], 'a pause of ten minutes is bounded');
+    assert.equal(recorded.renditionRequests.length, 2);
+  });
+
+  it('gives up on the preview after about two minutes with the "takes longer" sentence', async () => {
+    const { actions, recorded } = setup({ renditionAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 10 }] });
+    await assert.rejects(actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), /The check of “Plan.pdf” takes longer than usual/);
+    assert.equal(recorded.contentWaits.reduce((sum, ms) => sum + ms, 0), 120_000);
+    assert.equal(recorded.endedContentChecks, 1);
+  });
+
+  it('shows the readable reason of a blocked document in the preview, without a wait', async () => {
+    const blocked = setup({ renditionAnswers: [{ status: 400, data: { error: '"Plan.docx" cannot be opened: the malware check found malware in it.', reasonCode: 'CONTENT_INFECTED' } }] });
+    await assert.rejects(blocked.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), (error: { status?: number; data?: { error?: string; reasonCode?: string } }) => {
+      assert.equal(error.status, 400);
+      assert.equal(error.data?.reasonCode, 'CONTENT_INFECTED');
+      assert.equal(error.data?.error, 'This file cannot be opened: the malware check found malware in it.');
+      return true;
+    });
+    assert.deepEqual(blocked.recorded.contentChecks, [], 'a refusal is no waiting state');
+    assert.deepEqual(blocked.recorded.contentWaits, []);
   });
 
   it('takes the grant of a server before 2.20.2 (no state) as it is', async () => {

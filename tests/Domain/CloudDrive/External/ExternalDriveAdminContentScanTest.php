@@ -10,11 +10,13 @@ use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentAnswer;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
+use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalContentNotReleasedException;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentResponseDto;
+use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionResponseDto;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\DownloadCountingFakeAgentConnectionAdapter;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveService;
 
@@ -154,6 +156,84 @@ class ExternalDriveAdminContentScanTest extends ExternalDriveAdminTestCase
         $answer = $this->externalDriveAdminService->requestContentGrant($notes->id, self::MEMBER_ACCOUNT_ID);
         self::assertTrue($answer->isReady());
         self::assertSame(2, $this->countProviderDownloads());
+    }
+
+    public function testTheRenditionRouteAnswersAPendingScanAsAStateAndOpensOnceReleased(): void
+    {
+        $budget = $this->findListItem($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID), 'Budget.docx');
+        $this->driveService->isScanQueued = true;
+
+        $firstRendition = $this->externalDriveAdminService->requestRendition($budget->id, self::MEMBER_ACCOUNT_ID);
+        self::assertSame(DriveOfficeRendition::STATE_PENDING, $firstRendition->state, 'a pending scan is a state, not a 400');
+        self::assertSame(DriveExternalContentNotReleasedException::REASON_SCAN_PENDING, $firstRendition->reasonCode);
+        self::assertSame(ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS, $firstRendition->retryAfterSeconds);
+        self::assertNull($firstRendition->grant);
+        self::assertNull($firstRendition->reason);
+        self::assertSame([], $this->driveService->renditionRequests, 'no conversion is asked for before the scan released the bytes');
+        self::assertSame(1, $this->countProviderDownloads());
+
+        $secondRendition = $this->externalDriveAdminService->requestRendition($budget->id, self::MEMBER_ACCOUNT_ID);
+        self::assertSame(DriveExternalContentNotReleasedException::REASON_SCAN_PENDING, $secondRendition->reasonCode);
+        self::assertSame(1, $this->countProviderDownloads(), 'a poll during the scan fetches nothing from the provider again');
+
+        $this->driveService->finishQueuedScans();
+
+        $readyRendition = $this->externalDriveAdminService->requestRendition($budget->id, self::MEMBER_ACCOUNT_ID);
+        self::assertSame(DriveOfficeRendition::STATE_READY, $readyRendition->state);
+        self::assertNull($readyRendition->reasonCode);
+        self::assertNull($readyRendition->retryAfterSeconds);
+        self::assertSame('Budget.pdf', $readyRendition->grant?->fileName);
+        self::assertSame(1, $this->countProviderDownloads(), 'the released blob of the first fetch is converted');
+        self::assertCount(1, $this->driveService->renditionRequests);
+    }
+
+    public function testTheRenditionOfANativeDocumentWaitsForTheScanToo(): void
+    {
+        $strategy = $this->findListItem($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID), 'Strategy');
+        $this->driveService->isScanQueued = true;
+
+        $pendingRendition = $this->externalDriveAdminService->requestRendition($strategy->id, self::MEMBER_ACCOUNT_ID);
+        self::assertSame(DriveOfficeRendition::STATE_PENDING, $pendingRendition->state);
+        self::assertSame(DriveExternalContentNotReleasedException::REASON_SCAN_PENDING, $pendingRendition->reasonCode);
+
+        $this->driveService->finishQueuedScans();
+
+        $readyRendition = $this->externalDriveAdminService->requestRendition($strategy->id, self::MEMBER_ACCOUNT_ID);
+        self::assertSame(DriveOfficeRendition::STATE_READY, $readyRendition->state);
+        self::assertSame('Strategy.pdf', $readyRendition->grant?->fileName);
+    }
+
+    public function testTheRenditionOfBlockedBytesStaysARefusalWithItsReasonCode(): void
+    {
+        $this->worldItemsById['file-budget']['content'] = 'x ' . InMemoryDriveService::MALWARE_MARKER . ' y';
+        $this->seedWorldItems();
+        $budget = $this->findListItem($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID), 'Budget.docx');
+        try {
+            $this->externalDriveAdminService->requestRendition($budget->id, self::MEMBER_ACCOUNT_ID);
+            self::fail('blocked bytes were converted');
+        } catch (DriveExternalContentNotReleasedException $refusal) {
+            self::assertSame(400, $refusal::getErrorCode());
+            self::assertContains($refusal->reasonCode, [DriveExternalContentNotReleasedException::REASON_CONTENT_INFECTED, DriveExternalContentNotReleasedException::REASON_CONTENT_BLOCKED]);
+            self::assertNull($refusal->retryAfterSeconds);
+            self::assertStringContainsString('Budget.docx', $refusal->getMessage());
+        }
+        self::assertSame([], $this->driveService->renditionRequests);
+    }
+
+    public function testTheRenditionRouteSendsPendingAsAStateWithRetryAfter(): void
+    {
+        $responseDto = DriveRenditionResponseDto::fromRendition(DriveOfficeRendition::scanPending(3));
+        self::assertSame(200, $responseDto->getStatusCode());
+        self::assertSame('PENDING', $responseDto->state);
+        self::assertSame('SCAN_PENDING', $responseDto->reasonCode);
+        self::assertSame(3, $responseDto->retryAfterSeconds);
+        self::assertNull($responseDto->grant);
+        self::assertSame('3', $responseDto->headers->get('Retry-After'));
+
+        $convertingDto = DriveRenditionResponseDto::fromRendition(DriveOfficeRendition::create(DriveOfficeRendition::STATE_PENDING));
+        self::assertSame('PENDING', $convertingDto->state);
+        self::assertNull($convertingDto->reasonCode, 'a conversion that runs keeps its old shape');
+        self::assertNull($convertingDto->headers->get('Retry-After'));
     }
 
     /** The downloads of bytes at the provider during the test */
