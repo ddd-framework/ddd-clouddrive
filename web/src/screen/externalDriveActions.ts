@@ -23,8 +23,10 @@ export type ExternalDriveDownloadOptions = FileDownloadOptions & {
 };
 
 /**
- * The announcer of a content check that also tells the file manager the download waits: both start at the first
- * PENDING answer and both end with the answer. Without a listener the host's announcer alone.
+ * The announcer of a content check: tells the file manager the download or the preview waits, from the first PENDING
+ * answer until the answer. The file manager that listens (`onWaiting`) shows the line itself (the preview box, the
+ * drawer's Download), so the host's announcer (a loading notice) stays silent then: the same sentence twice, and a
+ * notice over the drawer's head. Without a listener (an older host or file manager) the host's announcer alone.
  */
 export const externalContentCheckAnnouncerWithWaiting = (
   announce: ExternalContentCheckAnnouncer | undefined,
@@ -32,10 +34,8 @@ export const externalContentCheckAnnouncerWithWaiting = (
 ): ExternalContentCheckAnnouncer | undefined => {
   if (!onWaiting) return announce;
   return notice => {
-    const endNotice = announce?.(notice);
     const endWaiting = onWaiting({ text: notice.text });
     return () => {
-      endNotice?.();
       if (typeof endWaiting === 'function') endWaiting();
     };
   };

@@ -279,6 +279,9 @@ waits the same way: `getDownload` with `PDF_RENDITION` asks the rendition route 
 by itself; a conversion that runs afterwards (PENDING without `reasonCode`) is handed to the file manager's own poll,
 past the limit the "takes longer than usual" sentence shows. "Try again in a moment" (the `SCAN_PENDING` reason text)
 only appears for a 400 of a server before 2.22.1.
+From 2.22.2 the loading notice (`announceContentCheck`) is raised only when nobody listens to the wait: with
+`onWaiting` the preview box or the drawer's Download shows the line, and a second notice of the same sentence would
+cover the drawer's head; a host or file manager without `onWaiting` keeps the notice.
 
 ## One request shape for every search (`DriveSearchRequest`)
 

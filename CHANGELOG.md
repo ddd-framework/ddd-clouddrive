@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **fix(web): one waiting line for a connected drive's file, not two.** While a file waits for the drive's malware
+  check, the adapter raised the host's loading notice ("Being checked – the preview opens by itself") although the
+  file manager already showed the same line in the preview box (or the spinner on the drawer's Download), and the
+  notice covered the drawer's head with the file name. `externalContentCheckAnnouncerWithWaiting()` now calls only
+  `onWaiting` when the file manager listens; the loading notice (`announceContentCheck`) stays for a host or
+  `@mgamadeus/ddd-admin-ui` version without `onWaiting`.
+
+Host notes: nothing to configure. With admin-ui 0.25.0 / 0.25.1 the wait shows in the drawer only.
+
 ## 2.22.1 (2026-12-15)
 
 - **fix: the rendition route of a connected drive's file answers a running malware scan as a state.**

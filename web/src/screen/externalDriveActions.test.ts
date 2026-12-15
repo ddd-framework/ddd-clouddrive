@@ -492,7 +492,7 @@ describe('content of a connected drive', () => {
     };
     assert.deepEqual(await actions.getDownload(812, options), { url: '/drive/content/token', fileName: 'Plan.pdf', expiresAt: null });
     assert.deepEqual(waits, ['start: Being checked – the download starts by itself', 'end'], 'one wait, ended with the answer');
-    assert.equal(recorded.endedContentChecks, 1, 'the host’s own line still comes and goes');
+    assert.deepEqual(recorded.contentChecks, [], 'the drawer shows the wait: no loading notice of the host on top');
 
     const released = setup({ contentAnswers: [{ state: 'READY', grant: { purpose: 'DOWNLOAD', url: '/drive/content/token', fileName: 'Plan.pdf' } }] });
     const noWaits: string[] = [];
@@ -539,9 +539,24 @@ describe('content of a connected drive', () => {
     assert.equal(recorded.renditionRequests.length, 3, 'asked again until the check released the file');
     assert.deepEqual(recorded.contentWaits, [3000, 3000], 'after the time the server named');
     assert.deepEqual(waits, ['start: Being checked – the preview opens by itself', 'end'], 'the preview box waits once, with the line, and the wait ends with the answer');
-    assert.deepEqual(recorded.contentChecks, [{ text: 'Being checked – the preview opens by itself', purpose: 'INLINE', fileName: 'Budget.docx' }]);
-    assert.equal(recorded.endedContentChecks, 1);
+    assert.deepEqual(recorded.contentChecks, [], 'the preview box shows the line: no loading notice over the drawer’s head');
+    assert.equal(recorded.endedContentChecks, 0);
     assert.ok(!waits.join(' ').includes('Try again in a moment'), 'never "try again" while the screen asks again by itself');
+  });
+
+  it('raises the loading notice only when nobody listens to the wait (an older host or file manager)', async () => {
+    const scanPending: DriveRenditionResponse = { state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 2 };
+    const ready: DriveRenditionResponse = { state: 'READY', grant: { purpose: 'RENDITION', url: '/drive/content/pdf', fileName: 'Budget.pdf' } };
+    const listened = setup({ facts: [[812, fact({ name: 'Budget.docx' })]], renditionAnswers: [scanPending, ready] });
+    const waits: string[] = [];
+    await listened.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION', onWaiting: notice => void waits.push(`${notice.text}`) } as ExternalDriveDownloadOptions);
+    assert.deepEqual(waits, ['Being checked – the preview opens by itself'], 'the preview box waits');
+    assert.deepEqual(listened.recorded.contentChecks, [], 'no second line of the same sentence');
+
+    const unlistened = setup({ facts: [[812, fact({ name: 'Budget.docx' })]], renditionAnswers: [scanPending, ready] });
+    await unlistened.actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' });
+    assert.deepEqual(unlistened.recorded.contentChecks.map(check => check.text), ['Being checked – the preview opens by itself'], 'the loading notice is the only sign of the wait');
+    assert.equal(unlistened.recorded.endedContentChecks, 1);
   });
 
   it('hands a conversion that runs to the file manager after the check, and clamps the server pause', async () => {
