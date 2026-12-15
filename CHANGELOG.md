@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.2 (2026-12-15)
 
 - **fix(web): one waiting line for a connected drive's file, not two.** While a file waits for the drive's malware
   check, the adapter raised the host's loading notice ("Being checked – the preview opens by itself") although the
