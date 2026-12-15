@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **fix(agent): `findFiles` over our spaces keeps its hits when the drive service is slow.** The grouped request (and
+  the search of one space) sends what is left of the call's deadline as `deadlineMilliseconds`
+  (`CloudDriveAgentDriveFileFinderService::findServiceDeadlineMilliseconds()`, less a second for the way back): drive
+  server 3.16.1 then answers in time with the passages that came, instead of 8 s of "not searched in time" with 0 hits.
+  Hits whose passages came too late (`DriveNodeListItem::$passageOmittedReason` BUDGET) stay, are never judged weak by
+  a rerank of their name, and are named ("content passages not loaded in time"; `AgentDriveFindResult::$partialReason`
+  with ddd-agents 2.26.1).
+- **feat(agent): a search that still passes the deadline is answered by name** (ddd-agents 2.26.1,
+  `AgentDriveTimedOutMountSearchCompleter`): `CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService` sends ONE
+  search by name over the same spaces (one attempt within 2 s, `DriveServiceClient::requestJsonOnceWithin()`); the
+  place's set carries those hits marked NAMES_ONLY ("content not searched in time") and no continuation. When that
+  fails too the place stays timed out as before. With an older server or ddd-agents nothing changes but the deadline
+  parameter, which an older server ignores.
+- **feat(search): `DriveSearchRequest::$deadlineMilliseconds`** is sent with the screen's search too, and
+  `DriveNodeListItem::$passageOmittedReason`, `DriveSearchResult::SKIPPED_STAGE_PASSAGES` read the server's answer.
+
 ## 2.21.0 (2026-12-14)
 
 - **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**

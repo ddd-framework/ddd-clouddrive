@@ -184,6 +184,27 @@ goes on alone behind its hits, an answer with `isCut` is not used). A space with
 `ExternalDriveAgentStoreService::buildDriveNameOfProvider()`, `$connectionTitle`); their search stops mirroring hits at
 the search's deadline and goes on at the first hit not mirrored (`ExternalDriveAgentStoreService::isFindDeadlinePassed()`).
 
+**A slow drive service** (2.21.1). The search of our spaces sends what is left of the call's deadline as
+`deadlineMilliseconds` (drive server 3.16.1: ranked hits in full, passages only while time is left;
+`CloudDriveAgentDriveFileFinderService::findServiceDeadlineMilliseconds()`: the rest of
+`AgentDriveFindRequest::$searchDeadlineHr` less `CloudDriveAgentDriveFileFinderService::DEADLINE_RETURN_MARGIN_MILLISECONDS`,
+at least `CloudDriveAgentDriveFileFinderService::MIN_SERVICE_DEADLINE_MILLISECONDS`; added to the request only,
+`CloudDriveAgentDriveMountSearchLoaderService::withServiceDeadline()`, never to the plan). Hits whose passages the
+service read too late (`DriveNodeListItem::$passageOmittedReason` `DriveNodeListItem::PASSAGE_OMITTED_REASON_BUDGET`,
+`CloudDriveAgentDriveFileFinderService::countHitsWithPassagesNotLoaded()`) stay, never judged weak by a rerank of their
+name, and the result says so (`AgentDriveFindResult::$partialReason` `CloudDriveAgentDriveFileFinderService::PARTIAL_REASON_PASSAGES_NOT_LOADED`;
+with ddd-agents before 2.26.1 the place line `CloudDriveAgentDriveFileFinderService::PASSAGES_NOT_LOADED_NOTE`). With
+ddd-agents 2.26.1+ (its port `AgentDriveTimedOutMountSearchCompleter`, named by
+`CloudDriveModule::AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS` and
+`CloudDriveAgentDriveMountSearchLoaderService::AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS`)
+`CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService` (namespace `MountSearches\TimedOut\`; the grouped loader
+then steps back) answers a search that did not answer by the deadline (an older server without the deadline) with ONE
+search by name over the same spaces (`CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService::buildNamesOnlySearchParameters()`,
+one attempt within `CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService::QUICK_ANSWER_SECONDS`,
+`DriveServiceClient::requestJsonOnceWithin()`): the place's set carries those hits with `partialReason`
+`CloudDriveAgentDriveFileFinderService::PARTIAL_REASON_NAMES_ONLY` and no continuation, never "not searched in time"
+with nothing. When that search fails too the place stays timed out (unreachable: its continuation searches it again).
+
 **The roots of one connection, one provider search** (ddd-agents 2.26+, its grouped finder port, named by
 `CloudDriveModule::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS` and `CloudDriveAgentDriveFileFinderService::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS`):
 ddd-agents answers `findFiles` place by place (our drive one set, each connected root its own set with its own

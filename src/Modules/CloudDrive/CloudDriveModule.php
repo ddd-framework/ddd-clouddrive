@@ -128,6 +128,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The grouped mount search port of ddd-agents 2.25.2+ (one request over several mounts) */
     public const string AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedMountSearchLoader';
 
+    /** @var string The port of ddd-agents 2.26.1+ for a quick answer of a mount search past the deadline */
+    public const string AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveTimedOutMountSearchCompleter';
+
     /** @var string The grouped finder port of ddd-agents 2.26+ (the roots of one connection with one provider search) */
     public const string AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS = 'DDD\\Domain\\AI\\Services\\Drives\\AgentDriveGroupedFileFinder';
 
@@ -149,6 +152,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\' => self::AGENT_DRIVE_MOUNT_SEARCH_LOADER_CLASS,
             // a class below MountSearches\Grouped\ needs the grouped mount search port of ddd-agents 2.25.2+
             'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\Grouped\\' => self::AGENT_DRIVE_GROUPED_MOUNT_SEARCH_LOADER_CLASS,
+            // a class below MountSearches\TimedOut\ needs the quick answer port of ddd-agents 2.26.1+ (all matching prefixes apply)
+            'DDD\\Domain\\CloudDrive\\Services\\AI\\MountSearches\\TimedOut\\' => self::AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS,
             // a class below Storage\\ needs the storage facts port of ddd-agents (all matching prefixes apply)
             'DDD\\Domain\\CloudDrive\\Services\\AI\\Storage\\' => self::AGENT_STORAGE_FACTS_PROVIDER_CLASS,
             // machine captions of pictures need ddd-ai's image captions (the service and its command)

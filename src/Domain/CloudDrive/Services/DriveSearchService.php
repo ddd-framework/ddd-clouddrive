@@ -108,6 +108,7 @@ class DriveSearchService extends Service
             'inContent' => $driveSearchRequest->inContent,
             'continuation' => $driveSearchRequest->continuation,
             'limit' => max(1, min(static::MAX_LIMIT, $driveSearchRequest->limit ?? static::DEFAULT_LIMIT)),
+            'deadlineMilliseconds' => $driveSearchRequest->deadlineMilliseconds,
             'spaceIds' => $onlySpaceIds !== [] ? implode(',', $onlySpaceIds) : null,
             'includeSystem' => $driveSearchRequest->includeSystem,
             'includeBelowCut' => $driveSearchRequest->includeBelowCut ? true : null,

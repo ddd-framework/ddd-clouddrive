@@ -77,7 +77,8 @@ class AgentDriveGroupedMountSearchTest extends TestCase
         $groupedLoaderReflection = new \ReflectionClass(CloudDriveAgentDriveGroupedMountSearchLoaderService::class);
         $plainLoaderReflection = new \ReflectionClass(CloudDriveAgentDriveMountSearchLoaderService::class);
 
-        self::assertSame('clouddrive', $groupedLoaderReflection->newInstanceWithoutConstructor()->getStoreName());
+        // beside ddd-agents 2.26.1 the quick-answering subclass serves the store (AgentDriveSlowServiceSearchTest)
+        self::assertSame(interface_exists(CloudDriveAgentDriveMountSearchLoaderService::AGENT_DRIVE_TIMED_OUT_MOUNT_SEARCH_COMPLETER_CLASS) ? '' : 'clouddrive', $groupedLoaderReflection->newInstanceWithoutConstructor()->getStoreName());
         self::assertSame('', $plainLoaderReflection->newInstanceWithoutConstructor()->getStoreName(), 'beside the grouped port the plain loader steps back: one loader per store');
     }
 }
