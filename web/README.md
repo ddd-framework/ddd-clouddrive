@@ -212,6 +212,13 @@ export const cloudDriveApi = createCloudDriveApi({
   0.25.0) at the first PENDING answer and ends it with the answer (`externalContentCheckAnnouncerWithWaiting()`), so the
   drawer's Download stays disabled with a spinner until the download starts; the loading notice stays. An older file
   manager sends no `onWaiting`: unchanged.
+  From 2.22.1 the preview of an Office file or a native document waits the same way: `/rendition` answers
+  `DriveRenditionResponse` with `state` PENDING, `reasonCode` `SCAN_PENDING` and `retryAfterSeconds` while the check
+  runs (a server before 2.22.1 answered 400, and the preview showed the static "Try again in a moment" line);
+  `getDownload` with `PDF_RENDITION` asks again by itself (`requestExternalDriveRendition()`, same pause and limit),
+  calls `onWaiting` (admin-ui 0.25.1 shows a spinner and "Being checked – the preview opens by itself" in the preview
+  box, an older file manager its loading placeholder) and opens the PDF. A PENDING without `reasonCode` is the
+  conversion, polled by the file manager as before. Move the Composer and the npm package together.
   Files count as released. No trash view, versions, activity, working copy, links, filters or location lookup.
   Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
   provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload
