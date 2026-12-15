@@ -20,11 +20,12 @@
   page keeps the service's order, as the drive screen does: no model call (up to
   `CloudDrive.settings.search.rerankDeadlineMilliseconds`, 3 s) and no hit left out as weak. The agent's pages are
   reranked as before.
-- **feat: the stages of a mount's search** (`plan`, `search`, `rerank`, `nodeReads`, `files`) in
+- **feat: the stages of a mount's search** (`plan`, `search` or `prefetch`, `rerank`, `nodeReads`, `files`) in
   `DriveNodeListPage::$searchTimings`, handed to ddd-agents 2.27.1+ as `AgentDriveFindResult::$searchTimings`.
 
-Host notes: nothing to configure. With admin-ui 0.25.0 / 0.25.1 the wait shows in the drawer only. The `findFiles`
-changes work with any ddd-agents 2.x; the widget's pages without a rerank and the stages need 2.27.1.
+Host notes: nothing to configure. With admin-ui 0.25.0 / 0.25.1 the wait shows in the drawer only. Move to ddd-agents
+2.27.1 together with this version: the widget's pages without a rerank and the stages need it (the side-by-side path
+reads work with any ddd-agents 2.x, and an older ddd-agents is not broken by this version).
 
 ## 2.22.1 (2026-12-15)
 

@@ -210,8 +210,10 @@ export const cloudDriveApi = createCloudDriveApi({
   an npm package before 2.20.2 reads a PENDING answer as a missing link, so move it with the Composer package.
   From 2.22.0 the wait also reaches the file manager: `getDownload` calls `FileDownloadOptions.onWaiting` (admin-ui
   0.25.0) at the first PENDING answer and ends it with the answer (`externalContentCheckAnnouncerWithWaiting()`), so the
-  drawer's Download stays disabled with a spinner until the download starts; the loading notice stays. An older file
-  manager sends no `onWaiting`: unchanged.
+  drawer's Download stays disabled with a spinner until the download starts. From 2.22.2 the loading notice comes only
+  when the file manager does not listen to `onWaiting` (with it, the preview box or the drawer's Download shows the
+  line, and the notice would cover the drawer's head). An older file manager sends no `onWaiting`: the notice shows as
+  before.
   From 2.22.1 the preview of an Office file or a native document waits the same way: `/rendition` answers
   `DriveRenditionResponse` with `state` PENDING, `reasonCode` `SCAN_PENDING` and `retryAfterSeconds` while the check
   runs (a server before 2.22.1 answered 400, and the preview showed the static "Try again in a moment" line);
