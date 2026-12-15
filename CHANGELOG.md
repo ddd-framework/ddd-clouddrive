@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.0 (2026-12-15)
 
 - **feat: the node answer carries the picture's AI description.** `DriveNodeGetResponseDto::$aiDescription` and
   `DriveNodeDetails::$aiDescription` (`DriveNodeAiDescription`: `text`, `generatedAt`, `model`, `isAiGenerated`,
