@@ -702,6 +702,10 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
      *
      * A first attempt answered {@see self::SIDE_BY_SIDE_DEGRADE_STATUS_CODE} (a drive server older than its folder lock
      * answered a deadlock between writes into one folder so) sends the remaining calls one at a time.
+     *
+     * A GET of a route the read memo keeps ({@see findReadMemoSeconds()}) is answered from the memo when it holds the
+     * read, and its answer is kept there like one of {@see requestJson()}: reads sent side by side serve the later
+     * single reads of the same call (the paths of a search's hits, {@see DriveNodesService::prefetchNodeDetails()}).
      */
     public function requestJsonSideBySide(DriveServiceCalls $driveServiceCalls, int $maxConcurrentCalls, ?DriveCallContext $driveCallContext = null): void
     {
@@ -710,6 +714,7 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
         for ($windowStart = 0; $windowStart < count($pendingCalls); $windowStart += count($windowCalls)) {
             $windowCalls = array_slice($pendingCalls, $windowStart, $windowSize);
             $startedResponsesByCallIndex = [];
+            $readMemoKeysByCallIndex = [];
             foreach ($windowCalls as $callIndex => $driveServiceCall) {
                 try {
                     if ($driveServiceCall->operationKey === null && !in_array($driveServiceCall->method, ['GET', 'HEAD'], true)) {
@@ -717,6 +722,15 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
                         $driveServiceCall->operationKey = $this->newOperationKey(strtolower($driveServiceCall->method) . ':' . trim(str_replace('/', '.', substr($servicePathOfKey, strlen(self::API_PREFIX))), '.'));
                     }
                     $driveCallContext ??= $this->getDriveCallContextsService()->buildCurrentCallContext();
+                    if ($driveServiceCall->operationKey === null && $driveServiceCall->body === null && $this->findReadMemoSeconds($driveServiceCall->method, $driveServiceCall->path) > 0) {
+                        $readMemoKey = $this->buildReadMemoKey($driveServiceCall->method, $driveServiceCall->path, $driveServiceCall->query, null, $driveCallContext);
+                        $memoizedResponse = $this->findMemoizedResponse($readMemoKey);
+                        if ($memoizedResponse !== null) {
+                            $driveServiceCall->response = $memoizedResponse;
+                            continue;
+                        }
+                        $readMemoKeysByCallIndex[$callIndex] = $readMemoKey;
+                    }
                     $startedResponsesByCallIndex[$callIndex] = $this->startJsonAttempt($driveServiceCall, $driveCallContext);
                 } catch (Throwable $startFailure) {
                     $driveServiceCall->failure = $startFailure;
@@ -728,6 +742,15 @@ class DriveServiceClient extends Service implements ScopeBoundServiceStateInterf
                     $firstAttemptStatusCode = $startedResponse->getStatusCode();
                     if ($firstAttemptStatusCode < 300) {
                         $driveServiceCall->response = $this->buildJsonResponse($startedResponse);
+                        if (isset($readMemoKeysByCallIndex[$callIndex])) {
+                            $this->keepReadMemoEntry($readMemoKeysByCallIndex[$callIndex], new DriveServiceReadMemoEntry(
+                                static::buildRouteTemplate($driveServiceCall->method, $this->resolveServicePath($driveServiceCall->path)),
+                                microtime(true) + $this->findReadMemoSeconds($driveServiceCall->method, $driveServiceCall->path),
+                                $firstAttemptStatusCode,
+                                $startedResponse->getHeaders(false),
+                                $startedResponse->getContent(false)
+                            ));
+                        }
                         continue;
                     }
                     if ($firstAttemptStatusCode === static::SIDE_BY_SIDE_DEGRADE_STATUS_CODE) {

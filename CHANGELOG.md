@@ -9,7 +9,22 @@
   `onWaiting` when the file manager listens; the loading notice (`announceContentCheck`) stays for a host or
   `@mgamadeus/ddd-admin-ui` version without `onWaiting`.
 
-Host notes: nothing to configure. With admin-ui 0.25.0 / 0.25.1 the wait shows in the drawer only.
+- **perf: the agent's `findFiles` in a space of ours reads the paths of its hits side by side.** Every kept hit
+  needed its path (`GET /nodes/{id}`, for the card and the open link), read one after another while the files were
+  built: 20 hits at 60 ms round trip cost 1.3 s. `buildFindResultOfPlan()` now reads them in windows of
+  `DriveNodesService::MAX_SIDE_BY_SIDE_NODE_READS` first (`DriveNodesService::prefetchNodeDetails()`), and the files are
+  built from the client's read memo (about 0.3 s). `DriveServiceClient::requestJsonSideBySide()` answers a GET of a
+  memo route from the read memo and keeps its answer there, like `requestJson()`.
+- **perf: no model rerank on a page only the file search widget shows.** With ddd-agents 2.27.1+
+  (`AgentDriveFindRequest::$isReadByPersonOnly`, set for the widget's next page of a place and "Search again") the
+  page keeps the service's order, as the drive screen does: no model call (up to
+  `CloudDrive.settings.search.rerankDeadlineMilliseconds`, 3 s) and no hit left out as weak. The agent's pages are
+  reranked as before.
+- **feat: the stages of a mount's search** (`plan`, `search`, `rerank`, `nodeReads`, `files`) in
+  `DriveNodeListPage::$searchTimings`, handed to ddd-agents 2.27.1+ as `AgentDriveFindResult::$searchTimings`.
+
+Host notes: nothing to configure. With admin-ui 0.25.0 / 0.25.1 the wait shows in the drawer only. The `findFiles`
+changes work with any ddd-agents 2.x; the widget's pages without a rerank and the stages need 2.27.1.
 
 ## 2.22.1 (2026-12-15)
 

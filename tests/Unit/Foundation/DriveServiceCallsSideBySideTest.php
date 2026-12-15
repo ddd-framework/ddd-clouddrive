@@ -46,6 +46,42 @@ class DriveServiceCallsSideBySideTest extends TestCase
         return $driveServiceClient;
     }
 
+    public function testReadsOfAMemoRouteSentSideBySideServeTheLaterReadsOfTheSameCall(): void
+    {
+        $driveServiceClient = $this->buildClient();
+        $driveCallContext = DriveCallContext::forSystem('test');
+        $this->answersByPath = [
+            '/api/drive/nodes/5' => [new MockResponse('{"path":"Docs/a.pdf"}', ['http_code' => 200])],
+            '/api/drive/nodes/6' => [new MockResponse('{"path":"Docs/b.pdf"}', ['http_code' => 200])],
+        ];
+        $nodeReads = new DriveServiceCalls();
+        foreach ([5, 6] as $driveNodeId) {
+            $driveServiceCall = DriveServiceCall::create('GET', '/nodes/' . $driveNodeId);
+            $nodeReads->add($driveServiceCall);
+        }
+
+        $driveServiceClient->requestJsonSideBySide($nodeReads, 10, $driveCallContext);
+        $singleRead = $driveServiceClient->requestJson('GET', '/nodes/6', [], null, null, $driveCallContext);
+        $nodeReadsAgain = new DriveServiceCalls();
+        $driveServiceCall = DriveServiceCall::create('GET', '/nodes/5');
+        $nodeReadsAgain->add($driveServiceCall);
+        $driveServiceClient->requestJsonSideBySide($nodeReadsAgain, 10, $driveCallContext);
+
+        self::assertSame(['GET /api/drive/nodes/5 ', 'GET /api/drive/nodes/6 '], $this->sentRequests, 'each node read once: the later reads answer from the read memo');
+        self::assertSame('Docs/b.pdf', $singleRead->get('path'));
+        self::assertSame('Docs/a.pdf', $driveServiceCall->response?->get('path'));
+
+        $searches = new DriveServiceCalls();
+        $searchCall = DriveServiceCall::create('GET', '/spaces/1/search');
+        $searches->add($searchCall);
+        $driveServiceClient->requestJsonSideBySide($searches, 10, $driveCallContext);
+        $searchesAgain = new DriveServiceCalls();
+        $searchCallAgain = DriveServiceCall::create('GET', '/spaces/1/search');
+        $searchesAgain->add($searchCallAgain);
+        $driveServiceClient->requestJsonSideBySide($searchesAgain, 10, $driveCallContext);
+        self::assertCount(4, $this->sentRequests, 'a route the memo does not keep is sent each time');
+    }
+
     public function testEachCallKeepsItsAnswerAndARefusedFirstAttemptIsSentAgainUnderItsKey(): void
     {
         $driveServiceClient = $this->buildClient();

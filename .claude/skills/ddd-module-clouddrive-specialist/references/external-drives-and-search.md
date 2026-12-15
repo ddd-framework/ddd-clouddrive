@@ -578,6 +578,19 @@ sets them; the agent's threshold applies to them.
   no ddd-ai, the rerank off or past its deadline, a page of one hit, a hit beyond the rerank's candidates. The service
   matched it through its stemmer, accent folding and the folder path ("Häuser" finds "Haus", "Muller" finds
   "Müller", a file found by its path has no passage), so a literal word check in the client would drop real hits.
+- **The paths of the hits are read together** (2.22.2): every hit kept for the answer needs its path (the card, the
+  open link); `CloudDriveAgentDriveFileFinderService::buildFindResultOfPlan()` reads them side by side first
+  (`DriveNodesService::prefetchNodeDetails()`, at most `DriveNodesService::MAX_SIDE_BY_SIDE_NODE_READS` at once), and
+  the files are then built from the client's read memo: a window of node reads instead of one round trip per hit
+  (20 hits at 60 ms: about 0.3 s instead of 1.3 s). `DriveServiceClient::requestJsonSideBySide()` answers a GET of a
+  memo route from the read memo and keeps its answer there; with `readMemoEnabled` false the reads stay one by one.
+- **A page only a person's screen shows** (ddd-agents 2.27.1+ `AgentDriveFindRequest::$isReadByPersonOnly`: the file
+  search widget's next page of a place, "Search again"; `CloudDriveAgentDriveFileFinderService::isReadByPersonOnly()`)
+  gets no model rerank and no joint prefetch: it keeps the service's order, as the drive screen does, and no hit is
+  left out as weak (no score). The agent's own pages are reranked as before.
+- **Stages** of a mount's search (`plan`, `search` or `prefetch`, `rerank`, `nodeReads`, `files`) go into
+  `DriveNodeListPage::$searchTimings` (`DriveNodeListPage::addSearchTiming()`) and, with ddd-agents 2.27.1+, into `AgentDriveFindResult::$searchTimings`: the
+  call's `searchTimings` kept with the stored search name them `search-place<n>-<stage>`.
 - **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no
   passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
   `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.

@@ -173,6 +173,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
             return $externalDriveAgentStoreService->findFiles($callProvenance, $agentDriveMount, $agentDriveFindRequest);
         }
+        $planStartedAt = hrtime(true);
         $driveMountSearchPlan = $this->buildSearchPlan($callProvenance, $agentDriveMount, $agentDriveFindRequest);
         if ($driveMountSearchPlan->earlyResult !== null) {
             return $driveMountSearchPlan->earlyResult;
@@ -182,7 +183,27 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $externalDriveAgentStoreService = DDDService::instance()->getService(ExternalDriveAgentStoreService::class);
             return $externalDriveAgentStoreService->findFiles($callProvenance, $driveMountSearchPlan->agentDriveMount, $agentDriveFindRequest);
         }
-        return $this->buildFindResultOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan, $this->findSearchPageOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan));
+        $planMilliseconds = static::findMillisecondsSince($planStartedAt);
+        $driveNodeListPage = $this->findSearchPageOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan);
+        $driveNodeListPage->searchTimings = 'plan;dur=' . $planMilliseconds . ($driveNodeListPage->searchTimings !== null && $driveNodeListPage->searchTimings !== '' ? ', ' . $driveNodeListPage->searchTimings : '');
+        return $this->buildFindResultOfPlan($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan, $driveNodeListPage);
+    }
+
+    /** The whole milliseconds since `$startedAtHr` (an `hrtime(true)` value) */
+    protected static function findMillisecondsSince(int $startedAtHr): int
+    {
+        return (int)round((hrtime(true) - $startedAtHr) / 1_000_000);
+    }
+
+    /**
+     * Whether only a person's screen shows the hits of this request (ddd-agents 2.27.1+
+     * `AgentDriveFindRequest::$isReadByPersonOnly`: the file search widget's next page of a place, "Search again"): the
+     * page then keeps the service's order, as the drive screen does, without the model rerank, which only orders and
+     * cuts hits for a model's answer
+     */
+    public static function isReadByPersonOnly(AgentDriveFindRequest $agentDriveFindRequest): bool
+    {
+        return property_exists($agentDriveFindRequest, 'isReadByPersonOnly') && $agentDriveFindRequest->isReadByPersonOnly === true;
     }
 
     /**
@@ -324,16 +345,31 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
      */
     protected function findSearchPageOfPlan(AgentToolCallProvenance $callProvenance, AgentDriveFindRequest $agentDriveFindRequest, DriveMountSearchPlan $driveMountSearchPlan): DriveNodeListPage
     {
+        // a page only a person's screen shows keeps the service's order: no model rerank, no joint rerank of a prefetch
+        $isReadByPersonOnly = static::isReadByPersonOnly($agentDriveFindRequest);
         $driveNodeListPage = $this->takeReceivedSearchPage($callProvenance, $driveMountSearchPlan->driveSpaceId);
         if ($driveNodeListPage !== null) {
-            $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
+            if (!$isReadByPersonOnly) {
+                $rerankStartedAt = hrtime(true);
+                $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
+                $driveNodeListPage->addSearchTiming('rerank', static::findMillisecondsSince($rerankStartedAt));
+            }
             return $driveNodeListPage;
         }
-        $driveNodeListPage = $this->findPrefetchedSearchPage($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->nameQuery, $driveMountSearchPlan->searchParameters);
-        if ($driveNodeListPage === null) {
-            $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->searchParameters);
-            static::fillNodesOfItems($driveNodeListPage);
+        $prefetchStartedAt = hrtime(true);
+        $driveNodeListPage = $isReadByPersonOnly ? null : $this->findPrefetchedSearchPage($callProvenance, $agentDriveFindRequest, $driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->nameQuery, $driveMountSearchPlan->searchParameters);
+        if ($driveNodeListPage !== null) {
+            $driveNodeListPage->addSearchTiming('prefetch', static::findMillisecondsSince($prefetchStartedAt));
+            return $driveNodeListPage;
+        }
+        $searchStartedAt = hrtime(true);
+        $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->searchParameters);
+        static::fillNodesOfItems($driveNodeListPage);
+        $driveNodeListPage->addSearchTiming('search', static::findMillisecondsSince($searchStartedAt));
+        if (!$isReadByPersonOnly) {
+            $rerankStartedAt = hrtime(true);
             $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
+            $driveNodeListPage->addSearchTiming('rerank', static::findMillisecondsSince($rerankStartedAt));
         }
         return $driveNodeListPage;
     }
@@ -416,6 +452,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $minRerankScore = $this->getMinRerankScore();
         $weakHitCount = 0;
         $tierByFileObjectId = [];
+        $keptNodes = [];
         foreach ($hitNodes->getElements() as $foundNode) {
             if (!static::matchesKinds($foundNode, $requestedKinds)) {
                 continue;
@@ -433,6 +470,16 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
                 $weakHitCount++;
                 continue;
             }
+            $keptNodes[] = $foundNode;
+        }
+        // the path of every kept hit (its card and its link need it): read side by side into the client's read memo,
+        // not one round trip per hit while the files are built
+        $nodeReadsStartedAt = hrtime(true);
+        $this->getDriveNodesService()->prefetchNodeDetails(array_map(static fn(DriveNode $keptNode): int => $keptNode->isRoot() ? 0 : (int)$keptNode->id, $keptNodes));
+        $driveNodeListPage->addSearchTiming('nodeReads', static::findMillisecondsSince($nodeReadsStartedAt));
+        $filesStartedAt = hrtime(true);
+        foreach ($keptNodes as $foundNode) {
+            $driveNodeListItem = $itemsByNodeId[(int)$foundNode->id] ?? null;
             $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
             static::applyContentMatches($agentDriveFile, $driveNodeListItem);
             static::applyFoundDescription($agentDriveFile, $driveNodeListItem);
@@ -441,6 +488,11 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         }
         static::orderFoundFiles($agentDriveFindResult->agentDriveFiles, $tierByFileObjectId);
         $this->getCloudDriveAgentDriveStoreService()->markOwnMaterialOfCall($callProvenance, $agentDriveFindResult->agentDriveFiles);
+        $driveNodeListPage->addSearchTiming('files', static::findMillisecondsSince($filesStartedAt));
+        if (property_exists($agentDriveFindResult, 'searchTimings')) {
+            // ddd-agents 2.27.1+: the stages of this place in the answer's timings
+            $agentDriveFindResult->searchTimings = $driveNodeListPage->searchTimings;
+        }
         $agentDriveFindResult->continuation = $nextContinuation;
         if (property_exists($agentDriveFindResult, 'belowCutCount')) {
             $agentDriveFindResult->belowCutCount = $driveNodeListPage->belowCutCount;
@@ -1101,6 +1153,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         /** @var CloudDriveAgentDriveStoreService $cloudDriveAgentDriveStoreService */
         $cloudDriveAgentDriveStoreService = DDDService::instance()->getService(CloudDriveAgentDriveStoreService::class);
         return $cloudDriveAgentDriveStoreService;
+    }
+
+    protected function getDriveNodesService(): DriveNodesService
+    {
+        /** @var DriveNodesService $driveNodesService */
+        $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
+        return $driveNodesService;
     }
 
     protected function getDriveSearchService(): DriveSearchService

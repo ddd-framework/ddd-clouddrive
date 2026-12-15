@@ -53,6 +53,19 @@ class DriveNodeListPage extends ValueObject
      */
     public ?string $scopeKind = null;
 
+    /**
+     * @var string|null The host's own stages of the page for the agent's `findFiles`, `stage;dur=<ms>` joined by `, `
+     *     (`search`, `rerank`, `prefetch`); null when none were measured. Not part of the service's answer.
+     */
+    public ?string $searchTimings = null;
+
+    /** Adds a stage of `$milliseconds` to {@see $searchTimings} */
+    public function addSearchTiming(string $stageName, int $milliseconds): void
+    {
+        $searchTiming = $stageName . ';dur=' . max(0, $milliseconds);
+        $this->searchTimings = $this->searchTimings !== null && $this->searchTimings !== '' ? $this->searchTimings . ', ' . $searchTiming : $searchTiming;
+    }
+
     public function __construct()
     {
         $this->driveNodes = new DriveNodes();

@@ -30,6 +30,8 @@ use DDD\Domain\CloudDrive\Exceptions\DriveLocationNotFoundException;
 use DDD\Domain\CloudDrive\Repo\Remote\Nodes\RemoteDriveNode;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\Content\DriveHostUrlsService;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -37,6 +39,7 @@ use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
+use Throwable;
 
 /**
  * Files and folders of the drive service's spaces (contract C1–C17, G1–G3) for the host. Every read and write is a
@@ -117,6 +120,36 @@ class DriveNodesService extends EntitiesService
             return $this->hydrateNodeDetails($this->readFromService('GET', '/nodes/' . $driveNodeId));
         } catch (DriveServiceNotFoundException) {
             return null;
+        }
+    }
+
+    /** @var int The node reads {@see prefetchNodeDetails()} sends at once, at most */
+    public const int MAX_SIDE_BY_SIDE_NODE_READS = 10;
+
+    /**
+     * Reads the details (C7) of these nodes side by side into the client's read memo, so the next
+     * {@see findNodeDetails()} and {@see buildPath()} of each answers from it instead of a round trip of its own (the
+     * paths of a search's hits: one window of reads instead of one read after another). Nothing when the memo keeps no
+     * node reads (`readMemoEnabled` false, the route set to 0 seconds). Never throws: a failed read is read again by
+     * its own call.
+     *
+     * @param int[] $driveNodeIds
+     */
+    public function prefetchNodeDetails(array $driveNodeIds): void
+    {
+        $driveNodeIds = array_values(array_unique(array_filter(array_map('intval', $driveNodeIds), static fn(int $driveNodeId): bool => $driveNodeId > 0)));
+        $driveServiceClient = $this->getDriveServiceClient();
+        if (count($driveNodeIds) < 2 || $driveServiceClient->findReadMemoSeconds('GET', '/nodes/' . $driveNodeIds[0]) <= 0) {
+            return;
+        }
+        $driveServiceCalls = new DriveServiceCalls();
+        foreach ($driveNodeIds as $driveNodeId) {
+            $driveServiceCall = DriveServiceCall::create('GET', '/nodes/' . $driveNodeId);
+            $driveServiceCalls->add($driveServiceCall);
+        }
+        try {
+            $driveServiceClient->requestJsonSideBySide($driveServiceCalls, static::MAX_SIDE_BY_SIDE_NODE_READS);
+        } catch (Throwable) {
         }
     }
 
