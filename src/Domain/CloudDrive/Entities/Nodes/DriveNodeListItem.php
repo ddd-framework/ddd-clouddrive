@@ -409,11 +409,15 @@ class DriveNodeListItem extends ValueObject
 
     /**
      * Whether a content search found the file by its facts only (path, name, description, tags; e.g. a picture by its
-     * caption): matched by words or meaning, but without a passage of its text
+     * caption): matched by words or meaning, but without a passage of its text. A hit whose passage the drive service
+     * left out ({@see $passageOmittedReason}: read too late, past the read cap or the page's passage hits) was found in
+     * its text and is no facts-only hit.
      */
     public function isFactsOnlyHit(): bool
     {
-        return in_array($this->findKnownMatchedBy(), [self::MATCHED_BY_WORDS, self::MATCHED_BY_MEANING], true) && !$this->hasPassage();
+        return in_array($this->findKnownMatchedBy(), [self::MATCHED_BY_WORDS, self::MATCHED_BY_MEANING], true)
+            && !$this->hasPassage()
+            && trim((string)($this->passageOmittedReason ?? '')) === '';
     }
 
     public function uniqueKey(): string

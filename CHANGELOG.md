@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **fix: a content hit whose passage the drive service left out keeps its rank.** `DriveNodeListItem::isFactsOnlyHit()`
+  no longer counts a hit with `passageOmittedReason` (read too late, past the read cap, past the page's passage hits)
+  as found by its facts alone: `findFiles` no longer sorts it last or names it a description match.
+
 - **fix(agent): `findFiles` over our spaces keeps its hits when the drive service is slow.** The grouped request (and
   the search of one space) sends what is left of the call's deadline as `deadlineMilliseconds`
   (`CloudDriveAgentDriveFileFinderService::findServiceDeadlineMilliseconds()`, less a second for the way back): drive
