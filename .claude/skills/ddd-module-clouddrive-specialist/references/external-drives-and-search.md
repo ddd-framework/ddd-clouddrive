@@ -553,7 +553,9 @@ sets them; the agent's threshold applies to them.
   or description hit (WORDS, MEANING) the rerank judged below `CloudDrive.settings.search.agentMinRerankScore`
   (`CloudDriveAgentDriveFileFinderService::SETTING_MIN_RERANK_SCORE`, default
   `CloudDriveAgentDriveFileFinderService::DEFAULT_MIN_RERANK_SCORE` = 0.5: every hit ddd-ai's verdict left out).
-  A NAME hit is never left out (a low score only orders it lower). A hit without a rerank score is never left out:
+  A NAME hit is never left out (a low score only orders it lower). A hit whose passage the service did not send
+  (`DriveNodeListItem::$passageOmittedReason`, drive server 3.16.1) is never left out either: the rerank judged its
+  name only (2.21.1). A hit without a rerank score is never left out:
   no ddd-ai, the rerank off or past its deadline, a page of one hit, a hit beyond the rerank's candidates. The service
   matched it through its stemmer, accent folding and the folder path ("Häuser" finds "Haus", "Muller" finds
   "Müller", a file found by its path has no passage), so a literal word check in the client would drop real hits.

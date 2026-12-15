@@ -18,6 +18,10 @@
 - **feat(search): `DriveSearchRequest::$deadlineMilliseconds`** is sent with the screen's search too, and
   `DriveNodeListItem::$passageOmittedReason`, `DriveSearchResult::SKIPPED_STAGE_PASSAGES` read the server's answer.
 
+Host notes: nothing to configure. The answer by name after the deadline needs mgamadeus/ddd-agents 2.26.1 (with
+2.26.0 the place stays "not searched in time" when the service passes the deadline); the bounded answer with the
+passages that came needs drive server 3.16.1 (an older server ignores the deadline). The web package is unchanged.
+
 ## 2.21.0 (2026-12-14)
 
 - **feat: the folder roots of one Google connection are ONE provider search in `findFiles`, each root its own set.**

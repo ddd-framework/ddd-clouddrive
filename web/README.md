@@ -76,6 +76,9 @@ export const cloudDriveApi = createCloudDriveApi({ baseApi: adminApi, apiPrefix:
   From 2.17.0 (drive service 3.15.3) the raw answers also type `contentIndexPendingFileCount` (files of the searched
   places whose index work, words or meaning, is still owed) and `contentWordsPendingFileCount` (of them, those whose
   words are not indexed yet): a fresh upload not found yet is explained even when it is not a hit. Types only.
+  2.21.1 changes nothing here: a hit's `passageOmittedReason` (drive service 3.16.1: why a content hit comes without
+  its passage) is not typed yet, and `skippedStages` may hold `PASSAGES` (typed as a string); the screen's search sends
+  no `deadlineMilliseconds`.
 - Query translation and typing: the host asks its language model only for a query the typing rested on. The first
   search of a new query goes without `translateQuery`; an answer with `queryTranslationPending` is asked again after the
   host's `queryTranslationRestMilliseconds` (setting `search.queryTranslation.restMilliseconds`, 1200 when the host names
