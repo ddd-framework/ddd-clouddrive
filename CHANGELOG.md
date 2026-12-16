@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.24.1 (2026-12-16)
 
 - **fix(web): the npm package admits `@mgamadeus/ddd-agents` 3.x.** The optional peer is now `>=0.17.0 <4` (was
   `<3`), so a host on ddd-agents 3.0.0 installs the drive's web package without a peer conflict. The PHP side already
