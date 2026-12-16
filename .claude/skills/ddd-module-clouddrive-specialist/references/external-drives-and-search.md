@@ -588,7 +588,9 @@ sets them; the agent's threshold applies to them.
   search widget's next page of a place, "Search again"; `CloudDriveAgentDriveFileFinderService::isReadByPersonOnly()`)
   gets no model rerank and no joint prefetch: it keeps the service's order, as the drive screen does, and no hit is
   left out as weak (no score). The agent's own pages are reranked as before.
-- **Stages** of a mount's search (`plan`, `search` or `prefetch`, `rerank`, `nodeReads`, `files`) go into
+- **Stages** of a mount's search (`plan`, `search` or `prefetch`, `rerank`, `nodeReads`, `files`; on the first page of
+  a group also `jointRerank`, the one rerank of every space's hits, and `retry`, a search sent again after a refusal
+  before work) go into
   `DriveNodeListPage::$searchTimings` (`DriveNodeListPage::addSearchTiming()`) and, with ddd-agents 2.27.1+, into `AgentDriveFindResult::$searchTimings`: the
   call's `searchTimings` kept with the stored search name them `search-place<n>-<stage>`.
 - **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no

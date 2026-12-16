@@ -55,7 +55,9 @@ class DriveNodeListPage extends ValueObject
 
     /**
      * @var string|null The host's own stages of the page for the agent's `findFiles`, `stage;dur=<ms>` joined by `, `
-     *     (`search`, `rerank`, `prefetch`; the finder adds `plan`, `nodeReads`, `files` to its place's stages); null
+     *     (`search`, `rerank`, `prefetch`, `jointRerank` on the first page of a group reranked together, `retry` on the
+     *     first page searched again after a refusal before work; the finder adds `plan`, `nodeReads`, `files` to its
+     *     place's stages); null
      *     when none were measured. Not part of the service's answer.
      */
     public ?string $searchTimings = null;

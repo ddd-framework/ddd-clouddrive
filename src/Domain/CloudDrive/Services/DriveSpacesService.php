@@ -23,6 +23,8 @@ use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffer;
 use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOfferListItem;
 use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOfferListItems;
 use DDD\Domain\CloudDrive\Entities\Spaces\Offers\DriveSpaceOffers;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceCallsTrait;
@@ -33,6 +35,7 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
 use Symfony\Contracts\Service\ResetInterface;
+use Throwable;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 
@@ -288,6 +291,35 @@ class DriveSpacesService extends EntitiesService implements ResetInterface, Scop
             throw new ForbiddenException(sprintf('No %s right on drive space %d.', strtolower($right), $driveSpaceId));
         }
         return $driveSpace;
+    }
+
+    /** @var int The space reads {@see prefetchSpaces()} sends at once, at most */
+    public const int MAX_SIDE_BY_SIDE_SPACE_READS = 10;
+
+    /**
+     * Reads these spaces (B2) side by side into the client's read memo, so the next {@see requireSpaceWithRight()} of
+     * each answers from it instead of a round trip of its own (the spaces of a search over many spaces: one window of
+     * reads instead of one read after another). Nothing when the memo keeps no space reads (`readMemoEnabled` false,
+     * the route set to 0 seconds). Never throws: a failed read is read again by its own call.
+     *
+     * @param int[] $driveSpaceIds
+     */
+    public function prefetchSpaces(array $driveSpaceIds): void
+    {
+        $driveSpaceIds = array_values(array_unique(array_filter(array_map('intval', $driveSpaceIds), static fn(int $driveSpaceId): bool => $driveSpaceId > 0)));
+        $driveServiceClient = $this->getDriveServiceClient();
+        if (count($driveSpaceIds) < 2 || $driveServiceClient->findReadMemoSeconds('GET', '/spaces/' . $driveSpaceIds[0]) <= 0) {
+            return;
+        }
+        $driveServiceCalls = new DriveServiceCalls();
+        foreach ($driveSpaceIds as $driveSpaceId) {
+            $driveServiceCall = DriveServiceCall::create('GET', '/spaces/' . $driveSpaceId);
+            $driveServiceCalls->add($driveServiceCall);
+        }
+        try {
+            $driveServiceClient->requestJsonSideBySide($driveServiceCalls, static::MAX_SIDE_BY_SIDE_SPACE_READS);
+        } catch (Throwable) {
+        }
     }
 
     /** True when the caller has `$right` on the space (B2) */

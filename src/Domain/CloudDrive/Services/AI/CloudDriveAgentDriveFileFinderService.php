@@ -14,6 +14,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDrivePath;
 use DDD\Domain\AI\Entities\Drives\AgentDriveTextRanges;
 use DDD\Domain\AI\Services\Drives\AgentDriveFileFinder;
 use DDD\Domain\CloudDrive\Entities\AI\Mounts\DriveMountedNode;
+use DDD\Domain\CloudDrive\Entities\AI\Search\DriveCrossSpaceContinuation;
 use DDD\Domain\CloudDrive\Entities\AI\Search\DriveMountSearchPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveFileFamily;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
@@ -144,6 +145,15 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     /** @var array<int, int> The joint rerank's position of each prefetched item, by its object id */
     protected array $prefetchRerankPositionByItemObjectId = [];
 
+    /**
+     * @var array<int, bool> The received pages of the call already reranked together ({@see acceptReceivedPagesRankedTogether()}),
+     *     by space id: their mount reranks nothing more (implementation cache of one `findFiles` call)
+     */
+    protected array $rerankedReceivedSpaceIds = [];
+
+    /** @var AgentToolCallProvenance|null The call whose spaces were read side by side (compared by identity, {@see prefetchSpacesOfCall()}) */
+    protected ?AgentToolCallProvenance $spacesPrefetchCallProvenance = null;
+
     public function getStoreName(): string
     {
         return CloudDriveAgentDriveStoreService::STORE_NAME;
@@ -232,7 +242,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $driveMountSearchPlan->earlyResult = $this->buildEmptyFindResult($agentDriveMount);
             return $driveMountSearchPlan;
         }
+        // a search over several mounts (ddd-agents gives it a deadline): the spaces of every mount of the call in one
+        // window of reads, each plan's own read then answers from the memo
+        if (static::findServiceDeadlineMilliseconds($agentDriveFindRequest) !== null) {
+            $this->prefetchSpacesOfCall($callProvenance);
+        }
         $driveSpace = $this->requireSpace((int)$agentDriveMount->spaceKey);
+        $driveMountSearchPlan->isReadByPersonOnly = static::isReadByPersonOnly($agentDriveFindRequest);
         $limit = max(1, min(AgentDriveServiceCallsService::MAX_SEARCH_LIMIT, $agentDriveFindRequest->limit));
         // `*.json` words name extensions: the rest of the query is the name; one extension alone narrows the name search
         // to `.json`, the exact ending is checked here
@@ -277,6 +293,12 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         // always sent, so a service that would show them to a manager by default never does here
         $searchParameters['includeSystem'] = static::includesSystemNodesBelow($inFolderNode);
         $continuation = $agentDriveFindRequest->continuation !== null && $agentDriveFindRequest->continuation !== '' ? $agentDriveFindRequest->continuation : null;
+        // the continuation of a grouped page: the space searched alone goes on behind the hits of it the pages showed
+        $driveCrossSpaceContinuation = DriveCrossSpaceContinuation::fromContinuation($continuation);
+        if ($driveCrossSpaceContinuation !== null) {
+            $driveMountSearchPlan->crossSpaceContinuation = $driveCrossSpaceContinuation;
+            $continuation = (string)$driveCrossSpaceContinuation->findOffsetOfSpace((int)$driveSpace->id);
+        }
         $searchParameters['continuation'] = $continuation;
         // words search the files' text, too (unless the call asks for names only): a service without content index
         // answers by name and says so (`isContentSearchAvailable` false), an older service ignores the parameter
@@ -347,9 +369,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     {
         // a page only a person's screen shows keeps the service's order: no model rerank, no joint rerank of a prefetch
         $isReadByPersonOnly = static::isReadByPersonOnly($agentDriveFindRequest);
+        $isRerankedTogether = $this->receivedCallProvenance === $callProvenance && isset($this->rerankedReceivedSpaceIds[$driveMountSearchPlan->driveSpaceId]);
         $driveNodeListPage = $this->takeReceivedSearchPage($callProvenance, $driveMountSearchPlan->driveSpaceId);
         if ($driveNodeListPage !== null) {
-            if (!$isReadByPersonOnly) {
+            if (!$isReadByPersonOnly && !$isRerankedTogether) {
                 $rerankStartedAt = hrtime(true);
                 $this->rerankContentHits($driveMountSearchPlan->nameQuery, $driveNodeListPage);
                 $driveNodeListPage->addSearchTiming('rerank', static::findMillisecondsSince($rerankStartedAt));
@@ -384,6 +407,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     {
         if ($this->receivedCallProvenance !== $callProvenance) {
             $this->receivedPagesBySpaceId = [];
+            $this->rerankedReceivedSpaceIds = [];
         }
         $this->receivedCallProvenance = $callProvenance;
         foreach ($driveNodeListPagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
@@ -405,9 +429,108 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         foreach ($driveNodeListPagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
             $this->prefetchedPagesBySpaceId[(int)$driveSpaceId] = $driveNodeListPage;
         }
+        $rerankStartedAt = hrtime(true);
         $this->rerankPrefetchedPages($nameQuery);
+        // the one rerank of every page, named with the first place (its mount's stages show it)
+        $firstPage = reset($this->prefetchedPagesBySpaceId);
+        if ($firstPage instanceof DriveNodeListPage) {
+            $firstPage->addSearchTiming('jointRerank', static::findMillisecondsSince($rerankStartedAt));
+        }
         $this->prefetchCallProvenance = $callProvenance;
         $this->prefetchKey = static::buildPrefetchKey($searchParameters);
+    }
+
+    /**
+     * The pages a grouped search of the call received for a continued page of several spaces of ours, reranked ONCE
+     * together (their content hits joined by turns, as {@see rerankPrefetchedPages()} does; each page then in the order
+     * of the verdict) instead of one rerank per mount; each is taken once by the mount's {@see findFiles()}, which
+     * reranks nothing more. A page only a person reads is accepted without the rerank ({@see acceptReceivedPages()}).
+     *
+     * @param array<int, DriveNodeListPage> $driveNodeListPagesBySpaceId method-local map of the caller
+     */
+    public function acceptReceivedPagesRankedTogether(AgentToolCallProvenance $callProvenance, array $driveNodeListPagesBySpaceId, string $nameQuery): void
+    {
+        $this->acceptReceivedPages($callProvenance, $driveNodeListPagesBySpaceId);
+        $itemListsOfPages = [];
+        foreach ($driveNodeListPagesBySpaceId as $driveNodeListPage) {
+            if ($driveNodeListPage->isContentSearchAvailable) {
+                $itemListsOfPages[] = array_values($driveNodeListPage->items->getElements());
+            }
+        }
+        $joinedItems = new DriveNodeListItems();
+        for ($turn = 0; $itemListsOfPages !== [] && $turn < max(array_map('count', $itemListsOfPages)); $turn++) {
+            foreach ($itemListsOfPages as $itemList) {
+                if (isset($itemList[$turn])) {
+                    $joinedItems->add($itemList[$turn]);
+                }
+            }
+        }
+        $rerankStartedAt = hrtime(true);
+        $positionByItemObjectId = [];
+        if ($joinedItems->count() >= 2) {
+            foreach (array_values($this->getDriveSearchService()->rerankContentHitsWhenDue($nameQuery, true, true, $joinedItems)->getElements()) as $position => $driveNodeListItem) {
+                $positionByItemObjectId[spl_object_id($driveNodeListItem)] = $position;
+            }
+        }
+        $isFirstPage = true;
+        foreach ($driveNodeListPagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
+            $this->rerankedReceivedSpaceIds[(int)$driveSpaceId] = true;
+            if ($positionByItemObjectId !== [] && $driveNodeListPage->isContentSearchAvailable) {
+                static::orderItemsByPositions($driveNodeListPage, $positionByItemObjectId);
+                $this->getDriveSearchService()->orderNodesLikeItems($driveNodeListPage->driveNodes, $driveNodeListPage->items);
+            }
+            if ($isFirstPage) {
+                $driveNodeListPage->addSearchTiming('jointRerank', static::findMillisecondsSince($rerankStartedAt));
+                $isFirstPage = false;
+            }
+        }
+    }
+
+    /**
+     * The items of a page in the order of a joint verdict (position by item object id); an item the verdict does not
+     * hold keeps its place behind the ranked ones in the service's order
+     *
+     * @param array<int, int> $positionByItemObjectId
+     */
+    public static function orderItemsByPositions(DriveNodeListPage $driveNodeListPage, array $positionByItemObjectId): void
+    {
+        $serverPositionByObjectId = [];
+        foreach (array_values($driveNodeListPage->items->getElements()) as $serverPosition => $driveNodeListItem) {
+            $serverPositionByObjectId[spl_object_id($driveNodeListItem)] = $serverPosition;
+        }
+        $itemCount = count($serverPositionByObjectId);
+        $driveNodeListPage->items->sort(static function (DriveNodeListItem $driveNodeListItem, DriveNodeListItem $otherDriveNodeListItem) use ($positionByItemObjectId, $serverPositionByObjectId, $itemCount): int {
+            $objectId = spl_object_id($driveNodeListItem);
+            $otherObjectId = spl_object_id($otherDriveNodeListItem);
+            return ($positionByItemObjectId[$objectId] ?? PHP_INT_MAX - $itemCount + $serverPositionByObjectId[$objectId])
+                <=> ($positionByItemObjectId[$otherObjectId] ?? PHP_INT_MAX - $itemCount + $serverPositionByObjectId[$otherObjectId]);
+        });
+    }
+
+    /**
+     * The spaces of every mount of ours the call searches ({@see CloudDriveAgentDriveStoreService::findRememberedMountsOfCall()}),
+     * read side by side once per call ({@see DriveSpacesService::prefetchSpaces()}): each plan's check of its space
+     * ({@see requireSpace()}) then answers from the client's read memo, not one round trip after another
+     */
+    protected function prefetchSpacesOfCall(AgentToolCallProvenance $callProvenance): void
+    {
+        if ($this->spacesPrefetchCallProvenance === $callProvenance) {
+            return;
+        }
+        $this->spacesPrefetchCallProvenance = $callProvenance;
+        $agentDriveMounts = $this->getCloudDriveAgentDriveStoreService()->findRememberedMountsOfCall($callProvenance);
+        if ($agentDriveMounts === null) {
+            return;
+        }
+        $driveSpaceIds = [];
+        foreach ($agentDriveMounts->getElements() as $agentDriveMount) {
+            if (!ExternalDriveAgentStoreService::isExternalMount($agentDriveMount) && ctype_digit($agentDriveMount->spaceKey)) {
+                $driveSpaceIds[] = (int)$agentDriveMount->spaceKey;
+            }
+        }
+        /** @var DriveSpacesService $driveSpacesService */
+        $driveSpacesService = DDDService::instance()->getService(DriveSpacesService::class);
+        $driveSpacesService->prefetchSpaces($driveSpaceIds);
     }
 
     /** The received page of the space for this call, taken once; null when none */
@@ -970,6 +1093,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     {
         $this->receivedCallProvenance = null;
         $this->receivedPagesBySpaceId = [];
+        $this->rerankedReceivedSpaceIds = [];
         $this->prefetchCallProvenance = null;
         $this->prefetchKey = null;
         $this->prefetchedPagesBySpaceId = [];
@@ -1180,11 +1304,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
     public function resetStateForScopeChange(): void
     {
         $this->resetPrefetch();
+        $this->spacesPrefetchCallProvenance = null;
     }
 
     /** The prefetched search pages belong to one call: forgotten before a new worker job (the messenger resets services after each message) and a new request of a long-running runtime */
     public function reset(): void
     {
         $this->resetPrefetch();
+        $this->spacesPrefetchCallProvenance = null;
     }
 }

@@ -14,6 +14,7 @@ use DDD\Domain\AI\Services\Drives\AgentDriveMountSearchLoader;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Domain\CloudDrive\Entities\AI\Search\DriveMountSearchPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
+use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCalls;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
@@ -127,25 +128,107 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
         }
         $pagesBySpaceId = [];
         $plansOfPages = [];
+        $refusedPlans = [];
         foreach ($agentDriveMountSearches->getElements() as $agentDriveMountSearch) {
             $driveMountSearchPlan = $this->plansByMountKey[$agentDriveMountSearch->mountKey] ?? null;
             $driveNodeListPage = $driveMountSearchPlan !== null ? $this->readSearchPageOfAnswer($agentDriveMountSearch) : null;
             if ($driveNodeListPage === null) {
+                if ($driveMountSearchPlan !== null && static::isRefusedBeforeWork($agentDriveMountSearch)) {
+                    $refusedPlans[] = $driveMountSearchPlan;
+                }
                 // no usable answer: the mount's findFiles searches the client's way
                 continue;
             }
             $pagesBySpaceId[$driveMountSearchPlan->driveSpaceId] = $driveNodeListPage;
             $plansOfPages[] = $driveMountSearchPlan;
         }
+        if ($refusedPlans !== []) {
+            // refused before any work (no free slot of the service, 429; a gateway 502 / 503 / 504): searched again side by
+            // side in a few windows, not one after another by each mount's findFiles
+            foreach ($this->searchPlansSideBySide($refusedPlans) as $driveSpaceId => $driveNodeListPage) {
+                $pagesBySpaceId[$driveSpaceId] = $driveNodeListPage;
+                foreach ($refusedPlans as $refusedPlan) {
+                    if ($refusedPlan->driveSpaceId === $driveSpaceId) {
+                        $plansOfPages[] = $refusedPlan;
+                    }
+                }
+            }
+        }
         if ($pagesBySpaceId === []) {
             return;
         }
         $cloudDriveAgentDriveFileFinderService = $this->getCloudDriveAgentDriveFileFinderService();
-        if (static::areRankedTogether($plansOfPages)) {
+        if (!static::isReadByPersonOnlyOfPlans($plansOfPages) && static::areRankedTogether($plansOfPages)) {
             $cloudDriveAgentDriveFileFinderService->acceptJointlyRankedPages($callProvenance, $pagesBySpaceId, $plansOfPages[0]->nameQuery, $plansOfPages[0]->searchParameters);
             return;
         }
+        // a page only a person reads keeps the service's order (no rerank, also no joint one)
         $cloudDriveAgentDriveFileFinderService->acceptReceivedPages($callProvenance, $pagesBySpaceId);
+    }
+
+    /**
+     * Whether an answer is a refusal before the service did any work, worth one more try at once: a 429 (no free slot,
+     * over a limit) or a 502 / 503 / 504 of the gateway ({@see DriveServiceClient::WAIT_BUDGET_STATUS_CODES})
+     */
+    public static function isRefusedBeforeWork(AgentDriveMountSearch $agentDriveMountSearch): bool
+    {
+        return $agentDriveMountSearch->isAnswered && $agentDriveMountSearch->responseStatusCode !== null
+            && in_array($agentDriveMountSearch->responseStatusCode, DriveServiceClient::WAIT_BUDGET_STATUS_CODES, true);
+    }
+
+    /** Whether a page of these plans is read by a person only (then no model rerank of any of them) */
+    protected static function isReadByPersonOnlyOfPlans(array $driveMountSearchPlans): bool
+    {
+        foreach ($driveMountSearchPlans as $driveMountSearchPlan) {
+            if ($driveMountSearchPlan instanceof DriveMountSearchPlan && $driveMountSearchPlan->isReadByPersonOnly) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The C3 searches of these plans side by side through the client (its windows of
+     * {@see AgentDriveServiceCallsService::MAX_SIDE_BY_SIDE_SEARCHES}, its waits and retries), by space id; a space whose
+     * search failed again is left out (its mount's findFiles searches it and names the failure). The first page carries
+     * the stage `retry` (the window's milliseconds).
+     *
+     * @param DriveMountSearchPlan[] $driveMountSearchPlans
+     * @return array<int, DriveNodeListPage> method-local map for the caller
+     */
+    protected function searchPlansSideBySide(array $driveMountSearchPlans): array
+    {
+        $startedAt = hrtime(true);
+        $driveServiceCalls = new DriveServiceCalls();
+        $spaceIdByCallObjectId = [];
+        foreach ($driveMountSearchPlans as $driveMountSearchPlan) {
+            $driveServiceCall = AgentDriveServiceCallsService::buildSearchSpaceCall($driveMountSearchPlan->driveSpaceId, $driveMountSearchPlan->searchParameters);
+            $spaceIdByCallObjectId[spl_object_id($driveServiceCall)] = $driveMountSearchPlan->driveSpaceId;
+            $driveServiceCalls->add($driveServiceCall);
+        }
+        try {
+            $this->getAgentDriveServiceCallsService()->requestSearchCallsSideBySide($driveServiceCalls);
+        } catch (Throwable) {
+            return [];
+        }
+        $pagesBySpaceId = [];
+        foreach ($driveServiceCalls->getElements() as $driveServiceCall) {
+            if ($driveServiceCall->response === null || $driveServiceCall->response->statusCode < 200 || $driveServiceCall->response->statusCode >= 300) {
+                continue;
+            }
+            try {
+                $driveNodeListPage = AgentDriveServiceCallsService::readSearchPage($driveServiceCall->response);
+            } catch (Throwable) {
+                continue;
+            }
+            CloudDriveAgentDriveFileFinderService::fillNodesOfItems($driveNodeListPage);
+            $pagesBySpaceId[$spaceIdByCallObjectId[spl_object_id($driveServiceCall)]] = $driveNodeListPage;
+        }
+        $firstPage = reset($pagesBySpaceId);
+        if ($firstPage instanceof DriveNodeListPage) {
+            $firstPage->addSearchTiming('retry', (int)round((hrtime(true) - $startedAt) / 1_000_000));
+        }
+        return $pagesBySpaceId;
     }
 
     public function completeMountSearch(AgentToolCallProvenance $callProvenance, AgentDriveMount $agentDriveMount, AgentDriveFindRequest $agentDriveFindRequest, AgentDriveMountSearch $agentDriveMountSearch): AgentDriveFindResult
@@ -202,6 +285,13 @@ class CloudDriveAgentDriveMountSearchLoaderService extends Service implements Ag
         /** @var CloudDriveAgentDriveFileFinderService $cloudDriveAgentDriveFileFinderService */
         $cloudDriveAgentDriveFileFinderService = DDDService::instance()->getService(CloudDriveAgentDriveFileFinderService::class);
         return $cloudDriveAgentDriveFileFinderService;
+    }
+
+    protected function getAgentDriveServiceCallsService(): AgentDriveServiceCallsService
+    {
+        /** @var AgentDriveServiceCallsService $agentDriveServiceCallsService */
+        $agentDriveServiceCallsService = DDDService::instance()->getService(AgentDriveServiceCallsService::class);
+        return $agentDriveServiceCallsService;
     }
 
     protected function getDriveServiceClient(): DriveServiceClient

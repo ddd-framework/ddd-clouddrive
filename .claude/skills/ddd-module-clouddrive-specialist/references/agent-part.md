@@ -176,8 +176,25 @@ port; the plain loader then steps back, `CloudDriveAgentDriveMountSearchLoaderSe
 first page of every space of ours as ONE search across the spaces
 (`CloudDriveAgentDriveGroupedMountSearchLoaderService::buildCrossSpaceSearchCall()`: `GET /search` with `spaceIds`)
 and splits the answer into one page per space
-(`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`; each space with more hits
-goes on alone behind its hits, an answer with `isCut` is not used). A space with only weak hits answers
+(`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`; an answer with `isCut` is
+not used). The next page is ONE request too (with a ddd-agents that asks `isGroupableContinuation()`): when the joint search has more, every
+space of the group gets the SAME continuation (`DriveCrossSpaceContinuation`, text `x<joint>:<space>-<offset>,…`: the
+joint `nextContinuation` and the hits each space showed so far;
+`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoContinuedPages()`), the loader says it
+groups it (`CloudDriveAgentDriveGroupedMountSearchLoaderService::isGroupableContinuation()`), and the continued page
+goes out as `GET /search` with the joint continuation; its hits are reranked once together
+(`CloudDriveAgentDriveFileFinderService::acceptReceivedPagesRankedTogether()`, each page then in the verdict's order by `CloudDriveAgentDriveFileFinderService::orderItemsByPositions()`), not once per mount. A space that goes
+on alone (`DriveMountSearchPlan::$crossSpaceContinuation`) searches C3 from its own offset. A page only a person reads
+(`DriveMountSearchPlan::$isReadByPersonOnly`) is handed over as received pages without any rerank: before, the
+joint pages of a first page went to the prefetch, which such a mount does not read, and every space was searched again
+one after another. A grouped request or a space's request the service refused before any work (429 no free slot,
+502 / 503 / 504; `CloudDriveAgentDriveMountSearchLoaderService::isRefusedBeforeWork()`) is sent again at once: the
+grouped one once through the client, the spaces' ones side by side in windows
+(`CloudDriveAgentDriveMountSearchLoaderService::searchPlansSideBySide()`, stage `retry`), not one after another by each
+mount's `findFiles`. Before the plans of a search over several mounts are built, the spaces of the call are read side
+by side into the client's read memo (`DriveSpacesService::prefetchSpaces()`,
+`DriveSpacesService::MAX_SIDE_BY_SIDE_SPACE_READS`): each plan's check of its space no longer costs a round trip of
+its own (35 spaces at 60–100 ms: 2–3.5 s before). A space with only weak hits answers
 `AgentDriveFindResult::$nothingFoundNote` (searched, nothing found) instead of the refusal of older ddd-agents
 (`CloudDriveAgentDriveFileFinderService::applySearchNotes()`). Connected mounts carry their provider and connection
 (`AgentDriveMount::$connectionProvider`, `$connectionProviderName` by

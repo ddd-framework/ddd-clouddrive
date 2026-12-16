@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **perf: the next page of our drive is one request.** Every space of a grouped `findFiles` page now gets the same
+  continuation (`DriveCrossSpaceContinuation`: the joint search's `nextContinuation` and the hits each space showed),
+  and the grouped loader says it groups it (`isGroupableContinuation()`), so a ddd-agents that asks it sends the
+  continued page of all spaces as ONE `GET /search` with the joint continuation (before: one request per space at
+  once, which a drive service with few slots refused with 429 for most spaces; those were then searched one after
+  another). Its hits are reranked once together (`CloudDriveAgentDriveFileFinderService::acceptReceivedPagesRankedTogether()`),
+  not once per mount. A space that goes on alone searches from its own offset, as before.
+- **fix: a first page only a person reads is no longer searched again space by space.** The grouped first page of the
+  widget's "Search again" went to the joint prefetch (with a model rerank), which such a mount does not read: every
+  space was then searched once more, one after another. Now it is handed over as received pages, without any rerank
+  (`DriveMountSearchPlan::$isReadByPersonOnly`).
+- **perf: searches refused before any work are sent again at once.** A space's search answered 429 / 502 / 503 / 504
+  is searched again side by side in windows (stage `retry`); a refused grouped request once more through the client.
+- **perf: the spaces of a search over several mounts are read side by side** (`DriveSpacesService::prefetchSpaces()`)
+  before the plans check them: 35 spaces at 60 ms round trip took 2.3 s one after another, 0.7 s now (measured against
+  a local fake drive service).
+- New stage `jointRerank` (the one rerank of a group's hits) in `DriveNodeListPage::$searchTimings`.
+
 ## 2.22.2 (2026-12-15)
 
 - **fix(web): one waiting line for a connected drive's file, not two.** While a file waits for the drive's malware

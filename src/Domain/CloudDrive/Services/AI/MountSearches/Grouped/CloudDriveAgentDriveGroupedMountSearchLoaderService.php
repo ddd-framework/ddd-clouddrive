@@ -11,6 +11,7 @@ use DDD\Domain\AI\Entities\Drives\AgentDriveMounts;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMountSearch;
 use DDD\Domain\AI\Entities\Drives\AgentDriveMountSearches;
 use DDD\Domain\AI\Services\Drives\AgentDriveGroupedMountSearchLoader;
+use DDD\Domain\CloudDrive\Entities\AI\Search\DriveCrossSpaceContinuation;
 use DDD\Domain\CloudDrive\Entities\AI\Search\DriveMountSearchPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
@@ -27,15 +28,30 @@ use Throwable;
  * The first page of `findFiles` over several spaces of ours as ONE request ({@see AgentDriveGroupedMountSearchLoader},
  * ddd-agents 2.25.2+): the drive server's search across spaces (`GET /search` with `spaceIds`) instead of one C3
  * search per space. Its answer is split into one page per space (each item names its space), so every place keeps
- * its own hits and name; the pages are ranked together as the side-by-side pages are. A group the cross-space search
- * cannot answer (a folder, a continued page, mounts with different searches) goes per space as before; an answer that
- * cannot be read or that the server cut (`isCut`: not every space searched) leaves each mount to search the client's
- * way.
+ * its own hits and name; the pages are ranked together as the side-by-side pages are. Every space of a grouped page
+ * gets the same continuation ({@see DriveCrossSpaceContinuation}), so the next page is one request too
+ * ({@see isGroupableContinuation()}). A group the cross-space search cannot answer (a folder, a space's own
+ * continuation, mounts with different searches) goes per space as before; a refusal before work (429) is sent again
+ * once through the client; an answer that cannot be read or that the server cut (`isCut`: not every space searched)
+ * leaves each mount to search the client's way.
  */
 class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgentDriveMountSearchLoaderService implements AgentDriveGroupedMountSearchLoader
 {
     /** @var array<string, DriveMountSearchPlan> The plans of the call's grouped search, by mount key (implementation cache, never serialized) */
     protected array $groupedPlansByMountKey = [];
+
+    /** @var DriveServiceCall|null The call of the grouped search of {@see $groupedPlansByMountKey} (sent again once after a refusal before work) */
+    protected ?DriveServiceCall $groupedServiceCall = null;
+
+    /**
+     * A continued page of several spaces of ours is searched as one request too when it goes on from the continuation
+     * of a grouped page ({@see DriveCrossSpaceContinuation}: every space of the group got the same one); ddd-agents
+     * (a version that knows the optional method) asks this before it offers such mounts as a group
+     */
+    public function isGroupableContinuation(string $continuation): bool
+    {
+        return DriveCrossSpaceContinuation::fromContinuation($continuation) !== null;
+    }
 
     public function isGroupableMount(AgentDriveMount $agentDriveMount): bool
     {
@@ -46,29 +62,40 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
     {
         $cloudDriveAgentDriveFileFinderService = $this->getCloudDriveAgentDriveFileFinderService();
         $plansByMountKey = [];
-        $searchParameters = null;
+        $comparedParameters = null;
+        $jointContinuation = null;
         foreach ($agentDriveMounts->getElements() as $agentDriveMount) {
             $driveMountSearchPlan = $cloudDriveAgentDriveFileFinderService->buildSearchPlan($callProvenance, $agentDriveMount, $agentDriveFindRequest);
+            // a first page, or the same continued page of a grouped search (each space's own offset aside)
+            $planParameters = $driveMountSearchPlan->searchParameters;
+            unset($planParameters['continuation']);
+            $planJointContinuation = $driveMountSearchPlan->crossSpaceContinuation?->jointContinuation;
+            $isContinuedAlone = ($driveMountSearchPlan->searchParameters['continuation'] ?? null) !== null && $planJointContinuation === null;
             if ($driveMountSearchPlan->earlyResult !== null || $driveMountSearchPlan->driveSpaceId === 0
                 || ($driveMountSearchPlan->agentDriveMount !== null && ExternalDriveAgentStoreService::isExternalMount($driveMountSearchPlan->agentDriveMount))
-                || isset($driveMountSearchPlan->searchParameters['inFolderId']) || ($driveMountSearchPlan->searchParameters['continuation'] ?? null) !== null
-                || ($searchParameters !== null && $driveMountSearchPlan->searchParameters !== $searchParameters)) {
+                || isset($driveMountSearchPlan->searchParameters['inFolderId']) || $isContinuedAlone
+                || ($comparedParameters !== null && ($planParameters !== $comparedParameters || $planJointContinuation !== $jointContinuation))) {
                 return null;
             }
-            $searchParameters = $driveMountSearchPlan->searchParameters;
+            $comparedParameters = $planParameters;
+            $jointContinuation = $planJointContinuation;
             $plansByMountKey[$agentDriveMount->uniqueKey()] = $driveMountSearchPlan;
         }
-        if (count($plansByMountKey) < 2 || $searchParameters === null) {
+        if (count($plansByMountKey) < 2 || $comparedParameters === null) {
             return null;
         }
         $driveSpaceIds = array_map(static fn (DriveMountSearchPlan $driveMountSearchPlan): int => $driveMountSearchPlan->driveSpaceId, array_values($plansByMountKey));
-        $driveServiceCall = static::buildCrossSpaceSearchCall($driveSpaceIds, static::withServiceDeadline($searchParameters, $agentDriveFindRequest));
+        $driveServiceCall = static::buildCrossSpaceSearchCall($driveSpaceIds, static::withServiceDeadline($comparedParameters, $agentDriveFindRequest));
+        if ($jointContinuation !== null) {
+            $driveServiceCall->query['continuation'] = $jointContinuation;
+        }
         $drivePreparedRequest = $this->getDriveServiceClient()->prepareJsonRequest($driveServiceCall);
         if ($this->planCallProvenance !== $callProvenance) {
             $this->plansByMountKey = [];
             $this->planCallProvenance = $callProvenance;
         }
         $this->groupedPlansByMountKey = $plansByMountKey;
+        $this->groupedServiceCall = $driveServiceCall;
         $agentDriveMountSearch = new AgentDriveMountSearch();
         $agentDriveMountSearch->requestMethod = $drivePreparedRequest->method;
         $agentDriveMountSearch->requestUrl = $drivePreparedRequest->url;
@@ -81,8 +108,8 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
     }
 
     /**
-     * The drive server's search across these spaces with the parameters of a space's C3 search (no folder, no
-     * continuation: only first pages are grouped)
+     * The drive server's search across these spaces with the parameters of a space's C3 search (no folder; a space's
+     * continuation is not one of the joint search: a continued group sets the joint one on the call afterwards)
      *
      * @param int[] $driveSpaceIds
      * @param array<string, mixed> $searchParameters
@@ -117,32 +144,89 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
     protected function acceptGroupedAnswer(AgentToolCallProvenance $callProvenance, AgentDriveMountSearch $agentDriveMountSearch): void
     {
         $groupedPlans = array_values($this->groupedPlansByMountKey);
+        $groupedServiceCall = $this->groupedServiceCall;
         $this->groupedPlansByMountKey = [];
+        $this->groupedServiceCall = null;
         if (!$agentDriveMountSearch->isAnswered) {
             $this->keepPlansOfUnansweredGroup($callProvenance, $agentDriveMountSearch, $groupedPlans);
         }
-        if (!$agentDriveMountSearch->isAnswered || $agentDriveMountSearch->responseStatusCode === null
-            || $agentDriveMountSearch->responseStatusCode < 200 || $agentDriveMountSearch->responseStatusCode >= 300 || $groupedPlans === []) {
+        if ($groupedPlans === []) {
             return;
         }
+        $retryMilliseconds = null;
         try {
-            $driveServiceResponse = $this->getDriveServiceClient()->buildJsonResponseOfAttemptAnswer($agentDriveMountSearch->responseStatusCode, $agentDriveMountSearch->responseHeaders, (string)$agentDriveMountSearch->responseBody);
-            $pagesBySpaceId = static::splitCrossSpaceAnswerIntoPages(
-                $driveServiceResponse,
-                array_map(static fn (DriveMountSearchPlan $driveMountSearchPlan): int => $driveMountSearchPlan->driveSpaceId, $groupedPlans)
-            );
+            if (static::isRefusedBeforeWork($agentDriveMountSearch) && $groupedServiceCall !== null) {
+                // refused before any work (no free slot): the one request once more through the client (its wait for a
+                // slot), not one search per space one after another
+                $retryStartedAt = hrtime(true);
+                $driveServiceResponse = $this->getDriveServiceClient()->requestJson($groupedServiceCall->method, $groupedServiceCall->path, $groupedServiceCall->query);
+                $retryMilliseconds = (int)round((hrtime(true) - $retryStartedAt) / 1_000_000);
+            } elseif (!$agentDriveMountSearch->isAnswered || $agentDriveMountSearch->responseStatusCode === null
+                || $agentDriveMountSearch->responseStatusCode < 200 || $agentDriveMountSearch->responseStatusCode >= 300) {
+                return;
+            } else {
+                $driveServiceResponse = $this->getDriveServiceClient()->buildJsonResponseOfAttemptAnswer($agentDriveMountSearch->responseStatusCode, $agentDriveMountSearch->responseHeaders, (string)$agentDriveMountSearch->responseBody);
+            }
+            $pagesBySpaceId = static::splitCrossSpaceAnswerIntoContinuedPages($driveServiceResponse, $groupedPlans);
         } catch (Throwable) {
             return;
         }
         if ($pagesBySpaceId === null) {
             return;
         }
+        if ($retryMilliseconds !== null && $pagesBySpaceId !== []) {
+            reset($pagesBySpaceId)->addSearchTiming('retry', $retryMilliseconds);
+        }
         $cloudDriveAgentDriveFileFinderService = $this->getCloudDriveAgentDriveFileFinderService();
+        if (static::isReadByPersonOnlyOfPlans($groupedPlans)) {
+            // only a person's screen shows the pages: the service's order, no rerank (the joint pages of a first page
+            // are a model's pages; a person's mount would not take them and search each space again)
+            $cloudDriveAgentDriveFileFinderService->acceptReceivedPages($callProvenance, $pagesBySpaceId);
+            return;
+        }
         if (static::areRankedTogether($groupedPlans)) {
             $cloudDriveAgentDriveFileFinderService->acceptJointlyRankedPages($callProvenance, $pagesBySpaceId, $groupedPlans[0]->nameQuery, $groupedPlans[0]->searchParameters);
             return;
         }
+        if (($groupedPlans[0]->searchParameters['inContent'] ?? null) === true) {
+            // a continued page of the group: one rerank of every space's hits, not one per mount
+            $cloudDriveAgentDriveFileFinderService->acceptReceivedPagesRankedTogether($callProvenance, $pagesBySpaceId, $groupedPlans[0]->nameQuery);
+            return;
+        }
         $cloudDriveAgentDriveFileFinderService->acceptReceivedPages($callProvenance, $pagesBySpaceId);
+    }
+
+    /**
+     * {@see splitCrossSpaceAnswerIntoPages()} for the plans of a grouped search: when the joint search has more, every
+     * space gets the SAME continuation ({@see DriveCrossSpaceContinuation}: the joint `nextContinuation` and the hits each
+     * space showed so far, its plan's offset plus its hits on this page), so the next page of all of them is one request
+     * again; a space searched alone later goes on from its own offset. Null when the server cut the spaces it searched.
+     *
+     * @param DriveMountSearchPlan[] $groupedPlans the plans of the group (method-local list of the caller)
+     * @return array<int, DriveNodeListPage>|null method-local map for the finder (page by space id)
+     */
+    public static function splitCrossSpaceAnswerIntoContinuedPages(DriveServiceResponse $driveServiceResponse, array $groupedPlans): ?array
+    {
+        $offsetBySpaceId = [];
+        foreach ($groupedPlans as $groupedPlan) {
+            $offsetBySpaceId[$groupedPlan->driveSpaceId] = ctype_digit((string)($groupedPlan->searchParameters['continuation'] ?? '')) ? (int)$groupedPlan->searchParameters['continuation'] : 0;
+        }
+        $pagesBySpaceId = static::splitCrossSpaceAnswerIntoPages($driveServiceResponse, array_keys($offsetBySpaceId));
+        if ($pagesBySpaceId === null) {
+            return null;
+        }
+        $jointNextContinuation = $driveServiceResponse->get('nextContinuation');
+        $jointNextContinuation = is_string($jointNextContinuation) && ctype_digit($jointNextContinuation) ? $jointNextContinuation : null;
+        $nextOffsetBySpaceId = [];
+        foreach ($pagesBySpaceId as $driveSpaceId => $driveNodeListPage) {
+            $nextOffsetBySpaceId[$driveSpaceId] = $offsetBySpaceId[$driveSpaceId] + $driveNodeListPage->items->count();
+        }
+        $nextContinuation = $jointNextContinuation !== null ? DriveCrossSpaceContinuation::create($jointNextContinuation, $nextOffsetBySpaceId)->toContinuation() : null;
+        foreach ($pagesBySpaceId as $driveNodeListPage) {
+            $driveNodeListPage->nextContinuation = $nextContinuation;
+            $driveNodeListPage->nextCursor = $nextContinuation;
+        }
+        return $pagesBySpaceId;
     }
 
     /**
@@ -221,6 +305,7 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
     {
         parent::resetStateForScopeChange();
         $this->groupedPlansByMountKey = [];
+        $this->groupedServiceCall = null;
         $this->unansweredGroupCallProvenance = null;
         $this->unansweredGroupPlansByGroupKey = [];
         $this->quickPagesBySpaceIdByGroupKey = [];

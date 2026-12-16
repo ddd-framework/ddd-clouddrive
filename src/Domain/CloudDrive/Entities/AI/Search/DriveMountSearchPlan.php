@@ -36,6 +36,15 @@ class DriveMountSearchPlan extends ValueObject
 
     public int $limit = 20;
 
+    /**
+     * @var DriveCrossSpaceContinuation|null The continuation of a grouped page this plan goes on from (its space's
+     *     offset is {@see $continuation}); null for a first page or a space's own continuation
+     */
+    public ?DriveCrossSpaceContinuation $crossSpaceContinuation = null;
+
+    /** @var bool Only a person's screen shows the page (no model rerank, ddd-agents' `AgentDriveFindRequest::$isReadByPersonOnly`) */
+    public bool $isReadByPersonOnly = false;
+
     public function uniqueKey(): string
     {
         return static::uniqueKeyStatic(spl_object_id($this) . '');
