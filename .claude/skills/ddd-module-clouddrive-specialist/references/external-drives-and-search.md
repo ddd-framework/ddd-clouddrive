@@ -295,7 +295,8 @@ request so its error reaches the client. Without a cache, below the limit (`Exte
 and in `requestRendition()` the fetch stays in the request. Once fetched, every rule above holds unchanged (the scan
 skip limit, SCAN_PENDING, conversion). Measured before: the first answer for a 45 MB PPTX after 13.4 s (download and
 intake inside the request); the provider's download time itself is unchanged, only no longer waited for. The web adapter
-treats FETCH_PENDING like a conversion (the file manager's own poll; admin-ui shows its waiting box).
+treats FETCH_PENDING like a conversion (the file manager's own poll, no malware-check line; `DriveRenditionResponse.reasonCode`
+names both codes from 2.24.0; admin-ui 0.25.2 shows its waiting box).
 
 The screen reaches an unreleased blob only through these two routes: connected-drive items have no thumbnail or
 preview-picture route (the drawer previews a picture or PDF through the content route `INLINE`, an Office or native
@@ -626,7 +627,7 @@ sets them; the agent's threshold applies to them.
   the files are then built from the client's read memo: a window of node reads instead of one round trip per hit
   (20 hits at 60 ms: about 0.3 s instead of 1.3 s). `DriveServiceClient::requestJsonSideBySide()` answers a GET of a
   memo route from the read memo and keeps its answer there; with `readMemoEnabled` false the reads stay one by one.
-  From the next release no read at all where the answer carries the breadcrumb of each hit (`folderNames`, drive
+  From 2.24.0 no read at all where the answer carries the breadcrumb of each hit (`folderNames`, drive
   service 3.10+; `DriveSearchService::isFolderNamesInAnswer()` → `DriveNodeListPage::$hasFolderNames`): the path is the
   breadcrumb and the name (`DriveNodeListItem::findPathInSpaceOfSearchHit()`,
   `CloudDriveAgentDriveFileFinderService::findPathsInSpaceOfSearchHits()`), the file is built with it

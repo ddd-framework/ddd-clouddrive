@@ -414,10 +414,13 @@ export interface DriveRenditionResponse {
   grant?: DriveContentGrant | null;
   /**
    * `PENDING` of a connected drive's file only: `SCAN_PENDING` while the drive's malware check of its bytes still
-   * runs (ddd-clouddrive ≥ 2.22.1; before, that answered 400). Absent while the server converts the document.
+   * runs (ddd-clouddrive ≥ 2.22.1; before, that answered 400); `FETCH_PENDING` while the bytes of a large file are
+   * still being fetched from the provider after the first answer (ddd-clouddrive ≥ 2.24.0, above the setting
+   * `connectedDriveViewing.deferFetchAboveBytes`; the next answers say SCAN_PENDING, the conversion's PENDING or READY).
+   * Absent while the server converts the document. Another code may come from a newer server.
    */
-  reasonCode?: string | null;
-  /** `PENDING` with `reasonCode` `SCAN_PENDING` only: after how many seconds to ask again. */
+  reasonCode?: 'SCAN_PENDING' | 'FETCH_PENDING' | (string & {}) | null;
+  /** `PENDING` with a `reasonCode` (`SCAN_PENDING`, `FETCH_PENDING`) only: after how many seconds to ask again. */
   retryAfterSeconds?: number | null;
 }
 

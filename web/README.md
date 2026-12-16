@@ -221,6 +221,11 @@ export const cloudDriveApi = createCloudDriveApi({
   calls `onWaiting` (admin-ui 0.25.1 shows a spinner and "Being checked – the preview opens by itself" in the preview
   box, an older file manager its loading placeholder) and opens the PDF. A PENDING without `reasonCode` is the
   conversion, polled by the file manager as before. Move the Composer and the npm package together.
+  From 2.24.0 the first preview of a large file (above `connectedDriveViewing.deferFetchAboveBytes`, 8 MB) answers at
+  once with `state` PENDING, `reasonCode` `FETCH_PENDING` and `retryAfterSeconds` while the server fetches the bytes
+  after the response; `getDownload` hands it to the file manager as `pending` like the conversion (no malware-check
+  line), and the file manager asks again (admin-ui 0.25.2 shows its waiting box meanwhile). The next answers are
+  SCAN_PENDING, the conversion's PENDING or READY.
   Files count as released. No trash view, versions, activity, working copy, links, filters or location lookup.
   Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
   provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload

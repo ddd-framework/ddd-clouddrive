@@ -566,6 +566,14 @@ describe('content of a connected drive', () => {
     assert.equal(recorded.renditionRequests.length, 2);
   });
 
+  it('hands the deferred fetch of a large file (FETCH_PENDING) to the file manager at once, without the malware-check wait', async () => {
+    const { actions, recorded } = setup({ renditionAnswers: [{ state: 'PENDING', reasonCode: 'FETCH_PENDING', retryAfterSeconds: 3 }] });
+    assert.deepEqual(await actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), { url: '', fileName: '', state: 'pending', message: null });
+    assert.equal(recorded.renditionRequests.length, 1, 'the file manager asks again itself');
+    assert.deepEqual(recorded.contentWaits, []);
+    assert.deepEqual(recorded.contentChecks, [], 'no "Being checked" line: nothing is being checked yet');
+  });
+
   it('gives up on the preview after about two minutes with the "takes longer" sentence', async () => {
     const { actions, recorded } = setup({ renditionAnswers: [{ state: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 10 }] });
     await assert.rejects(actions.getDownload(812, { disposition: 'inline', variant: 'PDF_RENDITION' }), /The check of “Plan.pdf” takes longer than usual/);

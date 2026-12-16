@@ -194,7 +194,7 @@ grouped one once through the client, the spaces' ones side by side in windows
 mount's `findFiles`. Before the plans of a search over several mounts are built, the spaces of the call are read side
 by side into the client's read memo (`DriveSpacesService::prefetchSpaces()`,
 `DriveSpacesService::MAX_SIDE_BY_SIDE_SPACE_READS`): each plan's check of its space no longer costs a round trip of
-its own (35 spaces at 60–100 ms: 2–3.5 s before). From the next release a plan reads its space only to resolve a
+its own (35 spaces at 60–100 ms: 2–3.5 s before). From 2.24.0 a plan reads its space only to resolve a
 folder of `in` (`CloudDriveAgentDriveFileFinderService::buildSearchPlan()`): a search of a whole space names it by the
 mount's key, the service applies the caller's rights (C3 answers 404 for a space the caller does not read, the search
 across spaces leaves it out), so neither the plan nor the prefetch reads every mounted space before the search (the

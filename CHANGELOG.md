@@ -14,6 +14,9 @@
   mounted space). `listFiles` builds the entries of a folder with the folder's path (one C7 per entry for its open link
   before, which `findFiles`' expansion of folder hits paid in its stage `actionLines`). A host that overrides
   `CloudDriveAgentDriveStoreService::buildAgentDriveFile()` overrides `buildAgentDriveFileAtPathInSpace()` too.
+  Partners: the breadcrumbs come from drive server 3.10.0 on (an older one: the hits are read as before); a continued
+  page gets its passages in time with drive server 3.19.0 (stored-text reads over HTTP/1.1); ddd-agents 2.28.1 lists
+  the folder hits with the call's mounts, so `findFiles` resolves its mounts once.
 
 - **fix: the first preview of a large file of a connected drive answers at once.** The rendition route fetched the
   whole file from the provider and passed it through the intake before its first answer (a 45 MB presentation: 13.4 s
@@ -24,7 +27,9 @@
   runs is not started twice; one that failed is repeated inside the next request, which answers its error
   (`ExternalDriveAdminService::requestRenditionDeferringFetch()`, `ExternalDriveContentService::findOrDeferViewMaterialization()`,
   `DriveOfficeRendition::fetchPending()`). `requestRendition()` is unchanged. Nothing to adopt; the web adapter and
-  admin-ui poll a PENDING without SCAN_PENDING already (admin-ui after 0.25.1 shows its waiting box meanwhile).
+  admin-ui poll a PENDING without SCAN_PENDING already; admin-ui 0.25.2 shows its waiting box meanwhile (0.25.1 and
+  older: its loading placeholder). The npm package's `DriveRenditionResponse.reasonCode` names `SCAN_PENDING` and
+  `FETCH_PENDING`; `getDownload` hands FETCH_PENDING to the file manager as `pending` without the malware-check line.
 
 ## 2.23.0 (2026-12-16)
 

@@ -506,7 +506,7 @@
             "text": "This file has no PDF rendition.",
             "hint": "Error message from the server in the file manager of a drive (folders and files of a team or a shared space), shown in a toast or above the list when a PDF preview is requested for a file the server creates none for (no Office document, a file that is too large, or the feature is switched off); \"rendition\" means the PDF copy made for the preview.",
             "origins": [
-                "ExternalDriveAdminService::requestRendition"
+                "ExternalDriveAdminService::requestRenditionOfItem"
             ]
         },
         {

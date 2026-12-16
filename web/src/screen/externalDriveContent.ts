@@ -61,7 +61,10 @@ export const isExternalContentPending = (response: DriveExternalContentResponse)
 
 const waitWithTimer = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-/** A rendition answer that waits for the malware check (not for the conversion, which the file manager polls itself). */
+/**
+ * A rendition answer that waits for the malware check (not for the conversion or the deferred fetch of a large file,
+ * `FETCH_PENDING`, which the file manager polls itself like the conversion).
+ */
 export const isExternalRenditionScanPending = (response: DriveRenditionResponse): boolean =>
   response.state === 'PENDING' && response.reasonCode === 'SCAN_PENDING';
 
