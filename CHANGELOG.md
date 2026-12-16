@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.26.0 (2026-12-16)
 
 - **feat(search): the drive service's own stages reach the client's search timings.** The pages of a single-space
   search (`AgentDriveServiceCallsService::readSearchPage()`, `DriveNodesService::buildListPageOfAnswer()`) and of a
