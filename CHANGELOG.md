@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.24.0 (2026-12-16)
 
 - **perf(agent): `findFiles` reads no node for a hit's path and no space before its search.** A search answer carries
   the breadcrumb of each hit (`folderNames`, drive service 3.10+); the finder builds the path from it and the name
