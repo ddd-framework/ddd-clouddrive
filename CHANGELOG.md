@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **fix(web): the npm package admits `@mgamadeus/ddd-agents` 3.x.** The optional peer is now `>=0.17.0 <4` (was
+  `<3`), so a host on ddd-agents 3.0.0 installs the drive's web package without a peer conflict. The PHP side already
+  admitted 3.x (`conflict` `<2.19.0`); `require-dev` names `^3.0` beside `^2.26`. ddd-agents 3.0.0 removes the
+  optimisation goals; the drive used none of what it removes: the PHP suite, the web typecheck, tests and build pass
+  against it. Host: nothing to change; update ddd-agents (Composer and npm) and the drive in one step.
+
 ## 2.24.0 (2026-12-16)
 
 - **perf(agent): `findFiles` reads no node for a hit's path and no space before its search.** A search answer carries
