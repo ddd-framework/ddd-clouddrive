@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.23.0 (2026-12-16)
 
 - **feat: a connected drive's file is shown without our malware scan (a deliberate loosening, on by default).** The
   preview, the PDF rendition and the content route (inline and download) of a file of a connected drive (an external
