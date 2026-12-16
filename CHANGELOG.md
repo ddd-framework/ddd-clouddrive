@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **feat: a connected drive's file is shown without our malware scan (a deliberate loosening, on by default).** The
+  preview, the PDF rendition and the content route (inline and download) of a file of a connected drive (an external
+  connection such as Google Drive, not a drive of ours) no longer wait for our malware scan when the file is at most
+  `CloudDrive.settings.connectedDriveViewing.skipMalwareScanUpToBytes` large (default 104857600 bytes, 100 MB): the
+  provider scans files up to that size itself, so the preview opens at once instead of after the queued scan
+  (`ExternalDriveContentService::findOrStartViewMaterialization()`, K11 with `isScanned` false). The type policy still
+  refuses executable types. Still scanned by us: files above the limit, every read of the agent and the sandbox, ZIP
+  downloads, and every copy or import into our drive (they read bytes kept apart from the viewed ones,
+  `DriveExternalRendition::UNSCANNED_VIEW_FORMATS`); bytes our scan already blocked stay blocked. The waiting state
+  (`state` PENDING, `reasonCode` SCAN_PENDING, `Retry-After`) stays for every case that still scans.
+  **To switch it back** (every view scanned, as up to 2.22.2): set `'connectedDriveViewing' => ['skipMalwareScan' =>
+  false]` in the host's `config/app/CloudDrive/settings.php`. Needs `mgamadeus/ddd-clouddrive-server` 3.18+ for the
+  unscanned intake; an older drive service ignores the field and scans as before.
 - **perf: the next page of our drive is one request.** Every space of a grouped `findFiles` page now gets the same
   continuation (`DriveCrossSpaceContinuation`: the joint search's `nextContinuation` and the hits each space showed),
   and the grouped loader says it groups it (`isGroupableContinuation()`), so a ddd-agents that asks it sends the

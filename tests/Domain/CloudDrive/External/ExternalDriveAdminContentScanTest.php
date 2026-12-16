@@ -14,6 +14,7 @@ use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalContentNotReleasedException;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveExternalContentResponseDto;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveRenditionResponseDto;
@@ -24,7 +25,8 @@ use DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes\InMemoryDriveService;
  * The first open of a connected drive's file while the drive's intake scans the fetched bytes in its queue: the
  * content route answers PENDING (no error), keeps the rendition of the pending blob so a repeated open fetches
  * nothing from the provider again, answers the grant once the scan released the bytes, and refuses blocked bytes
- * with a reason code.
+ * with a reason code. Every view goes through our scan here (the setting `connectedDriveViewing.skipMalwareScan` off:
+ * a host that switches it off gets these answers back).
  */
 class ExternalDriveAdminContentScanTest extends ExternalDriveAdminTestCase
 {
@@ -35,6 +37,13 @@ class ExternalDriveAdminContentScanTest extends ExternalDriveAdminTestCase
         /** @var AgentConnectionAdaptersService $agentConnectionAdaptersService */
         $agentConnectionAdaptersService = DDDService::instance()->getService(AgentConnectionAdaptersService::class);
         $agentConnectionAdaptersService->registerAdapter(AgentConnection::PROVIDER_FAKE, new DownloadCountingFakeAgentConnectionAdapter());
+        Config::overrideSettingForTest(ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING, false);
+    }
+
+    protected function tearDown(): void
+    {
+        Config::resetSettingOverridesForTest();
+        parent::tearDown();
     }
 
     public function testTheFirstOpenDuringTheScanAnswersPendingAndTheNextOpensFetchNothingAgain(): void

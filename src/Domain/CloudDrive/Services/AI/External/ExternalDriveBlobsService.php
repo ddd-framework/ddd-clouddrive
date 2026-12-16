@@ -207,10 +207,51 @@ class ExternalDriveBlobsService extends Service
     }
 
     /**
+     * K11 with `isScanned` false: completes the upload, then the space's type policy WITHOUT the malware scan; the
+     * service releases the blob without a scan record (never reused for another write, a copy of it is scanned in its
+     * target). For bytes a person views only: a connected drive's file its provider scanned
+     * ({@see ExternalDriveContentService::findOrStartViewMaterialization()}). A service that does not know the field
+     * scans as always.
+     */
+    public function ingestBlobWithoutMalwareScan(int $driveBlobId, ?string $fileName, ?int $scanWaitSeconds = null): DriveBlob
+    {
+        $response = $this->runAsSystem(
+            $this->getDriveServiceClient()->requestJson(...),
+            'POST',
+            '/system/blobs/' . $driveBlobId . '/ingest',
+            [],
+            ['fileName' => $fileName, 'scanWaitSeconds' => $scanWaitSeconds, 'isScanned' => false],
+            DriveServiceClient::OPERATION_KEY_AUTO
+        );
+        $driveBlob = $response->hydrate('driveBlob', DriveBlob::class);
+        if (!$driveBlob instanceof DriveBlob) {
+            throw new NotFoundException(sprintf('The drive service answered no blob for %d.', $driveBlobId));
+        }
+        return $driveBlob;
+    }
+
+    /**
      * The intake of bytes the host holds (a provider's download): K9, then F3 unless the service knows the content
      * already, then K11. Answers the blob that holds the content (RELEASED, or the intake's refusal state).
      */
     public function storeThroughIntake(int $driveSpaceId, string $content, ?string $contentType, string $fileName, ?int $scanWaitSeconds = null): DriveBlob
+    {
+        $driveExternalUpload = $this->reserveAndSendContent($driveSpaceId, $content, $contentType, $fileName);
+        return $this->ingestBlob($driveExternalUpload->getDriveBlobId(), $fileName, $scanWaitSeconds);
+    }
+
+    /**
+     * {@see storeThroughIntake()} without the malware scan ({@see ingestBlobWithoutMalwareScan()}): the type policy
+     * still applies. Content the service knows already answers its released blob (scanned or not).
+     */
+    public function storeThroughIntakeWithoutMalwareScan(int $driveSpaceId, string $content, ?string $contentType, string $fileName, ?int $scanWaitSeconds = null): DriveBlob
+    {
+        $driveExternalUpload = $this->reserveAndSendContent($driveSpaceId, $content, $contentType, $fileName);
+        return $this->ingestBlobWithoutMalwareScan($driveExternalUpload->getDriveBlobId(), $fileName, $scanWaitSeconds);
+    }
+
+    /** K9, then F3 unless the service knows the content already: the reservation the ingest (K11) completes */
+    protected function reserveAndSendContent(int $driveSpaceId, string $content, ?string $contentType, string $fileName): DriveExternalUpload
     {
         $driveUploadRequest = DriveUploadRequest::newInstance();
         $driveUploadRequest->sizeBytes = strlen($content);
@@ -221,7 +262,7 @@ class ExternalDriveBlobsService extends Service
         if (!$driveExternalUpload->reservation->isContentKnown) {
             $this->sendUploadContent($driveExternalUpload->getDriveBlobId(), $content, strlen($content), $driveExternalUpload);
         }
-        return $this->ingestBlob($driveExternalUpload->getDriveBlobId(), $fileName, $scanWaitSeconds);
+        return $driveExternalUpload;
     }
 
     /** K12: the bytes of a RELEASED blob; a content larger than `$maxBytes` is refused (CONTENT_TOO_LARGE), never cut */

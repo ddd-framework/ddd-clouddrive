@@ -57,7 +57,8 @@ class ExternalDriveSpacesLifecycleTest extends ExternalDriveAdminTestCase
         $notes = $this->findListItem($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID), 'Notes.txt');
         $this->externalDriveAdminService->createContentGrant($notes->id, self::MEMBER_ACCOUNT_ID);
         $notesItem = $this->mirrorItem(self::SPACE_REPORTS, 'file-notes');
-        self::assertNotNull($this->externalDriveContentService->findRendition($notesItem, DriveExternalRendition::FORMAT_ORIGINAL));
+        // a view of a connected drive's file keeps its bytes under the unscanned view format (the default setting)
+        self::assertNotNull($this->externalDriveContentService->findRendition($notesItem, DriveExternalRendition::buildUnscannedViewFormat(DriveExternalRendition::FORMAT_ORIGINAL)));
         self::assertNotSame([], $this->externalDriveContentService->renditionsById);
         $transactionsBefore = $this->hostTransactionsService->transactionCount;
 

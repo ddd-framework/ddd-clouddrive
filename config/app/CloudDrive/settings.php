@@ -152,6 +152,15 @@ return [
         // pictures of one run of app:clouddrive:captions:generate without --limit
         'limit' => 100,
     ],
+    // viewing a connected drive's file (its preview, its PDF rendition, the content route's inline and download):
+    // ExternalDriveContentService::findOrStartViewMaterialization(). With skipMalwareScan true a file of at most
+    // skipMalwareScanUpToBytes is shown after the type policy WITHOUT our malware scan, because the provider scans it
+    // (Google Drive scans files up to 100 MB); larger files, copies into our drive, the agent's reads, the sandbox and
+    // ZIP downloads are always scanned. false = every view waits for our scan
+    'connectedDriveViewing' => [
+        'skipMalwareScan' => true,
+        'skipMalwareScanUpToBytes' => 104857600,
+    ],
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top
     'archives' => [

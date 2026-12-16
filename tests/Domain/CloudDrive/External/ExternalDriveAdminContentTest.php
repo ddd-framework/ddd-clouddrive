@@ -18,17 +18,33 @@ use DDD\Domain\CloudDrive\Entities\Renditions\DriveOfficeRendition;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveStepContentSourceService;
 use DDD\Domain\CloudDrive\Services\DriveContentTokensService;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveContentService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Libs\Config;
 
 /**
  * The bytes of a connected drive: content URLs with their own token kind (checked again on every fetch: the reach,
  * the released folders, the revision) resolved to a fresh K13 delivery of the service, PDF renditions (K14), the bytes
- * of an upload step.
+ * of an upload step. Every view goes through our malware scan here (the setting
+ * `connectedDriveViewing.skipMalwareScan` off, as a host that switches it off): the stored bytes are the scanned
+ * formats; views without the scan are {@see ExternalDriveAdminViewWithoutScanTest}.
  */
 class ExternalDriveAdminContentTest extends ExternalDriveAdminTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Config::overrideSettingForTest(ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING, false);
+    }
+
+    protected function tearDown(): void
+    {
+        Config::resetSettingOverridesForTest();
+        parent::tearDown();
+    }
+
     public function testAContentUrlIsServedByTheBackendAndCheckedAgainOnEveryFetch(): void
     {
         $notes = $this->findListItem($this->listRoot(self::SPACE_REPORTS, self::MEMBER_ACCOUNT_ID), 'Notes.txt');

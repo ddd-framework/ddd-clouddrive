@@ -784,6 +784,17 @@ owner must connect again: the grant expired (`EXPIRED`) or, with ddd-agents 0.25
 
 A guard's refusal (level, limits) keeps its own answer.
 
+**Viewing a connected drive's file without our malware scan** (setting `CloudDrive.settings.connectedDriveViewing`):
+with `skipMalwareScan` true (the default) the content route (preview and download) and the rendition route show a file
+of at most `skipMalwareScanUpToBytes` (104857600, 100 MB: the size up to which Google Drive scans a file itself) after
+the type policy only, without our scan and without the wait for it
+(`ExternalDriveContentService::findOrStartViewMaterialization()`, intake K11 with `isScanned` false through
+`ExternalDriveBlobsService::storeThroughIntakeWithoutMalwareScan()`; drive service 3.18+, an older one scans as
+before). Those bytes are kept apart (`DriveExternalRendition::UNSCANNED_VIEW_FORMATS`) and only shown: a larger file,
+every read of the agent and the sandbox, a ZIP and a copy or import into our drive read bytes our scan released. Bytes
+our scan already blocked stay blocked. A host that wants every view scanned sets `skipMalwareScan` to false in its
+`config/app/CloudDrive/settings.php`.
+
 **A place set to READ** (ddd-agents 0.38.0): the owner of a connection sets a place (a root) to read only, and a
 person's writes there are refused too, the owner's included. The file manager shows such a place read only — the
 space facts and lists carry the lowered `level` (`READ`), `canWrite` / `canEdit` / `canTrash` false and

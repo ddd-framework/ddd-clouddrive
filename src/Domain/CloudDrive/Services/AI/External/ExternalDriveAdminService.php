@@ -1331,7 +1331,9 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
     /**
      * {@see createContentGrant()} that answers a running malware scan as a state instead of an error: READY with the
      * content URL, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` from {@see getContentScanRetryAfterSeconds()})
-     * while the drive's intake still scans the bytes fetched at the first call. A repeated call during the scan reads
+     * while the drive's intake still scans the bytes fetched at the first call. A view: a file within the setting
+     * `connectedDriveViewing.skipMalwareScanUpToBytes` (100 MB) is shown without our malware scan while
+     * `connectedDriveViewing.skipMalwareScan` is on ({@see ExternalDriveContentService::findOrStartViewMaterialization()}). A repeated call during the scan reads
      * the blob's state only: the bytes are fetched from the provider once per revision and format
      * ({@see ExternalDriveContentService::findOrStartMaterialization()}). A blocked file or one whose scan could not
      * run is refused with {@see DriveExternalContentNotReleasedException} (`CONTENT_INFECTED`, `CONTENT_BLOCKED`,
@@ -1355,7 +1357,7 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         $format = $purpose === DriveContentGrant::PURPOSE_DOWNLOAD && in_array((string)$driveExternalItem->kind, static::KINDS_WITH_PDF_EXPORT, true)
             ? DriveExternalRendition::FORMAT_PDF
             : $viewFormat;
-        $driveExternalMaterialization = $this->getContentService()->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        $driveExternalMaterialization = $this->getContentService()->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
         if ($driveExternalMaterialization->isScanPending()) {
             return DriveExternalContentAnswer::scanPending($this->getContentScanRetryAfterSeconds());
         }
@@ -1381,7 +1383,8 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
      * it answers PENDING with `reasonCode` SCAN_PENDING and `retryAfterSeconds`
      * ({@see DriveOfficeRendition::scanPending()}), like {@see requestContentGrant()}: a repeated call reads the blob's
      * state only, nothing is fetched from the provider again. Blocked or unscanned bytes are refused with
-     * {@see DriveExternalContentNotReleasedException}.
+     * {@see DriveExternalContentNotReleasedException}. A view like the content route: within the setting's limit the
+     * bytes are converted without our malware scan ({@see ExternalDriveContentService::findOrStartViewMaterialization()}).
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -1399,7 +1402,7 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         }
         $isNativeDocument = $driveExternalItem->isNativeDocument();
         $format = $isNativeDocument ? DriveExternalRendition::FORMAT_PDF : DriveExternalRendition::FORMAT_ORIGINAL;
-        $driveExternalMaterialization = $this->getContentService()->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        $driveExternalMaterialization = $this->getContentService()->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
         if ($driveExternalMaterialization->isScanPending()) {
             return DriveOfficeRendition::scanPending($this->getContentScanRetryAfterSeconds());
         }
@@ -1485,7 +1488,7 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
             return $driveExternalContentDelivery;
         }
         // the original under the provider's name; a view or an export under the name it was stored with (`Plan.gdoc.md`, `Plan.pdf`)
-        $driveExternalContentDelivery->fileName = $driveExternalRendition->format === DriveExternalRendition::FORMAT_ORIGINAL
+        $driveExternalContentDelivery->fileName = DriveExternalRendition::findBaseFormat($driveExternalRendition->format) === DriveExternalRendition::FORMAT_ORIGINAL
             ? (string)$driveExternalItem->displayName
             : (string)$driveExternalRendition->fileName;
         $driveExternalContentDelivery->sizeBytes = (int)$driveBlob->sizeBytes;

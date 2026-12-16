@@ -62,6 +62,15 @@ class InMemoryDriveService extends ExternalDriveBlobsService
     /** @var bool True: the intake queues the scan like a multi-tenant service, a fresh blob stays PENDING until {@see finishQueuedScans()} */
     public bool $isScanQueued = false;
 
+    /**
+     * @var int[] the blobs released by K11 with `isScanned` false (no scan record): as the service, never answered as
+     * known content of a scanned intake
+     */
+    public array $unscannedBlobIds = [];
+
+    /** @var int the K11 calls with `isScanned` false */
+    public int $unscannedIngestCount = 0;
+
     protected int $nextBlobId = 500;
 
     protected int $nextSpaceId = 800;
@@ -136,7 +145,9 @@ class InMemoryDriveService extends ExternalDriveBlobsService
         }
         if (($driveUploadRequest->sha256 ?? null) !== null) {
             foreach ($this->blobsById as $knownBlob) {
-                if ((int)$knownBlob->driveSpaceId === $driveSpaceId && $knownBlob->state === DriveBlob::STATE_RELEASED && $knownBlob->sha256 === $driveUploadRequest->sha256) {
+                if ((int)$knownBlob->driveSpaceId === $driveSpaceId && $knownBlob->state === DriveBlob::STATE_RELEASED && $knownBlob->sha256 === $driveUploadRequest->sha256
+                    && !in_array((int)$knownBlob->id, $this->unscannedBlobIds, true)
+                ) {
                     return $this->buildUpload($knownBlob);
                 }
             }
@@ -210,6 +221,7 @@ class InMemoryDriveService extends ExternalDriveBlobsService
         foreach ($this->blobsById as $knownBlob) {
             if ((int)$knownBlob->id !== $driveBlobId && (int)$knownBlob->driveSpaceId === (int)$driveBlob->driveSpaceId
                 && $knownBlob->state === DriveBlob::STATE_RELEASED && $knownBlob->sha256 === $driveBlob->sha256
+                && !in_array((int)$knownBlob->id, $this->unscannedBlobIds, true)
             ) {
                 // as the service: the duplicate waits for the sweep and keeps the hash the intake computed
                 $driveBlob->state = DriveBlob::STATE_PURGING;
@@ -218,6 +230,33 @@ class InMemoryDriveService extends ExternalDriveBlobsService
         }
         $driveBlob->state = DriveBlob::STATE_RELEASED;
         $driveBlob->stateReason = null;
+        return $driveBlob;
+    }
+
+    /**
+     * K11 with `isScanned` false: the type policy only (none here), released at once without a scan record, whatever
+     * the bytes hold; {@see $isScanQueued} does not hold it (the type check of a queued service is waited for)
+     */
+    public function ingestBlobWithoutMalwareScan(int $driveBlobId, ?string $fileName, ?int $scanWaitSeconds = null): DriveBlob
+    {
+        $driveBlob = $this->blobsById[$driveBlobId] ?? throw new DriveServiceNotFoundException('no such blob');
+        $this->unscannedIngestCount++;
+        if ($driveBlob->state === DriveBlob::STATE_UPLOADING) {
+            if (!isset($this->contentByBlobId[$driveBlobId])) {
+                throw new BadRequestException('The bytes of this upload did not arrive.');
+            }
+            $driveBlob->state = DriveBlob::STATE_PENDING;
+        }
+        if (!in_array($driveBlob->state, [DriveBlob::STATE_PENDING, DriveBlob::STATE_SCAN_FAILED], true)) {
+            return $driveBlob;
+        }
+        $content = $this->contentByBlobId[$driveBlobId] ?? '';
+        $driveBlob->sha256 = hash('sha256', $content);
+        $driveBlob->sizeBytes = strlen($content);
+        $driveBlob->state = DriveBlob::STATE_RELEASED;
+        $driveBlob->stateReason = null;
+        $driveBlob->scanLimitBytes = null;
+        $this->unscannedBlobIds[] = $driveBlobId;
         return $driveBlob;
     }
 

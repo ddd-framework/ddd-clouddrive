@@ -39,6 +39,7 @@ use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 
@@ -59,6 +60,24 @@ class ExternalDriveContentService extends Service
 
     /** After how many seconds a caller asks again for content whose malware scan still runs (a scan takes seconds to a minute) */
     public const int CONTENT_SCAN_RETRY_AFTER_SECONDS = 3;
+
+    /**
+     * @var string Setting: a connected drive's file is shown (preview, rendition, content route) without our malware
+     * scan while it is at most {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES} large (the provider scans
+     * those). false = every view waits for our scan, as before. Default true
+     */
+    public const string SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING = 'CloudDrive.settings.connectedDriveViewing.skipMalwareScan';
+
+    /** @var string Setting: the largest file shown without our malware scan, in bytes (Google Drive scans files up to 100 MB) */
+    public const string SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES = 'CloudDrive.settings.connectedDriveViewing.skipMalwareScanUpToBytes';
+
+    public const int DEFAULT_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES = 104857600;
+
+    /**
+     * How long the intake of bytes shown without our scan may wait for the type check (a drive service that runs its
+     * ingest in a queue; the scan is not waited for, there is none). Past it the view answers PENDING as before
+     */
+    public const int UNSCANNED_VIEW_INGEST_WAIT_SECONDS = 5;
 
         public const int MAXIMUM_READ_CHARACTERS = 200000;
 
@@ -463,29 +482,131 @@ class ExternalDriveContentService extends Service
      */
     public function findOrStartMaterialization(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): DriveExternalMaterialization
     {
+        static::requireFormatOfItem($driveExternalItem, $format);
+        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
+        $keptMaterialization = $this->findKeptMaterialization($driveExternalItem, $format);
+        if ($keptMaterialization !== null) {
+            return $keptMaterialization;
+        }
+        $driveDownload = $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
+        return $this->storeFetchedMaterialization($driveSpace, $driveExternalItem, $format, $driveDownload, true);
+    }
+
+    /**
+     * {@see findOrStartMaterialization()} for a person who VIEWS the item (the content route's preview and download,
+     * the rendition route), never for the agent, the sandbox, a ZIP or a copy. While the setting
+     * {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING} is on (default) and the item is at most
+     * {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES} large (100 MB: the provider scans files up to that size),
+     * its bytes pass the intake's type policy WITHOUT our malware scan and are kept under the format's unscanned view
+     * format ({@see DriveExternalRendition::buildUnscannedViewFormat()}), so the preview opens without the scan's
+     * wait. Bytes our scan already decided in that format keep its verdict (released, or refused); a file above the limit (its size from
+     * the provider, else the fetched bytes) and every call with the setting off go through
+     * {@see findOrStartMaterialization()}: scanned, PENDING while the scan runs.
+     *
+     * @throws BadRequestException a folder, a native type without a view, a format the item has not
+     * @throws NotFoundException an item that no longer lies inside the roots
+     */
+    public function findOrStartViewMaterialization(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): DriveExternalMaterialization
+    {
+        if (!$this->isMalwareScanSkippedForViewingOfSize($driveExternalItem->sizeBytes)) {
+            return $this->findOrStartMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        }
+        static::requireFormatOfItem($driveExternalItem, $format);
+        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
+        $scannedMaterialization = $this->findKeptMaterialization($driveExternalItem, $format);
+        if ($scannedMaterialization !== null && !$scannedMaterialization->isScanPending()) {
+            // released by our scan, or refused by it (malware found, the type policy): its verdict stands
+            return $scannedMaterialization;
+        }
+        $unscannedViewFormat = DriveExternalRendition::buildUnscannedViewFormat($format);
+        $unscannedViewMaterialization = $this->findKeptMaterialization($driveExternalItem, $unscannedViewFormat);
+        if ($unscannedViewMaterialization !== null) {
+            return $unscannedViewMaterialization;
+        }
+        $driveDownload = $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
+        if (!$this->isMalwareScanSkippedForViewingOfSize(strlen($driveDownload->content))) {
+            // larger than the provider scans (an export whose size the listing did not name): our scan decides
+            return $scannedMaterialization ?? $this->storeFetchedMaterialization($driveSpace, $driveExternalItem, $format, $driveDownload, true);
+        }
+        return $this->storeFetchedMaterialization($driveSpace, $driveExternalItem, $unscannedViewFormat, $driveDownload, false);
+    }
+
+    /** Whether the setting {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING} is on (default true) */
+    public function isMalwareScanSkippedForViewing(): bool
+    {
+        return Config::getSetting(static::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING) !== false;
+    }
+
+    /** The setting {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES} (unset or not positive: 100 MB) */
+    public function findMalwareScanSkippedForViewingUpToBytes(): int
+    {
+        $upToBytes = Config::getSetting(static::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES);
+        return is_numeric($upToBytes) && (int)$upToBytes > 0 ? (int)$upToBytes : static::DEFAULT_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES;
+    }
+
+    /** Whether bytes of this size are shown without our malware scan (a size not known yet counts as within the limit) */
+    public function isMalwareScanSkippedForViewingOfSize(?int $sizeBytes): bool
+    {
+        return $this->isMalwareScanSkippedForViewing() && ($sizeBytes === null || $sizeBytes <= $this->findMalwareScanSkippedForViewingUpToBytes());
+    }
+
+    /**
+     * How long the intake of bytes shown without our scan waits for the type check (K11 `scanWaitSeconds`,
+     * {@see UNSCANNED_VIEW_INGEST_WAIT_SECONDS})
+     */
+    protected function getUnscannedViewIngestWaitSeconds(): int
+    {
+        return static::UNSCANNED_VIEW_INGEST_WAIT_SECONDS;
+    }
+
+    /**
+     * @throws BadRequestException a folder, a native type without a view, a format the item has not
+     */
+    protected static function requireFormatOfItem(DriveExternalItem $driveExternalItem, string $format): void
+    {
         $viewFormat = static::findViewFormat($driveExternalItem);
         $isPdfExport = $format === DriveExternalRendition::FORMAT_PDF && $driveExternalItem->isNativeDocument();
         if ($format !== $viewFormat && !$isPdfExport) {
             throw new BadRequestException(sprintf('"%s" has no %s form.', $driveExternalItem->displayName, strtolower($format)));
         }
-        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
-        $existingRendition = $this->findRendition($driveExternalItem, $format);
-        if ($existingRendition !== null) {
-            $existingBlob = $this->getExternalDriveBlobsService()->findBlob((int)$existingRendition->driveBlobId);
-            if ($existingBlob !== null && DriveExternalMaterialization::isBlobKeptAsRendition($existingBlob)) {
-                return DriveExternalMaterialization::fromRenditionAndBlob($existingRendition, $existingBlob, false);
-            }
-            // the blob is gone, its upload failed or it is purged: fetch the bytes once more
-            $this->deleteWithoutRights($existingRendition);
+    }
+
+    /**
+     * The stored rendition of the item's revision in a stored format with its blob's state; null when there is none
+     * or its blob is gone, its upload failed or it is purged (the row is dropped: the bytes are fetched once more)
+     */
+    protected function findKeptMaterialization(DriveExternalItem $driveExternalItem, string $storedFormat): ?DriveExternalMaterialization
+    {
+        $existingRendition = $this->findRendition($driveExternalItem, $storedFormat);
+        if ($existingRendition === null) {
+            return null;
         }
+        $existingBlob = $this->getExternalDriveBlobsService()->findBlob((int)$existingRendition->driveBlobId);
+        if ($existingBlob !== null && DriveExternalMaterialization::isBlobKeptAsRendition($existingBlob)) {
+            return DriveExternalMaterialization::fromRenditionAndBlob($existingRendition, $existingBlob, false);
+        }
+        $this->deleteWithoutRights($existingRendition);
+        return null;
+    }
+
+    /**
+     * Fetched bytes through the intake into a blob of the space (scanned, or for viewing only without the malware
+     * scan) and the rendition row of the item's revision in `$storedFormat`, written whatever the intake answered
+     * unless the upload failed.
+     */
+    protected function storeFetchedMaterialization(DriveSpace $driveSpace, DriveExternalItem $driveExternalItem, string $storedFormat, AgentConnectionDriveDownload $driveDownload, bool $isScanned): DriveExternalMaterialization
+    {
+        $isPdfExport = DriveExternalRendition::findBaseFormat($storedFormat) === DriveExternalRendition::FORMAT_PDF && $driveExternalItem->isNativeDocument();
         $renditionFileName = $isPdfExport ? mb_substr((string)$driveExternalItem->displayName, 0, 250) . '.pdf' : (string)$driveExternalItem->filesystemName;
-        $driveDownload = $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
         $content = $driveDownload->content;
-        $driveBlob = $this->getExternalDriveBlobsService()->storeThroughIntake((int)$driveSpace->id, $content, $driveDownload->contentType, $renditionFileName);
+        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
+        $driveBlob = $isScanned
+            ? $externalDriveBlobsService->storeThroughIntake((int)$driveSpace->id, $content, $driveDownload->contentType, $renditionFileName)
+            : $externalDriveBlobsService->storeThroughIntakeWithoutMalwareScan((int)$driveSpace->id, $content, $driveDownload->contentType, $renditionFileName, $this->getUnscannedViewIngestWaitSeconds());
         $driveExternalRendition = DriveExternalRendition::newInstance();
         $driveExternalRendition->driveExternalItemId = (int)$driveExternalItem->id;
         $driveExternalRendition->providerRevision = (string)$driveExternalItem->providerRevision;
-        $driveExternalRendition->format = $format;
+        $driveExternalRendition->format = $storedFormat;
         $driveExternalRendition->contentType = $driveBlob->contentType;
         $driveExternalRendition->sha256 = $driveBlob->sha256;
         $driveExternalRendition->sizeBytes = strlen($content);

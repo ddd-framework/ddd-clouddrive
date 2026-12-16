@@ -255,6 +255,30 @@ failed (`FAILED`) or that is being purged is dropped and fetched once more
 | rendition route (`requestRendition()` → `DriveOfficeRendition`: `DriveOfficeRendition::scanPending()` sets `DriveOfficeRendition::$reasonCode` and `DriveOfficeRendition::$retryAfterSeconds`; 2.22.1) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook), `Retry-After` header; no conversion is asked for before the bytes are released | 400 `DriveExternalContentNotReleasedException` |
 | `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies) | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
 
+The table holds for every file our scan checks. **Views without our scan** (setting
+`CloudDrive.settings.connectedDriveViewing.skipMalwareScan`, `ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING`,
+default true; `skipMalwareScanUpToBytes`, `ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES`,
+default `ExternalDriveContentService::DEFAULT_SKIP_MALWARE_SCAN_FOR_VIEWING_UP_TO_BYTES` = 104857600): the content and
+rendition routes call `ExternalDriveContentService::findOrStartViewMaterialization()`, not
+`findOrStartMaterialization()`. A file within the limit (the provider scans files up to 100 MB) passes the intake's
+type policy only: `ExternalDriveBlobsService::storeThroughIntakeWithoutMalwareScan()` → K11 with `isScanned` false
+(`ExternalDriveBlobsService::ingestBlobWithoutMalwareScan()`, waiting `ExternalDriveContentService::UNSCANNED_VIEW_INGEST_WAIT_SECONDS`
+for a queued type check, hook `getUnscannedViewIngestWaitSeconds()`); drive service 3.18+ releases the blob without a
+scan record, an older one ignores the field and scans. The row is kept under the unscanned view format
+(`DriveExternalRendition::buildUnscannedViewFormat()`: `VIEW_ORIGINAL`, `VIEW_PDF`, `VIEW_CSV`, `VIEW_MARKDOWN`, all in
+`DriveExternalRendition::UNSCANNED_VIEW_FORMATS` with the prefix `DriveExternalRendition::UNSCANNED_VIEW_FORMAT_PREFIX`;
+`DriveExternalRendition::STORED_FORMATS` is every format a row holds, `DriveExternalRendition::isUnscannedViewFormat()`,
+`DriveExternalRendition::findBaseFormat()` for the name of a delivery). Only the two view routes read those rows:
+`materialize()` / `materializeAs()` (the agent, the sandbox, ZIP, copies and imports into our drive) read the plain
+formats and fetch and scan their own bytes; the drive service never reuses unscanned bytes for another write and
+scans a copy of them (K15) in its target. Order of a view: bytes our scan already decided in that format keep the
+verdict (released: served; blocked: refused); else the unscanned view row; else a fetch. A file above the limit (its
+size from the provider; a native document's export measured after the fetch) and every view with the setting false go
+the scanned way of the table, PENDING included (`ExternalDriveContentService::isMalwareScanSkippedForViewing()`,
+`ExternalDriveContentService::findMalwareScanSkippedForViewingUpToBytes()`,
+`ExternalDriveContentService::isMalwareScanSkippedForViewingOfSize()`). The type policy (executable types refused)
+applies to every view.
+
 The screen reaches an unreleased blob only through these two routes: connected-drive items have no thumbnail or
 preview-picture route (the drawer previews a picture or PDF through the content route `INLINE`, an Office or native
 document through the rendition route). The ZIP skips a file still in its scan with its sentence (`EXPORT_FAILED`), a
