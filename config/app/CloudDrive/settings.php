@@ -160,6 +160,9 @@ return [
     'connectedDriveViewing' => [
         'skipMalwareScan' => true,
         'skipMalwareScanUpToBytes' => 104857600,
+        // the first view of a larger file fetches its bytes after the response: the rendition route answers PENDING
+        // (reasonCode FETCH_PENDING) at once instead of after the whole download and intake. 0 = always in the request
+        'deferFetchAboveBytes' => 8388608,
     ],
     // ZIP downloads of a connected drive (ExternalDriveAdminService::prepareArchive(): every file is fetched from the
     // provider first); the drive's own spaces use the service's limits (`archives` of its settings), which apply on top

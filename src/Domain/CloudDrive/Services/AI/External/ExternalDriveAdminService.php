@@ -1394,6 +1394,45 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
      */
     public function requestRendition(int $driveExternalItemId, int $accountId): DriveOfficeRendition
     {
+        return $this->requestRenditionOfItem($driveExternalItemId, $accountId, false);
+    }
+
+    /**
+     * {@see requestRendition()} for a client that asks again (the rendition route): the first view of a large file
+     * (setting `connectedDriveViewing.deferFetchAboveBytes`, 8 MB) answers PENDING with `reasonCode` FETCH_PENDING and
+     * `retryAfterSeconds` at once and fetches its bytes after the response
+     * ({@see ExternalDriveContentService::findOrDeferViewMaterialization()}); the next calls read the bytes' state as
+     * {@see requestRendition()} does (SCAN_PENDING, the conversion's PENDING, READY, a refusal).
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException an item the server offers no rendition for
+     * @throws DriveExternalContentNotReleasedException a blocked or unscanned file
+     * @throws InternalErrorException
+     */
+    public function requestRenditionDeferringFetch(int $driveExternalItemId, int $accountId): DriveOfficeRendition
+    {
+        return $this->requestRenditionOfItem($driveExternalItemId, $accountId, true);
+    }
+
+    /** After how many seconds the screen asks again while the bytes of a file are fetched after the response */
+    protected function getDeferredFetchRetryAfterSeconds(): int
+    {
+        return ExternalDriveContentService::DEFERRED_VIEW_FETCH_RETRY_AFTER_SECONDS;
+    }
+
+    /**
+     * {@see requestRendition()}; `$mayDeferFetch`: a large file's first fetch runs after the response
+     * ({@see requestRenditionDeferringFetch()})
+     *
+     * @throws NotFoundException
+     * @throws ForbiddenException
+     * @throws BadRequestException
+     * @throws DriveExternalContentNotReleasedException
+     * @throws InternalErrorException
+     */
+    protected function requestRenditionOfItem(int $driveExternalItemId, int $accountId, bool $mayDeferFetch): DriveOfficeRendition
+    {
         $driveExternalItem = $this->requireItem($driveExternalItemId);
         $driveSpace = $this->requireSpace((int)$driveExternalItem->driveSpaceId);
         $driveReach = $this->requireReach($driveSpace, $accountId);
@@ -1402,7 +1441,12 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         }
         $isNativeDocument = $driveExternalItem->isNativeDocument();
         $format = $isNativeDocument ? DriveExternalRendition::FORMAT_PDF : DriveExternalRendition::FORMAT_ORIGINAL;
-        $driveExternalMaterialization = $this->getContentService()->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        $driveExternalMaterialization = $mayDeferFetch
+            ? $this->getContentService()->findOrDeferViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId)
+            : $this->getContentService()->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        if ($driveExternalMaterialization === null) {
+            return DriveOfficeRendition::fetchPending($this->getDeferredFetchRetryAfterSeconds());
+        }
         if ($driveExternalMaterialization->isScanPending()) {
             return DriveOfficeRendition::scanPending($this->getContentScanRetryAfterSeconds());
         }

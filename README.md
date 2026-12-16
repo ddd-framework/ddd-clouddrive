@@ -795,6 +795,16 @@ every read of the agent and the sandbox, a ZIP and a copy or import into our dri
 our scan already blocked stay blocked. A host that wants every view scanned sets `skipMalwareScan` to false in its
 `config/app/CloudDrive/settings.php`.
 
+**The first preview of a large file answers at once** (setting `connectedDriveViewing.deferFetchAboveBytes`, default
+8388608, 8 MB; 0 = off): the rendition route fetches the bytes of a file larger than that (its size from the provider)
+after the response (`kernel.terminate`) and answers `state` PENDING with `reasonCode` FETCH_PENDING and
+`retryAfterSeconds` (and `Retry-After`) at once; before, the first answer of a 45 MB presentation came only after the
+whole download and intake (about 13 s). The next calls read the bytes' state as before: SCAN_PENDING above the scan
+skip limit, the conversion's PENDING, READY, or a refusal; a fetch still running is not started twice (a mark in the
+cache), and a fetch that failed is run once more inside the next request, which answers its error
+(`ExternalDriveAdminService::requestRenditionDeferringFetch()`, `ExternalDriveContentService::findOrDeferViewMaterialization()`).
+A native document (no size from the provider), a smaller file and a process without a cache fetch in the request.
+
 **A place set to READ** (ddd-agents 0.38.0): the owner of a connection sets a place (a root) to read only, and a
 person's writes there are refused too, the owner's included. The file manager shows such a place read only — the
 space facts and lists carry the lowered `level` (`READ`), `canWrite` / `canEdit` / `canTrash` false and

@@ -11,7 +11,8 @@ use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 
 /**
  * Where the PDF rendition of an Office file stands. A connected drive's file whose fetched bytes are still in the
- * malware scan answers PENDING with `reasonCode` SCAN_PENDING and `retryAfterSeconds` (also the `Retry-After` header).
+ * malware scan answers PENDING with `reasonCode` SCAN_PENDING and `retryAfterSeconds` (also the `Retry-After` header);
+ * one whose bytes are still being fetched from the provider answers PENDING with `reasonCode` FETCH_PENDING.
  */
 class DriveRenditionResponseDto extends RestResponseDto
 {
@@ -27,11 +28,11 @@ class DriveRenditionResponseDto extends RestResponseDto
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?DriveContentGrant $grant = null;
 
-    /** @var string|null PENDING of a connected drive's file only: SCAN_PENDING (the malware scan of the file still runs) */
+    /** @var string|null PENDING of a connected drive's file only: SCAN_PENDING (the malware scan of the file still runs) or FETCH_PENDING (its bytes are still being fetched) */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?string $reasonCode = null;
 
-    /** @var int|null PENDING with reasonCode SCAN_PENDING only: after how many seconds to ask again */
+    /** @var int|null PENDING with a reasonCode only: after how many seconds to ask again */
     #[Parameter(in: Parameter::RESPONSE, required: false)]
     public ?int $retryAfterSeconds = null;
 

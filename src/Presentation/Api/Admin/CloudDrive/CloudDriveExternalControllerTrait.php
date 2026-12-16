@@ -304,7 +304,9 @@ trait CloudDriveExternalControllerTrait
      * URL, PENDING while a worker converts an Office file (ask again every few seconds) or FAILED with a reason. A
      * Google Doc, Sheet or Slides is the provider's PDF export, READY at once. While the malware scan of the fetched
      * bytes still runs it answers PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and a `Retry-After`
-     * header (no new provider download); a blocked file answers 400 with `reasonCode` CONTENT_INFECTED,
+     * header (no new provider download). The first view of a large file (setting
+     * `connectedDriveViewing.deferFetchAboveBytes`, 8 MB) answers PENDING with `reasonCode` FETCH_PENDING at once and
+     * fetches the bytes after the response. A blocked file answers 400 with `reasonCode` CONTENT_INFECTED,
      * CONTENT_BLOCKED or CONTENT_SCAN_FAILED. `hasPdfRendition` of the item says whether the route is worth calling;
      * for any other file it answers 400.
      *
@@ -318,7 +320,7 @@ trait CloudDriveExternalControllerTrait
     public function getExternalDriveItemRendition(DriveExternalItemGetRequestDto $requestDto): DriveRenditionResponseDto
     {
         $accountId = $this->prepareCloudDriveExternalAction();
-        return DriveRenditionResponseDto::fromRendition($this->getExternalDriveAdminService()->requestRendition($requestDto->driveExternalItemId, $accountId));
+        return DriveRenditionResponseDto::fromRendition($this->getExternalDriveAdminService()->requestRenditionDeferringFetch($requestDto->driveExternalItemId, $accountId));
     }
 
     /**

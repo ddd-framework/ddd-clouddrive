@@ -37,11 +37,15 @@ use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Repo\DB\DBEntitySet;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Infrastructure\Base\DateTime\DateTime;
+use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Throwable;
 
 /**
  * The content of an EXTERNAL space ({@see ExternalDriveSpacesService}): the metadata mirror (surrogate ids for the
@@ -78,6 +82,30 @@ class ExternalDriveContentService extends Service
      * ingest in a queue; the scan is not waited for, there is none). Past it the view answers PENDING as before
      */
     public const int UNSCANNED_VIEW_INGEST_WAIT_SECONDS = 5;
+
+    /**
+     * @var string Setting: the first view of a file larger than this (its size from the provider) fetches its bytes
+     * after the response ({@see findOrDeferViewMaterialization()}): the route answers PENDING at once instead of after
+     * the whole download and intake. 0 = never deferred. Default {@see DEFAULT_DEFER_VIEW_FETCH_ABOVE_BYTES}
+     */
+    public const string SETTING_DEFER_VIEW_FETCH_ABOVE_BYTES = 'CloudDrive.settings.connectedDriveViewing.deferFetchAboveBytes';
+
+    public const int DEFAULT_DEFER_VIEW_FETCH_ABOVE_BYTES = 8388608;
+
+    /** How long a fetch started after a response counts as running: a later call within it starts none of its own */
+    public const int DEFERRED_VIEW_FETCH_SECONDS = 300;
+
+    /** After how many seconds a caller asks again while a deferred fetch runs */
+    public const int DEFERRED_VIEW_FETCH_RETRY_AFTER_SECONDS = 3;
+
+    /** The cache key prefix of the marks of deferred fetches (running, failed) */
+    public const string DEFERRED_VIEW_FETCH_CACHE_KEY_PREFIX = 'clouddrive.externalViewFetch.';
+
+    /** The mark of a deferred fetch that runs */
+    public const string DEFERRED_VIEW_FETCH_RUNNING = 'RUNNING';
+
+    /** The mark of a deferred fetch that failed: the next call fetches in its request and answers the error itself */
+    public const string DEFERRED_VIEW_FETCH_FAILED = 'FAILED';
 
         public const int MAXIMUM_READ_CHARACTERS = 200000;
 
@@ -529,6 +557,150 @@ class ExternalDriveContentService extends Service
             return $scannedMaterialization ?? $this->storeFetchedMaterialization($driveSpace, $driveExternalItem, $format, $driveDownload, true);
         }
         return $this->storeFetchedMaterialization($driveSpace, $driveExternalItem, $unscannedViewFormat, $driveDownload, false);
+    }
+
+    /**
+     * {@see findOrStartViewMaterialization()} that never waits for the bytes of a large file: when a fetch is needed
+     * and the item is larger than the setting {@see SETTING_DEFER_VIEW_FETCH_ABOVE_BYTES} (8 MB; its size from the
+     * provider), the fetch, the intake and the rendition row run AFTER the response (`kernel.terminate`) and this
+     * answers null: the caller answers PENDING and the client asks again. A later call finds the row the fetch wrote
+     * (released, in its scan, refused: as {@see findOrStartViewMaterialization()} answers it), or null while the fetch
+     * still runs (a mark in the cache for {@see DEFERRED_VIEW_FETCH_SECONDS}; no second fetch). A deferred fetch that
+     * failed makes the next call fetch in its own request, so its error reaches the caller. A smaller file, a native
+     * document (no size from the provider) and a process without a cache fetch in the request as before. The scan
+     * rules are those of {@see findOrStartViewMaterialization()}: a file above the scan skip limit is still scanned.
+     * Only for a web request whose client asks again (the rendition route).
+     *
+     * @throws BadRequestException a folder, a native type without a view, a format the item has not
+     * @throws NotFoundException an item that no longer lies inside the roots
+     */
+    public function findOrDeferViewMaterialization(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): ?DriveExternalMaterialization
+    {
+        if (!$this->isViewFetchDeferredOfSize($driveExternalItem->sizeBytes)) {
+            return $this->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        }
+        static::requireFormatOfItem($driveExternalItem, $format);
+        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
+        if (!$this->isViewFetchDeferredOfSize($driveExternalItem->sizeBytes)) {
+            return $this->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        }
+        $keptMaterialization = $this->findKeptViewMaterialization($driveExternalItem, $format);
+        if ($keptMaterialization !== null) {
+            return $keptMaterialization;
+        }
+        $deferredViewFetchKey = $this->buildDeferredViewFetchKey($driveExternalItem, $format);
+        $deferredViewFetchMark = $this->readCachedValue($deferredViewFetchKey);
+        if ($deferredViewFetchMark === static::DEFERRED_VIEW_FETCH_RUNNING) {
+            return null;
+        }
+        if ($deferredViewFetchMark === static::DEFERRED_VIEW_FETCH_FAILED || !$this->storeCachedValue($deferredViewFetchKey, static::DEFERRED_VIEW_FETCH_RUNNING, static::DEFERRED_VIEW_FETCH_SECONDS)) {
+            // the fetch after the last response failed (or no cache holds the mark): fetch here, its error is answered
+            $this->deleteCachedValue($deferredViewFetchKey);
+            return $this->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        }
+        $this->runAfterResponse(function () use ($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId, $deferredViewFetchKey): void {
+            $this->runDeferredViewFetch($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId, $deferredViewFetchKey);
+        });
+        return null;
+    }
+
+    /**
+     * The fetch {@see findOrDeferViewMaterialization()} started, after the response: {@see findOrStartViewMaterialization()}
+     * writes the rendition row; never throws. Its mark is removed when it is done, or set to
+     * {@see DEFERRED_VIEW_FETCH_FAILED} on an error (the next call fetches in its own request).
+     */
+    public function runDeferredViewFetch(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId, string $deferredViewFetchKey): void
+    {
+        try {
+            $this->findOrStartViewMaterialization($driveSpace, $driveReach, $driveExternalItem, $format, $actingAccountId);
+        } catch (Throwable) {
+            $this->storeCachedValue($deferredViewFetchKey, static::DEFERRED_VIEW_FETCH_FAILED, static::DEFERRED_VIEW_FETCH_SECONDS);
+            return;
+        }
+        $this->deleteCachedValue($deferredViewFetchKey);
+    }
+
+    /**
+     * Whether the first view of bytes of this size is fetched after the response (setting
+     * {@see SETTING_DEFER_VIEW_FETCH_ABOVE_BYTES}); a size not known is not deferred
+     */
+    public function isViewFetchDeferredOfSize(?int $sizeBytes): bool
+    {
+        $deferAboveBytes = Config::getSetting(static::SETTING_DEFER_VIEW_FETCH_ABOVE_BYTES);
+        $deferAboveBytes = is_numeric($deferAboveBytes) ? (int)$deferAboveBytes : static::DEFAULT_DEFER_VIEW_FETCH_ABOVE_BYTES;
+        return $deferAboveBytes > 0 && $sizeBytes !== null && $sizeBytes > $deferAboveBytes;
+    }
+
+    /**
+     * What {@see findOrStartViewMaterialization()} answers without a fetch: bytes our scan decided (or, above the scan
+     * skip limit, still scans), else the unscanned view row; null when it would fetch
+     */
+    protected function findKeptViewMaterialization(DriveExternalItem $driveExternalItem, string $format): ?DriveExternalMaterialization
+    {
+        $scannedMaterialization = $this->findKeptMaterialization($driveExternalItem, $format);
+        if (!$this->isMalwareScanSkippedForViewingOfSize($driveExternalItem->sizeBytes)) {
+            return $scannedMaterialization;
+        }
+        if ($scannedMaterialization !== null && !$scannedMaterialization->isScanPending()) {
+            return $scannedMaterialization;
+        }
+        return $this->findKeptMaterialization($driveExternalItem, DriveExternalRendition::buildUnscannedViewFormat($format));
+    }
+
+    /** The cache key of the mark of a deferred fetch: item, revision and format */
+    protected function buildDeferredViewFetchKey(DriveExternalItem $driveExternalItem, string $format): string
+    {
+        return static::DEFERRED_VIEW_FETCH_CACHE_KEY_PREFIX . (int)$driveExternalItem->id . '.' . sha1((string)$driveExternalItem->providerRevision) . '.' . $format;
+    }
+
+    /**
+     * Runs a call after the response: on `kernel.terminate` (the response is sent by then), or at the end of the
+     * process without an event dispatcher (the seam a test replaces)
+     */
+    protected function runAfterResponse(callable $callback): void
+    {
+        try {
+            $eventDispatcher = DDDService::instance()->getService('event_dispatcher');
+        } catch (Throwable) {
+            $eventDispatcher = null;
+        }
+        if ($eventDispatcher instanceof EventDispatcherInterface) {
+            $eventDispatcher->addListener(KernelEvents::TERMINATE, static function () use ($callback): void {
+                $callback();
+            });
+            return;
+        }
+        register_shutdown_function($callback);
+    }
+
+    /** A mark of a deferred fetch, null when there is none or no cache answers */
+    protected function readCachedValue(string $cacheKey): mixed
+    {
+        try {
+            $cachedValue = Cache::instance()->get($cacheKey);
+        } catch (Throwable) {
+            return null;
+        }
+        return $cachedValue === false ? null : $cachedValue;
+    }
+
+    /** Stores a mark of a deferred fetch; false when no cache takes it */
+    protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): bool
+    {
+        try {
+            Cache::instance()->set($cacheKey, $value, $ttlSeconds);
+        } catch (Throwable) {
+            return false;
+        }
+        return true;
+    }
+
+    protected function deleteCachedValue(string $cacheKey): void
+    {
+        try {
+            Cache::instance()->delete($cacheKey);
+        } catch (Throwable) {
+        }
     }
 
     /** Whether the setting {@see SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING} is on (default true) */

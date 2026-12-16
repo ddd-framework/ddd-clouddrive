@@ -114,7 +114,7 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /spaces/{id}` | one space with its facts (`statusSince`, `canReconnect`, `agentMountName`, `rootPath`, `canWrite`, `canTrash`, …) |
 | `GET /spaces/{id}/children`, `/folders`, `/search` | items as `DriveExternalNodeListItem` (`agentPath`, `modifiedByName`) |
 | `GET /items/{id}` | details (`DriveExternalItemDetails`) |
-| `GET /items/{id}/rendition` | `getExternalDriveItemRendition` → `DriveRenditionResponseDto::fromRendition()` (`ExternalDriveAdminService::requestRendition()`): `state` READY with `grant`, PENDING while the drive service converts an Office file, or PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header while the malware scan of the fetched bytes runs (from 2.22.1; before, a 400); FAILED with `reason`; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
+| `GET /items/{id}/rendition` | `getExternalDriveItemRendition` → `DriveRenditionResponseDto::fromRendition()` (`ExternalDriveAdminService::requestRenditionDeferringFetch()`, else as `ExternalDriveAdminService::requestRendition()`): `state` READY with `grant`, PENDING while the drive service converts an Office file, PENDING with `reasonCode` FETCH_PENDING while the bytes of a large file are fetched after the response (see "The first view of a large file"), or PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header while the malware scan of the fetched bytes runs (from 2.22.1; before, a 400); FAILED with `reason`; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /items/{id}/content` | `createExternalDriveItemContent` → `DriveExternalContentResponseDto` (`ExternalDriveAdminService::requestContentGrant()`): `state` READY with `grant`, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header) while the drive's malware scan of the fetched bytes runs; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
@@ -278,6 +278,24 @@ the scanned way of the table, PENDING included (`ExternalDriveContentService::is
 `ExternalDriveContentService::findMalwareScanSkippedForViewingUpToBytes()`,
 `ExternalDriveContentService::isMalwareScanSkippedForViewingOfSize()`). The type policy (executable types refused)
 applies to every view.
+
+**The first view of a large file** (rendition route only): the fetch from the provider and the intake of a file larger
+than `CloudDrive.settings.connectedDriveViewing.deferFetchAboveBytes` (`ExternalDriveContentService::SETTING_DEFER_VIEW_FETCH_ABOVE_BYTES`,
+default `ExternalDriveContentService::DEFAULT_DEFER_VIEW_FETCH_ABOVE_BYTES` = 8388608; 0 = off; the size from the
+provider, so a native document is never deferred) run AFTER the response:
+`ExternalDriveAdminService::requestRenditionDeferringFetch()` → `ExternalDriveContentService::findOrDeferViewMaterialization()`
+answers null when a fetch is needed, registers `ExternalDriveContentService::runDeferredViewFetch()` on `kernel.terminate`
+and the route answers `DriveOfficeRendition::fetchPending()` (`state` PENDING, `reasonCode`
+`DriveOfficeRendition::REASON_FETCH_PENDING`, `retryAfterSeconds` `ExternalDriveContentService::DEFERRED_VIEW_FETCH_RETRY_AFTER_SECONDS`,
+hook `getDeferredFetchRetryAfterSeconds()`). A mark in the cache (`ExternalDriveContentService::DEFERRED_VIEW_FETCH_CACHE_KEY_PREFIX`
++ item, revision, format; `ExternalDriveContentService::DEFERRED_VIEW_FETCH_RUNNING` for
+`ExternalDriveContentService::DEFERRED_VIEW_FETCH_SECONDS`) keeps a second call from fetching again; a fetch that
+failed leaves `ExternalDriveContentService::DEFERRED_VIEW_FETCH_FAILED`, and the next call fetches inside its own
+request so its error reaches the client. Without a cache, below the limit (`ExternalDriveContentService::isViewFetchDeferredOfSize()`)
+and in `requestRendition()` the fetch stays in the request. Once fetched, every rule above holds unchanged (the scan
+skip limit, SCAN_PENDING, conversion). Measured before: the first answer for a 45 MB PPTX after 13.4 s (download and
+intake inside the request); the provider's download time itself is unchanged, only no longer waited for. The web adapter
+treats FETCH_PENDING like a conversion (the file manager's own poll; admin-ui shows its waiting box).
 
 The screen reaches an unreleased blob only through these two routes: connected-drive items have no thumbnail or
 preview-picture route (the drawer previews a picture or PDF through the content route `INLINE`, an Office or native

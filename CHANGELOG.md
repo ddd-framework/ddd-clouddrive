@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **fix: the first preview of a large file of a connected drive answers at once.** The rendition route fetched the
+  whole file from the provider and passed it through the intake before its first answer (a 45 MB presentation: 13.4 s
+  with an empty preview box). A file larger than `CloudDrive.settings.connectedDriveViewing.deferFetchAboveBytes`
+  (new, default 8388608 bytes, 8 MB; 0 = off) is now fetched after the response: the route answers `state` PENDING
+  with `reasonCode` FETCH_PENDING and `retryAfterSeconds` (and `Retry-After`) at once, and the next calls answer as
+  before (SCAN_PENDING for a file above the scan skip limit, the conversion's PENDING, READY, a refusal). A fetch that
+  runs is not started twice; one that failed is repeated inside the next request, which answers its error
+  (`ExternalDriveAdminService::requestRenditionDeferringFetch()`, `ExternalDriveContentService::findOrDeferViewMaterialization()`,
+  `DriveOfficeRendition::fetchPending()`). `requestRendition()` is unchanged. Nothing to adopt; the web adapter and
+  admin-ui poll a PENDING without SCAN_PENDING already (admin-ui after 0.25.1 shows its waiting box meanwhile).
+
 ## 2.23.0 (2026-12-16)
 
 - **feat: a connected drive's file is shown without our malware scan (a deliberate loosening, on by default).** The

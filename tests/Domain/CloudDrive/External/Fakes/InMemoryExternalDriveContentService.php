@@ -29,6 +29,48 @@ class InMemoryExternalDriveContentService extends ExternalDriveContentService
 
     protected int $nextRenditionId = 9000;
 
+    /** @var callable[] the calls registered to run after the response */
+    public array $callbacksAfterResponse = [];
+
+    /** @var array<string, mixed> the cache of the marks of deferred fetches; null: no cache takes a mark */
+    public ?array $cachedValuesByKey = [];
+
+    /** What kernel.terminate does: runs the calls registered after the response */
+    public function terminate(): void
+    {
+        $callbacksAfterResponse = $this->callbacksAfterResponse;
+        $this->callbacksAfterResponse = [];
+        foreach ($callbacksAfterResponse as $callbackAfterResponse) {
+            $callbackAfterResponse();
+        }
+    }
+
+    protected function runAfterResponse(callable $callback): void
+    {
+        $this->callbacksAfterResponse[] = $callback;
+    }
+
+    protected function readCachedValue(string $cacheKey): mixed
+    {
+        return $this->cachedValuesByKey[$cacheKey] ?? null;
+    }
+
+    protected function storeCachedValue(string $cacheKey, mixed $value, int $ttlSeconds): bool
+    {
+        if ($this->cachedValuesByKey === null) {
+            return false;
+        }
+        $this->cachedValuesByKey[$cacheKey] = $value;
+        return true;
+    }
+
+    protected function deleteCachedValue(string $cacheKey): void
+    {
+        if ($this->cachedValuesByKey !== null) {
+            unset($this->cachedValuesByKey[$cacheKey]);
+        }
+    }
+
     /** The mirror row of a provider item in a space (a test asks for the ids the routes answer) */
     public function requireMirrorItem(DriveSpace $driveSpace, string $providerItemId): DriveExternalItem
     {
