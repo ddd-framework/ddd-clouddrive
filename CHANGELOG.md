@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.25.0 (2026-12-16)
 
 - **fix(ai): the drive's model calls outside an agent turn run in an AI usage envelope of their own.** A host whose
   `AIModelCallGateService::refuseModelCallWithoutUsageScopeOrEnvelope()` (mgamadeus/ddd-ai) refuses calls without an
