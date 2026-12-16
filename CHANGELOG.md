@@ -13,15 +13,17 @@
   `DriveExternalRendition::UNSCANNED_VIEW_FORMATS`); bytes our scan already blocked stay blocked. The waiting state
   (`state` PENDING, `reasonCode` SCAN_PENDING, `Retry-After`) stays for every case that still scans.
   **To switch it back** (every view scanned, as up to 2.22.2): set `'connectedDriveViewing' => ['skipMalwareScan' =>
-  false]` in the host's `config/app/CloudDrive/settings.php`. Needs `mgamadeus/ddd-clouddrive-server` 3.18+ for the
+  false]` in the host's `config/app/CloudDrive/settings.php`. Needs `mgamadeus/ddd-clouddrive-server` 3.18.0 for the
   unscanned intake; an older drive service ignores the field and scans as before.
 - **perf: the next page of our drive is one request.** Every space of a grouped `findFiles` page now gets the same
   continuation (`DriveCrossSpaceContinuation`: the joint search's `nextContinuation` and the hits each space showed),
-  and the grouped loader says it groups it (`isGroupableContinuation()`), so a ddd-agents that asks it sends the
-  continued page of all spaces as ONE `GET /search` with the joint continuation (before: one request per space at
-  once, which a drive service with few slots refused with 429 for most spaces; those were then searched one after
-  another). Its hits are reranked once together (`CloudDriveAgentDriveFileFinderService::acceptReceivedPagesRankedTogether()`),
-  not once per mount. A space that goes on alone searches from its own offset, as before.
+  and the grouped loader says it groups it (`isGroupableContinuation()`), so ddd-agents 2.28.0 (it asks that method)
+  sends the continued page of all spaces as ONE `GET /search` with the joint continuation (before: one request per
+  space at once, which a drive service with few slots refused with 429 for most spaces; those were then searched one
+  after another). Its hits are reranked once together
+  (`CloudDriveAgentDriveFileFinderService::acceptReceivedPagesRankedTogether()`), not once per mount. A space that goes
+  on alone searches from its own offset, as before; with a ddd-agents before 2.28.0 every space goes on alone so (one
+  request per space, as up to 2.22.2).
 - **fix: a first page only a person reads is no longer searched again space by space.** The grouped first page of the
   widget's "Search again" went to the joint prefetch (with a model rerank), which such a mount does not read: every
   space was then searched once more, one after another. Now it is handed over as received pages, without any rerank
@@ -32,6 +34,11 @@
   before the plans check them: 35 spaces at 60 ms round trip took 2.3 s one after another, 0.7 s now (measured against
   a local fake drive service).
 - New stage `jointRerank` (the one rerank of a group's hits) in `DriveNodeListPage::$searchTimings`.
+
+Host notes: move the drive service to `mgamadeus/ddd-clouddrive-server` 3.18.0 for the views without our scan (an
+older one keeps scanning every view) and to `mgamadeus/ddd-agents` 2.28.0 for the next page as one request (an older
+2.x keeps one request per space). Nothing to configure; `connectedDriveViewing.skipMalwareScan` false keeps every view
+scanned.
 
 ## 2.22.2 (2026-12-15)
 

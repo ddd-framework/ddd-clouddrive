@@ -263,7 +263,7 @@ rendition routes call `ExternalDriveContentService::findOrStartViewMaterializati
 `findOrStartMaterialization()`. A file within the limit (the provider scans files up to 100 MB) passes the intake's
 type policy only: `ExternalDriveBlobsService::storeThroughIntakeWithoutMalwareScan()` → K11 with `isScanned` false
 (`ExternalDriveBlobsService::ingestBlobWithoutMalwareScan()`, waiting `ExternalDriveContentService::UNSCANNED_VIEW_INGEST_WAIT_SECONDS`
-for a queued type check, hook `getUnscannedViewIngestWaitSeconds()`); drive service 3.18+ releases the blob without a
+for a queued type check, hook `getUnscannedViewIngestWaitSeconds()`); drive service 3.18.0 (`mgamadeus/ddd-clouddrive-server`) releases the blob without a
 scan record, an older one ignores the field and scans. The row is kept under the unscanned view format
 (`DriveExternalRendition::buildUnscannedViewFormat()`: `VIEW_ORIGINAL`, `VIEW_PDF`, `VIEW_CSV`, `VIEW_MARKDOWN`, all in
 `DriveExternalRendition::UNSCANNED_VIEW_FORMATS` with the prefix `DriveExternalRendition::UNSCANNED_VIEW_FORMAT_PREFIX`;

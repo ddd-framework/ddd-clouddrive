@@ -789,7 +789,7 @@ with `skipMalwareScan` true (the default) the content route (preview and downloa
 of at most `skipMalwareScanUpToBytes` (104857600, 100 MB: the size up to which Google Drive scans a file itself) after
 the type policy only, without our scan and without the wait for it
 (`ExternalDriveContentService::findOrStartViewMaterialization()`, intake K11 with `isScanned` false through
-`ExternalDriveBlobsService::storeThroughIntakeWithoutMalwareScan()`; drive service 3.18+, an older one scans as
+`ExternalDriveBlobsService::storeThroughIntakeWithoutMalwareScan()`; drive service 3.18.0, an older one scans as
 before). Those bytes are kept apart (`DriveExternalRendition::UNSCANNED_VIEW_FORMATS`) and only shown: a larger file,
 every read of the agent and the sandbox, a ZIP and a copy or import into our drive read bytes our scan released. Bytes
 our scan already blocked stay blocked. A host that wants every view scanned sets `skipMalwareScan` to false in its

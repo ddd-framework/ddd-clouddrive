@@ -177,7 +177,7 @@ first page of every space of ours as ONE search across the spaces
 (`CloudDriveAgentDriveGroupedMountSearchLoaderService::buildCrossSpaceSearchCall()`: `GET /search` with `spaceIds`)
 and splits the answer into one page per space
 (`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`; an answer with `isCut` is
-not used). The next page is ONE request too (with a ddd-agents that asks `isGroupableContinuation()`): when the joint search has more, every
+not used). The next page is ONE request too (with ddd-agents 2.28.0, which asks `isGroupableContinuation()`; before it every space goes on alone from its own offset): when the joint search has more, every
 space of the group gets the SAME continuation (`DriveCrossSpaceContinuation`, text `x<joint>:<space>-<offset>,…`: the
 joint `nextContinuation` and the hits each space showed so far;
 `CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoContinuedPages()`), the loader says it
