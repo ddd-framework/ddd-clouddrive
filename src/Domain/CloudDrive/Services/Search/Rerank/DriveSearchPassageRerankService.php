@@ -6,12 +6,17 @@ namespace DDD\Domain\CloudDrive\Services\Search\Rerank;
 
 use DDD\Domain\AI\Repo\Argus\Texts\Rerank\ArgusPassageRerank;
 use DDD\Domain\AI\Services\Texts\Rerank\AIPassageRerankService;
+use DDD\Domain\CloudDrive\Entities\Usage\DriveAIUsageScope;
+use DDD\Domain\CloudDrive\Services\Usage\DriveAIUsageEnvelopesService;
+use DDD\Infrastructure\Services\DDDService;
 
 /**
  * ddd-ai's passage rerank with a deadline, for the drive's content search
  * ({@see \DDD\Domain\CloudDrive\Services\DriveSearchService::findRerankedPassageIndices()}): the model call gets the
  * deadline as its timeout, and a call that failed or timed out answers null instead of every index in input order, so
- * the search keeps its fused order and knows no verdict was given. Registered only beside ddd-ai
+ * the search keeps its fused order and knows no verdict was given. The model call runs inside the usage envelope
+ * {@see DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_SEARCH_RERANK} when none is open (the screen's search), else inside the
+ * open one (an agent turn): {@see DriveAIUsageEnvelopesService}. Registered only beside ddd-ai
  * (`CloudDriveModule::getNamespacesRequiringClasses()`); everything else is ddd-ai's service unchanged (cap, cache).
  */
 class DriveSearchPassageRerankService extends AIPassageRerankService
@@ -34,7 +39,10 @@ class DriveSearchPassageRerankService extends AIPassageRerankService
         $this->callTimeoutSeconds = $deadlineMilliseconds > 0 ? $deadlineMilliseconds / 1000 : null;
         $this->lastPassageRerank = null;
         try {
-            $rankedPassageIndices = $this->rerankPassageIndices($query, $passageTexts);
+            $rankedPassageIndices = $this->getDriveAIUsageEnvelopesService()->runInEnvelopeUnlessOneIsOpen(
+                DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_SEARCH_RERANK,
+                fn (): array => $this->rerankPassageIndices($query, $passageTexts)
+            );
         } finally {
             $this->callTimeoutSeconds = null;
         }
@@ -44,6 +52,13 @@ class DriveSearchPassageRerankService extends AIPassageRerankService
             return null;
         }
         return $rankedPassageIndices;
+    }
+
+    public function getDriveAIUsageEnvelopesService(): DriveAIUsageEnvelopesService
+    {
+        /** @var DriveAIUsageEnvelopesService $driveAIUsageEnvelopesService */
+        $driveAIUsageEnvelopesService = DDDService::instance()->getService(DriveAIUsageEnvelopesService::class);
+        return $driveAIUsageEnvelopesService;
     }
 
     protected function createPassageRerank(): ArgusPassageRerank

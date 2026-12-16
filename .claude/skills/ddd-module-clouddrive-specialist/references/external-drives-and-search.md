@@ -734,3 +734,35 @@ Gated by `CloudDriveModule::AI_IMAGE_CAPTION_SERVICE_CLASS` (ddd-ai 4.5.0+; the 
 service nor the command exists. Settings `CloudDrive.settings.captions` (`DriveCaptionsService::SETTING_INPUT_KIND`,
 `SETTING_SECOND_PASS`, `SETTING_LANGUAGE_CODE`, `SETTING_LIMIT`). Seams for hosts and tests (protected):
 `findCandidatesPage()`, `readPictureOfCandidate()`, `writeCaption()`, `captionCandidate()`, `captionPictureOfCandidate()`.
+
+### AI usage envelopes of the drive's model calls
+
+A host's `AIModelCallGateService::refuseModelCallWithoutUsageScopeOrEnvelope()` (mgamadeus/ddd-ai) may refuse every
+model call without an open usage envelope. Inside an agent turn the turn's envelope is open; the drive's other model
+calls open their own through `DriveAIUsageEnvelopesService::runInEnvelopeUnlessOneIsOpen($envelopeScope, $work)`
+(ddd-ai's `AIUsageEnvelopesService`: `hasActiveEnvelope()`, else `openEnvelope()` and `closeEnvelope()` in a
+`finally`; gated by `CloudDriveModule::AI_USAGE_ENVELOPES_SERVICE_CLASS`). Inside an open envelope no new one is
+opened: the call is booked under the open one.
+
+| Model call | Envelope scope (`DriveAIUsageScope`) | Where |
+|---|---|---|
+| a caption run (not a dry run): one envelope for all pictures of the run | `ENVELOPE.CLOUDDRIVE.CAPTIONS` (`ENVELOPE_CLOUDDRIVE_CAPTIONS`) | `DriveCaptionsService::generateCaptions()` |
+| a query translation: the screen's search, the call after the response, a command | `ENVELOPE.CLOUDDRIVE.SEARCH.QUERY_TRANSLATION` (`ENVELOPE_CLOUDDRIVE_SEARCH_QUERY_TRANSLATION`) | `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()` |
+| the rerank of a page of content hits | `ENVELOPE.CLOUDDRIVE.SEARCH.RERANK` (`ENVELOPE_CLOUDDRIVE_SEARCH_RERANK`) | `DriveSearchPassageRerankService::rerankPassageIndicesWithinDeadline()` |
+
+- **Host duty:** list `DriveAIUsageScope::ENVELOPE_SCOPES` in the scope registry the gate or usage log reads. The
+  model scope of the translation is `DriveAIUsageScope::CLOUDDRIVE_SEARCH_QUERY_TRANSLATION`
+  (`ArgusDriveQueryTranslation::AI_USAGE_SCOPE`); the captions book under ddd-ai's `AI.IMAGE.CAPTION.<INPUT KIND>`, the
+  rerank under ddd-ai's `AI.SEARCH.RERANK.RELEVANCE`.
+- **Seams:** each of the three callers fetches the helper through its own getter, which a host or a test replaces:
+  `DriveCaptionsService::getDriveAIUsageEnvelopesService()`,
+  `DriveSearchQueryTranslationModelService::getDriveAIUsageEnvelopesService()`,
+  `DriveSearchPassageRerankService::getDriveAIUsageEnvelopesService()`; the helper's own
+  `DriveAIUsageEnvelopesService::getAIUsageEnvelopesService()` answers ddd-ai's service.
+- **Billed account:** none (null): tenant-wide infrastructure. A host that bills an account overrides
+  `findBilledAccountIdOfEnvelope()`; the initiator is CLI in a console process, else SYSTEM (overridable).
+- **A refusal is not a failed translation.** A throw of ddd-ai's gate
+  (`DriveSearchQueryTranslationService::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES`: no envelope or scope, an ineligible
+  billed scope, the budget) is not cached as `CACHED_FAILURE`; the search runs untranslated and the next one asks
+  again (the refusal costs no model call). A host whose gate throws its own exceptions extends
+  `isModelCallRefusal()`.

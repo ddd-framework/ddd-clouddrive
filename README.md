@@ -292,6 +292,19 @@ collation.
    (`DriveRenditionsInstallationCheckService`, read from the service's status: renditions on but routed to no worker
    there, or the service not reachable at all, both BLOCKING) and **`missingTables`** for the mirror tables, required
    only while the service URL is set and AgentConnections are on (`DriveFeatureTableConditionProviderService`).
+10. **With mgamadeus/ddd-ai: register the drive's AI usage envelope scopes.** The drive's model calls outside an agent
+    turn (the caption run `app:clouddrive:captions:generate`, the query translation of the screen's search, also the one
+    after the response, and the rerank of content hits) run inside an envelope of their own when none is open
+    (`DriveAIUsageEnvelopesService::runInEnvelopeUnlessOneIsOpen()`); inside an open envelope (an agent turn, a request
+    or job whose envelope the host opened) they stay in that one. A host whose `AIModelCallGateService` refuses calls
+    without an envelope, or whose usage log knows its scopes, lists them in its scope registry:
+    `DriveAIUsageScope::ENVELOPE_SCOPES` = `ENVELOPE.CLOUDDRIVE.CAPTIONS`
+    (`DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_CAPTIONS`), `ENVELOPE.CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`
+    (`DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_SEARCH_QUERY_TRANSLATION`), `ENVELOPE.CLOUDDRIVE.SEARCH.RERANK`
+    (`DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_SEARCH_RERANK`); the model scope of the translation is
+    `DriveAIUsageScope::CLOUDDRIVE_SEARCH_QUERY_TRANSLATION`. The envelopes bill no account (tenant-wide
+    infrastructure); a host that bills them overrides `findBilledAccountIdOfEnvelope()` in a same-path subclass of
+    `DriveAIUsageEnvelopesService`.
 
 Untrusted input: every file in a drive is foreign. The client never decodes, converts or executes one; downloads carry
 the service's headers (`nosniff`, attachment unless an inline-safe type, `DriveContentGrantsService::resolveInlineContentType()`

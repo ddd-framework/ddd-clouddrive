@@ -41,9 +41,11 @@ use Throwable;
  * the screen waits after a pending answer before it asks with `translateQuery=true`), `deadlineMilliseconds`
  * (300: how long a search waits for a call another request started), `modelTimeoutMilliseconds` (8000: the model
  * call's own timeout), `cacheTtlSeconds` (30 days per query, model and languages), `failureCacheTtlSeconds` (300: a
- * failed or empty answer is kept that long, so the model is not asked again on every search). The model call needs
- * mgamadeus/ddd-ai ({@see DriveSearchQueryTranslationModelService}); its usage is recorded under
- * `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`.
+ * failed or empty answer is kept that long, so the model is not asked again on every search; a call the host's AI
+ * model call gate refused is not cached, {@see isModelCallRefusal()}). The model call needs mgamadeus/ddd-ai
+ * ({@see DriveSearchQueryTranslationModelService}); its usage is recorded under `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`,
+ * inside the envelope `ENVELOPE.CLOUDDRIVE.SEARCH.QUERY_TRANSLATION` when none is open
+ * ({@see \DDD\Domain\CloudDrive\Entities\Usage\DriveAIUsageScope}).
  */
 class DriveSearchQueryTranslationService extends Service
 {
@@ -76,6 +78,17 @@ class DriveSearchQueryTranslationService extends Service
     public const int DEFAULT_CACHE_TTL_SECONDS = 2592000;
 
     public const int DEFAULT_FAILURE_CACHE_TTL_SECONDS = 300;
+
+    /**
+     * @var string[] The exceptions of ddd-ai's AI model call gate (by name: ddd-ai is optional): a call they refuse is
+     *     not cached as a failed translation ({@see isModelCallRefusal()})
+     */
+    public const array MODEL_CALL_REFUSAL_EXCEPTION_CLASSES = [
+        'DDD\\Domain\\AI\\Exceptions\\MissingAIEnvelopeException',
+        'DDD\\Domain\\AI\\Exceptions\\MissingAIScopeException',
+        'DDD\\Domain\\AI\\Exceptions\\AIScopeNotEligibleException',
+        'DDD\\Domain\\AI\\Exceptions\\AiBudgetExceededException',
+    ];
 
     /** How often a search looks into the cache while it waits for a call in flight */
     public const int IN_FLIGHT_POLL_MILLISECONDS = 50;
@@ -273,6 +286,12 @@ class DriveSearchQueryTranslationService extends Service
         try {
             $translatedTerms = $this->requestTranslatedTerms($query, $this->findLanguages(), $modelName, $this->findModelTimeoutMilliseconds());
         } catch (Throwable $throwable) {
+            if ($this->isModelCallRefusal($throwable)) {
+                // the host's gate refused the call before any model was asked: nothing is cached, a later search (with
+                // the cause fixed) asks again; the refusal costs no model call
+                DDDService::instance()->getLogger()->info('[CloudDrive] query translation refused: ' . substr($throwable->getMessage(), 0, 200));
+                return DriveSearchQueryTranslation::create([], DriveSearchResult::QUERY_TRANSLATION_SKIPPED_FAILED);
+            }
             DDDService::instance()->getLogger()->info('[CloudDrive] query translation failed: ' . substr($throwable->getMessage(), 0, 200));
             $translatedTerms = null;
         }
@@ -284,6 +303,22 @@ class DriveSearchQueryTranslationService extends Service
         }
         $this->storeCachedValue($cacheKey, $translatedTerms, max(60, (int)($this->readSetting('cacheTtlSeconds') ?? static::DEFAULT_CACHE_TTL_SECONDS)));
         return DriveSearchQueryTranslation::create($translatedTerms);
+    }
+
+    /**
+     * Whether a throw of the model call is a refusal by the AI model call gate (mgamadeus/ddd-ai: no usage scope or
+     * envelope, an ineligible billed scope, the budget; {@see MODEL_CALL_REFUSAL_EXCEPTION_CLASSES}), not a failure of
+     * the model: a refusal is not cached as a failed translation. A host whose gate throws its own exceptions adds them
+     * here.
+     */
+    protected function isModelCallRefusal(Throwable $throwable): bool
+    {
+        foreach (static::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES as $refusalExceptionClass) {
+            if (is_a($throwable, $refusalExceptionClass)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

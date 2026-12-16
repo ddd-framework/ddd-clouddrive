@@ -98,6 +98,9 @@ class CloudDriveModule extends DDDModule
     /** @var string The passage rerank of ddd-ai: the drive search's rerank with a deadline registers only beside it */
     public const string PASSAGE_RERANK_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\Texts\\Rerank\\AIPassageRerankService';
 
+    /** @var string The AI usage envelopes of mgamadeus/ddd-ai: the drive's own envelopes around its model calls need them */
+    public const string AI_USAGE_ENVELOPES_SERVICE_CLASS = 'DDD\\Domain\\AI\\Services\\AIUsageEnvelopesService';
+
     public static function getOwnedNamespaces(): array
     {
         return self::OWNED_NAMESPACES;
@@ -175,6 +178,8 @@ class CloudDriveModule extends DDDModule
             'DDD\\Presentation\\Mcp\\Client\\CloudDrive\\' => self::AGENTS_PACKAGE_CLASS,
             // the content search's rerank with a deadline extends ddd-ai's passage rerank
             'DDD\\Domain\\CloudDrive\\Services\\Search\\Rerank\\' => self::PASSAGE_RERANK_SERVICE_CLASS,
+            // the drive's own AI usage envelopes around its model calls need ddd-ai's envelopes
+            'DDD\\Domain\\CloudDrive\\Services\\Usage\\' => self::AI_USAGE_ENVELOPES_SERVICE_CLASS,
             // the query translation's model call needs ddd-ai's language model ops
             'DDD\\Domain\\CloudDrive\\Services\\Search\\QueryTranslation\\' => self::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS,
             'DDD\\Domain\\CloudDrive\\Repo\\Argus\\Search\\QueryTranslation\\' => self::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS,

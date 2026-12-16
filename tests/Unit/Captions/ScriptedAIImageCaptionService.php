@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace DDD\Tests\CloudDrive\Unit\Captions;
 
 use DDD\Domain\AI\Entities\ImageCaptions\AIImageCaption;
+use DDD\Domain\AI\Services\AIUsageEnvelopesService;
 use DDD\Domain\AI\Services\ImageCaptions\AIImageCaptionService;
 use DDD\Domain\Base\Entities\Entity;
 use DDD\Domain\Common\Entities\Accounts\Account;
+use DDD\Infrastructure\Services\DDDService;
 
 /** ddd-ai's caption service with a scripted model: records each call, answers by input kind */
 class ScriptedAIImageCaptionService extends AIImageCaptionService
@@ -20,6 +22,9 @@ class ScriptedAIImageCaptionService extends AIImageCaptionService
 
     /** @var string[] `<inputKind>:<bytes>` of each call */
     public array $calls = [];
+
+    /** @var array<int, string|null> The scope of the AI usage envelope open at each call (null: none open) */
+    public array $envelopeScopesOfCalls = [];
 
     public function findCaptionsOffReason(?string $modelName = null): ?string
     {
@@ -34,6 +39,9 @@ class ScriptedAIImageCaptionService extends AIImageCaptionService
     public function generateImageCaption(string $imageBytes, string $languageCode, string $inputKind = AIImageCaption::INPUT_KIND_TILE, ?string $modelName = null, ?Account $budgetAccount = null, ?Entity $billingEntity = null): AIImageCaption
     {
         $this->calls[] = $inputKind . ':' . $imageBytes;
+        /** @var AIUsageEnvelopesService $aIUsageEnvelopesService */
+        $aIUsageEnvelopesService = DDDService::instance()->getService(AIUsageEnvelopesService::class);
+        $this->envelopeScopesOfCalls[] = $aIUsageEnvelopesService->getCurrentEnvelopeContext()?->scope;
         $aiImageCaption = new AIImageCaption();
         $aiImageCaption->model = $this->resolveCaptionModelName($modelName);
         $aiImageCaption->inputKind = $inputKind;

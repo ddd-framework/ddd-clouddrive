@@ -13,11 +13,13 @@ use DDD\Domain\CloudDrive\Entities\Captions\DriveCaptionRun;
 use DDD\Domain\CloudDrive\Entities\Captions\DriveCaptionRunEntry;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentToken;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Usage\DriveAIUsageScope;
 use DDD\Domain\CloudDrive\Exceptions\DriveServiceConflictException;
 use DDD\Domain\CloudDrive\Services\Anchors\DriveSpaceAnchorsService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveContentStreamsService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
+use DDD\Domain\CloudDrive\Services\Usage\DriveAIUsageEnvelopesService;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
@@ -38,6 +40,9 @@ use Throwable;
  *   and the second caption is kept. Language `captions.languageCode`, else the host's ({@see findCaptionLanguageCode()}).
  * - Every model call is booked by ddd-ai under `AI.IMAGE.CAPTION.<INPUT KIND>` (model, tokens, cost); a re-run with
  *   another model or input (`$modelName`, `$inputKind`, `$driveNodeIds`, `$sampleSize`) replaces the caption.
+ * - The model calls of a run (not of a dry run) go out inside the usage envelope
+ *   {@see DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_CAPTIONS} when none is open, else inside the open one
+ *   ({@see DriveAIUsageEnvelopesService}): a host gate that refuses calls without an envelope lets them through.
  */
 class DriveCaptionsService extends Service
 {
@@ -106,15 +111,22 @@ class DriveCaptionsService extends Service
             return $driveCaptionRun;
         }
         $languageCode = $this->findCaptionLanguageCode();
-        foreach ($driveCaptionCandidates->getElements() as $driveCaptionCandidate) {
-            if ($isDryRun) {
+        if ($isDryRun) {
+            foreach ($driveCaptionCandidates->getElements() as $driveCaptionCandidate) {
                 $driveCaptionRunEntry = $this->buildEntry($driveCaptionCandidate, DriveCaptionRunEntry::OUTCOME_WOULD_CAPTION, null);
                 $driveCaptionRun->entries->add($driveCaptionRunEntry);
-                continue;
             }
-            $driveCaptionRunEntry = $this->captionCandidate($driveCaptionCandidate, $languageCode, $driveCaptionRun->inputKind, $modelName);
-            $driveCaptionRun->entries->add($driveCaptionRunEntry);
+            return $driveCaptionRun;
         }
+        $this->getDriveAIUsageEnvelopesService()->runInEnvelopeUnlessOneIsOpen(
+            DriveAIUsageScope::ENVELOPE_CLOUDDRIVE_CAPTIONS,
+            function () use ($driveCaptionCandidates, $driveCaptionRun, $languageCode, $modelName): void {
+                foreach ($driveCaptionCandidates->getElements() as $driveCaptionCandidate) {
+                    $driveCaptionRunEntry = $this->captionCandidate($driveCaptionCandidate, $languageCode, $driveCaptionRun->inputKind, $modelName);
+                    $driveCaptionRun->entries->add($driveCaptionRunEntry);
+                }
+            }
+        );
         return $driveCaptionRun;
     }
 
@@ -363,6 +375,13 @@ class DriveCaptionsService extends Service
         /** @var AIImageCaptionService $aiImageCaptionService */
         $aiImageCaptionService = DDDService::instance()->getService(AIImageCaptionService::class);
         return $aiImageCaptionService;
+    }
+
+    public function getDriveAIUsageEnvelopesService(): DriveAIUsageEnvelopesService
+    {
+        /** @var DriveAIUsageEnvelopesService $driveAIUsageEnvelopesService */
+        $driveAIUsageEnvelopesService = DDDService::instance()->getService(DriveAIUsageEnvelopesService::class);
+        return $driveAIUsageEnvelopesService;
     }
 
     public function getDriveCallContextsService(): DriveCallContextsService

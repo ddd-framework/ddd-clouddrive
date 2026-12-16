@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **fix(ai): the drive's model calls outside an agent turn run in an AI usage envelope of their own.** A host whose
+  `AIModelCallGateService::refuseModelCallWithoutUsageScopeOrEnvelope()` (mgamadeus/ddd-ai) refuses calls without an
+  open envelope failed every picture of `app:clouddrive:captions:generate` ("requires an envelope context") and
+  searched the screen's queries untranslated (the refusal was cached as a failed translation). The caption run, the
+  query translation (screen search, the call after the response, commands) and the rerank of content hits now open an
+  envelope through ddd-ai's `AIUsageEnvelopesService` when none is open
+  (`DriveAIUsageEnvelopesService::runInEnvelopeUnlessOneIsOpen()`); inside an open envelope (an agent turn) they keep
+  using it. Scopes, public constants of `DriveAIUsageScope`: `ENVELOPE.CLOUDDRIVE.CAPTIONS`,
+  `ENVELOPE.CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`, `ENVELOPE.CLOUDDRIVE.SEARCH.RERANK` (`ENVELOPE_SCOPES`), plus the
+  model scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`. The envelopes bill no account (tenant-wide infrastructure;
+  overridable: `findBilledAccountIdOfEnvelope()`). A refusal by ddd-ai's gate is no longer cached as a failed
+  translation (`DriveSearchQueryTranslationService::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES`, `isModelCallRefusal()`): the
+  next search asks again. **Host:** register `DriveAIUsageScope::ENVELOPE_SCOPES` where the gate or the usage log
+  checks scopes (README "Install" 10). No ddd-ai floor change (the envelope API of 4.6 is used as is).
+
 ## 2.24.1 (2026-12-16)
 
 - **fix(web): the npm package admits `@mgamadeus/ddd-agents` 3.x.** The optional peer is now `>=0.17.0 <4` (was

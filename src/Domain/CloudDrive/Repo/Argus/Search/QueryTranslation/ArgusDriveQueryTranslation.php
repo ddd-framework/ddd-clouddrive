@@ -8,6 +8,7 @@ use DDD\Domain\AI\Repo\Argus\Attributes\ArgusLanguageModel;
 use DDD\Domain\AI\Repo\Argus\Traits\ArgusAILanguageModelTrait;
 use DDD\Domain\AI\Entities\Prompts\AIPrompt;
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Domain\CloudDrive\Entities\Usage\DriveAIUsageScope;
 use DDD\Domain\Base\Repo\Argus\Attributes\ArgusLoad;
 use DDD\Domain\Base\Repo\Argus\Traits\ArgusTrait;
 use DDD\Domain\Base\Repo\Argus\Utils\ArgusCache;
@@ -39,7 +40,7 @@ class ArgusDriveQueryTranslation extends ValueObject
 
     public const string AI_PROMPT_NAME = 'CloudDrive.Search.QueryTranslation';
 
-    public const string AI_USAGE_SCOPE = 'CLOUDDRIVE.SEARCH.QUERY_TRANSLATION';
+    public const string AI_USAGE_SCOPE = DriveAIUsageScope::CLOUDDRIVE_SEARCH_QUERY_TRANSLATION;
 
     /** The setting of the reasoning effort of a query translation (null = the model's default) */
     public const string REASONING_EFFORT_SETTING_PATH = 'CloudDrive.settings.search.queryTranslation.reasoningEffort';
