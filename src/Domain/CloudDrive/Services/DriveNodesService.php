@@ -992,6 +992,7 @@ class DriveNodesService extends EntitiesService
         $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $driveNodeListPage->isMeaningSkipped = DriveSearchService::isMeaningSkippedInAnswer($driveServiceResponse);
+        $driveNodeListPage->addServiceSearchTimings(DriveSearchService::findServiceSearchTimingsOfAnswer($driveServiceResponse));
         $this->getDriveActorNamesService()->fillNames([$driveNodeListPage->items]);
         $this->applyThumbnailUrls($driveNodeListPage->driveNodes, $driveNodeListPage->items);
         return $driveNodeListPage;

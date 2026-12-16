@@ -11,6 +11,7 @@ use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceRequestParts;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveLocationReference;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListQuery;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -1264,7 +1265,7 @@ trait CloudDriveControllerTrait
             $timings[] = $stage . ';dur=' . $milliseconds;
         }
         foreach (array_filter(array_map('trim', explode(',', (string)$serviceTimings))) as $serviceTiming) {
-            $timings[] = 'service-' . $serviceTiming;
+            $timings[] = DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX . $serviceTiming;
         }
         return implode(', ', $timings);
     }
@@ -1383,6 +1384,10 @@ trait CloudDriveControllerTrait
         $responseDto = new $responseDtoClass();
         $data = $driveServiceResponse->data ?? new stdClass();
         $responseDto->setPropertiesFromObject($data, false);
+        // a search answer whose body does not declare `searchTimings` still names its stages in `Server-Timing`
+        if (property_exists($responseDto, 'searchTimings') && ($responseDto->searchTimings ?? null) === null) {
+            $responseDto->searchTimings = DriveSearchService::findServiceSearchTimingsOfAnswer($driveServiceResponse);
+        }
         return $responseDto;
     }
 

@@ -388,7 +388,7 @@ and `GET /search` (C4). The answer is additive (an older service sends none of i
 | `DriveSearchResult::$skippedStages` (`DriveSearchResult::SKIPPED_STAGE_MEANING`, `DriveSearchResult::SKIPPED_STAGE_FURTHER_MATCHES`, `DriveSearchResult::SKIPPED_STAGE_MEANING_SENTENCES`, `DriveSearchResult::SKIPPED_STAGE_PLACE_COUNTS`, `DriveSearchResult::SKIPPED_STAGE_FACETS`, `DriveSearchResult::SKIPPED_STAGE_CONTENT`), `DriveNodesGetResponseDto::$skippedStages`, `DriveCrossSpaceSearchGetResponseDto::$skippedStages` | what the service left out of the answer to stay fast, or because a part did not answer (`CONTENT`: the content index failed or timed out, the hits are by name only, reason `INDEX_UNAVAILABLE`; drive service 3.15.2); the ranking and the quality cut always run; empty for a complete answer |
 | `DriveSearchResult::$meaningPendingFileCount`, `DriveNodesGetResponseDto::$meaningPendingFileCount`, `DriveCrossSpaceSearchGetResponseDto::$meaningPendingFileCount`; per hit `DriveNodeListItem::$isMeaningPending` | hits of the page whose text passages still wait for their meaning vectors (a backlog after an upload: found by meaning through name and facts only, they may rank lower than they will); a screen may say "N files are still being read"; null from a service before 3.15.2 or when it cannot tell |
 | `DriveSearchResult::$contentIndexPendingFileCount`, `DriveSearchResult::$contentWordsPendingFileCount`, `DriveNodesGetResponseDto::$contentIndexPendingFileCount`, `DriveNodesGetResponseDto::$contentWordsPendingFileCount`, `DriveCrossSpaceSearchGetResponseDto::$contentIndexPendingFileCount`, `DriveCrossSpaceSearchGetResponseDto::$contentWordsPendingFileCount` | files of the searched places whose index work is still owed (words or meaning), and of them those whose words are not indexed yet: a fresh upload not found yet is explained, also when it is not among the hits; null from a service before 3.15.3 |
-| `DriveSearchResult::$searchTimings`, `DriveNodesGetResponseDto::$searchTimings`, `DriveCrossSpaceSearchGetResponseDto::$searchTimings` | the search's stages in `Server-Timing` form, the host's first, the service's prefixed `service-` (`CloudDriveControllerTrait::buildSearchTimings()`); for admin screens and measurements |
+| `DriveSearchResult::$searchTimings`, `DriveNodesGetResponseDto::$searchTimings`, `DriveCrossSpaceSearchGetResponseDto::$searchTimings` | the search's stages in `Server-Timing` form, the host's first, the service's prefixed `service-` (`CloudDriveControllerTrait::buildSearchTimings()`; read from the answer's `searchTimings`, else its `Server-Timing` header, `DriveSearchService::findServiceSearchTimingsOfAnswer()`); for admin screens and measurements. The service's stage names: "Stages" of the agent's search below |
 | `DriveSearchResult::$orderedBy` (`DriveSearchResult::ORDERED_BY_MODIFIED`), `DriveNodesGetResponseDto::$orderedBy`, `DriveCrossSpaceSearchGetResponseDto::$orderedBy` | `MODIFIED` for a search without words (filters only: every match, newest change first); null for a ranked search |
 | `DriveNodeListItem::$meaningSimilarity`, `DriveSearchResult::$bestMeaningSimilarity`, `DriveSearchResult::$meaningSimilarityAtRank5` (on `DriveNodesGetResponseDto` and `DriveCrossSpaceSearchGetResponseDto` too) | the raw cosine similarity of the meaning search (0 to 1): per hit found by meaning, and the best and fifth best over the search's candidates, for tuning the meaning thresholds (`searchScore` is the fused rank score `1/(60+rank)`, not comparable across searches); drive service 3.15.0 |
 | `DriveSearchRequest::$families` (`DriveSearchRequest::FILTER_FAMILIES`, `DriveSearchRequest::parseFamilies()`) | the type filter by file family, the name every search route takes (`families`, `family` adds one; one space, all areas, a connected drive); the docs and the web requests use it. `kinds` stays accepted everywhere (folders, Google kinds). A connected drive applies the families that are kinds, the others come back in `unsupportedFilters`; an unknown family answers 400 naming it |
@@ -563,8 +563,9 @@ stages as a warning (`[CloudDrive] screen search /search took … ms: translate=
 1 s (ddd-clouddrive-server 3.12.0, its `operations.md` › Content index › Search latency; an older service sends no
 header and the host's log line stands alone). From 2.13.0 both admin search routes also put the stages into the
 answer: `searchTimings` (`CloudDriveControllerTrait::buildSearchTimings()`: `translate`, `service`, `rank`,
-`hostSteps`, `total`, then the service's own stages prefixed `service-`, from drive service 3.13.0), so the host's
-route need not pass the `Server-Timing` header on; `skippedStages` names what the service left out to stay fast
+`hostSteps`, `total`, then the service's own stages prefixed `service-`, from drive service 3.13.0; an answer whose
+body lacks the field takes them from its `Server-Timing` header, `CloudDriveControllerTrait::hydrateDriveResponseDto()`),
+so the host's route need not pass the `Server-Timing` header on; `skippedStages` names what the service left out to stay fast
 (`MEANING`: no query vector in time, words and names only; `FURTHER_MATCHES`, `MEANING_SENTENCES`, `PLACE_COUNTS`,
 `FACETS`: past the service's enrichment budget; `CONTENT`: the content index did not answer, names only, from drive
 service 3.15.2). The ranking and the quality cut always run.
@@ -649,6 +650,17 @@ sets them; the agent's threshold applies to them.
   before work) go into
   `DriveNodeListPage::$searchTimings` (`DriveNodeListPage::addSearchTiming()`) and, with ddd-agents 2.27.1+, into `AgentDriveFindResult::$searchTimings`: the
   call's `searchTimings` kept with the stored search name them `search-place<n>-<stage>`.
+- **The drive service's own stages** of the search join them, prefixed `service-`
+  (`DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX`, `DriveNodeListPage::addServiceSearchTimings()`), read from the
+  answer's `searchTimings`, else its `Server-Timing` header (`DriveSearchService::findServiceSearchTimingsOfAnswer()`),
+  for a single-space search (`AgentDriveServiceCallsService::readSearchPage()`, `DriveNodesService::buildListPageOfAnswer()`)
+  and a grouped one (`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`: the one
+  joint search's stages on the first place only). The stored call then names them
+  `search-place<n>-service-<stage>`, e.g. `search-place1-service-content-passages`; no ddd-agents change is needed.
+  The service's stages (drive server 3.13.0+): `understand`, `spaces`, `run`, `spelling`, `folders`, `placeCounts`,
+  `facets`, `total`, and the content run's `content-names`, `content-embed`, `content-index`, `content-translated`,
+  `content-accept`, `content-rank`, `content-passages`, `content-further`, `content-sentences`. A service that answers
+  none adds nothing.
 - **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no
   passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
   `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.

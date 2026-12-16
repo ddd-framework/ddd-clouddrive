@@ -64,16 +64,34 @@ class DriveNodeListPage extends ValueObject
      * @var string|null The host's own stages of the page for the agent's `findFiles`, `stage;dur=<ms>` joined by `, `
      *     (`search`, `rerank`, `prefetch`, `jointRerank` on the first page of a group reranked together, `retry` on the
      *     first page searched again after a refusal before work; the finder adds `plan`, `nodeReads` (the paths the
-     *     answer's breadcrumbs did not give), `files` to its place's stages); null
-     *     when none were measured. Not part of the service's answer.
+     *     answer's breadcrumbs did not give), `files` to its place's stages) and the drive service's own stages of
+     *     the search prefixed `service-` ({@see addServiceSearchTimings()}: `service-run`, `service-content-passages`,
+     *     `service-total`, …; none from a service that answers no stages); null when none were measured
      */
     public ?string $searchTimings = null;
+
+    /** Prefix of the drive service's own stages in {@see $searchTimings} */
+    public const string SERVICE_SEARCH_TIMING_PREFIX = 'service-';
 
     /** Adds a stage of `$milliseconds` to {@see $searchTimings} */
     public function addSearchTiming(string $stageName, int $milliseconds): void
     {
         $searchTiming = $stageName . ';dur=' . max(0, $milliseconds);
         $this->searchTimings = $this->searchTimings !== null && $this->searchTimings !== '' ? $this->searchTimings . ', ' . $searchTiming : $searchTiming;
+    }
+
+    /**
+     * Adds the drive service's own stages of the search (its `searchTimings` or `Server-Timing` value,
+     * {@see \DDD\Domain\CloudDrive\Services\DriveSearchService::findServiceSearchTimingsOfAnswer()}) to
+     * {@see $searchTimings}, each prefixed {@see SERVICE_SEARCH_TIMING_PREFIX}; null or empty adds nothing (a service
+     * before the stages)
+     */
+    public function addServiceSearchTimings(?string $serviceSearchTimings): void
+    {
+        foreach (array_filter(array_map('trim', explode(',', (string)$serviceSearchTimings))) as $serviceSearchTiming) {
+            $searchTiming = static::SERVICE_SEARCH_TIMING_PREFIX . $serviceSearchTiming;
+            $this->searchTimings = $this->searchTimings !== null && $this->searchTimings !== '' ? $this->searchTimings . ', ' . $searchTiming : $searchTiming;
+        }
     }
 
     public function __construct()

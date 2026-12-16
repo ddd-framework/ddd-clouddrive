@@ -138,8 +138,7 @@ class DriveSearchService extends Service
         $driveSearchResult->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchResult->isMeaningUncertain = (bool)$driveServiceResponse->get('isMeaningUncertain');
         $driveSearchResult->skippedStages = array_values(array_filter(array_map('strval', (array)($driveServiceResponse->get('skippedStages') ?? [])), static fn (string $stage): bool => $stage !== ''));
-        $searchTimings = $driveServiceResponse->get('searchTimings');
-        $driveSearchResult->searchTimings = is_string($searchTimings) && $searchTimings !== '' ? $searchTimings : null;
+        $driveSearchResult->searchTimings = static::findServiceSearchTimingsOfAnswer($driveServiceResponse);
         $orderedBy = $driveServiceResponse->get('orderedBy');
         $driveSearchResult->orderedBy = is_string($orderedBy) && $orderedBy !== '' ? $orderedBy : null;
         $meaningPendingFileCount = $driveServiceResponse->get('meaningPendingFileCount');
@@ -183,6 +182,22 @@ class DriveSearchService extends Service
     public static function isMeaningSkippedInAnswer(DriveServiceResponse $driveServiceResponse): bool
     {
         return (bool)($driveServiceResponse->get('meaningSkipped') ?? $driveServiceResponse->get('isMeaningSkipped') ?? false);
+    }
+
+    /**
+     * The drive service's own stages of a search answer in `Server-Timing` form (`understand;dur=3, spaces;dur=4,
+     * run;dur=900, …, total;dur=1650, content-names;dur=12, …, content-passages;dur=410, content-further;dur=220,
+     * content-sentences;dur=0`): the answer's `searchTimings`, else its `Server-Timing` header (a service whose answer
+     * does not declare the field); null from a service that answers neither
+     */
+    public static function findServiceSearchTimingsOfAnswer(DriveServiceResponse $driveServiceResponse): ?string
+    {
+        foreach ([$driveServiceResponse->get('searchTimings'), $driveServiceResponse->getHeader('Server-Timing')] as $serviceSearchTimings) {
+            if (is_string($serviceSearchTimings) && trim($serviceSearchTimings) !== '') {
+                return trim($serviceSearchTimings);
+            }
+        }
+        return null;
     }
 
     /**

@@ -265,6 +265,10 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
             CloudDriveAgentDriveFileFinderService::fillNodesOfItems($driveNodeListPage);
             // the server counts the hits below its quality cut for the whole search: named once, with the first place
             $driveNodeListPage->belowCutCount = $isFirstPage ? max(0, (int)$driveServiceResponse->get('belowCutCount')) : 0;
+            // the service's stages of the one joint search: named once, with the first place
+            if ($isFirstPage) {
+                $driveNodeListPage->addServiceSearchTimings(DriveSearchService::findServiceSearchTimingsOfAnswer($driveServiceResponse));
+            }
             $isFirstPage = false;
             // the space's own search goes on behind the hits it has on this page (its offset in the space's ranking)
             $driveNodeListPage->nextContinuation = $hasMore ? (string)$driveNodeListPage->items->count() : null;

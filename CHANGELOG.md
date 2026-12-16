@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **feat(search): the drive service's own stages reach the client's search timings.** The pages of a single-space
+  search (`AgentDriveServiceCallsService::readSearchPage()`, `DriveNodesService::buildListPageOfAnswer()`) and of a
+  grouped cross-space search (`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`,
+  the joint search's stages on the first place only) add the service's stages to `DriveNodeListPage::$searchTimings`,
+  prefixed `service-` (`DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX`, `DriveNodeListPage::addServiceSearchTimings()`):
+  `service-understand`, `service-spaces`, `service-run`, `service-spelling`, `service-folders`, `service-placeCounts`,
+  `service-facets`, `service-total`, `service-content-names`, `service-content-embed`, `service-content-index`,
+  `service-content-translated`, `service-content-accept`, `service-content-rank`, `service-content-passages`,
+  `service-content-further`, `service-content-sentences`. ddd-agents' `findFiles` keeps and logs them unchanged as
+  `search-place<n>-service-<stage>` (no ddd-agents change). The stages are read from the answer's `searchTimings`, else
+  from its `Server-Timing` header (`DriveSearchService::findServiceSearchTimingsOfAnswer()`); the admin search routes
+  and `DriveSearchService::searchReadableSpaces()` take the header too when the body lacks the field. A service that
+  answers no stages changes nothing.
+
 ## 2.25.0 (2026-12-16)
 
 - **fix(ai): the drive's model calls outside an agent turn run in an AI usage envelope of their own.** A host whose

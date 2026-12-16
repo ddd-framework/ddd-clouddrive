@@ -190,6 +190,7 @@ class AgentDriveServiceCallsService extends Service
         $nextContinuation = $driveServiceResponse->get('nextContinuation') ?? $driveServiceResponse->get('nextCursor');
         $driveNodeListPage->nextContinuation = is_string($nextContinuation) && $nextContinuation !== '' ? $nextContinuation : null;
         $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;
+        $driveNodeListPage->addServiceSearchTimings(DriveSearchService::findServiceSearchTimingsOfAnswer($driveServiceResponse));
         return $driveNodeListPage;
     }
 
