@@ -483,7 +483,9 @@ true; the model call (on the screen's routes from 2.18.0 only for a request with
 `kernel.terminate`, then `DriveSearchQueryTranslationService::translateAfterResponse()`; the in-flight mark
 `DriveSearchQueryTranslationService::IN_FLIGHT_KEY_SUFFIX` keeps other requests from asking again; they look into the cache every `DriveSearchQueryTranslationService::IN_FLIGHT_POLL_MILLISECONDS`) and fills the
 cache; the screen asks once more after about 1.5 s and gets the translated hits. Names and words show at once. A failed
-or empty answer is cached as `DriveSearchQueryTranslationService::CACHED_FAILURE` for `failureCacheTtlSeconds`.
+or empty answer is cached as `DriveSearchQueryTranslationService::CACHED_FAILURE` for `failureCacheTtlSeconds`; a call
+the host's AI model call gate refused (2.25.0: no envelope or scope, the budget) is not cached, the next search asks
+again ("AI usage envelopes of the drive's model calls" below).
 The in-flight mark and the terms live in the framework cache: the host's web workers must share it (APCu per pod or
 Redis), else a query may be translated twice. Needs ddd-clouddrive-server 3.11.0 for the whole-word matching of the
 translated terms and their cuts; an older service ignores nothing new.
@@ -535,7 +537,8 @@ puts translation hits below the cut beside a name hit and caps them without a wo
   the AI usage log, never capped by an account's budget, routed to the fastest provider) through
   `DriveSearchQueryTranslationModelService::translateQueryWithinDeadline()`, with `modelTimeoutMilliseconds` as its timeout. Both are
   registered only beside ddd-ai (`CloudDriveModule::AI_LANGUAGE_MODEL_ATTRIBUTE_CLASS`).
-- A cached answer costs no call; a failed call answers `FAILED` and is not retried for `failureCacheTtlSeconds`.
+- A cached answer costs no call; a failed call answers `FAILED` and is not retried for `failureCacheTtlSeconds` (a
+  refusal by ddd-ai's gate answers `FAILED` too but is not cached, from 2.25.0).
 - Seams: `CloudDriveControllerTrait::getDriveSearchQueryTranslationService()` (the routes' service), `requestTranslatedTerms()`, `runAfterResponse()`, `readCachedValue()`, `readValueFromCache()`,
   `storeCachedValue()`, `deleteCachedValue()`, `readSetting()` (protected). `readValueFromCache()` is the cache's own
   answer (`false` for a missing key); `readCachedValue()` turns a miss into null. An override or test double of

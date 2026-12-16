@@ -15,7 +15,8 @@
   overridable: `findBilledAccountIdOfEnvelope()`). A refusal by ddd-ai's gate is no longer cached as a failed
   translation (`DriveSearchQueryTranslationService::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES`, `isModelCallRefusal()`): the
   next search asks again. **Host:** register `DriveAIUsageScope::ENVELOPE_SCOPES` where the gate or the usage log
-  checks scopes (README "Install" 10). No ddd-ai floor change (the envelope API of 4.6 is used as is).
+  checks scopes (README "Install" 10). No ddd-ai floor change: the envelope API (`AIUsageEnvelopesService`, the gate's
+  exceptions) exists since ddd-ai 3.2.0; the suggested `^4.6` stays. The npm side is unchanged.
 
 ## 2.24.1 (2026-12-16)
 
