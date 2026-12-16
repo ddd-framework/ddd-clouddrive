@@ -650,7 +650,7 @@ sets them; the agent's threshold applies to them.
   before work) go into
   `DriveNodeListPage::$searchTimings` (`DriveNodeListPage::addSearchTiming()`) and, with ddd-agents 2.27.1+, into `AgentDriveFindResult::$searchTimings`: the
   call's `searchTimings` kept with the stored search name them `search-place<n>-<stage>`.
-- **The drive service's own stages** of the search join them, prefixed `service-`
+- **The drive service's own stages** of the search join them from 2.26.0, prefixed `service-`
   (`DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX`, `DriveNodeListPage::addServiceSearchTimings()`), read from the
   answer's `searchTimings`, else its `Server-Timing` header (`DriveSearchService::findServiceSearchTimingsOfAnswer()`),
   for a single-space search (`AgentDriveServiceCallsService::readSearchPage()`, `DriveNodesService::buildListPageOfAnswer()`)
@@ -660,7 +660,8 @@ sets them; the agent's threshold applies to them.
   The service's stages (drive server 3.13.0+): `understand`, `spaces`, `run`, `spelling`, `folders`, `placeCounts`,
   `facets`, `total`, and the content run's `content-names`, `content-embed`, `content-index`, `content-translated`,
   `content-accept`, `content-rank`, `content-passages`, `content-further`, `content-sentences`. A service that answers
-  none adds nothing.
+  none adds nothing. They stand in front of the host's stages of the page (added when the answer is read). Drive server
+  3.20.1 makes `content-further` cheap; a long `service-content-further` points to an older drive server.
 - **Order:** passage hits, then name hits, then hits found by their facts alone (path, name, description, tags; no
   passage, `DriveNodeListItem::isFactsOnlyHit()`): `CloudDriveAgentDriveFileFinderService::findFoundFileTier()`,
   `CloudDriveAgentDriveFileFinderService::orderFoundFiles()`.

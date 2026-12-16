@@ -1,51 +1,47 @@
-# Knowledge check 2.25.0
+# Knowledge check 2.26.0
 
-Version: 2.25.0
-Since: v2.24.1
+Version: 2.26.0
+Since: v2.25.0
 
 ## Changelog entries
 
-- **fix(ai): the drive's model calls outside an agent turn run in an AI usage envelope of their own.** A host whose `AIModelCallGateService::refuseModelCallWithoutUsageScopeOrEnvelope()` (mgamadeus/ddd-ai) refuses calls without an open envelope failed every picture of `app:clouddrive:captions:generate` ("requires an envelope context") and searched the screen's queries untranslated (the refusal was cached as a failed translation). The caption run, the query translation (screen search, the call after the response, commands) and the rerank of content hits now open an envelope through ddd-ai's `AIUsageEnvelopesService` when none is open (`DriveAIUsageEnvelopesService::runInEnvelopeUnlessOneIsOpen()`); inside an open envelope (an agent turn) they keep using it. Scopes, public constants of `DriveAIUsageScope`: `ENVELOPE.CLOUDDRIVE.CAPTIONS`, `ENVELOPE.CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`, `ENVELOPE.CLOUDDRIVE.SEARCH.RERANK` (`ENVELOPE_SCOPES`), plus the model scope `CLOUDDRIVE.SEARCH.QUERY_TRANSLATION`. The envelopes bill no account (tenant-wide infrastructure; overridable: `findBilledAccountIdOfEnvelope()`). A refusal by ddd-ai's gate is no longer cached as a failed translation (`DriveSearchQueryTranslationService::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES`, `isModelCallRefusal()`): the next search asks again. **Host:** register `DriveAIUsageScope::ENVELOPE_SCOPES` where the gate or the usage log checks scopes (README "Install" 10). No ddd-ai floor change: the envelope API (`AIUsageEnvelopesService`, the gate's exceptions) exists since ddd-ai 3.2.0; the suggested `^4.6` stays. The npm side is unchanged. — `ddd-module-clouddrive-specialist` › SKILL.md (row "AI usage envelopes of the drive's model calls", install step 10, troubleshooting row "requires an envelope context" added in this pass, description trigger "captions off or refused for no AI envelope"); references/external-drives-and-search.md › "AI usage envelopes of the drive's model calls" (scopes table, host duty, seams, billed account, refusal not cached) and the query-translation sections (refusal not cached; this pass); README › Install step 10; docblocks of `DriveAIUsageEnvelopesService`, `DriveAIUsageScope`, `DriveCaptionsService`, `DriveSearchQueryTranslationService`
+- **feat(search): the drive service's own stages reach the client's search timings.** The pages of a single-space search (`AgentDriveServiceCallsService::readSearchPage()`, `DriveNodesService::buildListPageOfAnswer()`) and of a grouped cross-space search (`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`, the joint search's stages on the first place only) add the service's stages to `DriveNodeListPage::$searchTimings`, prefixed `service-` (`DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX`, `DriveNodeListPage::addServiceSearchTimings()`): `service-understand`, `service-spaces`, `service-run`, `service-spelling`, `service-folders`, `service-placeCounts`, `service-facets`, `service-total`, `service-content-names`, `service-content-embed`, `service-content-index`, `service-content-translated`, `service-content-accept`, `service-content-rank`, `service-content-passages`, `service-content-further`, `service-content-sentences`. ddd-agents' `findFiles` keeps and logs them unchanged as `search-place<n>-service-<stage>` (no ddd-agents change). The stages are read from the answer's `searchTimings`, else from its `Server-Timing` header (`DriveSearchService::findServiceSearchTimingsOfAnswer()`); the admin search routes and `DriveSearchService::searchReadableSpaces()` take the header too when the body lacks the field. A service that answers no stages changes nothing. Partner: drive server 3.20.1 makes the stage `content-further` cheap; a long `service-content-further` points to an older drive server. The npm side is unchanged. — ddd-module-clouddrive-specialist: SKILL.md troubleshooting row "`findFiles` over our spaces is slow … or where its time goes"; references/external-drives-and-search.md › agent search "The drive service's own stages", the `searchTimings` row of the answer fields and "Slow searches" (header fallback of the admin routes)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CloudDriveModule::AI_USAGE_ENVELOPES_SERVICE_CLASS` | src/Modules/CloudDrive/CloudDriveModule.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveAIUsageEnvelopesService` | src/Domain/CloudDrive/Services/Usage/DriveAIUsageEnvelopesService.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveAIUsageScope` | src/Domain/CloudDrive/Entities/Usage/DriveAIUsageScope.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
-| `DriveCaptionsService::getDriveAIUsageEnvelopesService()` | src/Domain/CloudDrive/Services/AI/Captions/DriveCaptionsService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchPassageRerankService::getDriveAIUsageEnvelopesService()` | src/Domain/CloudDrive/Services/Search/Rerank/DriveSearchPassageRerankService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationModelService::getDriveAIUsageEnvelopesService()` | src/Domain/CloudDrive/Services/Search/QueryTranslation/DriveSearchQueryTranslationModelService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
-| `DriveSearchQueryTranslationService::MODEL_CALL_REFUSAL_EXCEPTION_CLASSES` | src/Domain/CloudDrive/Services/Search/DriveSearchQueryTranslationService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListPage::SERVICE_SEARCH_TIMING_PREFIX` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
+| `DriveNodeListPage::addServiceSearchTimings()` | src/Domain/CloudDrive/Entities/Nodes/DriveNodeListPage.php | .claude/skills/ddd-module-clouddrive-specialist/SKILL.md |
+| `DriveSearchService::findServiceSearchTimingsOfAnswer()` | src/Domain/CloudDrive/Services/DriveSearchService.php | .claude/skills/ddd-module-clouddrive-specialist/references/external-drives-and-search.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v2.24.1..HEAD`: `307244b` fix(ai). Read the
-  `## Unreleased` entry and the net diff (services, module, tests, skill, reference, README); web/ unchanged.
-- Verified against code: `runInEnvelopeUnlessOneIsOpen()` runs the work directly when ddd-ai's
-  `AIUsageEnvelopesService::hasActiveEnvelope()` is true, else `openEnvelope(findBilledAccountIdOfEnvelope() = null,
-  scope, CLI or SYSTEM)` and `closeEnvelope()` in `finally`. The caption run wraps all pictures in one envelope, a dry
-  run opens none. The translation's `isModelCallRefusal()` matches the four ddd-ai gate exceptions of
-  `MODEL_CALL_REFUSAL_EXCEPTION_CLASSES` (all four exist in ddd-ai 4.6.0) and returns `FAILED` without writing the
-  cache. `DriveAIUsageEnvelopesService` is in the public `DDD\Domain\CloudDrive\Services\` namespace and registers only
-  beside ddd-ai (`getNamespacesRequiringClasses()` with `CloudDriveModule::AI_USAGE_ENVELOPES_SERVICE_CLASS`). The
-  envelope API exists since ddd-ai 3.2.0; the changelog now says so instead of "4.6".
-- Signatures (`git diff v2.24.1 -- src`): only additions (2 classes, 1 module constant, 3 public getters, 1 public
-  constant, 1 protected method); `generateCaptions()` keeps its signature.
-- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` updated by the change (row,
-  install step, description trigger "refused for no AI envelope"; 1,023 characters, limit 1,024, no hash character).
-  Gap fixed in this pass: a troubleshooting row for the symptom hosts see ("requires an envelope context", searches
-  untranslated).
-- References and READMEs updated: references/external-drives-and-search.md (new section by the change; two older
-  sentences about caching failed translations now name the uncached refusal, this pass); README › Install step 10.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): "a failed or empty
-  answer is cached" and "a failed call … is not retried for `failureCacheTtlSeconds`" no longer hold for a gate refusal;
-  both amended. No symbol renamed or removed. ddd-ai's skills describe the gate and envelopes generically and need no
-  change.
-- Standards (`ddd-standards`): no token, signed link, HMAC, secret, setting or env variable added; the envelope scopes
-  are constants a host registers, not settings.
-- Server messages: no new client-facing message (the refusal is logged at info, not thrown to a client).
+- Checked by: a fresh session that did not build the change. `git log v2.25.0..HEAD`: `27de433` feat(search). Read
+  the `## Unreleased` entry and the net diff (5 services/entities, the admin trait, 1 test, skill, reference); web/
+  unchanged.
+- Verified against code: `findServiceSearchTimingsOfAnswer()` returns the trimmed body field, else the trimmed
+  `Server-Timing` header, else null. `addServiceSearchTimings()` prefixes each comma-separated stage with
+  `SERVICE_SEARCH_TIMING_PREFIX` and adds nothing for null or empty. The grouped loader adds them only while
+  `$isFirstPage`. The admin routes' `hydrateDriveResponseDto()` fills `searchTimings` from the header only when the
+  DTO has the property and the body left it null; `buildSearchTimings()` now uses the constant instead of the literal
+  `service-` (same output). The test covers body, header fallback, grouped first place only, older service (null).
+- Signatures (`git diff v2.25.0 -- src`): only additions (1 public constant, 2 public methods); no signature changed.
+- Skills new or updated, their `description` triggers: `ddd-module-clouddrive-specialist` updated by the change (the
+  troubleshooting row on slow `findFiles` / where its time goes). Description unchanged (1,021 characters, limit
+  1,024): "slow lists" and the file search already route the timing questions (trigger questions below). Gaps fixed in
+  this pass: the row and the reference now say "from 2.26.0", and both name the partner (drive server 3.20.1 makes
+  `content-further` cheap); the reference says the service's stages stand in front of the host's stages of the page.
+- References and READMEs updated: references/external-drives-and-search.md (by the change; version and partner, this
+  pass). README needs no change (it does not describe the search timings); web-screen-and-places.md describes the raw
+  npm answer types, unchanged.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found. No symbol
+  renamed or removed; the existing `search-place<n>-<stage>` wording stays true. ddd-agents' skill describes
+  `searchTimings` generically and needs no change (it keeps the strings unchanged).
+- Changelog: names the partner drive server 3.20.1 (`content-further` cheap) and that the npm side is unchanged.
+- Standards (`ddd-standards`): no token, signed link, HMAC, secret, setting or env variable added; the header is read
+  as a timing string only, nothing of it is executed or interpreted beyond splitting at commas.
+- Server messages: no new exception or client-facing message.
 
 ## Trigger questions
 
@@ -53,5 +49,5 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| Since our host's AI gate refuses calls without an envelope, `app:clouddrive:captions:generate` fails every picture with "requires an envelope context". What must the host do? | ddd-module-clouddrive-specialist | ddd-module-clouddrive-specialist |
-| Which AI usage scopes does the drive open on its own, and who is billed for the query translation of the file search? | ddd-module-clouddrive-specialist | ddd-module-clouddrive-specialist |
+| Where do the drive server's 2.5 s go in a `findFiles` call over our spaces? | ddd-module-clouddrive-specialist | ddd-module-clouddrive-specialist |
+| The stored `findFiles` timings show a long `search-place1-service-content-further`; what does that stage mean and how do we make it cheap? | ddd-module-clouddrive-specialist | ddd-module-clouddrive-specialist |

@@ -14,7 +14,8 @@
   `search-place<n>-service-<stage>` (no ddd-agents change). The stages are read from the answer's `searchTimings`, else
   from its `Server-Timing` header (`DriveSearchService::findServiceSearchTimingsOfAnswer()`); the admin search routes
   and `DriveSearchService::searchReadableSpaces()` take the header too when the body lacks the field. A service that
-  answers no stages changes nothing.
+  answers no stages changes nothing. Partner: drive server 3.20.1 makes the stage `content-further` cheap; a long
+  `service-content-further` points to an older drive server. The npm side is unchanged.
 
 ## 2.25.0 (2026-12-16)
 
