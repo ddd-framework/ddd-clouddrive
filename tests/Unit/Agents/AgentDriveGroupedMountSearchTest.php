@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * `findFiles` over many spaces of ours: the first page goes out as ONE search across the spaces (`GET /search` with
- * `spaceIds`), and its answer is split into one page per space, so every place keeps its own hits.
+ * `spaceIds`), and its answer is split into one page per space, so every place keeps its own hits. The continued page
+ * of such a group is one request too (`isGroupableContinuation()`, ddd-agents 2.28.0): AgentDriveContinuedGroupSearchTest.
  */
 class AgentDriveGroupedMountSearchTest extends TestCase
 {
@@ -40,7 +41,7 @@ class AgentDriveGroupedMountSearchTest extends TestCase
         self::assertSame('Stornobedingung', $driveServiceCall->query['query']);
         self::assertSame(20, $driveServiceCall->query['limit']);
         self::assertTrue($driveServiceCall->query['inContent']);
-        self::assertArrayNotHasKey('continuation', $driveServiceCall->query, 'only first pages are grouped');
+        self::assertArrayNotHasKey('continuation', $driveServiceCall->query, 'a space\'s own continuation is not one of the joint search: a continued group sets the joint one on the call afterwards (AgentDriveContinuedGroupSearchTest)');
     }
 
     public function testTheAnswerIsSplitIntoOnePagePerSpace(): void
@@ -58,7 +59,7 @@ class AgentDriveGroupedMountSearchTest extends TestCase
         self::assertSame(2, $pagesBySpaceId[12]->items->count());
         self::assertSame(0, $pagesBySpaceId[13]->items->count());
         self::assertSame(2, $pagesBySpaceId[12]->driveNodes->count(), 'the nodes are built from the items');
-        self::assertSame('2', $pagesBySpaceId[12]->nextContinuation, 'more exist: each space goes on behind its hits');
+        self::assertSame('2', $pagesBySpaceId[12]->nextContinuation, 'more exist: each space goes on behind its hits (a grouped call replaces it with the joint continuation, splitCrossSpaceAnswerIntoContinuedPages())');
         self::assertSame('0', $pagesBySpaceId[13]->nextContinuation);
         self::assertTrue($pagesBySpaceId[13]->isContentSearchAvailable);
         self::assertSame(2, $pagesBySpaceId[11]->belowCutCount, 'the count below the cut is named once');
