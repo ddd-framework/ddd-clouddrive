@@ -54,10 +54,17 @@ class DriveNodeListPage extends ValueObject
     public ?string $scopeKind = null;
 
     /**
+     * @var bool A search: the service sent the breadcrumb of each hit (`folderNames` on the items, drive service 3.10+),
+     *     so an empty list means a hit at the root; false from an older service and outside a search
+     *     ({@see DriveNodeListItem::findPathInSpaceOfSearchHit()})
+     */
+    public bool $hasFolderNames = false;
+
+    /**
      * @var string|null The host's own stages of the page for the agent's `findFiles`, `stage;dur=<ms>` joined by `, `
      *     (`search`, `rerank`, `prefetch`, `jointRerank` on the first page of a group reranked together, `retry` on the
-     *     first page searched again after a refusal before work; the finder adds `plan`, `nodeReads`, `files` to its
-     *     place's stages); null
+     *     first page searched again after a refusal before work; the finder adds `plan`, `nodeReads` (the paths the
+     *     answer's breadcrumbs did not give), `files` to its place's stages); null
      *     when none were measured. Not part of the service's answer.
      */
     public ?string $searchTimings = null;

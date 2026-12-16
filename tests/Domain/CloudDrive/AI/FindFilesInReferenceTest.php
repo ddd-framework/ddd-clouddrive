@@ -44,7 +44,7 @@ class FindFilesInReferenceTest extends TestCase
 
         $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), $ownDriveMount, static::buildRequest('drive/812'));
 
-        self::assertSame([self::SHARED_SPACE_ID], $finder->requiredSpaceIds, 'the read right of the folder\'s space, not the own drive');
+        self::assertSame([], $finder->requiredSpaceIds, 'no space read: the folder was read under the caller\'s rights, and the search runs in its space');
         self::assertSame(self::SHARED_SPACE_ID, $finder->sentSearches[0]['driveSpaceId']);
         self::assertSame(812, $finder->sentSearches[0]['inFolderId']);
         self::assertSame($sharedMount, $agentDriveFindResult->agentDriveMount);
@@ -62,7 +62,8 @@ class FindFilesInReferenceTest extends TestCase
 
         $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), $ownDriveMount, static::buildRequest('drive/900'));
 
-        self::assertSame([self::PERSONAL_SPACE_ID], $finder->requiredSpaceIds);
+        self::assertSame([], $finder->requiredSpaceIds);
+        self::assertSame(self::PERSONAL_SPACE_ID, $finder->sentSearches[0]['driveSpaceId']);
         self::assertSame(900, $finder->sentSearches[0]['inFolderId']);
         self::assertSame($personalDriveMount, $agentDriveFindResult->agentDriveMount);
     }

@@ -250,6 +250,7 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
             $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
             $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
             $driveNodeListPage->isMeaningSkipped = DriveSearchService::isMeaningSkippedInAnswer($driveServiceResponse);
+            $driveNodeListPage->hasFolderNames = DriveSearchService::isFolderNamesInAnswer($driveServiceResponse);
             $pagesBySpaceId[(int)$driveSpaceId] = $driveNodeListPage;
         }
         if ($items instanceof DriveNodeListItems) {

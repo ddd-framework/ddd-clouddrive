@@ -291,7 +291,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveListing = new AgentDriveListing();
         $agentDriveListing->agentDriveMount = $agentDriveMount;
         $agentDriveListing->agentDriveFiles = new AgentDriveFiles();
-        $agentDriveListing->path = $agentDriveMount->getPathPrefix() . $this->getDriveNodesService()->buildPath($driveNode);
+        $listedPathInSpace = $this->getDriveNodesService()->buildPath($driveNode);
+        $agentDriveListing->path = $agentDriveMount->getPathPrefix() . $listedPathInSpace;
         if (!$driveNode->isFolder()) {
             $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveNode);
             $agentDriveListing->agentDriveFiles->add($agentDriveFile);
@@ -314,7 +315,8 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $this->prefetchScanStatusesOfNewestVersions((int)$driveNode->driveSpaceId, $childNodes->getElements());
         try {
             foreach ($childNodes->getElements() as $childNode) {
-                $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $childNode, rtrim($agentDriveListing->path, '/'));
+                // the entry's path from the folder's: no read of each entry for its card's link
+                $agentDriveFile = $this->buildAgentDriveFileAtPathInSpace($agentDriveMount, $childNode, ($listedPathInSpace !== '' ? trim($listedPathInSpace, '/') . '/' : '') . $childNode->name);
                 $agentDriveListing->agentDriveFiles->add($agentDriveFile);
             }
         } finally {
@@ -988,12 +990,33 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
     /** One file or folder for the model and the cards: workspace path, facts, state */
     public function buildAgentDriveFile(AgentDriveMount $agentDriveMount, DriveNode $driveNode, ?string $folderPath = null): AgentDriveFile
     {
+        $pathInSpace = $folderPath === null ? $this->getDriveNodesService()->buildPath($driveNode) : null;
+        $path = $folderPath !== null
+            ? ($folderPath !== '' ? $folderPath . '/' : '') . $driveNode->name
+            : $agentDriveMount->getPathPrefix() . $pathInSpace;
+        return $this->buildAgentDriveFileWithPaths($agentDriveMount, $driveNode, $path, $pathInSpace);
+    }
+
+    /**
+     * {@see buildAgentDriveFile()} of a node whose path inside its space the caller knows (a search hit's breadcrumb, a
+     * listed folder's entry): no read of the node for its path, neither for the workspace path nor for the card's link
+     */
+    public function buildAgentDriveFileAtPathInSpace(AgentDriveMount $agentDriveMount, DriveNode $driveNode, string $pathInSpace): AgentDriveFile
+    {
+        $pathInSpace = trim($pathInSpace, '/');
+        return $this->buildAgentDriveFileWithPaths($agentDriveMount, $driveNode, $agentDriveMount->getPathPrefix() . $pathInSpace, $pathInSpace);
+    }
+
+    /**
+     * The file of {@see buildAgentDriveFile()} with its workspace path given; `$pathInSpace` (the path inside the space,
+     * for the card's link) null = read when the link needs it
+     */
+    protected function buildAgentDriveFileWithPaths(AgentDriveMount $agentDriveMount, DriveNode $driveNode, string $path, ?string $pathInSpace): AgentDriveFile
+    {
         $agentDriveFile = new AgentDriveFile();
         $agentDriveFile->storeName = self::STORE_NAME;
         $agentDriveFile->reference = $driveNode->buildReference();
-        $agentDriveFile->path = $folderPath !== null
-            ? ($folderPath !== '' ? $folderPath . '/' : '') . $driveNode->name
-            : $agentDriveMount->getPathPrefix() . $this->getDriveNodesService()->buildPath($driveNode);
+        $agentDriveFile->path = $path;
         $agentDriveFile->name = (string)$driveNode->name;
         $agentDriveFile->isFolder = $driveNode->isFolder();
         $agentDriveFile->sizeBytes = $driveNode->isFile() ? $driveNode->sizeBytes : null;
@@ -1005,7 +1028,11 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveFile->tags = $driveNode->getTagList();
         $agentDriveFile->state = $this->findAgentDriveFileStateOfNode($driveNode);
         $this->applyScanLimitState($agentDriveFile, $driveNode);
-        $this->applyOpenLink($agentDriveFile, $driveNode);
+        if ($pathInSpace !== null) {
+            $this->applyOpenLinkAtPathInSpace($agentDriveFile, $driveNode, $pathInSpace);
+        } else {
+            $this->applyOpenLink($agentDriveFile, $driveNode);
+        }
         return $agentDriveFile;
     }
 
@@ -1235,6 +1262,18 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             return;
         }
         $agentDriveFile->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $this->getDriveNodesService()->buildPath($driveNode)));
+    }
+
+    /** {@see applyOpenLink()} with the node's path inside its space known (no read of the node) */
+    protected function applyOpenLinkAtPathInSpace(AgentDriveFile $agentDriveFile, DriveNode $driveNode, string $pathInSpace): void
+    {
+        if (!property_exists($agentDriveFile, 'openLink') || !method_exists($agentDriveFile, 'setOpenLinkIfSafe')) {
+            return;
+        }
+        if ($this->getDriveHostUrlsService()->getAdminLinkTemplate() === null) {
+            return;
+        }
+        $agentDriveFile->setOpenLinkIfSafe($this->getDriveHostUrlsService()->buildAdminLinkOfNode($driveNode, $pathInSpace));
     }
 
     /**

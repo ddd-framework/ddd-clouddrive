@@ -242,12 +242,19 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $driveMountSearchPlan->earlyResult = $this->buildEmptyFindResult($agentDriveMount);
             return $driveMountSearchPlan;
         }
-        // a search over several mounts (ddd-agents gives it a deadline): the spaces of every mount of the call in one
-        // window of reads, each plan's own read then answers from the memo
-        if (static::findServiceDeadlineMilliseconds($agentDriveFindRequest) !== null) {
-            $this->prefetchSpacesOfCall($callProvenance);
+        // the space is read only to resolve a folder of `in`: a search of the whole space names it by the mount's key
+        // (its id), and the service applies the caller's rights to it (C3 answers 404 for a space the caller does not
+        // read, the search across spaces leaves it out): no read of every searched space before the search
+        $driveSpaceId = ctype_digit($agentDriveMount->spaceKey) ? (int)$agentDriveMount->spaceKey : 0;
+        $driveSpace = null;
+        if ($driveSpaceId <= 0 || ($inFolderNode === null && $agentDriveFindRequest->pathInMount !== '')) {
+            // a search over several mounts (ddd-agents gives it a deadline): the spaces of every mount of the call in
+            // one window of reads, each plan's own read then answers from the memo
+            if (static::findServiceDeadlineMilliseconds($agentDriveFindRequest) !== null) {
+                $this->prefetchSpacesOfCall($callProvenance);
+            }
+            $driveSpace = $this->requireSpace($driveSpaceId);
         }
-        $driveSpace = $this->requireSpace((int)$agentDriveMount->spaceKey);
         $driveMountSearchPlan->isReadByPersonOnly = static::isReadByPersonOnly($agentDriveFindRequest);
         $limit = max(1, min(AgentDriveServiceCallsService::MAX_SEARCH_LIMIT, $agentDriveFindRequest->limit));
         // `*.json` words name extensions: the rest of the query is the name; one extension alone narrows the name search
@@ -283,7 +290,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         // with words and no family the name search of every word stays (FILE / FOLDER are filtered here)
         $sendsKinds = $serviceKinds !== [] && ($serviceQuery === '' || $families !== []);
         $searchParameters['kinds'] = $sendsKinds ? implode(',', $serviceKinds) : null;
-        if ($inFolderNode === null && $agentDriveFindRequest->pathInMount !== '') {
+        if ($inFolderNode === null && $driveSpace !== null) {
             $inFolderNode = $this->requireFolder($driveSpace, $agentDriveMount, $agentDriveFindRequest->pathInMount);
         }
         if ($inFolderNode !== null) {
@@ -297,14 +304,14 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $driveCrossSpaceContinuation = DriveCrossSpaceContinuation::fromContinuation($continuation);
         if ($driveCrossSpaceContinuation !== null) {
             $driveMountSearchPlan->crossSpaceContinuation = $driveCrossSpaceContinuation;
-            $continuation = (string)$driveCrossSpaceContinuation->findOffsetOfSpace((int)$driveSpace->id);
+            $continuation = (string)$driveCrossSpaceContinuation->findOffsetOfSpace($driveSpaceId);
         }
         $searchParameters['continuation'] = $continuation;
         // words search the files' text, too (unless the call asks for names only): a service without content index
         // answers by name and says so (`isContentSearchAvailable` false), an older service ignores the parameter
         $isNamesOnly = property_exists($agentDriveFindRequest, 'inContent') && $agentDriveFindRequest->inContent === false;
         $searchParameters['inContent'] = $nameQuery !== '' && !$isNamesOnly ? true : null;
-        $driveMountSearchPlan->driveSpaceId = (int)$driveSpace->id;
+        $driveMountSearchPlan->driveSpaceId = $driveSpaceId;
         $driveMountSearchPlan->searchParameters = $searchParameters;
         $driveMountSearchPlan->nameQuery = $nameQuery;
         $driveMountSearchPlan->extensions = $extensions;
@@ -595,15 +602,23 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             }
             $keptNodes[] = $foundNode;
         }
-        // the path of every kept hit (its card and its link need it): read side by side into the client's read memo,
-        // not one round trip per hit while the files are built
+        // the path of every kept hit (its card and its link need it): from the hit's breadcrumb in the answer, else
+        // read side by side into the client's read memo, not one round trip per hit while the files are built
         $nodeReadsStartedAt = hrtime(true);
-        $this->getDriveNodesService()->prefetchNodeDetails(array_map(static fn(DriveNode $keptNode): int => $keptNode->isRoot() ? 0 : (int)$keptNode->id, $keptNodes));
+        $pathInSpaceByNodeId = static::findPathsInSpaceOfSearchHits($driveNodeListPage, $keptNodes);
+        $this->getDriveNodesService()->prefetchNodeDetails(array_map(
+            static fn(DriveNode $keptNode): int => $keptNode->isRoot() || isset($pathInSpaceByNodeId[(int)$keptNode->id]) ? 0 : (int)$keptNode->id,
+            $keptNodes
+        ));
         $driveNodeListPage->addSearchTiming('nodeReads', static::findMillisecondsSince($nodeReadsStartedAt));
         $filesStartedAt = hrtime(true);
+        $cloudDriveAgentDriveStoreService = $this->getCloudDriveAgentDriveStoreService();
         foreach ($keptNodes as $foundNode) {
             $driveNodeListItem = $itemsByNodeId[(int)$foundNode->id] ?? null;
-            $agentDriveFile = $this->getCloudDriveAgentDriveStoreService()->buildAgentDriveFile($agentDriveMount, $foundNode);
+            $pathInSpace = $pathInSpaceByNodeId[(int)$foundNode->id] ?? null;
+            $agentDriveFile = $pathInSpace !== null
+                ? $cloudDriveAgentDriveStoreService->buildAgentDriveFileAtPathInSpace($agentDriveMount, $foundNode, $pathInSpace)
+                : $cloudDriveAgentDriveStoreService->buildAgentDriveFile($agentDriveMount, $foundNode);
             static::applyContentMatches($agentDriveFile, $driveNodeListItem);
             static::applyFoundDescription($agentDriveFile, $driveNodeListItem);
             $tierByFileObjectId[spl_object_id($agentDriveFile)] = static::findFoundFileTier($driveNodeListItem);
@@ -637,6 +652,37 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             static::buildPagingContinuationOfMount($agentDriveMount, $nextContinuation)
         );
         return $agentDriveFindResult;
+    }
+
+    /**
+     * The path inside its space of every search hit whose breadcrumb the answer carries
+     * ({@see DriveNodeListItem::findPathInSpaceOfSearchHit()}), by node id: no read of the node for those. A hit
+     * without a known breadcrumb (an older service, a breadcrumb as deep as the service reads) is left out and read.
+     *
+     * @param DriveNode[] $driveNodes
+     * @return array<int, string> method-local map for the caller (path by node id)
+     */
+    public static function findPathsInSpaceOfSearchHits(DriveNodeListPage $driveNodeListPage, array $driveNodes): array
+    {
+        if (!$driveNodeListPage->hasFolderNames) {
+            return [];
+        }
+        $itemsByNodeId = [];
+        foreach ($driveNodeListPage->items->getElements() as $driveNodeListItem) {
+            $itemsByNodeId[(int)$driveNodeListItem->id] = $driveNodeListItem;
+        }
+        $pathInSpaceByNodeId = [];
+        foreach ($driveNodes as $driveNode) {
+            $driveNodeListItem = $itemsByNodeId[(int)$driveNode->id] ?? null;
+            if ($driveNode->isRoot() || $driveNodeListItem === null || $driveNodeListItem->name !== (string)$driveNode->name) {
+                continue;
+            }
+            $pathInSpace = $driveNodeListItem->findPathInSpaceOfSearchHit(true);
+            if ($pathInSpace !== null) {
+                $pathInSpaceByNodeId[(int)$driveNode->id] = $pathInSpace;
+            }
+        }
+        return $pathInSpaceByNodeId;
     }
 
     /**

@@ -183,6 +183,7 @@ class AgentDriveServiceCallsService extends Service
         $driveNodeListPage->isContentSearchAvailable = (bool)$driveServiceResponse->get('isContentSearchAvailable');
         $driveNodeListPage->isMeaningSearchAvailable = (bool)$driveServiceResponse->get('isMeaningSearchAvailable');
         $driveNodeListPage->isMeaningSkipped = DriveSearchService::isMeaningSkippedInAnswer($driveServiceResponse);
+        $driveNodeListPage->hasFolderNames = DriveSearchService::isFolderNamesInAnswer($driveServiceResponse);
         $driveNodeListPage->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchScope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
         $driveNodeListPage->scopeKind = $driveSearchScope instanceof DriveSearchScope ? $driveSearchScope->kind : null;

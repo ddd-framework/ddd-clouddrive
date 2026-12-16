@@ -401,6 +401,33 @@ class DriveNodeListItem extends ValueObject
         return in_array($matchedBy, self::MATCHED_BY_VALUES, true) ? $matchedBy : null;
     }
 
+    /**
+     * @var int The breadcrumb the drive service reads for a hit ({@see $folderNames}) stops at this many levels: a list
+     *     this long may lack its top folders, so the path is read instead
+     */
+    public const int MAX_TRUSTED_FOLDER_NAMES = 63;
+
+    /**
+     * The path of a search hit inside its space (`Team/assets/logo.png`) from its breadcrumb and name, without a read
+     * of the node: null when the answer carried no breadcrumbs (`$hasFolderNames` false: an older service, an empty
+     * list could not tell the root from unknown), for a name or folder name that cannot be a path segment, and for a
+     * breadcrumb as deep as the service's read of it ({@see MAX_TRUSTED_FOLDER_NAMES})
+     */
+    public function findPathInSpaceOfSearchHit(bool $hasFolderNames): ?string
+    {
+        if (!$hasFolderNames || $this->name === '' || count($this->folderNames) >= self::MAX_TRUSTED_FOLDER_NAMES) {
+            return null;
+        }
+        $pathSegments = [];
+        foreach ([...$this->folderNames, $this->name] as $pathSegment) {
+            if (!is_string($pathSegment) || $pathSegment === '' || str_contains($pathSegment, '/')) {
+                return null;
+            }
+            $pathSegments[] = $pathSegment;
+        }
+        return implode('/', $pathSegments);
+    }
+
     /** Whether the hit carries a passage of the file's text */
     public function hasPassage(): bool
     {

@@ -18,6 +18,8 @@ use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveStoreService;
 use DDD\Domain\CloudDrive\Services\DriveNodesService;
+use DDD\Domain\CloudDrive\Services\DriveSearchService;
+use DDD\Domain\CloudDrive\Services\Remote\DriveServiceResponse;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -53,6 +55,48 @@ class AgentDriveFinderContentSearchTest extends TestCase
         if (property_exists($agentDriveFindResult, 'searchTimings')) {
             self::assertMatchesRegularExpression('/^plan;dur=\d+, search;dur=\d+, rerank;dur=\d+, nodeReads;dur=\d+, files;dur=\d+$/', (string)$agentDriveFindResult->searchTimings);
         }
+    }
+
+    public function testTheBreadcrumbsOfTheAnswerGiveThePathsWithoutAReadOfTheNodes(): void
+    {
+        $finder = $this->buildFinder(true, true);
+        $agentDriveFindResult = $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('Kündigungsfrist'));
+
+        self::assertSame([[0, 0]], $finder->prefetchedNodeIdLists, 'no node read: both paths are known from the answer');
+        $paths = array_map(static fn(AgentDriveFile $agentDriveFile): string => $agentDriveFile->path, array_values($agentDriveFindResult->agentDriveFiles->getElements()));
+        self::assertSame(['Contracts/2027/lease.pdf', 'lease-notes.txt'], $paths, 'an empty breadcrumb is the root once the answer carries breadcrumbs');
+    }
+
+    public function testAnAnswerWithoutBreadcrumbsStillReadsThePaths(): void
+    {
+        $driveNodeListItem = new DriveNodeListItem();
+        $driveNodeListItem->name = 'lease.pdf';
+        self::assertNull($driveNodeListItem->findPathInSpaceOfSearchHit(false), 'an older service: an empty list is no root');
+        self::assertSame('lease.pdf', $driveNodeListItem->findPathInSpaceOfSearchHit(true));
+        $driveNodeListItem->folderNames = ['Contracts', '2027'];
+        self::assertSame('Contracts/2027/lease.pdf', $driveNodeListItem->findPathInSpaceOfSearchHit(true));
+        $driveNodeListItem->folderNames = ['a/b'];
+        self::assertNull($driveNodeListItem->findPathInSpaceOfSearchHit(true), 'no path segment');
+        $driveNodeListItem->folderNames = array_fill(0, DriveNodeListItem::MAX_TRUSTED_FOLDER_NAMES, 'deep');
+        self::assertNull($driveNodeListItem->findPathInSpaceOfSearchHit(true), 'as deep as the service reads: maybe cut, read instead');
+    }
+
+    public function testTheSearchPageSaysWhetherTheServiceSentBreadcrumbs(): void
+    {
+        $withBreadcrumbs = new DriveServiceResponse(200, [], json_decode('{"items":{"elements":[{"id":1,"name":"a.pdf","folderNames":[]}]}}'));
+        $withoutBreadcrumbs = new DriveServiceResponse(200, [], json_decode('{"items":{"elements":[{"id":1,"name":"a.pdf"}]}}'));
+
+        self::assertTrue(AgentDriveServiceCallsService::readSearchPage($withBreadcrumbs)->hasFolderNames, 'an empty list is the root');
+        self::assertFalse(AgentDriveServiceCallsService::readSearchPage($withoutBreadcrumbs)->hasFolderNames, 'an older service');
+        self::assertFalse(DriveSearchService::isFolderNamesInAnswer(new DriveServiceResponse(200, [], json_decode('{"items":{"elements":[]}}'))));
+    }
+
+    public function testASearchOfAWholeSpaceReadsNoSpaceBeforeTheSearch(): void
+    {
+        $finder = $this->buildFinder(true);
+        $finder->findFiles(new AgentToolCallProvenance(), static::buildMount(), static::buildRequest('Kündigungsfrist'));
+
+        self::assertSame([], $finder->requiredSpaceIds, 'the service applies the rights; the space is read only for a folder of `in`');
     }
 
     public function testAPageOnlyAPersonsScreenShowsIsNotReranked(): void
@@ -108,13 +152,15 @@ class AgentDriveFinderContentSearchTest extends TestCase
         self::assertSame('application/pdf', $driveNode->contentType);
     }
 
-    protected function buildFinder(bool $isContentSearchAvailable): CloudDriveAgentDriveFileFinderService
+    protected function buildFinder(bool $isContentSearchAvailable, bool $sendsFolderNames = false): CloudDriveAgentDriveFileFinderService
     {
         $driveServiceCallsService = new class extends AgentDriveServiceCallsService {
             /** @var array<int, array<string, mixed>> */
             public array $sentParameters = [];
 
             public bool $isContentSearchAvailable = false;
+
+            public bool $sendsFolderNames = false;
 
             public function searchSpace(int $driveSpaceId, array $searchParameters): DriveNodeListPage
             {
@@ -123,6 +169,7 @@ class AgentDriveFinderContentSearchTest extends TestCase
                 $driveNodeListPage->driveNodes = new DriveNodes();
                 $driveNodeListPage->items = new DriveNodeListItems();
                 $driveNodeListPage->isContentSearchAvailable = $this->isContentSearchAvailable && ($searchParameters['inContent'] ?? null) === true;
+                $driveNodeListPage->hasFolderNames = $this->sendsFolderNames;
                 foreach ([[1, 'lease.pdf', DriveNodeListItem::MATCHED_BY_MEANING, "notice period of\nthree months", 3], [2, 'lease-notes.txt', DriveNodeListItem::MATCHED_BY_NAME, null, null]] as [$nodeId, $name, $matchedBy, $passage, $page]) {
                     $driveNode = (new ReflectionClass(DriveNode::class))->newInstanceWithoutConstructor();
                     $driveNode->id = $nodeId;
@@ -137,6 +184,7 @@ class AgentDriveFinderContentSearchTest extends TestCase
                         $driveNodeListItem->matchedBy = $matchedBy;
                         $driveNodeListItem->passage = $passage;
                         $driveNodeListItem->page = $page;
+                        $driveNodeListItem->folderNames = $this->sendsFolderNames && $nodeId === 1 ? ['Contracts', '2027'] : [];
                         $driveNodeListPage->items->add($driveNodeListItem);
                     }
                 }
@@ -144,11 +192,15 @@ class AgentDriveFinderContentSearchTest extends TestCase
             }
         };
         $driveServiceCallsService->isContentSearchAvailable = $isContentSearchAvailable;
+        $driveServiceCallsService->sendsFolderNames = $sendsFolderNames;
         return new class ($driveServiceCallsService) extends CloudDriveAgentDriveFileFinderService {
             public int $rerankCount = 0;
 
             /** @var int[][] */
             public array $prefetchedNodeIdLists = [];
+
+            /** @var int[] */
+            public array $requiredSpaceIds = [];
 
             public function __construct(public AgentDriveServiceCallsService $recordingCallsService)
             {
@@ -171,6 +223,7 @@ class AgentDriveFinderContentSearchTest extends TestCase
 
             protected function requireSpace(int $driveSpaceId): DriveSpace
             {
+                $this->requiredSpaceIds[] = $driveSpaceId;
                 $driveSpace = new DriveSpace();
                 $driveSpace->id = $driveSpaceId;
                 return $driveSpace;
@@ -197,6 +250,13 @@ class AgentDriveFinderContentSearchTest extends TestCase
                         $agentDriveFile->name = (string)$driveNode->name;
                         $agentDriveFile->path = (string)$driveNode->name;
                         $agentDriveFile->reference = 'drive/' . $driveNode->id;
+                        return $agentDriveFile;
+                    }
+
+                    public function buildAgentDriveFileAtPathInSpace(AgentDriveMount $agentDriveMount, DriveNode $driveNode, string $pathInSpace): AgentDriveFile
+                    {
+                        $agentDriveFile = $this->buildAgentDriveFile($agentDriveMount, $driveNode);
+                        $agentDriveFile->path = $agentDriveMount->getPathPrefix() . $pathInSpace;
                         return $agentDriveFile;
                     }
                 };

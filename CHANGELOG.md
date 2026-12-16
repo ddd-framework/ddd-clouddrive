@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **perf(agent): `findFiles` reads no node for a hit's path and no space before its search.** A search answer carries
+  the breadcrumb of each hit (`folderNames`, drive service 3.10+); the finder builds the path from it and the name
+  (`DriveNodeListItem::findPathInSpaceOfSearchHit()`, `DriveNodeListPage::$hasFolderNames` set by
+  `DriveSearchService::isFolderNamesInAnswer()`, `CloudDriveAgentDriveFileFinderService::findPathsInSpaceOfSearchHits()`,
+  `CloudDriveAgentDriveStoreService::buildAgentDriveFileAtPathInSpace()`), so the stage `nodeReads` (one C7 per hit,
+  850–950 ms for 20 hits of a continued page in the field) reads only hits without a breadcrumb (an older service).
+  A search plan reads its space only to resolve a folder of `in`: a search of a whole space names it by the mount's
+  key and the service applies the caller's rights (C3 404, the search across spaces leaves it out), so a refused space
+  answers the service's 404 / 403 text instead of "Drive space <id> not found." (the stage `prepare`: no read of every
+  mounted space). `listFiles` builds the entries of a folder with the folder's path (one C7 per entry for its open link
+  before, which `findFiles`' expansion of folder hits paid in its stage `actionLines`). A host that overrides
+  `CloudDriveAgentDriveStoreService::buildAgentDriveFile()` overrides `buildAgentDriveFileAtPathInSpace()` too.
+
 - **fix: the first preview of a large file of a connected drive answers at once.** The rendition route fetched the
   whole file from the provider and passed it through the intake before its first answer (a 45 MB presentation: 13.4 s
   with an empty preview box). A file larger than `CloudDrive.settings.connectedDriveViewing.deferFetchAboveBytes`

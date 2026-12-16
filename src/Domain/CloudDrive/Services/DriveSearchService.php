@@ -22,6 +22,7 @@ use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
+use stdClass;
 use Throwable;
 
 /**
@@ -182,6 +183,21 @@ class DriveSearchService extends Service
     public static function isMeaningSkippedInAnswer(DriveServiceResponse $driveServiceResponse): bool
     {
         return (bool)($driveServiceResponse->get('meaningSkipped') ?? $driveServiceResponse->get('isMeaningSkipped') ?? false);
+    }
+
+    /**
+     * Whether the items of a search answer carry the breadcrumb of each hit (`folderNames`, drive service 3.10+): the
+     * first item is asked, as the service sends the field on every item or on none; false without items
+     */
+    public static function isFolderNamesInAnswer(DriveServiceResponse $driveServiceResponse): bool
+    {
+        $items = $driveServiceResponse->get('items');
+        $elements = $items instanceof stdClass ? ($items->elements ?? null) : $items;
+        if (!is_array($elements) || $elements === []) {
+            return false;
+        }
+        $firstItem = reset($elements);
+        return $firstItem instanceof stdClass && property_exists($firstItem, 'folderNames') && is_array($firstItem->folderNames);
     }
 
     /**

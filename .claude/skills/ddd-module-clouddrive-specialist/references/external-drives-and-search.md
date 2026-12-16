@@ -626,11 +626,21 @@ sets them; the agent's threshold applies to them.
   the files are then built from the client's read memo: a window of node reads instead of one round trip per hit
   (20 hits at 60 ms: about 0.3 s instead of 1.3 s). `DriveServiceClient::requestJsonSideBySide()` answers a GET of a
   memo route from the read memo and keeps its answer there; with `readMemoEnabled` false the reads stay one by one.
+  From the next release no read at all where the answer carries the breadcrumb of each hit (`folderNames`, drive
+  service 3.10+; `DriveSearchService::isFolderNamesInAnswer()` → `DriveNodeListPage::$hasFolderNames`): the path is the
+  breadcrumb and the name (`DriveNodeListItem::findPathInSpaceOfSearchHit()`,
+  `CloudDriveAgentDriveFileFinderService::findPathsInSpaceOfSearchHits()`), the file is built with it
+  (`CloudDriveAgentDriveStoreService::buildAgentDriveFileAtPathInSpace()`, also for the card's open link), and only the
+  hits without one are read (an older service; a breadcrumb of `DriveNodeListItem::MAX_TRUSTED_FOLDER_NAMES` folders,
+  as deep as the service reads it; stem hits of the name search). `nodeReads` then stays near 0 ms (field: 850–950 ms
+  for 20 hits of a continued page). The entries of a folder `listFiles` lists take their path from the folder's in
+  the same way (one read of each entry for its open link before).
 - **A page only a person's screen shows** (ddd-agents 2.27.1+ `AgentDriveFindRequest::$isReadByPersonOnly`: the file
   search widget's next page of a place, "Search again"; `CloudDriveAgentDriveFileFinderService::isReadByPersonOnly()`)
   gets no model rerank and no joint prefetch: it keeps the service's order, as the drive screen does, and no hit is
   left out as weak (no score). The agent's own pages are reranked as before.
-- **Stages** of a mount's search (`plan`, `search` or `prefetch`, `rerank`, `nodeReads`, `files`; on the first page of
+- **Stages** of a mount's search (`plan`, `search` or `prefetch`, `rerank`, `nodeReads` (the reads of the paths the
+  answer did not give), `files`; on the first page of
   a group also `jointRerank`, the one rerank of every space's hits, and `retry`, a search sent again after a refusal
   before work) go into
   `DriveNodeListPage::$searchTimings` (`DriveNodeListPage::addSearchTiming()`) and, with ddd-agents 2.27.1+, into `AgentDriveFindResult::$searchTimings`: the
