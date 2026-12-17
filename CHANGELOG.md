@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.27.0 (2026-12-17)
 
 - **Release pairing and host steps.** Pairs with **mgamadeus/ddd-agents 3.3.0** (its `showFiles` reads these cards
   before it writes a file widget; its `findFiles` sums the place totals) and **mgamadeus/ddd-ai 4.7.0** (the floor of
