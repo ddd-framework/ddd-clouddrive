@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.28.0 (2026-12-17)
 
 - **feat(agents): a connected-drive file is copied into our drive inside a host write slot (pairs with ddd-agents'
   background `copyFiles` with parallel slices, same Unreleased).** ddd-agents now copies a large `copyFiles` in a
