@@ -501,6 +501,18 @@ floor of the package since 0.18.0: Composer `conflict` `<0.46.0`):
 
 ## External drives for the agent
 
+- **Copying a connected drive's files into our drive** (`copyFiles` with `external/<id>` sources): each file is one
+  `ExternalDriveAgentStoreService::copyItemIntoDrive()` (`ExternalDriveAdminService::importItemIntoDrive()`): the item
+  proved inside the roots at the provider, its download, the intake into a blob of the connected space (malware scan,
+  released before it is read), the released bytes read back from the drive service, then the drive's import
+  (`DriveImportsService::importFileContentOfOrigin()`: a second upload and the ingest with its scan wait, up to
+  `DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS`). Per file that is two uploads, one download from the service, two
+  scans and the provider's calls, one file after the other inside one `saveDriveFiles()` — the 6–7 s per file of a
+  large copy. ddd-agents (with this release) copies a large copy in a background job in slices of a few files, several
+  slices side by side, each a `saveDriveFiles()` call of its own process; each connected-drive file is copied inside
+  one of the host's write slots (`CloudDriveAgentDriveStoreService::copyExternalItemIntoDriveInWriteSlot()`,
+  `CloudDrive.settings.agentFileSink.maxConcurrentWrites`), so all slices together stay within the drive service's
+  write budget. The per-file flow and the scan are unchanged.
 - `ExternalDriveAgentStoreService`: one mount per external space the acting account reaches (mount key
   `external/<space id>`, references `external/<mirror item id>`, `SPACE_KEY_PREFIX`). Every list and read checks the
   reach again and goes to the provider through `ExternalDriveContentService`.

@@ -38,6 +38,7 @@ use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Entities\Imports\DriveImportResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
@@ -412,13 +413,7 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
                 if (ExternalDriveAgentStoreService::isExternalMount($sourceMount)) {
                     // the call's reach materialises it, the drive's import writes it (flow rule, origin, scan); a target
                     // that asks for consent had its yes asked by the tool for the whole copy
-                    $driveImportResult = $this->getExternalDriveAgentStoreService()->copyItemIntoDrive(
-                        $callProvenance,
-                        $sourcePath,
-                        $targetSpace,
-                        $targetFolderPath,
-                        $targetMount->getEffectiveWriteMode() === AgentDriveMount::MODE_WRITE_WITH_CONSENT
-                    );
+                    $driveImportResult = $this->copyExternalItemIntoDriveInWriteSlot($callProvenance, $sourcePath, $targetSpace, $targetFolderPath, $targetMount);
                     foreach ($driveImportResult->importedFiles->getElements() as $driveImportedFile) {
                         $agentDriveFile = $this->buildAgentDriveFile($targetMount, $driveImportedFile->driveNode);
                         $agentDriveSaveResult->savedFiles->add($agentDriveFile);
@@ -501,6 +496,38 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
             $this->requestPullOfOwnWorkingCopyOfCall($callProvenance, $targetSpace);
         }
         return $agentDriveSaveResult;
+    }
+
+    /**
+     * One file of a connected drive copied into our drive ({@see ExternalDriveAgentStoreService::copyItemIntoDrive()}:
+     * the provider's download, the intake, the import) inside one of the host's write slots
+     * ({@see CloudDriveAgentFileSinkService::acquireWriteSlot()}, `CloudDrive.settings.agentFileSink.maxConcurrentWrites`):
+     * a background copy of ddd-agents runs several slices of files side by side, each in a process of its own, and the
+     * slots keep all of them together within the drive service's write budget. Without a slot limit the copy runs as
+     * before; the per-file flow (and the scan) is unchanged.
+     *
+     * @throws NotFoundException|BadRequestException
+     */
+    protected function copyExternalItemIntoDriveInWriteSlot(
+        AgentToolCallProvenance $callProvenance,
+        AgentDrivePath $sourcePath,
+        DriveSpace $targetSpace,
+        string $targetFolderPath,
+        AgentDriveMount $targetMount
+    ): DriveImportResult {
+        $cloudDriveAgentFileSinkService = $this->getCloudDriveAgentFileSinkService();
+        $driveAgentFileSinkWriteSlot = $cloudDriveAgentFileSinkService->acquireWriteSlot();
+        try {
+            return $this->getExternalDriveAgentStoreService()->copyItemIntoDrive(
+                $callProvenance,
+                $sourcePath,
+                $targetSpace,
+                $targetFolderPath,
+                $targetMount->getEffectiveWriteMode() === AgentDriveMount::MODE_WRITE_WITH_CONSENT
+            );
+        } finally {
+            $cloudDriveAgentFileSinkService->releaseWriteSlot($driveAgentFileSinkWriteSlot);
+        }
     }
 
     /**

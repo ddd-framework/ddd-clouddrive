@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **feat(agents): a connected-drive file is copied into our drive inside a host write slot (pairs with ddd-agents'
+  background `copyFiles` with parallel slices, same Unreleased).** ddd-agents now copies a large `copyFiles` in a
+  background job, several slices of files side by side, each slice one `saveDriveFiles()` call in a process of its own.
+  Each `external/<id>` source is now copied inside one of the host's write slots
+  (`CloudDriveAgentDriveStoreService::copyExternalItemIntoDriveInWriteSlot()`, `CloudDrive.settings.agentFileSink.maxConcurrentWrites`,
+  default 4; the slot is given back also after a refusal), so the slices together stay within the drive service's write
+  budget; without a slot limit (0, or no cache that holds locks) nothing changes. The per-file flow and the scan are
+  unchanged. Where a large copy spends its time (two uploads, one download from the service and two scans per file):
+  skill reference `agent-part.md`, "External drives for the agent". **Hosts:** nothing to change.
+
 ## 2.27.0 (2026-12-17)
 
 - **Release pairing and host steps.** Pairs with **mgamadeus/ddd-agents 3.3.0** (its `showFiles` reads these cards
