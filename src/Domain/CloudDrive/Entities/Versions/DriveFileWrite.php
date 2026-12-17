@@ -52,4 +52,11 @@ class DriveFileWrite extends ValueObject
 
     /** @var string|null Import from a connected drive: the provider (snapshot) */
     public ?string $importProvider = null;
+
+    /**
+     * @var int|null A copy from a connected drive whose provider checks files for malware itself, up to this many bytes
+     *     (the provider adapter's declaration, capped by the service's limit): sent as F5 `providerMalwareScanMaxBytes`,
+     *     the drive service releases the copy on the provider's verdict when it fits; null = scanned as every write
+     */
+    public ?int $providerMalwareScanMaxBytes = null;
 }

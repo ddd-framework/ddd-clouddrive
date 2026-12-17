@@ -52,6 +52,24 @@ class VersionsServiceTest extends DriveClientServicesTestCase
         $this->assertSame(401, $driveFileWriteResult->previousVersionId);
     }
 
+    public function testTheProviderClaimTravelsBesideTheWriteFieldsAndNoScanWaitIsSent(): void
+    {
+        $this->queueJson('{"driveNode":{"id":41,"driveSpaceId":4,"latestVersionId":501},"driveFileVersions":{"elements":[{"id":501,"driveNodeId":41,"versionNumber":1}]}}');
+        $driveFileWrite = new DriveFileWrite();
+        $driveFileWrite->driveBlobId = 78;
+        $driveFileWrite->origin = DriveNode::ORIGIN_IMPORT;
+        $driveFileWrite->importSourceName = 'external';
+        $driveFileWrite->importProvider = 'google';
+        $driveFileWrite->providerMalwareScanMaxBytes = 104857600;
+        $folderNode = new DriveNode();
+        $folderNode->id = 30;
+        $this->asSystem(fn() => static::getDriveVersionsService()->writeFile(new DriveSpace(), $folderNode, 'minutes.pdf', $driveFileWrite));
+        $requestBody = $this->findRequestBody(0);
+        $this->assertSame(104857600, $requestBody['providerMalwareScanMaxBytes'], 'a field of F5 itself');
+        $this->assertArrayNotHasKey('providerMalwareScanMaxBytes', $requestBody['fileWrite'], 'never inside fileWrite');
+        $this->assertArrayNotHasKey('scanWaitSeconds', $requestBody, 'the write does not wait for the scan');
+    }
+
     public function testWriteResultOfAConflictAndOfAnUnchangedWrite(): void
     {
         $this->queueJson(

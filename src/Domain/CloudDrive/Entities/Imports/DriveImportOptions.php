@@ -21,7 +21,10 @@ class DriveImportOptions extends ValueObject
     /** @var string|null The working copy to mark for a pull besides the space's newest one */
     public ?string $workingCopyKey = null;
 
-    /** @var float|null How long the import waits for the scan decision of what it wrote, in seconds; null = the default */
+    /**
+     * @var float|null Ignored: an import never waits for the malware scan inside its call (the scan is asynchronous; a
+     *     file shows as being checked and has no content until the scan released it). Kept for callers that still set it
+     */
     public ?float $scanWaitSeconds = null;
 
     /** @var int|null The connection a copy from a connected drive came through (stored on the version as a snapshot) */
@@ -29,4 +32,11 @@ class DriveImportOptions extends ValueObject
 
     /** @var string|null The provider of that connection (`AgentConnection::PROVIDER_*`, a snapshot that outlives it) */
     public ?string $importProvider = null;
+
+    /**
+     * @var int|null A copy from a connected drive whose provider checks files for malware itself: the limit to claim
+     *     (F5 `providerMalwareScanMaxBytes`, {@see \DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveProviderMalwareScansService});
+     *     sent only for the bytes as read (no metadata strip) and only to a service that announces the verdict; null = scanned
+     */
+    public ?int $providerMalwareScanMaxBytes = null;
 }

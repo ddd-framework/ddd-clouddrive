@@ -9,6 +9,9 @@ use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
+use DDD\Domain\CloudDrive\Entities\Settings\DriveServiceSettings;
+use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
+use DDD\Domain\CloudDrive\Services\DriveServiceSettingsService;
 use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersion;
 use DDD\Domain\CloudDrive\Services\DriveActorNamesService;
 use DDD\Domain\CloudDrive\Services\DriveBlobsService;
@@ -84,6 +87,43 @@ class ImportsIntegrationTest extends DriveCoreIntegrationTestCase
         $this->assertSame(1, $secondResult->importedFiles->count(), implode('; ', $secondResult->refusedLines));
         $this->assertSame((int)$driveNode->id, (int)$secondResult->importedFiles->first()->driveNode->id);
         $this->assertSame($secondContent, $this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->readVersionContent((int)$driveNode->id, null, 1024)));
+    }
+
+    public function testACopyOfAProviderThatChecksFilesIsReleasedOnItsVerdictAndAnOlderServiceScansIt(): void
+    {
+        $driveSpace = $this->createSpace('imports-provider');
+        $driveImportsService = static::getDriveImportsService();
+        $driveImportOptions = new DriveImportOptions();
+        $driveImportOptions->importAgentConnectionId = 41;
+        $driveImportOptions->importProvider = 'google';
+        $driveImportOptions->providerMalwareScanMaxBytes = 104857600;
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        $driveServiceSettingsService->reset();
+        try {
+            $this->assertNotNull($driveServiceSettingsService->findProviderScanVerdictMaxFileBytes(), 'the service announces the verdict (L2)');
+            $driveImportResult = $this->asWriterOf($driveSpace, fn() => $driveImportsService->importFileContentOfOrigin(static::buildFileContent('minutes.txt', static::uniqueContent('provider copy')), $driveSpace, 'in', $driveImportOptions));
+            $driveImportedFile = $driveImportResult->importedFiles->first();
+            $this->assertTrue($driveImportedFile->isProviderMalwareScanClaimed);
+            $this->assertSame('PROVIDER', $this->findScanVerdictOrigin($driveSpace, $driveImportedFile->driveNode), 'released on the provider\'s verdict');
+
+            // a client pinned to an older service (no `providerScanVerdictEnabled`): no claim, the copy is scanned as before
+            $driveServiceSettingsService->setSettings(new DriveServiceSettings());
+            $olderResult = $this->asWriterOf($driveSpace, fn() => $driveImportsService->importFileContentOfOrigin(static::buildFileContent('minutes-older.txt', static::uniqueContent('older service copy')), $driveSpace, 'in', $driveImportOptions));
+            $olderFile = $olderResult->importedFiles->first();
+            $this->assertFalse($olderFile->isProviderMalwareScanClaimed);
+            $this->assertNotSame('PROVIDER', $this->findScanVerdictOrigin($driveSpace, $olderFile->driveNode));
+        } finally {
+            $driveServiceSettingsService->reset();
+        }
+    }
+
+    /** D5's `scanVerdictOrigin` of a file's newest version */
+    protected function findScanVerdictOrigin(DriveSpace $driveSpace, DriveNode $driveNode): ?string
+    {
+        $driveFileVersionId = (int)$driveNode->latestVersionId;
+        $driveFileVersionStates = $this->asWriterOf($driveSpace, fn() => static::getDriveVersionsService()->findVersionStates([$driveFileVersionId]));
+        return $driveFileVersionStates->findByVersionId($driveFileVersionId)?->scanVerdictOrigin;
     }
 
     public function testImportWithoutWriteRightIsRefused(): void

@@ -139,7 +139,10 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
     /** @var int Characters of the version comment that names the source */
     public const int MAX_COMMENT_CHARACTERS = 500;
 
-    /** @var string[] Kinds the agent uses at once: the sink waits for the drive's scan to release them */
+    /**
+     * @var string[] Kinds the agent uses at once. No longer waited for: the scan is asynchronous on every path into the
+     *     drive, such a file is `scanPending` until released (kept for callers that read the list)
+     */
     public const array KINDS_WAITING_FOR_SCAN = [self::KIND_DESIGN_TOKENS, self::KIND_LOGO];
 
     /** @var int Seconds one tool call (conversation and tool) may wait for scans in all, below the tools' own limits */
@@ -288,7 +291,8 @@ class CloudDriveBrowserFileSinkService extends Service implements BrowserFileSin
             return BrowserStoredFile::refused('the drive kept another version (' . ($sinkWriteResult->conflictReason ?? 'conflict') . ')', BrowserStoredFile::STATE_FAILED);
         }
         $this->tagNode($sinkWriteResult->driveNode, $browserFileToStore);
-        $scanWaitEndsAt = in_array($browserFileToStore->kind, self::KINDS_WAITING_FOR_SCAN, true) ? $this->findScanWaitEndsAt($browserFileSinkContext) : microtime(true);
+        // the state right after the write, never a wait for the scan: a file is `scanPending` until the drive released it
+        $scanWaitEndsAt = microtime(true);
         $writtenBlob = $this->findBlobOfWrite($driveSpace, $sinkWriteResult->writtenVersionId, $scanWaitEndsAt);
         $browserStoredFile = $this->buildStateOfBlob($drivePath, $writtenBlob);
         if ($browserStoredFile->getState() !== BrowserStoredFile::STATE_STORED && $browserStoredFile->getState() !== BrowserStoredFile::STATE_SCAN_PENDING) {

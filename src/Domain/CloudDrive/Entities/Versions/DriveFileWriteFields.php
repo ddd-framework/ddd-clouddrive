@@ -39,6 +39,12 @@ class DriveFileWriteFields extends ValueObject
 
     public ?string $importProvider = null;
 
+    /**
+     * @var int|null F5 `providerMalwareScanMaxBytes` (a field of the request beside `fileWrite`, never inside it):
+     *     {@see DriveFileWrite::$providerMalwareScanMaxBytes}
+     */
+    public ?int $providerMalwareScanMaxBytes = null;
+
     /** The caller-settable fields of a {@see DriveFileWrite} (blob, author, comment and base travel elsewhere) */
     public static function fromFileWrite(DriveFileWrite $driveFileWrite): static
     {
@@ -55,10 +61,14 @@ class DriveFileWriteFields extends ValueObject
         $driveFileWriteFields->importSourceReference = $driveFileWrite->importSourceReference;
         $driveFileWriteFields->importAgentConnectionId = $driveFileWrite->importAgentConnectionId;
         $driveFileWriteFields->importProvider = $driveFileWrite->importProvider;
+        $driveFileWriteFields->providerMalwareScanMaxBytes = $driveFileWrite->providerMalwareScanMaxBytes;
         return $driveFileWriteFields;
     }
 
-    /** @return array<string, mixed> the JSON object of a request (`fileWrite`), unset fields left out */
+    /**
+     * @return array<string, mixed> the JSON object of a request (`fileWrite`), unset fields left out;
+     *     `providerMalwareScanMaxBytes` travels beside it ({@see \DDD\Domain\CloudDrive\Services\DriveVersionsService::completeUploadIntoFile()})
+     */
     public function toRequestArray(): array
     {
         $requestArray = [

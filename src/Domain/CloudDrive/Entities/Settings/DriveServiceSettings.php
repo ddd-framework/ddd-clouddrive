@@ -45,6 +45,15 @@ class DriveServiceSettings extends ValueObject
      */
     public ?int $maxScannableFileBytes = null;
 
+    /**
+     * @var bool The service releases a copy from a connected drive on its provider's malware check (F5
+     *     `providerMalwareScanMaxBytes`); false from a service before it (the field is missing): every copy is scanned
+     */
+    public bool $providerScanVerdictEnabled = false;
+
+    /** @var int|null The largest file the service accepts a provider's verdict for, in bytes; null from a service before it */
+    public ?int $providerScanVerdictMaxFileBytes = null;
+
     public function __construct()
     {
         $this->systemFolders = new DriveSystemFolderSettingsList();

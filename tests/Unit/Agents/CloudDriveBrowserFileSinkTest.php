@@ -27,6 +27,7 @@ use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\FixedNodesCloudDriveBrowserFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\NoWaitCloudDriveBrowserFileSinkService;
+use DDD\Tests\CloudDrive\Unit\Agents\Support\PendingWriteBrowserFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\RecordingDriveService;
 use LogicException;
 use PHPUnit\Framework\TestCase;
@@ -229,6 +230,23 @@ class CloudDriveBrowserFileSinkTest extends TestCase
         self::assertSame('web/example.com/assets/logo-original.png', $browserFileSinkService->buildDrivePath($this->createFile('logo', 'logo-original', 'x'), 'image/png'));
         self::assertSame('web/example.com/assets/download', $browserFileSinkService->buildDrivePath($this->createFile('download', 'download', 'x'), 'application/x-unknown'), 'an unknown type keeps the bare name');
         self::assertStringStartsWith('Browser (download) from https://example.com/assets/a.pdf; written by a third-party web page', $browserFileSinkService->buildVersionComment($this->createFile('download', 'a.pdf', 'x')));
+    }
+
+    public function testALogoTheAgentUsesAtOnceIsNotWaitedForItIsScanPendingUntilReleased(): void
+    {
+        $writtenNode = new DriveNode();
+        $writtenNode->id = 31;
+        $browserFileSinkService = new PendingWriteBrowserFileSinkService($writtenNode);
+        $browserFileSinkService->fixedDriveSpace = (new ReflectionClass(DriveSpace::class))->newInstanceWithoutConstructor();
+        $browserFileSinkContext = new BrowserFileSinkContext();
+        $browserFileSinkContext->agentSpaceId = 13;
+        $startedAt = microtime(true);
+
+        $browserStoredFile = $browserFileSinkService->storeFile($this->createFile('logo', 'logo.png', "\x89PNG\r\n\x1a\n"), $browserFileSinkContext);
+
+        self::assertSame(BrowserStoredFile::STATE_SCAN_PENDING, $browserStoredFile->getState(), 'released later; until then it has no content');
+        self::assertSame(1, $browserFileSinkService->versionStateReads, 'the state right after the write, read once: no wait for the scan');
+        self::assertLessThan(1.0, microtime(true) - $startedAt);
     }
 
     public function testWithoutAnAgentSpaceNothingIsStoredOrFound(): void

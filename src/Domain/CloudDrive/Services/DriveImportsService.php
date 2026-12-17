@@ -43,8 +43,13 @@ use DDD\Infrastructure\Untrusted\RasterImageDecoder;
  * ({@see FileFlowPolicyService}: may a file of this audience lie in this space), and written like an upload into the
  * drive service (F1, the bytes to F3/F4, F5 with the import fields of {@see \DDD\Domain\CloudDrive\Entities\Versions\DriveFileWriteFields}):
  * a new file or a new version at its name; the service runs the ingest (hash, type from the bytes, type policy,
- * malware scan) inside the write for at most the scan wait. The node carries the origin `IMPORT`, the source's trust mark and an `IMPORTED` event
- * naming where it came from. A copy, never a link: afterwards the file lives under the rights of its space.
+ * malware scan) AFTER the write: the import never waits for the scan, a written file is PENDING (shown as being checked,
+ * no content for anyone) until the scan released it, and a refusal of the scan reaches the owner and the writing agent
+ * later through the feed ({@see \DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService}). A copy from a
+ * connected drive whose provider checks files itself claims the provider's verdict instead
+ * ({@see DriveImportOptions::$providerMalwareScanMaxBytes}). The node carries the origin `IMPORT`, the source's trust
+ * mark and an `IMPORTED` event naming where it came from. A copy, never a link: afterwards the file lives under the
+ * rights of its space.
  */
 class DriveImportsService extends Service
 {
@@ -72,7 +77,11 @@ class DriveImportsService extends Service
     /** @var int The largest file an import reads into memory, unless `CloudDrive.settings.maxImportBytes` says otherwise */
     public const int DEFAULT_MAX_IMPORT_BYTES = 52428800;
 
-    /** @var float How long one import waits for the scan decisions of what it wrote, in seconds */
+    /**
+     * @var float How long an upload INTO a connected drive waits for the drive's intake before its bytes reach the
+     *     provider ({@see \DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService}); an import into
+     *     one of our spaces never waits for its scan
+     */
     public const float DEFAULT_SCAN_WAIT_SECONDS = 20.0;
 
     /** @var string[] Blob states that still wait for their ingest */
@@ -101,7 +110,8 @@ class DriveImportsService extends Service
         $fileFlowTarget = $this->buildImportFlowTarget($driveSpace, $normalizedFolderPath, $driveImportOptions);
         $driveImportResult = new DriveImportResult();
         $folderNode = null;
-        $scanWaitEndsAt = microtime(true) + ($driveImportOptions->scanWaitSeconds ?? static::DEFAULT_SCAN_WAIT_SECONDS);
+        // the scan runs after the write: nothing waits for it here (`DriveImportOptions::$scanWaitSeconds` is ignored)
+        $scanWaitEndsAt = microtime(true);
         foreach ($fileReferences->getElements() as $fileReference) {
             try {
                 $fileFlowDecision = $this->decideImportOfFile($fileReference, $fileFlowTarget, $driveSpace, $driveImportOptions, $driveImportResult);
@@ -199,7 +209,7 @@ class DriveImportsService extends Service
                 return $driveImportResult;
             }
             $folderNode = $this->getDriveNodesService()->findOrCreateFolderPath($driveSpace, $normalizedFolderPath);
-            $scanWaitEndsAt = microtime(true) + ($driveImportOptions->scanWaitSeconds ?? static::DEFAULT_SCAN_WAIT_SECONDS);
+            $scanWaitEndsAt = microtime(true);
             $driveImportedFile = $this->importFileContent($fileContent, $fileFlowDecision, $driveSpace, $folderNode, $scanWaitEndsAt, $driveImportOptions);
             if ($driveImportedFile === null) {
                 $driveImportResult->addRefusal($fileReference, 'not written, the file in the folder changed at the same moment; try again');
@@ -275,9 +285,11 @@ class DriveImportsService extends Service
     }
 
     /**
-     * Writes one file's bytes into the folder and runs its ingest; null when the file in the folder changed at the
-     * same moment (a conflict). The version keeps the typed origin: the file reference and, for a copy from a
-     * connected drive, the connection and provider of `$driveImportOptions` as a snapshot.
+     * Writes one file's bytes into the folder; its ingest (and scan) runs after the write, nothing waits for it
+     * (`$scanWaitEndsAt` is no longer used). null when the file in the folder changed at the same moment (a conflict).
+     * The version keeps the typed origin: the file reference and, for a copy from a connected drive, the connection and
+     * provider of `$driveImportOptions` as a snapshot, and the claim of the provider's malware check when the bytes are
+     * the ones read and the drive service announces the verdict ({@see findProviderMalwareScanMaxBytesOfWrite()}).
      *
      * @throws BadRequestException
      * @throws InternalErrorException
@@ -316,6 +328,7 @@ class DriveImportsService extends Service
         $driveFileWrite->importAgentConnectionId = $driveImportOptions?->importAgentConnectionId;
         $driveFileWrite->importProvider = $driveImportOptions?->importProvider;
         $driveFileWrite->isContentUntrusted = $fileFacts->isContentUntrusted;
+        $driveFileWrite->providerMalwareScanMaxBytes = $this->findProviderMalwareScanMaxBytesOfWrite($driveImportOptions, strlen($bytes), $isMetadataRemoved);
         // the base is the newest version read here: a version written between this read and the write is a conflict
         $driveFileWrite->expectedLatestVersionId = $existingNode?->latestVersionId ?? null;
         // author and for whom come from the call context (F5); no working copy key: every working copy pulls the file
@@ -324,7 +337,7 @@ class DriveImportsService extends Service
             $folderNode,
             $fileName,
             $driveFileWrite,
-            static::findScanWaitSeconds($scanWaitEndsAt),
+            null,
             $this->buildExpiry($fileFlowDecision)
         );
         if ($driveFileWriteResult->isConflict || $driveFileWriteResult->driveNode === null) {
@@ -342,7 +355,28 @@ class DriveImportsService extends Service
         $driveImportedFile->isUnchanged = $driveFileWriteResult->isUnchanged;
         $driveImportedFile->isMetadataRemoved = $isMetadataRemoved;
         $driveImportedFile->contentState = $contentState;
+        $driveImportedFile->isProviderMalwareScanClaimed = $driveFileWrite->providerMalwareScanMaxBytes !== null;
         return $driveImportedFile;
+    }
+
+    /**
+     * The limit of the provider's malware check a write claims (F5 `providerMalwareScanMaxBytes`): the caller's claim
+     * ({@see DriveImportOptions::$providerMalwareScanMaxBytes}) capped by the drive service's limit, only for the bytes
+     * as read (a metadata strip rewrote them: our scan) that fit it, and only when the service announces the verdict
+     * (an older service: none, the copy is scanned as before)
+     */
+    protected function findProviderMalwareScanMaxBytesOfWrite(?DriveImportOptions $driveImportOptions, int $writtenBytes, bool $isMetadataRemoved): ?int
+    {
+        $claimedMaxBytes = $driveImportOptions?->providerMalwareScanMaxBytes;
+        if ($claimedMaxBytes === null || $claimedMaxBytes < 1 || $isMetadataRemoved) {
+            return null;
+        }
+        $serviceMaxFileBytes = $this->getDriveServiceSettingsService()->findProviderScanVerdictMaxFileBytes();
+        if ($serviceMaxFileBytes === null) {
+            return null;
+        }
+        $maxFileBytes = min($claimedMaxBytes, $serviceMaxFileBytes);
+        return $writtenBytes >= 1 && $writtenBytes <= $maxFileBytes ? $maxFileBytes : null;
     }
 
     /**
@@ -421,8 +455,9 @@ class DriveImportsService extends Service
     }
 
     /**
-     * The state of the written content after the write (D5): the write waited for the scan inside the call
-     * (`scanWaitSeconds`), so an undecided state means the time was up
+     * The state of the written content right after the write (D5): usually PENDING, the scan runs after the call;
+     * RELEASED when the service ingested in the request (a deployment without asynchronous ingest), BLOCKED when it
+     * refused at once
      *
      * @throws Exception
      */
@@ -436,7 +471,7 @@ class DriveImportsService extends Service
         return (string)($driveFileVersionState?->blobState ?? DriveBlob::STATE_PENDING);
     }
 
-    /** The seconds left for the scan of one write (F5 `scanWaitSeconds`, at most 60); 0 waits for nothing */
+    /** The seconds left until `$scanWaitEndsAt` (at most 60); 0 waits for nothing. An import no longer sends a scan wait */
     public static function findScanWaitSeconds(float $scanWaitEndsAt): int
     {
         return max(0, min(60, (int)ceil($scanWaitEndsAt - microtime(true))));
@@ -550,5 +585,12 @@ class DriveImportsService extends Service
         /** @var DriveWorkingCopiesService $driveWorkingCopiesService */
         $driveWorkingCopiesService = DDDService::instance()->getService(DriveWorkingCopiesService::class);
         return $driveWorkingCopiesService;
+    }
+
+    protected function getDriveServiceSettingsService(): DriveServiceSettingsService
+    {
+        /** @var DriveServiceSettingsService $driveServiceSettingsService */
+        $driveServiceSettingsService = DDDService::instance()->getService(DriveServiceSettingsService::class);
+        return $driveServiceSettingsService;
     }
 }

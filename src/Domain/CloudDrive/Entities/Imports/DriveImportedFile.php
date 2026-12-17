@@ -28,8 +28,14 @@ class DriveImportedFile extends ValueObject
     /** @var bool True when the copy was written without the picture's metadata */
     public bool $isMetadataRemoved = false;
 
-    /** @var string The state of the written content when the import returned: one of DriveBlob::STATE_* */
+    /**
+     * @var string The state of the written content when the import returned: one of DriveBlob::STATE_*; usually
+     *     PENDING (the scan runs after the call; nobody reads the file until it released it)
+     */
     public string $contentState = '';
+
+    /** @var bool True when the write claimed the provider's malware check of a connected drive (the service decides it) */
+    public bool $isProviderMalwareScanClaimed = false;
 
     public function uniqueKey(): string
     {

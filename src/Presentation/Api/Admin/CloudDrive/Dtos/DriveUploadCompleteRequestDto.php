@@ -58,7 +58,10 @@ class DriveUploadCompleteRequestDto extends RequestDto
     #[Parameter(in: Parameter::BODY, required: false)]
     public ?string $expiresAt = null;
 
-    /** @var int|null Above 0: the scan runs inside the call (at most 60 s) and the answer shows the released file */
+    /**
+     * @var int|null Ignored by the host's route: the malware scan runs after the call on every path into the drive
+     *     (the answer shows the file pending until the scan released it). Kept so an older client's request stays valid
+     */
     #[Parameter(in: Parameter::BODY, required: false)]
     public ?int $scanWaitSeconds = null;
 }

@@ -792,6 +792,23 @@ class ExternalDriveContentService extends Service
         return DriveExternalMaterialization::fromRenditionAndBlob($storedRendition, $driveBlob, true);
     }
 
+    /**
+     * The bytes of an item at its current revision in `$format` (its view format, {@see findViewFormat()}), fetched from
+     * the provider for a copy into one of OUR spaces: the item is read at the provider and proved inside the roots
+     * first ({@see requireItemInsideRoots()}), as for every read. The bytes do NOT pass this space's intake and are
+     * never stored here or shown: the copy's own ingest in its target decides them (type policy, our scan or the
+     * provider's verdict), after the copy's call. Nothing waits for a scan.
+     *
+     * @throws BadRequestException a folder, a native type without a view, a format the item has not
+     * @throws NotFoundException an item that no longer lies inside the roots
+     */
+    public function fetchContentForCopy(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, string $format, int $actingAccountId): AgentConnectionDriveDownload
+    {
+        static::requireFormatOfItem($driveExternalItem, $format);
+        $driveExternalItem = $this->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $actingAccountId);
+        return $this->fetchContent($driveReach, $driveExternalItem, $format, $actingAccountId);
+    }
+
     /** The content of an item for the agent's document tools: the native view as text, a binary's released bytes */
     public function readForAgent(DriveSpace $driveSpace, AgentConnectionDriveReach $driveReach, DriveExternalItem $driveExternalItem, int $maximumBytes, int $actingAccountId): AgentDriveFileContent
     {

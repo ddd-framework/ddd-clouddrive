@@ -12,6 +12,28 @@
   unchanged. Where a large copy spends its time (two uploads, one download from the service and two scans per file):
   skill reference `agent-part.md`, "External drives for the agent". **Hosts:** nothing to change.
 
+- **feat(scan): the malware scan is asynchronous on every path into the drive, and a copy from a connected drive
+  whose provider checks files itself is no longer scanned by the drive (security change).** No write waits for the
+  scan any more: the browser upload (the host's route drops a client's `scanWaitSeconds`), the agent's save and copy,
+  imports from file sources (`DriveImportsService` waited up to 20 s per file; `DriveImportOptions::$scanWaitSeconds`
+  is ignored), copies from a connected drive (they no longer go through the connected drive's intake), the browser
+  sink (the logo and design tokens waited up to 45 s) and files of tools (`AgentFileToStore::$scanWaitSeconds` is
+  ignored). A file is PENDING (being checked, no content for anyone) until released. A refusal is reported afterwards:
+  to the agent conversation that wrote it (as before) and, new, to the host's `DriveRefusedFileListener`s (tag
+  `clouddrive.refused_file_listener`, a `DriveRefusedFile` with the owner to tell). What is no longer scanned and why:
+  a copy from a connected drive whose provider adapter declares its own malware check
+  (`DriveProviderMalwareScanDeclaringAdapterInterface`; ddd-agents' Google Drive adapter: files up to 100 MB,
+  downloaded without `acknowledgeAbuse`, so Google refuses every file it flagged) is released on the provider's
+  verdict, default and without a host switch, when the provider's size and the bytes read are within the limit and
+  the file is no archive (zip, 7z, rar, tar, gz, …); Google's exports of native documents count as checked. Larger
+  files, archives, adapters without a declaration (FAKE, a provider added later) and every other write keep our
+  scan; the type policy runs for every file. The drive service decides it again from the bytes and answers D5
+  `scanVerdictOrigin` `PROVIDER` / `OWN_SCAN` (`DriveFileVersionState::$scanVerdictOrigin`). Needs the drive service
+  release with L2 `providerScanVerdictEnabled` (roll it out first); against an older service nothing is claimed and
+  every copy is scanned as before. This changes the earlier rule that a copy from a connected drive into our drive is
+  always scanned. A copy of a connected-drive file now costs one provider download, one upload and at most one queued
+  scan (the entry above named two uploads, a download from the service and two scans: the flow before this change).
+
 ## 2.27.0 (2026-12-17)
 
 - **Release pairing and host steps.** Pairs with **mgamadeus/ddd-agents 3.3.0** (its `showFiles` reads these cards

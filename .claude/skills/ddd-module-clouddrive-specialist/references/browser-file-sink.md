@@ -60,8 +60,10 @@ malware-scanned on ingest like any download: the service scans a system folder b
   ([ingest-and-bulk-transport.md](ingest-and-bulk-transport.md)), so a person's uploads do not wait behind it.
 - The node is marked untrusted (`DriveNode::$isContentUntrusted`), its source is in the version comment, and it gets
   the tag `web-download`.
-- For files the agent uses at once (`KINDS_WAITING_FOR_SCAN`: design tokens, logo) the sink waits for the scan within
-  a budget (`SCAN_WAIT_SECONDS_PER_CALL` 45 s per call).
+- The sink never waits for the scan, also not for the files the agent uses at once (`KINDS_WAITING_FOR_SCAN`: design
+  tokens, logo; the list and `SCAN_WAIT_SECONDS_PER_CALL` stay for callers that read them): the answer is the state
+  right after the write, `scanPending` until the drive released the file; a refusal reaches the agent's conversation
+  through the feed.
 - The working copy of the call's sandbox is marked for a pull, so the shell sees the file in the same turn.
 
 ## File states (`buildStateOfBlob()`)

@@ -454,7 +454,7 @@ forwards to the service route of the same shape under the caller's context and a
 - Uploads: `POST /spaces/{id}/uploads` (reserve), `PUT /uploads/{driveBlobId}/content` or
   `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST /uploads/{driveBlobId}/parts` (resume),
   `POST /uploads/{driveBlobId}/complete` (`folderPath`, `fileWrite` as `DriveFileWriteFields`, `expiresAt`,
-  `scanWaitSeconds`, `agentConversationId`; a conflict answers `isConflict`). The browser's upload is recorded as
+  `agentConversationId`; a client's `scanWaitSeconds` is dropped: the scan runs after the call; a conflict answers `isConflict`). The browser's upload is recorded as
   `UPLOAD` whatever `fileWrite.origin` it names (`CloudDriveControllerTrait::findOriginOfPersonUpload()`): AGENT,
   COPY, IMPORT and MIGRATED come only from server-side writers.
 - Nodes: `GET /nodes/{id}` (`ancestors`, `copyOrigin`, `aiDescription`: a picture's machine caption from drive service
@@ -738,8 +738,8 @@ picture is decoded — by `maxImportSourcePixels` (default 50 megapixels, `getMa
 facts before the read; image metadata removed when the decision says
 so (a HEIC becomes a JPEG, name and type follow the bytes, `adaptNameAndTypeToBytes()`); then an upload into the
 service (reserve, bytes, complete with the import fields of `DriveFileWriteFields`): a new file or a new version at its
-name (same bytes = `isUnchanged`), origin `IMPORT`, history event `IMPORTED`, the service's ingest and scan inside the
-call for at most `scanWaitSeconds` (default 20); `expiresAfterDays` of the decision sets the expiry. A refused file
+name (same bytes = `isUnchanged`), origin `IMPORT`, history event `IMPORTED`; the service's ingest and scan run after
+the call (no wait; the file is PENDING until released, a refusal arrives through the feed); `expiresAfterDays` of the decision sets the expiry. A refused file
 never stops the others; the space's working copies are asked to pull.
 
 `findImportRefusals()` runs only the checks before the bytes; `importFileContentOfOrigin()` imports bytes the caller

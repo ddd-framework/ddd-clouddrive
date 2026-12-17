@@ -7,6 +7,7 @@ namespace DDD\Tests\CloudDrive\Domain\CloudDrive\External\Fakes;
 use DDD\Domain\AI\Libs\Connections\AgentConnectionDriveReach;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Domain\CloudDrive\Services\DriveImportsService;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 
 /** The file manager's service with a clock the test moves and the path cache in memory; every rule is the real one */
@@ -15,6 +16,14 @@ class ExternalTestDriveAdminService extends ExternalDriveAdminService
     public const int SCAN_RETRY_MICROSECONDS = 1000;
 
     public int $testTimestamp = 1_800_000_000;
+
+    /** @var DriveImportsService|null the drive's import a copy into our drive hands its bytes to (null: the real one) */
+    public ?DriveImportsService $driveImportsServiceForTest = null;
+
+    protected function getDriveImportsService(): DriveImportsService
+    {
+        return $this->driveImportsServiceForTest ?? parent::getDriveImportsService();
+    }
 
     /** @var array<int, DriveNode> the files of our drive the person may read, by node id (a copy from the drive) */
     public array $readableDriveNodesById = [];

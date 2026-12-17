@@ -166,6 +166,26 @@ class DriveServiceSettingsService extends Service implements ScopeBoundServiceSt
     }
 
     /**
+     * The largest file the service releases on a provider's malware check instead of its own scan
+     * ({@see DriveServiceSettings::$providerScanVerdictEnabled}); null when it does not (a service before it, or the
+     * settings cannot be read now). Never throws: without an answer a copy is scanned as before.
+     */
+    public function findProviderScanVerdictMaxFileBytes(): ?int
+    {
+        if ($this->unavailableUntil > time()) {
+            return null;
+        }
+        try {
+            $driveServiceSettings = $this->getSettings();
+        } catch (Throwable) {
+            $this->unavailableUntil = time() + static::UNAVAILABLE_RETRY_SECONDS;
+            return null;
+        }
+        $maxFileBytes = $driveServiceSettings->providerScanVerdictMaxFileBytes ?? null;
+        return $driveServiceSettings->providerScanVerdictEnabled && $maxFileBytes !== null && $maxFileBytes > 0 ? (int)$maxFileBytes : null;
+    }
+
+    /**
      * The breach of the scan limit by a version of `$sizeBytes` at `$path` (a path in its space): larger than
      * {@see findMaxScannableFileBytes()} and outside the system folders whose files are released without a scan
      * ({@see getUnscannedSystemFolderNames()}, a nested path only). Null when it fits or no limit is known.

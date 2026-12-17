@@ -427,6 +427,52 @@ class DriveFeedConsumerServiceTest extends DriveClientServicesTestCase
     }
 
     /** @param array<int, array<string, mixed>> $events */
+    public function testARefusedFileIsReportedAfterwardsToTheHostsListenerWithItsOwner(): void
+    {
+        $refusedFileListener = new RecordingRefusedFileListener();
+        $failingListener = new RecordingRefusedFileListener();
+        $failingListener->isFailing = true;
+        $this->driveFeedConsumerService->setRefusedFileListeners([$failingListener, $refusedFileListener]);
+        $this->queueJson(
+            $this->buildPage([
+                ['eventType' => 'RELEASED', 'driveSpaceId' => 5, 'driveNodeId' => 1, 'driveFileVersionId' => 10, 'txid' => 20],
+                ['eventType' => 'BLOCKED', 'driveSpaceId' => 5, 'driveNodeId' => 2, 'driveFileVersionId' => 11, 'path' => 'imports/invoice.pdf', 'actorPrincipalKey' => 'agent:7', 'txid' => 21],
+            ], '21:2'),
+            (string)json_encode(['items' => ['elements' => [[
+                'driveFileVersion' => ['id' => 11, 'driveNodeId' => 2, 'versionNumber' => 3, 'origin' => 'IMPORT', 'authorPrincipalKey' => 'agent:7', 'onBehalfOfPrincipalKey' => 'account:4'],
+                'driveNodeId' => 2,
+                'blobState' => 'BLOCKED',
+                'blobStateReasonCode' => 'SCAN_INFECTED',
+            ]]]])
+        );
+
+        $driveFeedConsumeResult = $this->driveFeedConsumerService->consumePage('host', 50);
+
+        self::assertSame('21:2', $driveFeedConsumeResult->cursorAfter, 'a failing listener never stops the feed');
+        self::assertCount(1, $refusedFileListener->refusedFiles, 'only the BLOCKED version is reported');
+        $driveRefusedFile = $refusedFileListener->refusedFiles[0];
+        self::assertSame(11, $driveRefusedFile->driveFileVersionId);
+        self::assertSame(2, $driveRefusedFile->driveNodeId);
+        self::assertSame('imports/invoice.pdf', $driveRefusedFile->path);
+        self::assertSame('account:4', $driveRefusedFile->findOwnerPrincipalKey(), 'the person the agent wrote it for');
+        self::assertSame('SCAN_INFECTED', $driveRefusedFile->reasonCode);
+        self::assertSame('malware found by the scan', $driveRefusedFile->findReadableReason());
+        self::assertSame(3, $driveRefusedFile->versionNumber);
+        $listenerFailures = array_values(array_filter($this->issuesLogService->recordedThrowables, static fn (array $recorded): bool => str_contains($recorded['throwable']->getMessage(), 'refused-file listener')));
+        self::assertCount(1, $listenerFailures, 'the failing listener is in the issue log');
+        $versionsQueries = array_values(array_filter($this->requests, static fn (array $request): bool => str_contains($request['url'], '/versions/query')));
+        self::assertNotEmpty($versionsQueries);
+        self::assertSame([11], json_decode(end($versionsQueries)['body'], true)['driveFileVersionIds'], 'one D5 read for the page\'s refused versions');
+    }
+
+    public function testWithoutAListenerARefusedFileCostsNoCall(): void
+    {
+        $this->driveFeedConsumerService->setRefusedFileListeners([]);
+        $this->queueJson($this->buildPage([['eventType' => 'BLOCKED', 'driveSpaceId' => 5, 'driveNodeId' => 2, 'driveFileVersionId' => 11, 'txid' => 21]], '21:1'));
+        $this->driveFeedConsumerService->consumePage('host', 50);
+        self::assertSame([], array_values(array_filter($this->requests, static fn (array $request): bool => str_contains($request['url'], '/versions/query'))));
+    }
+
     protected function buildPage(array $events, string $nextCursor, string $epoch = '7300.0'): string
     {
         $eventId = 1;

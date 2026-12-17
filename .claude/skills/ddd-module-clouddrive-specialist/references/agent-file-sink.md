@@ -24,7 +24,7 @@ never writes as nobody. Only an eval case's scratch drive runs SYSTEM `system:ag
 
 ## The sandbox sees it in the same turn
 
-A written file (stored or still in its scan, after the scan wait) marks the working copy of the context's workspace
+A written file (stored or still in its scan) marks the working copy of the context's workspace
 (`AgentFileSinkContext::$workspaceKey`, else the space's newest) for a pull
 (`CloudDriveAgentFileSinkService::requestPullOfWorkingCopy()`, `DriveWorkingCopiesService::requestPull()`): the shell's
 next call of the same turn pulls it, also into a folder the sink created. Without the mark only the next turn pulled
@@ -44,11 +44,11 @@ living `CloudDriveAgentFileSinkService::WRITE_SLOT_LOCK_SECONDS` (`CloudDriveAge
 `CloudDriveAgentFileSinkService::getMaxConcurrentWrites()`, `CloudDriveAgentFileSinkService::getWriteSlotWaitMilliseconds()`;
 a look for a free slot after a growing pause, `CloudDriveAgentFileSinkService::WRITE_SLOT_POLL_MILLISECONDS` more per
 look up to `CloudDriveAgentFileSinkService::MAX_WRITE_SLOT_POLL_MILLISECONDS`, with jitter: a long queue asks the
-cache less often). The slot covers only the write's short calls (reserve, bytes, complete WITHOUT a scan wait, tags);
-the scan is waited for afterwards, outside the slot, by reads of the blob state: the first after
-`CloudDriveAgentFileSinkService::FIRST_SCAN_POLL_MILLISECONDS` (100 ms), each pause twice the one before up to
-`CloudDriveAgentFileSinkService::SCAN_POLL_MILLISECONDS` (100, 200, 400, 800, 1000, 1000 … ms), up to the file's
-`scanWaitSeconds`, a busy read tried again, the written node read without a path lookup (`waitForScanOfStoredFile()`). So a slot turns over in one to three seconds: 4 slots carry about two stores a second,
+cache less often). The slot covers only the write's short calls (reserve, bytes, complete WITHOUT a scan wait, tags).
+The sink never waits for the scan: the file's `scanWaitSeconds` is ignored, the answer is `scan pending` until the
+drive released the file, and a refusal reaches the agent's conversation and the owner later through the feed
+(`waitForScanOfStoredFile()` is no longer called; `CloudDriveAgentFileSinkService::FIRST_SCAN_POLL_MILLISECONDS` and
+`CloudDriveAgentFileSinkService::SCAN_POLL_MILLISECONDS` stay for subclasses). So a slot turns over in one to three seconds: 4 slots carry about two stores a second,
 a wave of 34 writers waits a few seconds, and the default wait of 60 s covers a queue of over a hundred stores — within
 the image tools' time limit (200 s for the provider call, the write and the scan). It
 waits up to `agentFileSink.writeSlotWaitSeconds` (`CloudDriveAgentFileSinkService::DEFAULT_WRITE_SLOT_WAIT_SECONDS`, 60) for one, then writes without a slot (warning); without a cache
@@ -59,8 +59,7 @@ interactive reads): the agent's shell needs slots too. A store that still meets 
 ## The write
 
 Reserve, one PUT of the bytes (unless the space holds them released already), complete with origin AGENT, the file's
-untrusted flag (false for what the platform's own model call made) and the scan waited for inside the complete up to
-the file's `scanWaitSeconds` (`writeFile()`, with the whole answer `CloudDriveAgentFileSinkService::writeFileWithAnswer()`); a failed send gives the
+untrusted flag (false for what the platform's own model call made) and no scan wait (`writeFile()`, with the whole answer `CloudDriveAgentFileSinkService::writeFileWithAnswer()`); a failed send gives the
 upload up. Then the description and the tags are set. The version comment is the file's provenance (an AI picture's
 operation, model and whole prompt), up to `CloudDriveAgentFileSinkService::MAX_COMMENT_CHARACTERS` (2000): the drive
 keeps it with the version and its search does not read it, while the description (what the picture shows) and the tags
@@ -79,7 +78,7 @@ written file's parent; a kept folder gone meanwhile is looked up again, a lost n
 key has an eval scratch drive (`CloudDriveAgentFileSinkService::SCRATCH_SPACE_MEMO_SECONDS`); both are emptied on a scope switch and per job
 (`CloudDriveAgentFileSinkService::forgetProcessMemos()`, `kernel.reset`). The first file of a folder costs eight calls, every further one seven:
 free name, reserve, bytes, complete, tags, find the working copy, pull mark (before: ten). The write hands the written
-node to the scan wait (`DriveAgentFileSinkWrite`). The service offers no
+node with the answer (`DriveAgentFileSinkWrite`). The service offers no
 single call for reserve, bytes and complete, and its complete takes no tags; a combined upload route that also sets
 the description and tags and answers the state would leave four. A file the drive
 refuses (type policy, quota, largest file, a conflict) is a refused answer; a drive that fails throws.

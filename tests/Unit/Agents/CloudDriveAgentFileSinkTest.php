@@ -18,6 +18,7 @@ use DDD\Infrastructure\Exceptions\ServiceUnavailableException;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\FixedNodeDriveNodesService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\FolderLookupAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\FolderLookupDriveNodesService;
+use DDD\Tests\CloudDrive\Unit\Agents\Support\PendingWriteAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\ScanPollingAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Agents\Support\SlotLimitedAgentFileSinkService;
 use DDD\Tests\CloudDrive\Unit\Feed\Fakes\InMemoryLockCache;
@@ -67,6 +68,28 @@ class CloudDriveAgentFileSinkTest extends TestCase
         $sink->releaseWriteSlot(null);
     }
 
+    public function testAStoreNeverWaitsForTheScanEvenWhenTheToolAsksForAWait(): void
+    {
+        $sink = new PendingWriteAgentFileSinkService();
+        $agentFileToStore = new AgentFileToStore();
+        $agentFileToStore->bytes = 'png bytes';
+        $agentFileToStore->contentType = 'image/png';
+        $agentFileToStore->folderPath = 'AI images';
+        $agentFileToStore->fileName = 'a.png';
+        $agentFileToStore->scanWaitSeconds = 30;
+        $agentFileSinkContext = new AgentFileSinkContext();
+        $agentFileSinkContext->agentSpaceId = 13;
+
+        $agentStoredFile = $sink->storeFile($agentFileToStore, $agentFileSinkContext);
+
+        $this->assertSame(AgentStoredFile::STATE_SCAN_PENDING, $agentStoredFile->state, 'the file is in its scan when the store returns');
+        $this->assertSame('drive/12', $agentStoredFile->reference);
+        $this->assertSame([], $sink->scanPauses, 'no wait for the scan');
+        $this->assertCount(1, $sink->writtenFiles);
+        $this->assertSame(0, $sink->writtenFiles[0]->scanWaitSeconds, 'the write asks the drive for no wait either');
+    }
+
+    /** The helper a subclass may still call (the sink itself no longer waits) */
     public function testTheScanIsWaitedForOutsideTheWriteSlotThroughABusyDrive(): void
     {
         $writtenNode = new DriveNode();

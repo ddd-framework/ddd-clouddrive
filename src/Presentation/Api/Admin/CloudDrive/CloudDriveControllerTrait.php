@@ -496,8 +496,10 @@ trait CloudDriveControllerTrait
 
     /**
      * Completes an upload into a file of a folder (`folderNodeId`, or `folderPath` created when missing): a new file,
-     * or a new version on top of `expectedLatestVersionId`. The answer shows the file pending until its scan released
-     * it (or released, with `scanWaitSeconds`); a newer version meanwhile is a conflict.
+     * or a new version on top of `expectedLatestVersionId`. The call never waits for the malware scan (a client's
+     * `scanWaitSeconds` is not passed on): the answer shows the file pending until its scan released it, the screen
+     * reads its state again; a refusal reaches the owner afterwards through the feed. A newer version meanwhile is a
+     * conflict.
      *
      * @throws Exception
      */
@@ -511,7 +513,8 @@ trait CloudDriveControllerTrait
         $fileWrite = $requestDto->fileWrite ?? [];
         $fileWrite['origin'] = $this->findOriginOfPersonUpload(isset($fileWrite['origin']) && is_string($fileWrite['origin']) ? $fileWrite['origin'] : null);
         $requestDto->fileWrite = $fileWrite;
-        $responseDto = $this->forwardDriveNodeRequest('POST', '/uploads/' . $requestDto->driveBlobId . '/complete', $requestDto, true, ['agentConversationId']);
+        // the scan is asynchronous on every path into the drive: a browser's upload never waits for it inside the call
+        $responseDto = $this->forwardDriveNodeRequest('POST', '/uploads/' . $requestDto->driveBlobId . '/complete', $requestDto, true, ['agentConversationId', 'scanWaitSeconds']);
         // the file is open beside an agent conversation: its next turn learns that a person wrote a version
         if ($requestDto->agentConversationId !== null && !$responseDto->isConflict && DriveAgentConversationNotesService::isAvailable()) {
             /** @var DriveAgentConversationNotesService $driveAgentConversationNotesService */

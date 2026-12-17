@@ -196,7 +196,9 @@ folder's audience (`requiresOwnerConsent` without `hasOwnerConsent` → `needsOw
 `maxImportBytes` (50 MB) and the space's largest file, a decoded picture (metadata stripped) by `maxImportSourcePixels`
 (`getMaxImportSourcePixels()`, default 50 megapixels) from the facts before the read; metadata stripped when the rule says so
 (`adaptNameAndTypeToBytes()`); then an upload into the service with the import fields (`DriveFileWriteFields`), origin
-`IMPORT`, event `IMPORTED`, the service's scan inside the call for at most `scanWaitSeconds` (20). Same bytes =
+`IMPORT`, event `IMPORTED`; the scan runs after the call (no wait, `DriveImportOptions::$scanWaitSeconds` is ignored,
+the file is PENDING until released; a copy from a connected drive may claim its provider's verdict,
+`DriveImportOptions::$providerMalwareScanMaxBytes`). Same bytes =
 `isUnchanged`. One refused file never stops the others. `findImportRefusals()` runs only the checks before the bytes;
 `importFileContentOfOrigin()` takes bytes the caller holds.
 
@@ -206,7 +208,7 @@ folder's audience (`requiresOwnerConsent` without `hasOwnerConsent` → `needsOw
 | the flow rule refuses the file (a PERSONAL file into a shared space under Core's audience rule `decideFileFlowWithinItsAudience()`; Core's default allows it from ddd 3.55.0) | a refused line with the rule's reason |
 | the rule asks for consent, no `hasOwnerConsent` | `needsOwnerConsent = true`, a refused line |
 | the space is read-only for the caller | `ForbiddenException` for the whole call |
-| the scan blocks the copy | a refused line ("copied to …, but the drive did not release its content") |
+| the scan blocks the copy | known only afterwards: the feed's `BLOCKED` reaches the writing agent and the host's `DriveRefusedFileListener` (a refused line only when the service decided in the call) |
 
 ## Connected drives (with AgentConnections) — short
 

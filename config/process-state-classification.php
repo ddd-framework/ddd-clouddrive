@@ -75,6 +75,7 @@ return [
         'DDD\Domain\CloudDrive\Services\DriveSpaceTransfersService->$listeners' => 'the tagged listener services the container injects, no data',
         'DDD\Domain\CloudDrive\Services\DriveWorkingCopyListenersService->$listeners' => 'the tagged listener services the container injects, no data',
         'DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService->$transferListeners' => 'the tagged listener services the container injects, no data',
+        'DDD\Domain\CloudDrive\Services\Feed\DriveFeedConsumerService->$refusedFileListeners' => 'the tagged listener services the container injects, no data',
         'DDD\Domain\CloudDrive\MessageHandlers\Anchors\RefreshDriveSpaceTitlesMessage::$messageHandler' => 'the handler class of the message, constant',
         'DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage::$name' => 'the package name, constant',
         'DDD\Presentation\Mcp\Client\CloudDrive\CloudDriveManagementMCPPackage::$description' => 'the package description, constant',

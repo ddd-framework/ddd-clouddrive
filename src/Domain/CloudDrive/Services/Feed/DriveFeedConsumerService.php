@@ -10,6 +10,9 @@ use DDD\Domain\CloudDrive\Entities\Feed\DriveFeedConsumeResult;
 use DDD\Domain\CloudDrive\Entities\Feed\DriveFeedConsumerCursor;
 use DDD\Domain\CloudDrive\Entities\Feed\DriveFeedConsumerCursors;
 use DDD\Domain\CloudDrive\Entities\Feed\DriveFeedEventUnit;
+use DDD\Domain\CloudDrive\Entities\Feed\DriveRefusedFile;
+use DDD\Domain\CloudDrive\Entities\Changes\DriveChangeEvent;
+use DDD\Domain\CloudDrive\Entities\Versions\DriveFileVersionState;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodes;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
@@ -21,6 +24,8 @@ use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodeLifecycleListenersService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransferListener;
+use DDD\Domain\CloudDrive\Services\DriveRefusedFileListener;
+use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\Outbox\DriveHostTransactionsService;
 use DDD\Domain\CloudDrive\Services\Outbox\DriveOutboxService;
 use DDD\Domain\CloudDrive\Services\Remote\DriveServiceClient;
@@ -98,6 +103,18 @@ class DriveFeedConsumerService extends EntitiesService
         iterable $transferListeners
     ): void {
         $this->transferListeners = $transferListeners;
+    }
+
+    /** @var iterable<DriveRefusedFileListener> */
+    protected iterable $refusedFileListeners = [];
+
+    /** @param iterable<DriveRefusedFileListener> $refusedFileListeners */
+    #[Required]
+    public function setRefusedFileListeners(
+        #[AutowireIterator(DriveRefusedFileListener::TAG)]
+        iterable $refusedFileListeners
+    ): void {
+        $this->refusedFileListeners = $refusedFileListeners;
     }
 
     /**
@@ -198,6 +215,8 @@ class DriveFeedConsumerService extends EntitiesService
         // before the page's transaction: a version the scan locked is noted in the conversations that wrote it (once
         // each, a repeated page notes nothing new; never fails the page)
         $this->noteLockedVersionsOfEvents($events);
+        // the same events to the host's listeners, which tell the owner (the scan runs after every write)
+        $this->reportRefusedFilesOfEvents($events);
         $cursorRow ??= DriveFeedConsumerCursor::newInstance();
         $cursorRow->consumerName = $consumerName;
         $cursorRow->epoch = $epochBefore ?? $pageEpoch;
@@ -226,6 +245,74 @@ class DriveFeedConsumerService extends EntitiesService
         } catch (Throwable $noteFailure) {
             DDDService::instance()->getLogger()->warning('[CloudDrive] the locked versions of a feed page were not noted', ['reason' => $noteFailure->getMessage()]);
         }
+    }
+
+    /**
+     * The `BLOCKED` events of the page to the host's {@see DriveRefusedFileListener}s (they tell the owner): one D5
+     * read of the versions' states for the page, then each listener per refused file. Nothing without a listener. Never
+     * throws: a listener's failure goes to the issue log and the page goes on (a repeated page reports again).
+     *
+     * @param stdClass[] $events
+     */
+    protected function reportRefusedFilesOfEvents(array $events): void
+    {
+        $blockedEvents = [];
+        foreach ($events as $event) {
+            if ((string)($event->eventType ?? '') === DriveChangeEvent::EVENT_BLOCKED && (int)($event->driveFileVersionId ?? 0) > 0) {
+                $blockedEvents[] = $event;
+            }
+        }
+        $refusedFileListeners = is_array($this->refusedFileListeners) ? $this->refusedFileListeners : iterator_to_array($this->refusedFileListeners, false);
+        if ($blockedEvents === [] || $refusedFileListeners === []) {
+            return;
+        }
+        try {
+            $driveFileVersionStates = $this->getDriveCallContextsService()->runWithContext(
+                DriveCallContext::forSystem(static::SYSTEM_JOB),
+                $this->getDriveVersionsService()->findVersionStates(...),
+                array_map(static fn (stdClass $event): int => (int)$event->driveFileVersionId, $blockedEvents)
+            );
+        } catch (Throwable $readFailure) {
+            DDDService::instance()->getLogger()->warning('[CloudDrive] the states of refused versions were not read; reported without their reason', ['reason' => $readFailure->getMessage()]);
+            $driveFileVersionStates = null;
+        }
+        foreach ($blockedEvents as $event) {
+            $driveRefusedFile = static::buildRefusedFile($event, $driveFileVersionStates?->findByVersionId((int)$event->driveFileVersionId));
+            foreach ($refusedFileListeners as $driveRefusedFileListener) {
+                try {
+                    $driveRefusedFileListener->onFileRefused($driveRefusedFile);
+                } catch (Throwable $listenerFailure) {
+                    $exceptionDetails = null;
+                    $this->getIssuesLogService()->logThrowable(
+                        new InternalErrorException(sprintf('A refused-file listener (%s) failed for version %d: %s', $driveRefusedFileListener::class, $driveRefusedFile->driveFileVersionId, DriveServiceClient::removeUrlsFromMessage($listenerFailure->getMessage())), $exceptionDetails, $listenerFailure),
+                        LogLevel::ERROR,
+                        ['driveFileVersionId' => $driveRefusedFile->driveFileVersionId, 'listener' => $driveRefusedFileListener::class],
+                        false,
+                        IssuesLogService::LOG_MESSAGE_SECTION_CLI
+                    );
+                }
+            }
+        }
+    }
+
+    /** A refused file from a `BLOCKED` event and its version's state (null when the state could not be read) */
+    public static function buildRefusedFile(stdClass $event, ?DriveFileVersionState $driveFileVersionState): DriveRefusedFile
+    {
+        $driveRefusedFile = new DriveRefusedFile();
+        $driveRefusedFile->driveSpaceId = (int)($event->driveSpaceId ?? 0);
+        $driveRefusedFile->driveNodeId = isset($event->driveNodeId) ? (int)$event->driveNodeId : null;
+        $driveRefusedFile->driveFileVersionId = (int)$event->driveFileVersionId;
+        $driveRefusedFile->path = isset($event->path) ? (string)$event->path : null;
+        $driveRefusedFile->authorPrincipalKey = isset($event->actorPrincipalKey) ? (string)$event->actorPrincipalKey : null;
+        $driveFileVersion = $driveFileVersionState !== null && isset($driveFileVersionState->driveFileVersion) ? $driveFileVersionState->driveFileVersion : null;
+        if ($driveFileVersion !== null) {
+            $driveRefusedFile->versionNumber = isset($driveFileVersion->versionNumber) ? (int)$driveFileVersion->versionNumber : null;
+            $driveRefusedFile->authorPrincipalKey = $driveFileVersion->authorPrincipalKey ?? $driveRefusedFile->authorPrincipalKey;
+            $driveRefusedFile->onBehalfOfPrincipalKey = $driveFileVersion->onBehalfOfPrincipalKey ?? null;
+            $driveRefusedFile->origin = $driveFileVersion->origin ?? null;
+        }
+        $driveRefusedFile->reasonCode = $driveFileVersionState?->blobStateReasonCode;
+        return $driveRefusedFile;
     }
 
     /** J1 as SYSTEM: the page after `$cursor` (null: from the start), with the stored epoch (null: none yet) */
@@ -626,6 +713,13 @@ class DriveFeedConsumerService extends EntitiesService
         /** @var DriveCallContextsService $driveCallContextsService */
         $driveCallContextsService = DDDService::instance()->getService(DriveCallContextsService::class);
         return $driveCallContextsService;
+    }
+
+    protected function getDriveVersionsService(): DriveVersionsService
+    {
+        /** @var DriveVersionsService $driveVersionsService */
+        $driveVersionsService = DDDService::instance()->getService(DriveVersionsService::class);
+        return $driveVersionsService;
     }
 
     protected function getDriveHostTransactionsService(): DriveHostTransactionsService

@@ -370,6 +370,8 @@ class DriveVersionsService extends EntitiesService
             'fileWrite' => $driveFileWriteFields?->toRequestArray(),
             'scanWaitSeconds' => $scanWaitSeconds,
             'expiresAt' => $expiresAt?->format(DATE_ATOM),
+            // a copy from a connected drive whose provider checks files: the service decides it at the ingest
+            'providerMalwareScanMaxBytes' => $driveFileWriteFields?->providerMalwareScanMaxBytes,
         ]);
         $driveServiceResponse = $this->writeToService('POST', '/uploads/' . $driveBlobId . '/complete', $body);
         return $this->buildWriteResult($driveServiceResponse, $expectedLatestVersionId);

@@ -167,7 +167,9 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, S
         if ($driveSpace === null) {
             return AgentStoredFile::refused('the agent space has no drive to keep the file in');
         }
-        // the write holds a slot only for its calls; the scan is waited for after it, outside the slot
+        // the write holds a slot only for its calls; the scan runs after the write and nothing waits for it (a tool's
+        // `scanWaitSeconds` is ignored): the file is `scan pending` until the drive released it, a refusal reaches the
+        // agent's conversation and the owner later through the feed
         $writtenFileToStore = clone $agentFileToStore;
         $writtenFileToStore->scanWaitSeconds = 0;
         $driveAgentFileSinkWriteSlot = $this->acquireWriteSlot();
@@ -178,9 +180,6 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, S
             $this->releaseWriteSlot($driveAgentFileSinkWriteSlot);
         }
         $agentStoredFile = $driveAgentFileSinkWrite->agentStoredFile;
-        if ($agentStoredFile->state === AgentStoredFile::STATE_SCAN_PENDING && $agentFileToStore->scanWaitSeconds > 0 && $agentStoredFile->path !== null) {
-            $agentStoredFile = $this->runInSinkContext($agentFileSinkContext, $this->waitForScanOfStoredFile(...), $driveSpace, $agentStoredFile, $agentFileToStore->scanWaitSeconds, $driveAgentFileSinkWrite->writtenNode);
-        }
         if ($agentStoredFile->isWritten()) {
             $this->runInSinkContext($agentFileSinkContext, $this->requestPullOfWorkingCopy(...), $driveSpace, $agentFileSinkContext);
         }
@@ -209,7 +208,8 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, S
     }
 
     /**
-     * Waits up to `$scanWaitSeconds` for the drive's scan of a written file, outside the write slot: short reads of the
+     * No longer called: the sink never waits for the scan (kept for subclasses that call it). Waits up to
+     * `$scanWaitSeconds` for the drive's scan of a written file, outside the write slot: short reads of the
      * newest version's blob, the first after {@see FIRST_SCAN_POLL_MILLISECONDS}, each pause twice the one before up to
      * {@see SCAN_POLL_MILLISECONDS} (100, 200, 400, 800, 1000, 1000 … ms; the last one cut at the wait's end), a busy
      * drive read again at the next look; the state of the last read (still pending after the wait). The written node
@@ -595,8 +595,7 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, S
             $fileName,
             $agentFileToStore->comment !== null ? mb_substr($agentFileToStore->comment, 0, static::MAX_COMMENT_CHARACTERS) : null,
             null,
-            ['origin' => DriveNode::ORIGIN_AGENT, 'isContentUntrusted' => $agentFileToStore->isContentUntrusted],
-            $agentFileToStore->scanWaitSeconds > 0 ? $agentFileToStore->scanWaitSeconds : null
+            ['origin' => DriveNode::ORIGIN_AGENT, 'isContentUntrusted' => $agentFileToStore->isContentUntrusted]
         );
     }
 

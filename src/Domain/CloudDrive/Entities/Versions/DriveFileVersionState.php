@@ -23,6 +23,13 @@ class DriveFileVersionState extends ValueObject
     /** @var string|null Why the blob is in its state (`SCAN_INFECTED`, `TYPE_POLICY` …) */
     public ?string $blobStateReasonCode = null;
 
+    /**
+     * @var string|null Which verdict released the blob: `OWN_SCAN` (the drive's malware scan), `PROVIDER` (the
+     *     provider's check of a copy from a connected drive), null (not released, released without a verdict, or a
+     *     drive service before the field)
+     */
+    public ?string $scanVerdictOrigin = null;
+
     /** @var DateTime|null When the blob was created */
     public ?DateTime $blobCreatedAt = null;
 

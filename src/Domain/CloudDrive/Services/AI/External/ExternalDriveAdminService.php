@@ -78,7 +78,6 @@ use DDD\Domain\CloudDrive\Exceptions\DriveExternalContentNotReleasedException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalNotFoundAtProviderException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalProviderUnavailableException;
 use DDD\Domain\CloudDrive\Exceptions\DriveExternalSpaceUnavailableException;
-use DDD\Domain\CloudDrive\Exceptions\DriveServiceNotFoundException;
 use DDD\Domain\CloudDrive\Exceptions\DriveUnsafeNodeNameException;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpaceQuota;
 use DDD\Domain\CloudDrive\Entities\Uploads\DriveTransferSettings;
@@ -105,6 +104,9 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageUploadedPart;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Untrusted\RasterImageDecoder;
+use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
+use finfo;
 use DDD\Infrastructure\Services\Service;
 use Throwable;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
@@ -2803,11 +2805,15 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
     // ── copy into our own drive ─────────────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Copies one external file into a folder of one of OUR spaces ("In Drive kopieren"): the bytes are materialised
-     * through the gate (reach, roots, intake, released), then written by the drive's import
-     * ({@see DriveImportsService::importFileContentOfOrigin()}: the caller's write right on the target space, the flow
-     * rule, the origin in the version comment and the history, ingest and scan). A Google Doc or Slides is copied as
-     * its markdown view, a Sheet as CSV. No file source `external` exists: the reference only labels the origin.
+     * Copies one external file into a folder of one of OUR spaces ("In Drive kopieren"): the bytes are fetched through
+     * the gate (reach, roots; {@see ExternalDriveContentService::fetchContentForCopy()}), then written by the drive's
+     * import ({@see DriveImportsService::importFileContentOfOrigin()}: the caller's write right on the target space, the
+     * flow rule, the origin in the version comment and the history). The copy's ingest runs after the call: nothing
+     * waits for a scan, the file is PENDING until it is released. A provider that checks files for malware itself
+     * (declared by its adapter, {@see ExternalDriveProviderMalwareScansService}) stands for our scan within its limit
+     * and for anything but an archive: the write claims its verdict and the drive service decides. A Google Doc or
+     * Slides is copied as its markdown view, a Sheet as CSV. No file source `external` exists: the reference only
+     * labels the origin.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -2841,27 +2847,30 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         bool $hasOwnerConsent
     ): DriveImportResult {
         $driveExternalItemId = (int)$driveExternalItem->id;
-        $driveExternalRendition = $this->getContentService()->materialize($driveSpace, $driveReach, $driveExternalItem, $accountId);
-        $driveExternalItem = $this->requireItem($driveExternalItemId);
-        $driveBlob = $this->requireReleasedBlob($driveExternalRendition);
+        $format = ExternalDriveContentService::findViewFormat($driveExternalItem);
         $driveImportsService = $this->getDriveImportsService();
         $maxBytes = min($driveImportsService->getMaxImportBytes(), $targetDriveSpace->getEffectiveMaxFileSizeBytes());
-        if ((int)$driveBlob->sizeBytes > $maxBytes) {
-            throw new BadRequestException(sprintf('"%s" has %d MB; a copy into the drive takes files up to %d MB.', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName), (int)ceil((int)$driveBlob->sizeBytes / 1048576), intdiv($maxBytes, 1048576)));
+        $providerSizeBytes = !$driveExternalItem->isNativeDocument() && ($driveExternalItem->sizeBytes ?? null) !== null ? (int)$driveExternalItem->sizeBytes : null;
+        if ($providerSizeBytes !== null && $providerSizeBytes > $maxBytes) {
+            // refused by the provider's size before a byte is fetched
+            throw $this->buildCopyTooLargeRefusal($driveExternalItem, $providerSizeBytes, $maxBytes);
         }
-        try {
-            // K12: the released bytes, at most what the import takes; the drive's import writes them (F1, F3, F5)
-            $content = $this->getExternalDriveBlobsService()->readBlobContent((int)$driveBlob->id, $maxBytes);
-        } catch (DriveServiceNotFoundException) {
-            throw new NotFoundException(sprintf('The stored content of "%s" is missing.', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName)));
+        // the bytes from the provider through the gate (reach, roots); no intake of the connected drive's space and no
+        // wait for a scan: the copy's own ingest decides them after this call
+        $driveDownload = $this->getContentService()->fetchContentForCopy($driveSpace, $driveReach, $driveExternalItem, $format, $accountId);
+        $driveExternalItem = $this->requireItem($driveExternalItemId);
+        $content = $driveDownload->content;
+        if (strlen($content) > $maxBytes) {
+            throw $this->buildCopyTooLargeRefusal($driveExternalItem, strlen($content), $maxBytes);
         }
         $fileFacts = new FileFacts();
         $fileFacts->fileReference = new FileReference(static::ORIGIN_SOURCE_NAME, (string)(int)$driveExternalItem->id);
-        $fileFacts->name = $driveExternalRendition->format === DriveExternalRendition::FORMAT_ORIGINAL ? (string)$driveExternalItem->displayName : (string)$driveExternalRendition->fileName;
-        $fileFacts->contentType = $driveBlob->contentType;
-        $fileFacts->family = FileFamily::fromContentType($driveBlob->contentType, $fileFacts->name);
-        $fileFacts->sizeBytes = (int)$driveBlob->sizeBytes;
-        $fileFacts->sha256 = $driveBlob->sha256;
+        $fileFacts->name = $format === DriveExternalRendition::FORMAT_ORIGINAL ? (string)$driveExternalItem->displayName : (string)$driveExternalItem->filesystemName;
+        // the type from the bytes (a picture, a PDF …); the provider's type only where the bytes name none
+        $fileFacts->contentType = static::measureContentTypeOfCopy($content, $driveDownload->contentType);
+        $fileFacts->family = FileFamily::fromContentType($fileFacts->contentType, $fileFacts->name);
+        $fileFacts->sizeBytes = strlen($content);
+        $fileFacts->sha256 = hash('sha256', $content);
         // who reads the file where it lies is the connection's reach, a closed circle: never PUBLIC, never SHARED
         $fileFacts->audience = FileAudience::INTERNAL;
         $fileFacts->isContentUntrusted = true;
@@ -2871,7 +2880,53 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         // the copy's typed origin on its version: the connection and its provider as a snapshot (outlives the connection)
         $driveImportOptions->importAgentConnectionId = (int)$driveReach->agentConnection->id;
         $driveImportOptions->importProvider = (string)$driveReach->agentConnection->provider;
+        // the provider's malware check stands for ours when its adapter declares one and the copy fits it (the drive
+        // service decides it again at the ingest); else our scan runs after the call
+        $driveImportOptions->providerMalwareScanMaxBytes = $this->getProviderMalwareScansService()->findProviderMalwareScanMaxBytesOfCopy(
+            $driveReach->driveAdapter,
+            $providerSizeBytes,
+            strlen($content),
+            $fileFacts->name,
+            $fileFacts->contentType,
+            $driveExternalItem->isNativeDocument()
+        );
         return $driveImportsService->importFileContentOfOrigin(FileContent::fromFactsAndContent($fileFacts, $content), $targetDriveSpace, $targetFolderPath, $driveImportOptions);
+    }
+
+    /** The refusal of a copy larger than the import or the target space takes */
+    protected function buildCopyTooLargeRefusal(DriveExternalItem $driveExternalItem, int $sizeBytes, int $maxBytes): BadRequestException
+    {
+        return new BadRequestException(sprintf('"%s" has %d MB; a copy into the drive takes files up to %d MB.', DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->displayName), (int)ceil($sizeBytes / 1048576), intdiv($maxBytes, 1048576)));
+    }
+
+    /**
+     * The type of a copy's bytes: a raster picture by its magic bytes, else what libmagic reads, else the provider's
+     * type (bytes libmagic cannot name). The drive service measures it again at the ingest; this decides the flow
+     * rule's family and the metadata strip of a picture.
+     */
+    public static function measureContentTypeOfCopy(string $content, ?string $providerContentType): ?string
+    {
+        $rasterMimeType = RasterImageDecoder::detectMimeType($content);
+        if ($rasterMimeType !== null) {
+            return $rasterMimeType;
+        }
+        $sniffedContentType = class_exists(finfo::class) ? (new finfo(FILEINFO_MIME_TYPE))->buffer($content) : false;
+        $sniffedContentType = is_string($sniffedContentType) ? UntrustedContentHeaders::normalizeContentType($sniffedContentType) : '';
+        if ($sniffedContentType !== '' && $sniffedContentType !== UntrustedContentHeaders::OPAQUE_CONTENT_TYPE && $sniffedContentType !== 'text/plain') {
+            return $sniffedContentType;
+        }
+        $providerContentType = UntrustedContentHeaders::normalizeContentType($providerContentType);
+        if ($sniffedContentType === 'text/plain' && str_starts_with($providerContentType, 'text/')) {
+            return $providerContentType;
+        }
+        return $sniffedContentType !== '' ? $sniffedContentType : ($providerContentType !== '' ? $providerContentType : null);
+    }
+
+    protected function getProviderMalwareScansService(): ExternalDriveProviderMalwareScansService
+    {
+        /** @var ExternalDriveProviderMalwareScansService $externalDriveProviderMalwareScansService */
+        $externalDriveProviderMalwareScansService = DDDService::instance()->getService(ExternalDriveProviderMalwareScansService::class);
+        return $externalDriveProviderMalwareScansService;
     }
 
     /** Where a copy came from, for the version comment and the history: the connection, the space and the item */

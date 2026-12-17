@@ -206,10 +206,33 @@ folder`, the size and missing-content refusals of a copy into our spaces) write 
 
 ## Copy into our spaces
 
-`copyToDrive` (`ExternalDriveAdminService::copyItemToDrive()`): the caller's write right on the target space, then
-the drive's import (`DriveImportsService::importFileContentOfOrigin()`: flow rule, origin, scan). A refusal is a 400
-with the refused line; a rule that asks for consent answers `needsOwnerConsent` and `refusalReason`, and the client
-repeats with `hasOwnerConsent`. The copy keeps its typed origin ([copy-origin.md](copy-origin.md)).
+`copyToDrive` (`ExternalDriveAdminService::copyItemToDrive()`): the caller's write right on the target space, the
+bytes fetched from the provider through the gate (`ExternalDriveContentService::fetchContentForCopy()`: reach, roots;
+no intake of the connected drive's space), type and SHA-256 measured from them
+(`ExternalDriveAdminService::measureContentTypeOfCopy()`), then the drive's import
+(`DriveImportsService::importFileContentOfOrigin()`: flow rule, origin). Nothing waits for a scan: the copy answers at
+once, its file PENDING until the drive's ingest released it; a refusal reaches the owner and the agent later through
+the feed. A refusal of the copy itself is a 400 with the refused line; a rule that asks for consent answers
+`needsOwnerConsent` and `refusalReason`, and the client repeats with `hasOwnerConsent`. The copy keeps its typed origin
+([copy-origin.md](copy-origin.md)).
+
+**The provider's verdict instead of our scan** (default, no host switch; drive service with L2
+`providerScanVerdictEnabled`, an older one scans every copy): a provider adapter that declares its own malware check
+(`DriveProviderMalwareScanDeclaringAdapterInterface::findProviderMalwareScan()` → `DriveProviderMalwareScan`:
+`maxFileBytes`, `isDownloadedWithoutAbuseAcknowledgement`, `areNativeDocumentExportsChecked`; for ddd-agents' Google
+adapter, which cannot carry the interface yet, `ExternalDriveProviderMalwareScansService::DECLARATIONS_BY_ADAPTER_CLASS`:
+100 MB, exact class) makes the copy claim it (`DriveImportOptions::$providerMalwareScanMaxBytes` → F5
+`providerMalwareScanMaxBytes`, `DriveFileWrite::$providerMalwareScanMaxBytes`, `DriveFileWriteFields::$providerMalwareScanMaxBytes`).
+`ExternalDriveProviderMalwareScansService::findProviderMalwareScanMaxBytesOfCopy()` claims only when the provider's
+size AND the bytes read are within the smaller of the declaration and the service's
+`providerScanVerdictMaxFileBytes`, the file is no archive by name or type (`ExternalDriveProviderMalwareScansService::isArchiveFile()`),
+and the declaration holds (`DriveProviderMalwareScan::isValid()`: a declaration whose downloads may send
+`acknowledgeAbuse` is none, logged). Google's exports of native documents count as checked. An adapter without a
+declaration (FAKE in evaluations, a provider added later, a subclass of the Google adapter) gets no exemption. The
+service decides again from the bytes (size, archive) and releases with `scanVerdictOrigin` `PROVIDER`
+(`DriveFileVersionState::$scanVerdictOrigin`, `DriveImportedFile::$isProviderMalwareScanClaimed`). The type policy
+runs for every file. This package's tests assert on the Google adapter's requests that no download sends
+`acknowledgeAbuse`.
 
 ## Copy from our spaces into a connected drive
 
@@ -332,7 +355,7 @@ names both codes from 2.24.0; admin-ui 0.25.2 shows its waiting box).
 The screen reaches an unreleased blob only through these two routes: connected-drive items have no thumbnail or
 preview-picture route (the drawer previews a picture or PDF through the content route `INLINE`, an Office or native
 document through the rendition route). The ZIP skips a file still in its scan with its sentence (`EXPORT_FAILED`), a
-copy into our spaces refuses it with `SCAN_PENDING` and `retryAfterSeconds`; both are actions, not views that wait.
+copy into our spaces fetches its own bytes from the provider and waits for nothing (above); both are actions, not views that wait.
 
 `DriveExternalContentNotReleasedException` carries the refusal shape (`reasonCode`, `agentConnectionId`,
 `driveSpaceId`, `driveExternalItemId`) plus `stateReasonCode` (the blob's `DriveBlob::STATE_REASON_CODES`) and
