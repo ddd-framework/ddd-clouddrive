@@ -205,9 +205,10 @@ What the client handles:
   `CloudDriveBrowserFileSinkService::describeFindingOfBlob()` says "malware"); code reads the code only.
 - **Rescans are queued:** D3 answers once the scan is queued as an ingest job; a PENDING answer (or `isQueued` true
   beside a state the job has not changed yet) is PENDING for the caller (`DriveBlob::findStateOfRescanAnswer()`), so
-  `rescanDriveFileVersion` says the scan runs again and the result comes later, never "failed again". The ingest of a
-  connected drive's upload waits at most `scanWaitSeconds`; a scan still queued then refuses the upload as "did not end
-  within the wait" (upload again).
+  `rescanDriveFileVersion` says the scan runs again and the result comes later, never "failed again". The intake of an upload
+  INTO a connected drive (our scan before the bytes go to the provider) still waits at most `scanWaitSeconds`; a scan
+  still queued then refuses the upload as "did not end within the wait" (upload again). Every write into our drive
+  answers before its scan (PENDING until released).
 - **Tokens stay opaque:** delivery, upload and working-copy tokens the service mints (per tenant, with its claim `tn`)
   are passed through unread; the host's own content URLs are its purpose JWTs as before. The sandbox's transfer
   proxy reaches the working-copy routes with a credential of kind `TRANSFER` of the same tenant (broker tenant file,
@@ -744,7 +745,8 @@ never stops the others; the space's working copies are asked to pull.
 
 `findImportRefusals()` runs only the checks before the bytes; `importFileContentOfOrigin()` imports bytes the caller
 already holds (the copy from a connected drive). Types: `DriveImportOptions` (`hasOwnerConsent`, `isOwnDrive`,
-`workingCopyKey`, `scanWaitSeconds`, `importAgentConnectionId`, `importProvider`), `DriveImportResult`
+`workingCopyKey`, `scanWaitSeconds` (ignored: an import never waits for the scan), `importAgentConnectionId`,
+`importProvider`, `providerMalwareScanMaxBytes`), `DriveImportResult`
 (`importedFiles`, `refusedLines`, `refusedFileReferences`, `needsOwnerConsent`), `DriveImportedFile`
 (`sourceFileReference`, `driveNode`, `path`, `isUnchanged`, `isMetadataRemoved`, `contentState`).
 

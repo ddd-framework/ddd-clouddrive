@@ -500,11 +500,11 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
 
     /**
      * One file of a connected drive copied into our drive ({@see ExternalDriveAgentStoreService::copyItemIntoDrive()}:
-     * the provider's download, the intake, the import) inside one of the host's write slots
+     * the provider's download, the import; no intake of the connected drive's space) inside one of the host's write slots
      * ({@see CloudDriveAgentFileSinkService::acquireWriteSlot()}, `CloudDrive.settings.agentFileSink.maxConcurrentWrites`):
      * a background copy of ddd-agents runs several slices of files side by side, each in a process of its own, and the
-     * slots keep all of them together within the drive service's write budget. Without a slot limit the copy runs as
-     * before; the per-file flow (and the scan) is unchanged.
+     * slots keep all of them together within the drive service's write budget. Without a slot limit the copy runs
+     * without a slot; nothing waits for the scan (our scan after the call, or the provider's verdict).
      *
      * @throws NotFoundException|BadRequestException
      */

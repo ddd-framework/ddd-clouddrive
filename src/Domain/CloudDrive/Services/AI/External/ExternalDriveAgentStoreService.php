@@ -1064,7 +1064,8 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
 
     /**
      * An external file into a folder of one of OUR spaces for the agent: under the call's reach (roots, level, the
-     * gate's read), materialised and written by the drive's import (write right, flow rule, origin, scan).
+     * gate's read), fetched for the copy ({@see ExternalDriveContentService::fetchContentForCopy()}, no intake here) and
+     * written by the drive's import (write right, flow rule, origin; our scan after the call or the provider's verdict).
      *
      * @throws NotFoundException|ForbiddenException|BadRequestException
      */

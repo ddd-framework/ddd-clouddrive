@@ -9,8 +9,8 @@
   (`CloudDriveAgentDriveStoreService::copyExternalItemIntoDriveInWriteSlot()`, `CloudDrive.settings.agentFileSink.maxConcurrentWrites`,
   default 4; the slot is given back also after a refusal), so the slices together stay within the drive service's write
   budget; without a slot limit (0, or no cache that holds locks) nothing changes. The per-file flow and the scan are
-  unchanged. Where a large copy spends its time (two uploads, one download from the service and two scans per file):
-  skill reference `agent-part.md`, "External drives for the agent". **Hosts:** nothing to change.
+  unchanged by the slot (the entry below changes the flow and the scan). Where a large copy spends its time: skill
+  reference `agent-part.md`, "External drives for the agent". **Hosts:** nothing to change for the slot.
 
 - **feat(scan): the malware scan is asynchronous on every path into the drive, and a copy from a connected drive
   whose provider checks files itself is no longer scanned by the drive (security change).** No write waits for the
@@ -33,6 +33,16 @@
   every copy is scanned as before. This changes the earlier rule that a copy from a connected drive into our drive is
   always scanned. A copy of a connected-drive file now costs one provider download, one upload and at most one queued
   scan (the entry above named two uploads, a download from the service and two scans: the flow before this change).
+  **Pairing and rollout:** `mgamadeus/ddd-clouddrive-server` 3.21.0 first (it announces the verdict in L2), then this
+  release together with `mgamadeus/ddd-agents` 3.4.0. **Hosts:** to tell an owner about a file the scan refused after
+  the write, implement `DriveRefusedFileListener` (autoconfigured by its tag `clouddrive.refused_file_listener`,
+  `onFileRefused(DriveRefusedFile)`, at least once: key on the version id); without one, only the writing agent's
+  conversation hears of it. A client that sent `scanWaitSeconds` to the host's upload route gets PENDING at once and
+  shows "being checked". **Security note:** copies from a connected drive whose provider checks files (Google Drive,
+  up to 100 MB, no archive) skip our own scan; an audit finds them by D5 `scanVerdictOrigin` `PROVIDER` (server:
+  `stateReasonCode` `PROVIDER_SCANNED`). No setting turns it off; a host that wants our scan for every copy overrides
+  `ExternalDriveProviderMalwareScansService::findProviderMalwareScanOfAdapter()` to answer null (an adapter without
+  the declaration keeps our scan anyway).
 
 ## 2.27.0 (2026-12-17)
 

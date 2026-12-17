@@ -512,7 +512,7 @@ floor of the package since 0.18.0: Composer `conflict` `<0.46.0`):
   slices side by side, each a `saveDriveFiles()` call of its own process; each connected-drive file is copied inside
   one of the host's write slots (`CloudDriveAgentDriveStoreService::copyExternalItemIntoDriveInWriteSlot()`,
   `CloudDrive.settings.agentFileSink.maxConcurrentWrites`), so all slices together stay within the drive service's
-  write budget. The per-file flow and the scan are unchanged.
+  write budget. The slot changes nothing else of the per-file flow above.
 - `ExternalDriveAgentStoreService`: one mount per external space the acting account reaches (mount key
   `external/<space id>`, references `external/<mirror item id>`, `SPACE_KEY_PREFIX`). Every list and read checks the
   reach again and goes to the provider through `ExternalDriveContentService`.

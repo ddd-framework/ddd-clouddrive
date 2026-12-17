@@ -232,7 +232,9 @@ declaration (FAKE in evaluations, a provider added later, a subclass of the Goog
 service decides again from the bytes (size, archive) and releases with `scanVerdictOrigin` `PROVIDER`
 (`DriveFileVersionState::$scanVerdictOrigin`, `DriveImportedFile::$isProviderMalwareScanClaimed`). The type policy
 runs for every file. This package's tests assert on the Google adapter's requests that no download sends
-`acknowledgeAbuse`.
+`acknowledgeAbuse`. No setting switches the verdict off (security note for hosts: such copies skip our scan); a host that
+wants our scan for every copy overrides `ExternalDriveProviderMalwareScansService::findProviderMalwareScanOfAdapter()`
+to answer null.
 
 ## Copy from our spaces into a connected drive
 
@@ -307,7 +309,7 @@ failed (`FAILED`) or that is being purged is dropped and fetched once more
 |---|---|---|
 | content route (`requestContentGrant()` → `DriveExternalContentAnswer`: `DriveExternalContentAnswer::ready()` / `DriveExternalContentAnswer::scanPending()`) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (`ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS`, hook `getContentScanRetryAfterSeconds()`) | 400 `DriveExternalContentNotReleasedException` |
 | rendition route (`requestRendition()` → `DriveOfficeRendition`: `DriveOfficeRendition::scanPending()` sets `DriveOfficeRendition::$reasonCode` and `DriveOfficeRendition::$retryAfterSeconds`; 2.22.1) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook), `Retry-After` header; no conversion is asked for before the bytes are released | 400 `DriveExternalContentNotReleasedException` |
-| `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies) | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
+| `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies between two connections; a copy into our spaces passes no intake here, see "Copy into our spaces") | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
 
 The table holds for every file our scan checks. **Views without our scan** (setting
 `CloudDrive.settings.connectedDriveViewing.skipMalwareScan`, `ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING`,

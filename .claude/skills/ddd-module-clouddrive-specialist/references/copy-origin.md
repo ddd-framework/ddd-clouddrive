@@ -22,7 +22,7 @@ received values).
 `DriveImportsService` sends them with the upload's completion (the import fields of `DriveFileWriteFields`), from
 the source reference and from `DriveImportOptions`
 (`importAgentConnectionId`, `importProvider`, beside `hasOwnerConsent`, `isOwnDrive`, `workingCopyKey`,
-`scanWaitSeconds`). A caller that already holds the bytes uses
+`scanWaitSeconds` (ignored: the import never waits for the scan), `providerMalwareScanMaxBytes`). A caller that already holds the bytes uses
 `DriveImportsService::importFileContentOfOrigin(FileContent $fileContent, DriveSpace $driveSpace, string $folderPath,
 ?DriveImportOptions $driveImportOptions = null): DriveImportResult` (same checks as `importFiles()`: write right, flow
 rule, size, scan). **No backfill:** versions written before the fields existed have no origin.

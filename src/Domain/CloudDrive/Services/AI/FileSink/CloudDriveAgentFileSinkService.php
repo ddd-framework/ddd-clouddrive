@@ -48,7 +48,7 @@ use Throwable;
  *
  * Modelled on the browser's sink (`CloudDriveBrowserFileSinkService`): F1 reserve (content the space holds released
  * already is not sent again), F3 one PUT of the bytes (a tool's file is in memory), F5 complete with origin AGENT and
- * the file's untrusted flag, the drive's scan waited for inside the complete up to the file's `scanWaitSeconds`; then
+ * the file's untrusted flag and no scan wait (the file's `scanWaitSeconds` is ignored: `scan pending` until released); then
  * the description and the tags (C11). A failed send gives the upload up (F8). The AI mark is the file's bytes' own
  * (XMP the drive reads at the ingest, `DriveNode::$aiImageKind`); a picture that carries a provider's C2PA manifest
  * keeps it and is marked by its tags and version comment (the description holds only its subject).
@@ -64,8 +64,8 @@ use Throwable;
  * {@see DEFAULT_MAX_CONCURRENT_WRITES}; cache locks, across the host's processes), waiting up to `writeSlotWaitSeconds`
  * (default {@see DEFAULT_WRITE_SLOT_WAIT_SECONDS}) for one; after that wait, or without a cache that holds locks, it
  * writes without a slot (the client waits for a busy drive itself, `DriveServiceClient`). The slot covers only the
- * write's short calls (reserve, bytes, complete without a scan wait, tags): the scan is waited for afterwards, outside
- * the slot, by short reads of the blob's state ({@see waitForScanOfStoredFile()}), so a slot turns over in seconds.
+ * write's short calls (reserve, bytes, complete without a scan wait, tags), so a slot turns over in seconds; nothing
+ * waits for the scan afterwards either (a refusal reaches the agent's conversation and the owner through the feed).
  *
  * The sandbox: a written file marks the working copy of the context's workspace (else the space's newest) for a pull
  * ({@see requestPullOfWorkingCopy()}), so the shell's next call in the same turn has it (a build script that refers to
@@ -553,7 +553,7 @@ class CloudDriveAgentFileSinkService extends Service implements AgentFileSink, S
 
     /**
      * F1 reserve, F3 the bytes (unless the space holds them released already), F5 complete into the folder (created
-     * when missing) with origin AGENT, the scan waited for up to the file's `scanWaitSeconds`; the written node, null on
+     * when missing) with origin AGENT, no scan wait (the scan runs after the call); the written node, null on
      * a conflict
      *
      * @throws BadRequestException
