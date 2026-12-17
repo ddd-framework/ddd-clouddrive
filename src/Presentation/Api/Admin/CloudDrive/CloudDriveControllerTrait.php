@@ -38,6 +38,10 @@ use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCards;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Infrastructure\Services\AuthService;
+use DDD\Modules\CloudDrive\CloudDriveModule;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchQueryTranslation;
 use DDD\Domain\CloudDrive\Services\Search\DriveSearchQueryTranslationService;
 use DDD\Presentation\Api\Admin\CloudDrive\Dtos\DriveChangeEventsGetResponseDto;
@@ -567,8 +571,11 @@ trait CloudDriveControllerTrait
     }
 
     /**
-     * File cards for references (`drive/<id>`): facts and short-lived open, download and thumbnail URLs; the ones the
-     * viewer may not read are left out. The `DriveFiles` widget's renderer reads its cards here.
+     * File cards for references: `drive/<id>` of our drive (facts and short-lived open, download and thumbnail URLs,
+     * from the drive service) and `external/<id>` of a connected drive (facts, place, the provider's open link; read
+     * fresh at the provider under the viewer's reach — with `agentSpaceId` the release to that agent space). The ones
+     * the viewer may not read are left out; the cards come in the order asked. The `DriveFiles` widget's renderer
+     * reads its cards here.
      *
      * @throws Exception
      */
@@ -577,10 +584,47 @@ trait CloudDriveControllerTrait
     public function findDriveFileCards(DriveFileCardsRequestDto $requestDto): DriveFileCardsResponseDto
     {
         $this->prepareCloudDriveAction();
-        /** @var DriveFileCardsResponseDto $responseDto */
-        $responseDto = $this->forwardToDriveService('POST', '/cards', $requestDto, DriveFileCardsResponseDto::class);
-        $this->getDriveHostUrlsService()->applyToFileCards($responseDto->cards);
+        $references = [];
+        foreach ($requestDto->references as $reference) {
+            if (is_string($reference) && trim($reference) !== '') {
+                $references[] = trim($reference);
+            }
+        }
+        $externalReferences = array_values(preg_grep(DriveFileCards::EXTERNAL_REFERENCE_PATTERN, $references) ?: []);
+        $serviceReferences = array_values(array_diff($references, $externalReferences));
+        $driveFileCards = null;
+        if ($serviceReferences !== []) {
+            // the drive service answers the references of our drive; a connected drive's items are the host's own
+            $requestDto->references = $serviceReferences;
+            /** @var DriveFileCardsResponseDto $driveServiceResponseDto */
+            $driveServiceResponseDto = $this->forwardToDriveService('POST', '/cards', $requestDto, DriveFileCardsResponseDto::class, false, ['agentSpaceId']);
+            $this->getDriveHostUrlsService()->applyToFileCards($driveServiceResponseDto->cards);
+            $driveFileCards = $driveServiceResponseDto->cards;
+        }
+        $responseDto = new DriveFileCardsResponseDto();
+        $responseDto->cards = DriveFileCards::fromCardSetsInOrderOfReferences(
+            $references,
+            $driveFileCards,
+            $this->findExternalDriveFileCards($externalReferences, $requestDto->agentSpaceId)
+        );
         return $responseDto;
+    }
+
+    /**
+     * The cards of connected-drive references (`external/<id>`) for the signed-in account
+     * ({@see ExternalDriveAdminService::findFileCards()}); empty without ddd-agents' connections or a signed-in account.
+     *
+     * @param string[] $externalReferences
+     */
+    protected function findExternalDriveFileCards(array $externalReferences, ?int $agentSpaceId): DriveFileCards
+    {
+        $authAccount = AuthService::instance()->getAccount();
+        if ($externalReferences === [] || !class_exists(CloudDriveModule::AGENT_CONNECTIONS_CLASS) || $authAccount === null || !isset($authAccount->id)) {
+            return new DriveFileCards();
+        }
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        return $externalDriveAdminService->findFileCards($externalReferences, (int)$authAccount->id, $agentSpaceId);
     }
 
     /**

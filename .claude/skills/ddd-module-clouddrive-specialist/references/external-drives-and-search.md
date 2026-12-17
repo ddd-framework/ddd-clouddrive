@@ -228,6 +228,37 @@ place set to WRITE_WITH_APPROVAL asks nothing, but a place set to READ refuses i
 into a connected drive is `copyFiles` (`transferIntoMount()`), under the place's level. Web:
 `useCopyDriveNodesIntoExternalDriveMutation` (`DriveExternalCopyFromDriveArg`).
 
+## File cards of a connected drive's files (`POST /cards`)
+
+The `DriveFiles` card of a conversation names its files by reference; a connected drive's file is `external/<mirror
+item id>`. `CloudDriveControllerTrait::findDriveFileCards()` sends only the other references to the drive service
+(which knows `drive/<id>` alone) and answers `external/<id>` itself through `ExternalDriveAdminService::findFileCards()`
+(`CloudDriveControllerTrait::findExternalDriveFileCards()`, the signed-in account); the cards come in the order asked
+(`DriveFileCards::fromCardSetsInOrderOfReferences()`, pattern `DriveFileCards::EXTERNAL_REFERENCE_PATTERN`).
+
+- **Reach:** each item is read fresh at the provider and proved inside the released roots
+  (`ExternalDriveContentService::requireItemInsideRoots()`). With `DriveFileCardsRequestDto::$agentSpaceId` (the
+  widget's `agentSpaceId`, sent by the web cards source) the reach is the one of that agent space
+  (`ExternalDriveSpacesService::requireReachOfSpaceForPersonInAgentSpace()`: the account's own connection, or the
+  release to THAT space, of which the account must be a member): a folder restricted to agent spaces
+  (`restrictedToAgentSpaces`) is read under the release of the conversation's space, never under another one. Without
+  it the person's reach across the account's spaces. An item the viewer may not read, that left the roots or whose
+  provider refuses is left out like an unknown id; the reason goes to the log only.
+- **What the card carries** (`DriveFileCard`): name, path, type, size (none for a native document), modified date,
+  `hasPdfRendition`, `DriveFileCard::$placeLabel` (the space's title: connection and released folder),
+  `DriveFileCard::$providerName` (`Google Drive`), `DriveFileCard::$providerOpenLink` (the provider's link, only a plain
+  https URL of at most `ExternalDriveAdminService::MAX_PROVIDER_OPEN_LINK_LENGTH` characters:
+  `ExternalDriveAdminService::findSafeProviderOpenLink()`). At most `ExternalDriveAdminService::MAX_FILE_CARDS` (100)
+  references per read. Names are foreign: a control, text-direction or
+  invisible character is written `<U+XXXX>`. No content URL: the web cards source opens and downloads through
+  `POST …/external/items/{id}/content` (INLINE / DOWNLOAD, waiting while the scan runs), so the scan, the reach and the
+  revision are checked on every open. No thumbnail of a connected drive's file (the card shows the type tile).
+- **The agent:** `CloudDriveAgentDriveStoreService::findFileCards()` answers both kinds the same way (the conversation's
+  agent space as `$widgetSelfHydrationKey`); ddd-agents 3.3.0's `showFiles` reads these cards before it writes a file
+  widget and names a file without a card instead of claiming it shown.
+- Before this, every `external/<id>` of a card went to the drive service and came back unanswered: the card said
+  "no file to show" while the tool had reported the files as shown.
+
 ## The mirror and how it follows
 
 `ExternalDriveContentService` keeps a metadata mirror per space (`DriveExternalItems`: unique filesystem names per

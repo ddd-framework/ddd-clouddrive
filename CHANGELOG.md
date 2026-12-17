@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **fix(cards): file cards of a connected drive's files, with ddd-agents 3.3.0.** `POST /cards` sent every reference to
+  the drive service, which answers `drive/<id>` only: a `DriveFiles` card of `external/<id>` files (a connected Google
+  Drive) stayed empty ("no file to show") although `showFiles` had reported them as shown. Now
+  `CloudDriveControllerTrait::findDriveFileCards()` answers `external/<id>` through
+  `ExternalDriveAdminService::findFileCards()`: each item read fresh at the provider and proved inside the released
+  roots under the viewer's reach, with name, type, size, date, `DriveFileCard::$placeLabel`,
+  `DriveFileCard::$providerName` and the provider's https link `DriveFileCard::$providerOpenLink`
+  (`ExternalDriveAdminService::findSafeProviderOpenLink()`); unreadable items are left out like unknown ids. The request
+  takes the widget's agent space (`DriveFileCardsRequestDto::$agentSpaceId`): a folder restricted to agent spaces is read
+  under the release to the conversation's space (`ExternalDriveSpacesService::requireReachOfSpaceForPersonInAgentSpace()`).
+  `CloudDriveAgentDriveStoreService::findFileCards()` answers both kinds too (ddd-agents 3.3.0's `showFiles` checks
+  them before it writes a card). Web: the cards source sends `agentSpaceId`, opens a connected drive's file through
+  the external content route (waiting while the scan runs) instead of reading its cards again, passes place, provider
+  and link through, and gives it no drive screen link (it pointed at a node of the same number). **Hosts:** nothing to
+  change; with ddd-agents before 3.3.0 the cards show, without the place line and the "Open in Google Drive" button.
+
 - **feat(search): `findFiles` states the total of a place of ours, with ddd-agents 3.3.0.** The first page of a mount
   asks the drive service for its place counts (`placeCounts=true`, `CloudDriveAgentDriveFileFinderService::buildSearchPlan()`;
   a continued group of spaces asks too, a space's own continued page, the stem candidates and the quick search by name

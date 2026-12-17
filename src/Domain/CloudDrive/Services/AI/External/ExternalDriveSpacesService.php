@@ -364,6 +364,39 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
      */
     protected function requireReachOfSpaceThroughReach(DriveSpace $driveSpace, int $accountId, ?AgentToolCallProvenance $callProvenance, bool $isPersonRequest): AgentConnectionDriveReach
     {
+        $agentConnectionReach = $isPersonRequest
+            ? AgentConnectionReach::ofPerson((string)($this->findBindingOfSpace((int)$driveSpace->id)?->externalRootItemId ?? ''))
+            : AgentConnectionReach::ofCall($callProvenance);
+        return $this->requireReachOfSpaceWithConnectionReach($driveSpace, $accountId, $callProvenance, $agentConnectionReach, $isPersonRequest);
+    }
+
+    /**
+     * The reach of an EXTERNAL space for a person who views a file of a conversation of `$agentSpaceId` (a file card
+     * in that conversation, never a tool call): only the account's own connection or a release to THAT agent space —
+     * of which the account must be a member — whose roots hold the space's root count. A root restricted to agent
+     * spaces is so read under the release the conversation's space has, never under another space's.
+     *
+     * @throws ForbiddenException
+     */
+    public function requireReachOfSpaceForPersonInAgentSpace(DriveSpace $driveSpace, int $accountId, int $agentSpaceId): AgentConnectionDriveReach
+    {
+        $rootItemId = (string)($this->findBindingOfSpace((int)$driveSpace->id)?->externalRootItemId ?? '');
+        return $this->requireReachOfSpaceWithConnectionReach($driveSpace, $accountId, null, AgentConnectionReach::inSpace($agentSpaceId)->withDriveRoot($rootItemId), true);
+    }
+
+    /**
+     * The checks of every reach of an EXTERNAL space with the connection reach the caller chose: `$keepsReach` true (a
+     * person's request) keeps it on the drive reach, so every provider call built from it is checked with it.
+     *
+     * @throws ForbiddenException
+     */
+    protected function requireReachOfSpaceWithConnectionReach(
+        DriveSpace $driveSpace,
+        int $accountId,
+        ?AgentToolCallProvenance $callProvenance,
+        AgentConnectionReach $agentConnectionReach,
+        bool $keepsReach
+    ): AgentConnectionDriveReach {
         if (!AgentConnectionsConfiguration::current()->isEnabled()) {
             throw new ForbiddenException('External drives are not available.');
         }
@@ -377,9 +410,6 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
             throw new ForbiddenException('The drive connection of this space is not usable (disconnected, expired or paused).');
         }
         $this->syncRuleSpacesIfStale($agentConnection);
-        $agentConnectionReach = $isPersonRequest
-            ? AgentConnectionReach::ofPerson((string)$driveExternalSpace->externalRootItemId)
-            : AgentConnectionReach::ofCall($callProvenance);
         $allowedRootIds = $this->findAllowedRootIds($agentConnection, $accountId, $agentConnectionReach);
         if ($allowedRootIds === null) {
             throw new ForbiddenException('This external drive is not released for you here.');
@@ -397,7 +427,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         if ($agentConnectionAccess === null) {
             throw new ForbiddenException('This external drive is not released for you here.');
         }
-        return new AgentConnectionDriveReach($agentConnection, $agentConnectionAccess, $adapter, $adapter, $callProvenance, $isPersonRequest ? $agentConnectionReach : null);
+        return new AgentConnectionDriveReach($agentConnection, $agentConnectionAccess, $adapter, $adapter, $callProvenance, $keepsReach ? $agentConnectionReach : null);
     }
 
     /** The provider's root of an EXTERNAL space (null for a space of our own) */

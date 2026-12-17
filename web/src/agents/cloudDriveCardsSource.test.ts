@@ -9,6 +9,7 @@ import {
   CLOUD_DRIVE_CARDS_STORE_NOT_BOUND,
   type CreateCloudDriveCardsSourceOptions,
   createCloudDriveCardsSource,
+  externalItemIdOfReference,
   translateDriveCardState,
 } from './cloudDriveCardsSource.ts';
 import { buildDriveScreenHref, nodeIdOfDriveReference } from './driveScreenHref.ts';
@@ -22,8 +23,21 @@ const setup = (sourceOptions: Partial<CreateCloudDriveCardsSourceOptions> = {}) 
       requests.push(request);
       if (request.url === '/api/drive/cards') {
         const references = (request.body as { references: string[] }).references;
+        const externalCards = references
+          .filter(reference => reference.startsWith('external/'))
+          .map(reference => ({
+            reference,
+            driveSpaceId: 9,
+            name: 'Certificate.pdf',
+            path: '/Certificates/Certificate.pdf',
+            isFolder: false,
+            contentType: 'application/pdf',
+            placeLabel: 'Team drive · Certificates',
+            providerName: 'Google Drive',
+            providerOpenLink: 'https://drive.example/file/d/29/view',
+          }));
         const cards = references
-          .filter(reference => reference !== 'drive/404')
+          .filter(reference => reference !== 'drive/404' && !reference.startsWith('external/'))
           .map(reference => ({
             reference,
             driveSpaceId: 3,
@@ -38,7 +52,10 @@ const setup = (sourceOptions: Partial<CreateCloudDriveCardsSourceOptions> = {}) 
             state: reference === 'drive/7' ? 'pending scan' : null,
           }))
           .reverse();
-        return { data: { cards: { elements: cards } } };
+        return { data: { cards: { elements: [...cards, ...externalCards] } } };
+      }
+      if (request.url === '/api/drive/external/items/29/content') {
+        return { data: { state: 'READY', grant: { purpose: 'INLINE', url: 'https://host.example/external-content?token=t', fileName: 'Certificate.pdf' } } };
       }
       if (request.url.startsWith('/api/drive/nodes/')) {
         return { data: { grant: { purpose: 'DOWNLOAD', url: `https://store.example${request.url}`, fileName: 'file.pdf' } } };
@@ -232,5 +249,45 @@ describe('drive card state', () => {
     assert.equal(translateDriveCardState('blocked', { blocked: 'Gesperrt' }), 'Gesperrt');
     assert.equal(translateDriveCardState('written by a third party', {}, text => text.toUpperCase()), 'WRITTEN BY A THIRD PARTY');
     assert.equal(translateDriveCardState('archived', { blocked: 'Gesperrt' }, () => 'never'), 'archived');
+  });
+});
+
+describe('connected-drive cards', () => {
+  it('sends the block\'s agent space with the references and passes place, provider and provider link through', async () => {
+    const { store, source, requests } = setup();
+    source.bindDispatch(store.dispatch);
+    const cards = await source.readFileCards({ store: 'clouddrive', references: ['external/29', 'drive/2'], title: null, widgetSelfHydrationKey: 2 }, new AbortController().signal);
+    assert.deepEqual(requests.find(request => request.url === '/api/drive/cards')?.body, { references: ['external/29', 'drive/2'], agentSpaceId: 2 });
+    assert.deepEqual(cards.map(card => card.reference), ['external/29', 'drive/2']);
+    const certificate = cards[0] as (typeof cards)[number] & { placeLabel?: string; providerName?: string; providerOpenLink?: string };
+    assert.equal(certificate.placeLabel, 'Team drive · Certificates');
+    assert.equal(certificate.providerName, 'Google Drive');
+    assert.equal(certificate.providerOpenLink, 'https://drive.example/file/d/29/view');
+    assert.equal(source.buildDriveScreenHref?.(certificate), null, 'no drive screen link for a connected drive\'s file');
+  });
+
+  it('sends no agent space when the block names none', async () => {
+    const { store, source, requests } = setup();
+    source.bindDispatch(store.dispatch);
+    await source.readFileCards({ store: 'clouddrive', references: ['external/29'], title: null, widgetSelfHydrationKey: null }, new AbortController().signal);
+    assert.deepEqual(requests.find(request => request.url === '/api/drive/cards')?.body, { references: ['external/29'] });
+  });
+
+  it('opens a connected drive\'s file through the external content route, never by reading the cards again', async () => {
+    const { store, source, requests } = setup();
+    source.bindDispatch(store.dispatch);
+    const content = await source.readFileContent({ reference: 'external/29', name: 'Certificate.pdf' }, 'inline');
+    assert.equal(content.url, 'https://host.example/external-content?token=t');
+    const contentRequest = requests.find(request => request.url === '/api/drive/external/items/29/content');
+    assert.deepEqual(contentRequest?.body, { purpose: 'INLINE' });
+    assert.equal(requests.some(request => request.url === '/api/drive/cards'), false);
+  });
+
+  it('reads the item of a connected drive\'s reference', () => {
+    assert.equal(externalItemIdOfReference('external/412'), 412);
+    assert.equal(externalItemIdOfReference(' external/7 '), 7);
+    assert.equal(externalItemIdOfReference('drive/412'), null);
+    assert.equal(externalItemIdOfReference('external/0'), null);
+    assert.equal(externalItemIdOfReference('external/../1'), null);
   });
 });

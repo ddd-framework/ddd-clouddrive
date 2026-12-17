@@ -46,6 +46,8 @@ use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentDelivery;
 use DDD\Domain\CloudDrive\Entities\Content\DriveContentGrant;
 use DDD\Domain\CloudDrive\Entities\Content\DriveExternalContentToken;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCards;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalConnectionListItem;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentAnswer;
 use DDD\Domain\CloudDrive\Entities\External\DriveExternalContentDelivery;
@@ -133,6 +135,12 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
     public const int MAX_SEARCH_LIMIT = 100;
 
     public const int MAX_PATH_DEPTH = 60;
+
+    /** @var int The connected-drive references one file card read answers at most (as the drive's own cards) */
+    public const int MAX_FILE_CARDS = 100;
+
+    /** @var int The longest provider open link a card carries */
+    public const int MAX_PROVIDER_OPEN_LINK_LENGTH = 2048;
 
     /** @var int How long the path above a folder root is kept before it is read at the provider again */
     public const int ROOT_PATH_CACHE_SECONDS = 600;
@@ -1040,6 +1048,108 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
             $driveExternalItemDetails->item->isPlaceReadOnly = true;
         }
         return $driveExternalItemDetails;
+    }
+
+    /**
+     * The file cards of connected-drive references (`external/<mirror item id>`) for the person who views them, e.g.
+     * the rows of a `DriveFiles` card in a conversation. Each item is read fresh at the provider and proved inside the
+     * released roots under the account's reach: with `$agentSpaceId` (the conversation's agent space) only the
+     * account's own connection or the release to THAT space counts — a root restricted to agent spaces is read under
+     * the release of the space the card was written in —, without it every space the account is a member of. An item
+     * the account may not read, that left the roots, or whose provider refuses is left out, exactly like an unknown id
+     * (the reason goes to the log). A card carries what the client knows of the item: name, type, size, date, the place
+     * (the space's title), the provider's own open link and name. It carries no content URL: the bytes go through the
+     * content and rendition routes of the external controller, under their checks (scan, reach, roots, revision).
+     * Names are foreign: a control, text-direction or invisible character is written `<U+XXXX>`. Order: as asked,
+     * duplicates once, at most {@see MAX_FILE_CARDS}.
+     *
+     * @param string[] $references any references; only `external/<id>` ones are answered
+     */
+    public function findFileCards(array $references, int $accountId, ?int $agentSpaceId = null): DriveFileCards
+    {
+        $driveFileCards = new DriveFileCards();
+        $driveExternalItemIds = [];
+        foreach ($references as $reference) {
+            if (is_string($reference) && preg_match(DriveFileCards::EXTERNAL_REFERENCE_PATTERN, trim($reference), $referenceMatches) === 1) {
+                $driveExternalItemIds[(int)$referenceMatches[1]] = true;
+            }
+        }
+        $driveReachesBySpaceId = [];
+        foreach (array_slice(array_keys($driveExternalItemIds), 0, static::MAX_FILE_CARDS) as $driveExternalItemId) {
+            try {
+                $driveExternalItem = $this->requireItem($driveExternalItemId);
+                $driveSpace = $this->requireSpace((int)$driveExternalItem->driveSpaceId);
+                // the reach of each space once per read
+                $driveReachesBySpaceId[(int)$driveSpace->id] ??= $this->requireFileCardReach($driveSpace, $accountId, $agentSpaceId);
+                $driveReach = $driveReachesBySpaceId[(int)$driveSpace->id];
+                $insideItem = $this->getContentService()->requireItemInsideRoots($driveSpace, $driveReach, $driveExternalItem, $accountId);
+                $driveFileCard = $this->buildFileCard($driveSpace, $insideItem, $driveReach->agentConnection);
+                $driveFileCards->add($driveFileCard);
+            } catch (Throwable $refusal) {
+                // unreadable = nonexistent for the viewer: left out, the reason only in the log
+                DDDService::instance()->getLogger()->info('[CloudDrive] a connected-drive file card was left out', [
+                    'reference' => 'external/' . $driveExternalItemId,
+                    'agentSpaceId' => $agentSpaceId,
+                    'reason' => $refusal::class . ': ' . $refusal->getMessage(),
+                ]);
+            }
+        }
+        return $driveFileCards;
+    }
+
+    /**
+     * The reach a file card of the space is read with ({@see findFileCards()}): in the conversation's agent space when
+     * one is named, else the person's reach across the spaces the account is a member of.
+     *
+     * @throws ForbiddenException
+     */
+    protected function requireFileCardReach(DriveSpace $driveSpace, int $accountId, ?int $agentSpaceId): AgentConnectionDriveReach
+    {
+        $this->throwIfSpaceUnavailable($driveSpace, $accountId);
+        return $agentSpaceId !== null
+            ? $this->getSpacesService()->requireReachOfSpaceForPersonInAgentSpace($driveSpace, $accountId, $agentSpaceId)
+            : $this->requireReach($driveSpace, $accountId);
+    }
+
+    /** The card of an item a person may read (proved by the caller): the facts of the mirror, the place, the provider's link */
+    protected function buildFileCard(DriveSpace $driveSpace, DriveExternalItem $driveExternalItem, AgentConnection $agentConnection): DriveFileCard
+    {
+        $isFolder = $driveExternalItem->isFolder();
+        $isNativeDocument = $driveExternalItem->isNativeDocument() || (string)$driveExternalItem->kind === AgentConnectionDriveItem::KIND_GOOGLE_OTHER;
+        $driveFileCard = new DriveFileCard();
+        $driveFileCard->reference = $driveExternalItem->buildReference();
+        $driveFileCard->driveSpaceId = (int)$driveSpace->id;
+        $driveFileCard->name = DriveNode::escapeUnsafeNameCharacters((string)($driveExternalItem->displayName ?? $driveExternalItem->filesystemName ?? ''));
+        $driveFileCard->path = '/' . trim(DriveNode::escapeUnsafeNameCharacters((string)$driveExternalItem->path), '/');
+        $driveFileCard->isFolder = $isFolder;
+        $driveFileCard->sizeBytes = $isFolder || $isNativeDocument ? null : $driveExternalItem->sizeBytes;
+        $driveFileCard->contentType = $isFolder ? null : $driveExternalItem->mimeType;
+        $driveFileCard->modifiedAt = $driveExternalItem->modifiedAt;
+        $driveFileCard->versionNumber = $driveExternalItem->surrogateVersion;
+        $driveFileCard->hasPdfRendition = !$isFolder && $this->isPdfRenditionOffered($driveExternalItem);
+        $driveFileCard->placeLabel = DriveNode::escapeUnsafeNameCharacters(trim((string)$driveSpace->title) !== '' ? (string)$driveSpace->title : $agentConnection->getLabel());
+        $driveFileCard->providerName = ExternalDriveAgentStoreService::buildDriveNameOfProvider((string)$agentConnection->provider);
+        $driveFileCard->providerOpenLink = static::findSafeProviderOpenLink($driveExternalItem->webViewLink);
+        return $driveFileCard;
+    }
+
+    /**
+     * The provider's link of an item when it is a plain https URL a browser may open in a new tab (no user info, no
+     * white space or control characters, at most {@see MAX_PROVIDER_OPEN_LINK_LENGTH}); null for anything else
+     */
+    public static function findSafeProviderOpenLink(?string $providerLink): ?string
+    {
+        $providerLink = trim((string)$providerLink);
+        if ($providerLink === '' || strlen($providerLink) > static::MAX_PROVIDER_OPEN_LINK_LENGTH || preg_match('/^[\x21-\x7E]+$/', $providerLink) !== 1) {
+            return null;
+        }
+        $urlParts = parse_url($providerLink);
+        if (!is_array($urlParts) || strtolower((string)($urlParts['scheme'] ?? '')) !== 'https' || ($urlParts['host'] ?? '') === ''
+            || isset($urlParts['user']) || isset($urlParts['pass'])
+        ) {
+            return null;
+        }
+        return $providerLink;
     }
 
     /**

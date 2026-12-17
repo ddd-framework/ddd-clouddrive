@@ -175,6 +175,15 @@ export interface DriveFileCard {
   parentNodeId?: number | null;
   /** The AI mark of a picture; absent when it carries none or the server is older. */
   aiImageKind?: DriveAIImageKind | null;
+  /**
+   * A connected drive's file (`external/<id>`, ddd-clouddrive with connected-drive cards): where it lies for people
+   * (its space's title). Foreign text: show it as text. Absent for our drive.
+   */
+  placeLabel?: string | null;
+  /** A connected drive's file: the provider's drive (`Google Drive`). Absent for our drive. */
+  providerName?: string | null;
+  /** A connected drive's file: the provider's own https link (open it in a new tab with `noopener`). Absent for our drive. */
+  providerOpenLink?: string | null;
 }
 
 export interface DriveSpacesResponse {
@@ -554,6 +563,11 @@ export interface DriveNodeMoveArg {
 
 export interface DriveFileCardsArg {
   references: string[];
+  /**
+   * The agent space of the conversation the card was written in (the block's `agentSpaceId`): a connected drive's file
+   * is read under the release to that space. Omitted: every space the viewer is a member of.
+   */
+  agentSpaceId?: number | null;
 }
 
 // ─── File manager payloads (mgamadeus/ddd-clouddrive ≥ 0.1.0-rc.10) ────────────────────────────────────────────────

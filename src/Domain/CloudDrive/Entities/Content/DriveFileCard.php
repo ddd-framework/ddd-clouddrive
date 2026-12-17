@@ -9,7 +9,8 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
 
 /**
  * One file card for a viewer: the facts and short-lived content URLs (open inline, download, thumbnail for images),
- * granted under the viewer's rights. Unreleased or blocked content has no URLs.
+ * granted under the viewer's rights. Unreleased or blocked content has no URLs. A card of a connected drive
+ * (`external/<id>`) carries no content URL: its place, its provider and the provider's open link instead.
  */
 class DriveFileCard extends ValueObject
 {
@@ -92,6 +93,21 @@ class DriveFileCard extends ValueObject
 
     /** @var string|null The host's deep link into its drive screen (`CloudDrive.settings.adminLinkTemplate`); null without a template */
     public ?string $adminLink = null;
+
+    /**
+     * @var string|null Where a file of a connected drive lies, for people: the title of its space (the connection, with
+     *     the released folder's name when it has several); null for a file of our drive
+     */
+    public ?string $placeLabel = null;
+
+    /** @var string|null The provider's drive a file of a connected drive lies in (`Google Drive`); null for our drive */
+    public ?string $providerName = null;
+
+    /**
+     * @var string|null The provider's own https link of a file of a connected drive (opens it at the provider, in a new
+     *     tab; never a content URL of ours); null for our drive and for a link that is no plain https URL
+     */
+    public ?string $providerOpenLink = null;
 
     public function uniqueKey(): string
     {

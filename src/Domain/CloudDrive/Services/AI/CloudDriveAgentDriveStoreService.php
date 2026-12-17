@@ -30,6 +30,9 @@ use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveCopyOfSource;
 use DDD\Domain\CloudDrive\Entities\AI\Transfers\DriveCopiesOfSources;
 use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 use DDD\Domain\CloudDrive\Entities\Content\DriveFileCard;
+use DDD\Domain\CloudDrive\Entities\Content\DriveFileCards;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveAdminService;
+use DDD\Infrastructure\Services\AuthService;
 use DDD\Domain\CloudDrive\Entities\Contexts\DriveScopeGrant;
 use DDD\Domain\CloudDrive\Entities\Imports\DriveImportOptions;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
@@ -928,20 +931,36 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
 
     /**
      * The cards of drive references (`drive/<id>`) in one call (C16 through
-     * {@see DriveContentGrantsService::findFileCards()}): readable, live nodes only, at most 100.
+     * {@see DriveContentGrantsService::findFileCards()}): readable, live nodes only, at most 100. A connected drive's
+     * references (`external/<id>`) are answered by {@see ExternalDriveAdminService::findFileCards()} for the signed-in
+     * account, in the agent space `$widgetSelfHydrationKey` names: the same cards the owner's chat reads, so a caller
+     * (`showFiles`) learns before it writes a card whether the owner will see its files. In the order asked.
      */
     public function findFileCards(array $references, ?int $widgetSelfHydrationKey): AgentDriveFiles
     {
         $agentDriveFiles = new AgentDriveFiles();
-        $driveReferences = array_values(array_unique(preg_grep('#^drive/\d+$#', array_map('strval', $references)) ?: []));
-        if ($driveReferences === []) {
-            return $agentDriveFiles;
-        }
-        foreach ($this->getDriveContentGrantsService()->findFileCards(array_slice($driveReferences, 0, 100))->getElements() as $driveFileCard) {
+        $references = array_values(array_unique(array_map(static fn (mixed $reference): string => trim((string)$reference), $references)));
+        $driveReferences = array_values(preg_grep('#^drive/\d+$#', $references) ?: []);
+        $driveFileCards = $driveReferences !== []
+            ? $this->getDriveContentGrantsService()->findFileCards(array_slice($driveReferences, 0, 100))
+            : null;
+        $externalReferences = array_values(preg_grep(DriveFileCards::EXTERNAL_REFERENCE_PATTERN, $references) ?: []);
+        $authAccountId = AuthService::instance()->getAccount()?->id;
+        $externalDriveFileCards = $externalReferences !== [] && $authAccountId !== null
+            ? $this->getExternalDriveAdminService()->findFileCards($externalReferences, (int)$authAccountId, $widgetSelfHydrationKey)
+            : null;
+        foreach (DriveFileCards::fromCardSetsInOrderOfReferences($references, $driveFileCards, $externalDriveFileCards)->getElements() as $driveFileCard) {
             $agentDriveFile = $this->buildAgentDriveFileOfCard($driveFileCard);
             $agentDriveFiles->add($agentDriveFile);
         }
         return $agentDriveFiles;
+    }
+
+    protected function getExternalDriveAdminService(): ExternalDriveAdminService
+    {
+        /** @var ExternalDriveAdminService $externalDriveAdminService */
+        $externalDriveAdminService = DDDService::instance()->getService(ExternalDriveAdminService::class);
+        return $externalDriveAdminService;
     }
 
     /** One file of a card (C16): its facts, the path in its space, the link into the host's drive screen */
@@ -959,8 +978,10 @@ class CloudDriveAgentDriveStoreService extends Service implements AgentDriveStor
         $agentDriveFile->versionNumber = $driveFileCard->versionNumber;
         $agentDriveFile->childCount = $driveFileCard->isFolder ? $driveFileCard->childCount : null;
         $agentDriveFile->state = $driveFileCard->state;
-        if ($driveFileCard->adminLink !== null && method_exists($agentDriveFile, 'setOpenLinkIfSafe')) {
-            $agentDriveFile->setOpenLinkIfSafe($driveFileCard->adminLink);
+        // a connected drive's file opens at its provider (the card of our drive: the host's drive screen)
+        $openLink = $driveFileCard->adminLink ?? $driveFileCard->providerOpenLink;
+        if ($openLink !== null && method_exists($agentDriveFile, 'setOpenLinkIfSafe')) {
+            $agentDriveFile->setOpenLinkIfSafe($openLink);
         }
         return $agentDriveFile;
     }

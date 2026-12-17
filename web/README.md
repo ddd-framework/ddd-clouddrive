@@ -265,8 +265,13 @@ view of a conversation). Without the option, bind it where the store is known:
 the read ends the wait. Before, a page that bound no store (a screen without the agent window) left the cards loading
 for ever without a request.
 
-The cards are read through `POST {apiPrefix}/cards` under the viewer's rights; open and download use the card's
-short-lived URLs (read again when they expired) or `GET {apiPrefix}/nodes/{id}/content`. A card's `adminLink`
+The cards are read through `POST {apiPrefix}/cards` under the viewer's rights, with the block's `agentSpaceId`
+(`DriveFileCardsArg.agentSpaceId`: a connected drive's file is read under the release to the conversation's space);
+open and download use the card's short-lived URLs (read again when they expired) or
+`GET {apiPrefix}/nodes/{id}/content`. A connected drive's file (`external/<id>`) carries no content URL: it opens and
+downloads through the external content route (`requestExternalDriveContentGrant`, waiting while the scan runs), carries
+`placeLabel`, `providerName` and `providerOpenLink` (ddd-agents 3.3.0 shows the place and "Open in Google Drive") and
+gets no drive screen link. A card's `adminLink`
 (`CloudDrive.settings.adminLinkTemplate` on the server) becomes its link into the drive screen.
 `buildDriveScreenHref({ space, path, file, node, search }, route)` writes the screen's URL keys; `search` becomes the
 file list's search `q`, which the screen opens from the folder the link names.

@@ -2,7 +2,8 @@ import type { DriveFileCard as AgentDriveFileCard, DriveFileCardsSource, DriveFi
 import { translateText } from '@mgamadeus/ddd-admin-ui/i18n';
 import type { InjectableBaseApi } from '@mgamadeus/ddd-admin-ui/logic/pure';
 import { createCloudDriveApi } from '../api.ts';
-import type { DriveContentGrantResponse, DriveFileCard, DriveFileCardsResponse } from '../types.ts';
+import { requestExternalDriveContentGrant } from '../screen/externalDriveContent.ts';
+import type { DriveContentGrantResponse, DriveExternalContentArg, DriveExternalContentResponse, DriveFileCard, DriveFileCardsResponse } from '../types.ts';
 import { buildDriveScreenHref, nodeIdOfDriveReference } from './driveScreenHref.ts';
 
 /** The store's dispatch: the RTK store the host's api is mounted in. */
@@ -85,8 +86,17 @@ export interface CloudDriveCardsSource extends DriveFileCardsSource {
   useSourceBinding: () => void;
 }
 
-/** A card as the agents draw it: the drive's card with its screen link as `openLink`; the content URLs ride along. */
-type DriveCardOfAgents = AgentDriveFileCard & Pick<DriveFileCard, 'inlineUrl' | 'downloadUrl'>;
+/**
+ * A card as the agents draw it: the drive's card with its screen link as `openLink`; the content URLs ride along, and a
+ * connected drive's file carries its place, its provider and the provider's link (ddd-agents 3.3.0 draws them).
+ */
+type DriveCardOfAgents = AgentDriveFileCard & Pick<DriveFileCard, 'inlineUrl' | 'downloadUrl' | 'placeLabel' | 'providerName' | 'providerOpenLink'>;
+
+/** The mirror item a connected drive's reference names (`external/412` → 412), or `null` for anything else. */
+export const externalItemIdOfReference = (reference: string): number | null => {
+  const match = /^external\/([1-9][0-9]{0,15})$/.exec(reference.trim());
+  return match ? Number(match[1]) : null;
+};
 
 /**
  * The state line of a card in the owner's language: the drive answers the model-facing English words ('pending scan',
@@ -140,6 +150,10 @@ const toAgentCard = (
   // the service's pictures of a picture (ddd-agents with tileUrl / previewUrl draws them; an older one ignores them)
   ...(card.tileUrl ? { tileUrl: card.tileUrl } : {}),
   ...(card.previewUrl ? { previewUrl: card.previewUrl } : {}),
+  // a connected drive's file: where it lies and the provider's own link (ddd-agents 3.3.0 shows "Open in <provider>")
+  ...(card.placeLabel ? { placeLabel: card.placeLabel } : {}),
+  ...(card.providerName ? { providerName: card.providerName } : {}),
+  ...(card.providerOpenLink ? { providerOpenLink: card.providerOpenLink } : {}),
 });
 
 /** How long before `urlsExpireAt` a URL counts as expired: the click, the redirect and the bucket's clock. */
@@ -221,8 +235,10 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
     }
   };
 
-  const fetchCards = async (references: string[], signal?: AbortSignal): Promise<DriveCardOfAgents[]> => {
-    const response = await run<DriveFileCardsResponse>('adminUiDriveFileCards', { references }, { subscribe: false, forceRefetch: true }, signal);
+  const fetchCards = async (references: string[], agentSpaceId: number | null, signal?: AbortSignal): Promise<DriveCardOfAgents[]> => {
+    // the block's agent space: a connected drive's file is read under the release to the conversation's space
+    const arg = agentSpaceId !== null ? { references, agentSpaceId } : { references };
+    const response = await run<DriveFileCardsResponse>('adminUiDriveFileCards', arg, { subscribe: false, forceRefetch: true }, signal);
     const position = (card: DriveFileCard) => references.indexOf(card.reference);
     return (response.cards.elements ?? [])
       .filter(card => position(card) >= 0)
@@ -245,18 +261,29 @@ export const createCloudDriveCardsSource = (options: CreateCloudDriveCardsSource
   let dispatchBoundByHook: CloudDriveCardsDispatch | null = null;
 
   const defaultHref = (card: AgentDriveFileCard): string | null => {
-    const node = nodeIdOfDriveReference(card.reference);
+    // a connected drive's item is no node of the drive screen: its card opens at the provider instead
+    const node = externalItemIdOfReference(card.reference) === null ? nodeIdOfDriveReference(card.reference) : null;
     if (node === null) return null;
     return buildDriveScreenHref({ space: card.driveSpaceId ?? null, node }, screenRoute);
   };
 
   return {
-    readFileCards: (request: DriveFilesRequest, signal: AbortSignal) => fetchCards(request.references, signal),
+    readFileCards: (request: DriveFilesRequest, signal: AbortSignal) => fetchCards(request.references, request.widgetSelfHydrationKey ?? null, signal),
 
     readFileContent: async (card, disposition): Promise<DriveFileContent> => {
+      const externalItemId = externalItemIdOfReference(card.reference);
+      if (externalItemId !== null) {
+        // a connected drive's file: the content route fetches and scans it (asked again while the scan runs)
+        const grant = await requestExternalDriveContentGrant({
+          request: arg => run<DriveExternalContentResponse>('adminUiDriveExternalContent', arg satisfies DriveExternalContentArg, undefined),
+          arg: { driveExternalItemId: externalItemId, purpose: disposition === 'inline' ? 'INLINE' : 'DOWNLOAD' },
+          fileName: card.name,
+        });
+        return { url: grant.url, fileName: grant.fileName || card.name };
+      }
       let current = card as DriveCardOfAgents;
       if (isExpired(current, Date.now())) {
-        const [fresh] = await fetchCards([card.reference]);
+        const [fresh] = await fetchCards([card.reference], null);
         if (!fresh) throw new Error(texts.fileNoLongerReadable ?? 'The file is no longer readable.');
         current = fresh;
       }

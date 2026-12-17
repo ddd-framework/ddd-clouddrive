@@ -461,7 +461,9 @@ forwards to the service route of the same shape under the caller's context and a
   3.17.0, `DriveNodeAiDescription`), `…/content` (`purpose` DOWNLOAD, INLINE, THUMBNAIL; byte
   answers carry `etag`), `…/rendition` (READY, PENDING, FAILED), `…/move`, `…/metadata`, `…/trash`, `…/restore`,
   `…/versions`, `…/versions/{versionId}/restore`, `…/events`; `POST /spaces/{id}/folders`; `POST /cards` (a POST that
-  only reads).
+  only reads; `drive/<id>` through the drive service, a connected drive's `external/<id>` by the host under the
+  viewer's reach — with `agentSpaceId` the release to that agent space; see the clouddrive skill's
+  external-drives-and-search reference).
 - Copy: `POST /spaces/{id}/nodes/copy` (`driveNodeIds` ≤ 500, `targetDriveSpaceId`, `targetFolderNodeId`; the
   service's G6): folders with their subtree, only released files, one item per node asked for (`DriveNodeCopyResult`:
   `items` with the copy or `reasonCode`, `skippedInside`). A name taken in the target folder gets the copy name of the

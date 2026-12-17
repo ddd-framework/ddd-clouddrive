@@ -157,7 +157,7 @@
             "origins": [
                 "CloudDriveExternalControllerTrait::prepareCloudDriveExternalAction",
                 "DriveContentStreamsService::requestDeliveryOfExternalToken",
-                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+                "ExternalDriveSpacesService::requireReachOfSpaceWithConnectionReach"
             ]
         },
         {
@@ -281,7 +281,7 @@
             "text": "The drive connection of this space is not usable (disconnected, expired or paused).",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when the connected account behind the space was disconnected, its sign-in expired, or it was paused by its owner.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+                "ExternalDriveSpacesService::requireReachOfSpaceWithConnectionReach"
             ]
         },
         {
@@ -482,7 +482,7 @@
             "text": "This external drive is not released for you here.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when the drive's owner has not shared it with this team space or with the reader; only its owner or the members of the released space may read it.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+                "ExternalDriveSpacesService::requireReachOfSpaceWithConnectionReach"
             ]
         },
         {
@@ -514,7 +514,7 @@
             "text": "This folder of the external drive is not released for you.",
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when a folder outside the part of the external drive its owner released is opened.",
             "origins": [
-                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+                "ExternalDriveSpacesService::requireReachOfSpaceWithConnectionReach"
             ]
         },
         {
@@ -523,7 +523,7 @@
             "hint": "Error message from the server when the agent or the file manager reads an external drive (a drive of a connected account, e.g. a Google Drive, mounted read-only), shown when an action for external drives is called on an ordinary drive space; an internal error of the caller.",
             "origins": [
                 "ExternalDriveContentService::findOrCreateRootItem",
-                "ExternalDriveSpacesService::requireReachOfSpaceThroughReach"
+                "ExternalDriveSpacesService::requireReachOfSpaceWithConnectionReach"
             ]
         },
         {
