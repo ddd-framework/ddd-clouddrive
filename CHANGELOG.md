@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Release pairing and host steps.** Pairs with **mgamadeus/ddd-agents 3.3.0** (its `showFiles` reads these cards
+  before it writes a file widget; its `findFiles` sums the place totals) and **mgamadeus/ddd-ai 4.7.0** (the floor of
+  ddd-agents 3.3.0). A host moves them in one update (`composer require mgamadeus/ddd-clouddrive:2.27.0
+  mgamadeus/ddd-agents:3.3.0 mgamadeus/ddd-ai:4.7.0 -W`, the npm packages `@mgamadeus/ddd-clouddrive` and
+  `@mgamadeus/ddd-agents` to the same versions). With ddd-agents 3.0–3.2 everything works, without the totals and
+  without the place line and provider button on the card. Host steps:
+  1. **Decision model (from ddd-agents 3.3.0, not this package):** every decision site moves to Jev 1.16; its
+     thresholds were fitted on 1.13 and are not re-measured. Stay on 1.13 with `'model' => 'TYPESAFE.JEV_1_13'` in
+     `config/app/AI/decisionModel.php`; the fixture commands are in ddd-agents' 3.3.0 entry.
+  2. **Widget docs folder (ddd-agents 3.3.0):** the opt-in widgets' docs ship below `dist/files/admin-chat-widgets/`.
+  3. **Store port duty:** `CloudDriveAgentDriveStoreService::findFileCards()` and `POST /cards` now answer every
+     showable reference, `external/<id>` included, as ddd-agents 3.3.0's `AgentDriveStore::findFileCards()` requires.
+     A host that overrides the store's or the route's card read keeps answering both kinds, or `showFiles` names the
+     connected drive's files instead of showing them.
+  4. **Text keys:** no new key in this package (`web/i18n-keys.json` unchanged, the server messages only changed an
+     origin). The new keys of the card (`Open %name% in %provider%`, `Open %name% in its drive`) come with ddd-agents
+     3.3.0's manifest.
+  No DDL, no setting.
+
 - **fix(cards): file cards of a connected drive's files, with ddd-agents 3.3.0.** `POST /cards` sent every reference to
   the drive service, which answers `drive/<id>` only: a `DriveFiles` card of `external/<id>` files (a connected Google
   Drive) stayed empty ("no file to show") although `showFiles` had reported them as shown. Now

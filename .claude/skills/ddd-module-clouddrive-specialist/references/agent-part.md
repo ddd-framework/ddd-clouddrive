@@ -18,7 +18,10 @@ their space key in SYSTEM (`system:agent-drive`, `system:eval`). The route calls
   `readDocument`, `readDocuments`, `viewDocumentPages`, `showFiles`, `copyFiles`) and the content reader of the
   document tools. `saveDriveFiles()` copies a source that is a reference of another file source through
   `DriveImportsService`; the owner's consent of a mount whose effective write mode is `WRITE_WITH_CONSENT` counts as
-  the flow rule's consent.
+  the flow rule's consent. `findFileCards()` answers our `drive/<id>` and a connected drive's `external/<id>` (from
+  2.27.0, the port duty of ddd-agents 3.3.0: `showFiles` puts only answered files on its card); an override keeps
+  answering both ([external-drives-and-search.md](external-drives-and-search.md) › "File cards of a connected drive's
+  files").
 - **File states** (`AgentDriveFile::$state`, built by `buildAgentDriveFile()` through the protected
   `findAgentDriveFileStateOfNode()`): a file whose newest version is not its current one gets the state of that
   version's blob scan (`DriveBlob::findScanStatus()`, read with D5 `findVersionStates()`): INFECTED is
