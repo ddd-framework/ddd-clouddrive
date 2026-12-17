@@ -226,6 +226,30 @@ one attempt within `CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService::
 `CloudDriveAgentDriveFileFinderService::PARTIAL_REASON_NAMES_ONLY` and no continuation, never "not searched in time"
 with nothing. When that search fails too the place stays timed out (unreachable: its continuation searches it again).
 
+**The total of a place** (with ddd-agents 3.3.0: `AgentDriveFindResult::$totalHitCount` / `$isTotalHitCountAtLeast`,
+summed per place; the heading reads "2 of 352 hits, more exist" or "2 of at least 400 hits", else "total unknown").
+The first page of a mount asks the service for its place counts (`placeCounts=true`, set by
+`CloudDriveAgentDriveFileFinderService::buildSearchPlan()` when there is no continuation); a continued group of spaces
+asks too (`CloudDriveAgentDriveGroupedMountSearchLoaderService::buildGroupedMountSearch()`), a space's own continued
+page, the stem candidates and the quick search by name do not
+(`CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService::buildNamesOnlySearchParameters()`). The count of the
+searched place becomes the page's `DriveNodeListPage::$totalHitCount` / `DriveNodeListPage::$isTotalHitCountAtLeast`
+(`DriveSearchService::findPlaceCountOfAnswer()`, read in `AgentDriveServiceCallsService::readSearchPage()`: the place
+of the answer's `scope`, FOLDER below a folder, else SPACE); a grouped search across spaces counts ALL_SPACES of its
+spaces and puts that joint count on the first space's page, 0 on the others
+(`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`), so the sum per place is the
+joint count. `CloudDriveAgentDriveFileFinderService::buildFindResultOfPlan()` sets it on the result
+(`CloudDriveAgentDriveFileFinderService::applyTotalHitCount()`, only when the installed ddd-agents declares the fields:
+3.0–3.2 get nothing, no error) unless the hits are filtered here beyond the service's count
+(`CloudDriveAgentDriveFileFinderService::isHitCountOfService()`: tags, `*.<extension>` words, kinds the service did not
+filter) or stem matches were merged in. A content search counts the hits above the cut with up to 400 candidates
+(`isAtLeast` when reached), a name search exactly. **Cost:** on a single-space search (C3) the service counts the
+space and every readable space (one more counting run over all spaces); on a search across spaces (`GET /search`) the
+page's own ranking of up to 400 candidates serves the count. The counts run inside the service's enrichment budget
+(`search.enrichmentBudgetMilliseconds`, 1500) and the request's `deadlineMilliseconds`; past either the answer names
+`PLACE_COUNTS` in `skippedStages` and the total stays null (unknown), never 0. Connected drives (Google) answer no
+total: Google's search gives no count, their results leave it null.
+
 **The roots of one connection, one provider search** (ddd-agents 2.26+, its grouped finder port, named by
 `CloudDriveModule::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS` and `CloudDriveAgentDriveFileFinderService::AGENT_DRIVE_GROUPED_FILE_FINDER_CLASS`):
 ddd-agents answers `findFiles` place by place (our drive one set, each connected root its own set with its own

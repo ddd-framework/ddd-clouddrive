@@ -187,6 +187,10 @@ class AgentDriveServiceCallsService extends Service
         $driveNodeListPage->belowCutCount = max(0, (int)$driveServiceResponse->get('belowCutCount'));
         $driveSearchScope = $driveServiceResponse->hydrate('scope', DriveSearchScope::class);
         $driveNodeListPage->scopeKind = $driveSearchScope instanceof DriveSearchScope ? $driveSearchScope->kind : null;
+        // the count of the searched place (asked with `placeCounts=true` on a first page): null when skipped or not asked
+        $driveSearchPlaceCount = DriveSearchService::findPlaceCountOfAnswer($driveServiceResponse, $driveNodeListPage->scopeKind);
+        $driveNodeListPage->totalHitCount = $driveSearchPlaceCount?->count;
+        $driveNodeListPage->isTotalHitCountAtLeast = $driveSearchPlaceCount !== null && $driveSearchPlaceCount->isAtLeast;
         $nextContinuation = $driveServiceResponse->get('nextContinuation') ?? $driveServiceResponse->get('nextCursor');
         $driveNodeListPage->nextContinuation = is_string($nextContinuation) && $nextContinuation !== '' ? $nextContinuation : null;
         $driveNodeListPage->nextCursor = $driveNodeListPage->nextContinuation;

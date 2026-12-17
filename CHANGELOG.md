@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **feat(search): `findFiles` states the total of a place of ours, with ddd-agents 3.3.0.** The first page of a mount
+  asks the drive service for its place counts (`placeCounts=true`, `CloudDriveAgentDriveFileFinderService::buildSearchPlan()`;
+  a continued group of spaces asks too, a space's own continued page, the stem candidates and the quick search by name
+  do not). The count of the searched place (FOLDER below a folder, else SPACE; ALL_SPACES of a search across spaces)
+  becomes `DriveNodeListPage::$totalHitCount` / `DriveNodeListPage::$isTotalHitCountAtLeast` (`DriveSearchService::findPlaceCountOfAnswer()`,
+  `AgentDriveServiceCallsService::readSearchPage()`); a grouped search puts the joint count on its first space's page and 0
+  on the others (`CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()`), so ddd-agents'
+  sum per place is right. The result's `AgentDriveFindResult::$totalHitCount` / `$isTotalHitCountAtLeast` are set
+  through `CloudDriveAgentDriveFileFinderService::applyTotalHitCount()` only when the installed ddd-agents declares them
+  (3.0–3.2: nothing, no error; no Composer change) and only when the hits are not filtered here beyond the service's
+  count (`CloudDriveAgentDriveFileFinderService::isHitCountOfService()`: tags, `*.<extension>` words, kinds the service
+  did not filter; merged stem matches). The heading then reads "2 of 352 hits, more exist" or "2 of at least 400 hits"
+  instead of "total unknown". Cost: a single-space search makes the service count every readable space once more; the
+  counts run inside its enrichment budget and the request's deadline, and a count it skipped (`skippedStages`
+  `PLACE_COUNTS`) leaves the total unknown. Connected drives (Google) give no total. **Hosts:** nothing to change.
+
 ## 2.26.0 (2026-12-16)
 
 - **feat(search): the drive service's own stages reach the client's search timings.** The pages of a single-space

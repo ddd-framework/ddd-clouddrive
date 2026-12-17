@@ -9,6 +9,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItem;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchFacets;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchPlaceCount;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchPlaceCounts;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchRecognizedFilters;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchUnreadableFiles;
@@ -173,6 +174,28 @@ class DriveSearchService extends Service
         );
         $this->getDriveActorNamesService()->fillNames([$driveSearchResult->items]);
         return $driveSearchResult;
+    }
+
+    /**
+     * The place count of a search answer asked with `placeCounts=true`: the count of `$placeKind`
+     * ({@see DriveSearchScope::KINDS}; null: the narrowest place the answer counts). Null when the answer has none
+     * (not asked for, an older service), the service skipped the counts (`skippedStages` `PLACE_COUNTS`: past its
+     * enrichment budget or the request's deadline), or that place was not counted (count null)
+     */
+    public static function findPlaceCountOfAnswer(DriveServiceResponse $driveServiceResponse, ?string $placeKind): ?DriveSearchPlaceCount
+    {
+        $skippedStages = array_map('strval', (array)($driveServiceResponse->get('skippedStages') ?? []));
+        if (in_array(DriveSearchResult::SKIPPED_STAGE_PLACE_COUNTS, $skippedStages, true)) {
+            return null;
+        }
+        $driveSearchPlaceCounts = $driveServiceResponse->hydrate('placeCounts', DriveSearchPlaceCounts::class);
+        if (!$driveSearchPlaceCounts instanceof DriveSearchPlaceCounts) {
+            return null;
+        }
+        $driveSearchPlaceCount = $placeKind !== null
+            ? $driveSearchPlaceCounts->findPlaceCountOfKind($placeKind)
+            : ($driveSearchPlaceCounts->getElements()[array_key_first($driveSearchPlaceCounts->getElements()) ?? 0] ?? null);
+        return $driveSearchPlaceCount instanceof DriveSearchPlaceCount && $driveSearchPlaceCount->count !== null ? $driveSearchPlaceCount : null;
     }
 
     /**

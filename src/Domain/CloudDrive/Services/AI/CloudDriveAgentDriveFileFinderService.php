@@ -307,6 +307,10 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $continuation = (string)$driveCrossSpaceContinuation->findOffsetOfSpace($driveSpaceId);
         }
         $searchParameters['continuation'] = $continuation;
+        // the first page of a place asks for the hits of the whole place (`placeCounts`, the place's total in the
+        // findFiles heading, ddd-agents 3.3.0); a space's own continued page does not: on C3 the service would count every
+        // readable space once more for it (a continued group of spaces asks, CloudDriveAgentDriveGroupedMountSearchLoaderService)
+        $searchParameters['placeCounts'] = $continuation === null ? true : null;
         // words search the files' text, too (unless the call asks for names only): a service without content index
         // answers by name and says so (`isContentSearchAvailable` false), an older service ignores the parameter
         $isNamesOnly = property_exists($agentDriveFindRequest, 'inContent') && $agentDriveFindRequest->inContent === false;
@@ -632,6 +636,13 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             $agentDriveFindResult->searchTimings = $driveNodeListPage->searchTimings;
         }
         $agentDriveFindResult->continuation = $nextContinuation;
+        // the place's total over every page, when the service's count is the count of these hits: not when this side
+        // filters the hits further (tags, extensions, kinds the service did not filter) or merged stem matches in
+        static::applyTotalHitCount(
+            $agentDriveFindResult,
+            $hitNodes === $foundNodes && static::isHitCountOfService($agentDriveFindRequest, $driveMountSearchPlan) ? $driveNodeListPage->totalHitCount : null,
+            $driveNodeListPage->isTotalHitCountAtLeast
+        );
         if (property_exists($agentDriveFindResult, 'belowCutCount')) {
             $agentDriveFindResult->belowCutCount = $driveNodeListPage->belowCutCount;
             $agentDriveFindResult->scope = $driveNodeListPage->scopeKind;
@@ -652,6 +663,39 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
             static::buildPagingContinuationOfMount($agentDriveMount, $nextContinuation)
         );
         return $agentDriveFindResult;
+    }
+
+    /**
+     * Whether the service's count of a plan's search counts the hits `findFiles` shows: false when this side filters
+     * them further (tags, `*.<extension>` words, kinds the service did not filter itself)
+     */
+    public static function isHitCountOfService(AgentDriveFindRequest $agentDriveFindRequest, DriveMountSearchPlan $driveMountSearchPlan): bool
+    {
+        if ($agentDriveFindRequest->tags !== [] || $driveMountSearchPlan->extensions !== []) {
+            return false;
+        }
+        $requestedKinds = $agentDriveFindRequest->kinds;
+        if ($requestedKinds === [] || ($driveMountSearchPlan->searchParameters['families'] ?? null) !== null) {
+            return true;
+        }
+        $sentKinds = array_filter(explode(',', (string)($driveMountSearchPlan->searchParameters['kinds'] ?? '')));
+        sort($sentKinds);
+        sort($requestedKinds);
+        return $sentKinds !== [] && $sentKinds === array_values($requestedKinds);
+    }
+
+    /**
+     * Sets the total hit count of the mount's whole place on its result ({@see AgentDriveFindResult::$totalHitCount},
+     * ddd-agents 3.3.0; summed per place there, the heading reads "2 of 352 hits"); with an older ddd-agents nothing.
+     * Null leaves the total unknown.
+     */
+    public static function applyTotalHitCount(AgentDriveFindResult $agentDriveFindResult, ?int $totalHitCount, bool $isTotalHitCountAtLeast): void
+    {
+        if (!property_exists($agentDriveFindResult, 'totalHitCount') || !property_exists($agentDriveFindResult, 'isTotalHitCountAtLeast')) {
+            return;
+        }
+        $agentDriveFindResult->totalHitCount = $totalHitCount !== null ? max(0, $totalHitCount) : null;
+        $agentDriveFindResult->isTotalHitCountAtLeast = $totalHitCount !== null && $isTotalHitCountAtLeast;
     }
 
     /**
@@ -1158,6 +1202,7 @@ class CloudDriveAgentDriveFileFinderService extends Service implements AgentDriv
         $searchParameters['query'] = $driveNameQuery->findStemPrefilter();
         $searchParameters['inContent'] = null;
         $searchParameters['continuation'] = null;
+        $searchParameters['placeCounts'] = null;
         $searchParameters['limit'] = static::STEM_CANDIDATE_LIMIT;
         $driveNodeListPage = $this->getAgentDriveServiceCallsService()->searchSpace($driveSpaceId, $searchParameters);
         $candidateNodes = $driveNodeListPage->driveNodes;

@@ -67,15 +67,15 @@ class CloudDriveAgentDriveQuickAnsweringMountSearchLoaderService extends CloudDr
     }
 
     /**
-     * The search parameters of the quick search by name: the plan's filters without the content, the continuation and
-     * a deadline
+     * The search parameters of the quick search by name: the plan's filters without the content, the continuation, a
+     * deadline and the place counts (a quick answer counts nothing; its place's total stays unknown)
      *
      * @param array<string, mixed> $searchParameters
      * @return array<string, mixed>
      */
     public static function buildNamesOnlySearchParameters(array $searchParameters): array
     {
-        unset($searchParameters['inContent'], $searchParameters['continuation'], $searchParameters['deadlineMilliseconds']);
+        unset($searchParameters['inContent'], $searchParameters['continuation'], $searchParameters['deadlineMilliseconds'], $searchParameters['placeCounts']);
         return $searchParameters;
     }
 

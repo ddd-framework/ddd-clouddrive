@@ -54,6 +54,18 @@ class DriveNodeListPage extends ValueObject
     public ?string $scopeKind = null;
 
     /**
+     * @var int|null A search asked with `placeCounts=true`: the hits above the cut of the searched place over every page
+     *     (the answer's place count of {@see $scopeKind}: the folder, the space, or every searched space); null when not
+     *     asked for, skipped by the service (`skippedStages` `PLACE_COUNTS`), not counted, or from an older service.
+     *     A page split from a search across spaces carries the joint count on its first page, 0 on the others
+     *     ({@see \DDD\Domain\CloudDrive\Services\AI\MountSearches\Grouped\CloudDriveAgentDriveGroupedMountSearchLoaderService::splitCrossSpaceAnswerIntoPages()})
+     */
+    public ?int $totalHitCount = null;
+
+    /** @var bool {@see $totalHitCount} is a lower bound: the service's counting run reached its candidate limit */
+    public bool $isTotalHitCountAtLeast = false;
+
+    /**
      * @var bool A search: the service sent the breadcrumb of each hit (`folderNames` on the items, drive service 3.10+),
      *     so an empty list means a hit at the root; false from an older service and outside a search
      *     ({@see DriveNodeListItem::findPathInSpaceOfSearchHit()})

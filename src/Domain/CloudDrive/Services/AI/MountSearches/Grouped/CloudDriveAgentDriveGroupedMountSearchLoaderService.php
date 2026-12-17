@@ -15,6 +15,7 @@ use DDD\Domain\CloudDrive\Entities\AI\Search\DriveCrossSpaceContinuation;
 use DDD\Domain\CloudDrive\Entities\AI\Search\DriveMountSearchPlan;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListItems;
 use DDD\Domain\CloudDrive\Entities\Nodes\DriveNodeListPage;
+use DDD\Domain\CloudDrive\Entities\Nodes\DriveSearchScope;
 use DDD\Domain\CloudDrive\Entities\Remote\DriveServiceCall;
 use DDD\Domain\CloudDrive\Services\AI\AgentDriveServiceCallsService;
 use DDD\Domain\CloudDrive\Services\AI\CloudDriveAgentDriveFileFinderService;
@@ -88,6 +89,9 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
         $driveServiceCall = static::buildCrossSpaceSearchCall($driveSpaceIds, static::withServiceDeadline($comparedParameters, $agentDriveFindRequest));
         if ($jointContinuation !== null) {
             $driveServiceCall->query['continuation'] = $jointContinuation;
+            // a continued group counts too: the one request's own ranking serves the count of its spaces (a first page
+            // asks through its plans, CloudDriveAgentDriveFileFinderService::buildSearchPlan())
+            $driveServiceCall->query['placeCounts'] = true;
         }
         $drivePreparedRequest = $this->getDriveServiceClient()->prepareJsonRequest($driveServiceCall);
         if ($this->planCallProvenance !== $callProvenance) {
@@ -260,9 +264,17 @@ class CloudDriveAgentDriveGroupedMountSearchLoaderService extends CloudDriveAgen
                 }
             }
         }
+        // the hits of every searched space over every page (asked with `placeCounts=true`): the joint count on the first
+        // place, 0 on the others, so ddd-agents' sum per place is the joint count; unknown (null) on every page when the
+        // service skipped or did not count it
+        $driveSearchPlaceCount = DriveSearchService::findPlaceCountOfAnswer($driveServiceResponse, DriveSearchScope::KIND_ALL_SPACES);
         $isFirstPage = true;
         foreach ($pagesBySpaceId as $driveNodeListPage) {
             CloudDriveAgentDriveFileFinderService::fillNodesOfItems($driveNodeListPage);
+            if ($driveSearchPlaceCount !== null) {
+                $driveNodeListPage->totalHitCount = $isFirstPage ? $driveSearchPlaceCount->count : 0;
+                $driveNodeListPage->isTotalHitCountAtLeast = $isFirstPage && $driveSearchPlaceCount->isAtLeast;
+            }
             // the server counts the hits below its quality cut for the whole search: named once, with the first place
             $driveNodeListPage->belowCutCount = $isFirstPage ? max(0, (int)$driveServiceResponse->get('belowCutCount')) : 0;
             // the service's stages of the one joint search: named once, with the first place
