@@ -24,7 +24,7 @@ use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Domain\CloudDrive\Services\DriveCallContextsService;
 use DDD\Domain\CloudDrive\Services\DriveNodeLifecycleListenersService;
 use DDD\Domain\CloudDrive\Services\DriveSpaceTransferListener;
-use DDD\Domain\CloudDrive\Services\DriveRefusedFileListener;
+use DDD\Domain\CloudDrive\Services\DriveRefusedFileListenerInterface;
 use DDD\Domain\CloudDrive\Services\DriveVersionsService;
 use DDD\Domain\CloudDrive\Services\Outbox\DriveHostTransactionsService;
 use DDD\Domain\CloudDrive\Services\Outbox\DriveOutboxService;
@@ -105,13 +105,13 @@ class DriveFeedConsumerService extends EntitiesService
         $this->transferListeners = $transferListeners;
     }
 
-    /** @var iterable<DriveRefusedFileListener> */
+    /** @var iterable<DriveRefusedFileListenerInterface> */
     protected iterable $refusedFileListeners = [];
 
-    /** @param iterable<DriveRefusedFileListener> $refusedFileListeners */
+    /** @param iterable<DriveRefusedFileListenerInterface> $refusedFileListeners */
     #[Required]
     public function setRefusedFileListeners(
-        #[AutowireIterator(DriveRefusedFileListener::TAG)]
+        #[AutowireIterator(DriveRefusedFileListenerInterface::TAG)]
         iterable $refusedFileListeners
     ): void {
         $this->refusedFileListeners = $refusedFileListeners;
@@ -248,7 +248,7 @@ class DriveFeedConsumerService extends EntitiesService
     }
 
     /**
-     * The `BLOCKED` events of the page to the host's {@see DriveRefusedFileListener}s (they tell the owner): one D5
+     * The `BLOCKED` events of the page to the host's {@see DriveRefusedFileListenerInterface}s (they tell the owner): one D5
      * read of the versions' states for the page, then each listener per refused file. Nothing without a listener. Never
      * throws: a listener's failure goes to the issue log and the page goes on (a repeated page reports again).
      *

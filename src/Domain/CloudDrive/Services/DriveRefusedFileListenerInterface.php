@@ -18,8 +18,8 @@ use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
  * The feed is read at least once: a version may be reported again (a repeated page). Key on
  * {@see DriveRefusedFile::$driveFileVersionId}. A listener that throws is logged to the issue log; the feed goes on.
  */
-#[AutoconfigureTag(DriveRefusedFileListener::TAG)]
-interface DriveRefusedFileListener
+#[AutoconfigureTag(DriveRefusedFileListenerInterface::TAG)]
+interface DriveRefusedFileListenerInterface
 {
     public const string TAG = 'clouddrive.refused_file_listener';
 

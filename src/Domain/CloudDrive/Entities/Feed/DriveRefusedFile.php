@@ -9,7 +9,7 @@ use DDD\Domain\CloudDrive\Entities\Blobs\DriveBlob;
 
 /**
  * A version the drive refused after its write (the feed's `BLOCKED` event: malware found, the type rules, too large for
- * the scan), as the host's {@see \DDD\Domain\CloudDrive\Services\DriveRefusedFileListener} gets it to tell the owner.
+ * the scan), as the host's {@see \DDD\Domain\CloudDrive\Services\DriveRefusedFileListenerInterface} gets it to tell the owner.
  * The scan runs after every write into the drive, so a refusal is known only later.
  */
 class DriveRefusedFile extends ValueObject

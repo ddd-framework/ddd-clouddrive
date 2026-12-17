@@ -208,7 +208,7 @@ the file is PENDING until released; a copy from a connected drive may claim its 
 | the flow rule refuses the file (a PERSONAL file into a shared space under Core's audience rule `decideFileFlowWithinItsAudience()`; Core's default allows it from ddd 3.55.0) | a refused line with the rule's reason |
 | the rule asks for consent, no `hasOwnerConsent` | `needsOwnerConsent = true`, a refused line |
 | the space is read-only for the caller | `ForbiddenException` for the whole call |
-| the scan blocks the copy | known only afterwards: the feed's `BLOCKED` reaches the writing agent and the host's `DriveRefusedFileListener` (a refused line only when the service decided in the call) |
+| the scan blocks the copy | known only afterwards: the feed's `BLOCKED` reaches the writing agent and the host's `DriveRefusedFileListenerInterface` (a refused line only when the service decided in the call) |
 
 ## Connected drives (with AgentConnections) — short
 

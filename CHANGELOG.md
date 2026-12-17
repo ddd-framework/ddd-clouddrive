@@ -19,7 +19,7 @@
   is ignored), copies from a connected drive (they no longer go through the connected drive's intake), the browser
   sink (the logo and design tokens waited up to 45 s) and files of tools (`AgentFileToStore::$scanWaitSeconds` is
   ignored). A file is PENDING (being checked, no content for anyone) until released. A refusal is reported afterwards:
-  to the agent conversation that wrote it (as before) and, new, to the host's `DriveRefusedFileListener`s (tag
+  to the agent conversation that wrote it (as before) and, new, to the host's `DriveRefusedFileListenerInterface`s (tag
   `clouddrive.refused_file_listener`, a `DriveRefusedFile` with the owner to tell). What is no longer scanned and why:
   a copy from a connected drive whose provider adapter declares its own malware check
   (`DriveProviderMalwareScanDeclaringAdapterInterface`; ddd-agents' Google Drive adapter: files up to 100 MB,
@@ -35,7 +35,7 @@
   scan (the entry above named two uploads, a download from the service and two scans: the flow before this change).
   **Pairing and rollout:** `mgamadeus/ddd-clouddrive-server` 3.21.0 first (it announces the verdict in L2), then this
   release together with `mgamadeus/ddd-agents` 3.4.0. **Hosts:** to tell an owner about a file the scan refused after
-  the write, implement `DriveRefusedFileListener` (autoconfigured by its tag `clouddrive.refused_file_listener`,
+  the write, implement `DriveRefusedFileListenerInterface` (autoconfigured by its tag `clouddrive.refused_file_listener`,
   `onFileRefused(DriveRefusedFile)`, at least once: key on the version id); without one, only the writing agent's
   conversation hears of it. A client that sent `scanWaitSeconds` to the host's upload route gets PENDING at once and
   shows "being checked". **Security note:** copies from a connected drive whose provider checks files (Google Drive,
