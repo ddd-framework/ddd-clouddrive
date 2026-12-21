@@ -686,7 +686,7 @@ subclass decides per mount by overriding the public static `buildWriteConsentBun
 answered with what to do: read the drive's version first (the side file `drive status` names, or the file in the
 drive), because `mine` replaces it (its changes the copy lacks survive only in the history). A host that wants a stop sets
 `CloudDrive.settings.agentCommits.holdMineUntilConfirmed` (`CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED`,
-default false): a `mine` is then held back (that path stays a conflict, its conflict line becomes
+default false): a `mine` is then held back (that path stays a conflict, its conflict line (`DriveCommitResult::CONFLICT_LINE_PREFIX`) becomes
 `CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE`, `CloudDriveManagementMCPPackage::buildCommitAnswerLines()`; a
 held `mine` of a path without conflict is committed normally; paths compared without a leading slash,
 `CloudDriveManagementMCPPackage::normalizeResolvePath()`) until the call names its path in `confirmMine`
