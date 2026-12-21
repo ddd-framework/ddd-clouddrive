@@ -682,7 +682,14 @@ another space, or in a new turn, start another card. `setDriveSpaceSettings` car
 may write or of the quota is its own card, never one line among file writes. With a ddd-agents before 0.28.0 (no
 `buildWriteBundleKey()` / `withBundleKey()`) the request carries no key: one card per step, as before. A same-path
 subclass decides per mount by overriding the public static `buildWriteConsentBundleKey()` (null = no bundle).
-`commitDriveChanges` writes only the own drive. `rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
+`commitDriveChanges` writes only the own drive. A conflict (someone changed the drive's version after the copy) is
+answered with what to do: look at `drive diff <path>` first, because `mine` replaces the drive's version (its changes
+the copy lacks survive only in the history). A host that wants a stop sets
+`CloudDrive.settings.agentCommits.holdMineUntilConfirmed` (`CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED`,
+default false): a `mine` is then held back (that path stays a conflict, the answer is
+`CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE`) until the call names its path in `confirmMine`
+(`CloudDriveManagementMCPPackage::findUnconfirmedMineResolutions()`, `CloudDriveManagementMCPPackage::isMineHeldUntilConfirmed()`).
+`rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
 no content, place or audience; the service checks the write right. It takes the file (`path` or `drive/<id>`, resolved
 like every file tool: a mounted space, the read right) and the version NUMBER (`DriveFileVersionRescanRequestDto`, none:
 the newest) and finds the version ONLY among that file's versions (D1, `CloudDriveManagementMCPPackage::findVersionOfFile()`);

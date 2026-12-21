@@ -44,6 +44,7 @@ use DDD\Domain\CloudDrive\Entities\Nodes\DriveNode;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolution;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResolutions;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveCommitResult;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopyEntry;
 use DDD\Domain\CloudDrive\Entities\WorkingCopies\DriveWorkingCopy;
@@ -89,6 +90,15 @@ class CloudDriveManagementMCPPackage extends MCPPackage
 
     /** @var int The versions getDriveFile lists of a file, newest first */
     public const int LISTED_VERSIONS_OF_FILE = 20;
+
+    /**
+     * @var string The setting that holds back a `mine` resolution until the call confirms it (`confirmMine`): off by
+     *     default, the conflict answer then only tells the model to look at the drive's version first
+     */
+    public const string SETTING_HOLD_MINE_UNTIL_CONFIRMED = 'CloudDrive.settings.agentCommits.holdMineUntilConfirmed';
+
+    /** @var string The line of a held-back `mine`: the path (three times) */
+    public const string MINE_HELD_BACK_LINE = 'not saved: %s — mine replaces the drive\'s version, and someone changed it after your copy: changes only that version holds are lost (kept in its history only). Run `drive diff %s`, carry over what should stay, then call again with resolve %s=mine and confirmMine with that path.';
 
     public static ?string $description = 'The cloud drive: driveStatus and commitDriveChanges for the own drive (the workspace), getDriveFile, listDriveFileEvents and getDriveSpace without a download, organizeDriveFiles, createDriveFolder, trashDriveFiles, restoreDriveFiles, rescanDriveFileVersion and setDriveSpaceSettings in mounted spaces, showDriveFolder to open a folder beside the chat, showDriveLocation as a link.';
 
@@ -138,7 +148,8 @@ class CloudDriveManagementMCPPackage extends MCPPackage
     /**
      * Commits the saved changes of the own drive as versions with the message as comment (the turn end commits what is
      * left automatically). A file someone changed meanwhile is a conflict and stays uncommitted: decide with
-     * `resolve` — `path=mine`, `path=theirs` or `path=both:<new name>`.
+     * `resolve` — `path=mine`, `path=theirs` or `path=both:<new name>`. Before `mine`, look at `drive diff <path>`:
+     * mine replaces the drive's version, so carry its changes you keep into your file first.
      *
      * @example {"message": "Zuordnung der Gewinncodes"}
      * @example {"message": "Plan revised", "paths": ["reports/Plan.md"], "resolve": ["reports/Plan.md=mine"]}
@@ -160,17 +171,52 @@ class CloudDriveManagementMCPPackage extends MCPPackage
         if ($driveWorkingCopy === null) {
             throw new BadRequestException('This conversation has no own drive to commit to.');
         }
+        $driveCommitResolutions = $this->parseResolutions($requestDto->resolve);
+        $heldBackMineResolutions = static::isMineHeldUntilConfirmed()
+            ? static::findUnconfirmedMineResolutions($driveCommitResolutions, $requestDto->confirmMine)
+            : new DriveCommitResolutions();
+        foreach ($heldBackMineResolutions->getElements() as $heldBackMineResolution) {
+            $driveCommitResolutions->remove($heldBackMineResolution);
+        }
         $driveCommitResult = $driveWorkingCopiesService->commitChanges(
             $driveWorkingCopy,
             mb_substr($message, 0, 2000),
             $requestDto->paths !== [] ? array_values(array_map('strval', $requestDto->paths)) : null,
-            $this->parseResolutions($requestDto->resolve),
+            $driveCommitResolutions,
             $requestDto->paths === [] && isset($callProvenance->conversation?->id) ? (string)$callProvenance->conversation->getTreeRootConversationId() : null
         );
         if (static::isOutcomeReportingAvailable()) {
             $callProvenance->reportOutcome(static::buildCommitOutcome($driveCommitResult));
         }
-        return DriveMcpResponseDto::withLines(explode("\n", $driveCommitResult->buildSummaryLine()));
+        $heldBackLines = [];
+        foreach ($heldBackMineResolutions->getElements() as $heldBackMineResolution) {
+            $heldBackLines[] = sprintf(static::MINE_HELD_BACK_LINE, $heldBackMineResolution->path, $heldBackMineResolution->path, $heldBackMineResolution->path);
+        }
+        return DriveMcpResponseDto::withLines([...explode("\n", $driveCommitResult->buildSummaryLine()), ...$heldBackLines]);
+    }
+
+    /** Whether a `mine` resolution waits for its confirmation (`agentCommits.holdMineUntilConfirmed`, default false) */
+    public static function isMineHeldUntilConfirmed(): bool
+    {
+        return Config::getSetting(static::SETTING_HOLD_MINE_UNTIL_CONFIRMED) === true;
+    }
+
+    /**
+     * The `mine` resolutions whose path the call does not confirm: they are held back (the path stays a conflict)
+     *
+     * @param string[] $confirmedMinePaths
+     */
+    public static function findUnconfirmedMineResolutions(DriveCommitResolutions $driveCommitResolutions, array $confirmedMinePaths): DriveCommitResolutions
+    {
+        $confirmedPaths = array_map(static fn (mixed $path): string => trim((string)$path), $confirmedMinePaths);
+        $unconfirmedMineResolutions = new DriveCommitResolutions();
+        foreach ($driveCommitResolutions->getElements() as $driveCommitResolution) {
+            if ($driveCommitResolution->resolution === DriveCommitResolution::RESOLUTION_MINE
+                && !in_array($driveCommitResolution->path, $confirmedPaths, true)) {
+                $unconfirmedMineResolutions->add($driveCommitResolution);
+            }
+        }
+        return $unconfirmedMineResolutions;
     }
 
     /**

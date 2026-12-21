@@ -39,7 +39,7 @@ class DriveCommitResult extends ValueObject
         }
         $summaryLines = [$committedParts === [] ? 'nothing committed' : sprintf('committed %d files: %s', count($committedParts), implode(' · ', $committedParts))];
         foreach (($this->conflictedFiles?->getElements() ?? []) as $conflictedFile) {
-            $summaryLines[] = 'conflict: ' . $conflictedFile->path . ' — ' . $conflictedFile->conflictReason . ' (resolve with mine, theirs or both)';
+            $summaryLines[] = 'conflict: ' . $conflictedFile->path . ' — ' . $conflictedFile->conflictReason . ' (look at `drive diff ' . $conflictedFile->path . '` first, then resolve: mine replaces the drive\'s version — carry its changes you keep into your file before —, theirs drops yours, both keeps yours under another name)';
         }
         foreach ($this->refusedLines as $refusedLine) {
             $summaryLines[] = 'refused: ' . $refusedLine;

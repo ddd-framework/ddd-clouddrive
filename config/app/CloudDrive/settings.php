@@ -88,6 +88,12 @@ return [
     // while it runs); 1 = one after the other. 4 needs a drive service with the folder lock (ddd-clouddrive-server
     // after 3.4.0): an older one deadlocks on parallel writes into one folder and answers 500, after which the client
     // sends the rest of the call one at a time (DriveServiceClient::SIDE_BY_SIDE_DEGRADE_STATUS_CODE)
+    // commitDriveChanges: holdMineUntilConfirmed = true holds a `mine` resolution back (nothing saved for that path)
+    // until the call names the path in confirmMine, which the held-back answer asks for after `drive diff`; false (the
+    // default): mine is saved at once, the conflict answer only tells the model to look at the drive's version first
+    'agentCommits' => [
+        'holdMineUntilConfirmed' => false,
+    ],
     'agentCopies' => [
         'maxSideBySideCopies' => 4,
     ],

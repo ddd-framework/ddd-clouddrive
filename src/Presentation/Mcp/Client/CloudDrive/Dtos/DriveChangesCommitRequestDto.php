@@ -21,4 +21,8 @@ class DriveChangesCommitRequestDto extends RequestDto
     /** @var string[] Decisions on conflicted paths: `<path>=mine` (commit on top), `<path>=theirs` (drop yours), `<path>=both:<new name>` (yours under another name) */
     #[Parameter(in: Parameter::BODY, required: false)]
     public array $resolve = [];
+
+    /** @var string[] Only after an answer that held a `mine` back ("not saved: …"): the paths whose `mine` you confirm after looking at the drive's version */
+    #[Parameter(in: Parameter::BODY, required: false)]
+    public array $confirmMine = [];
 }
