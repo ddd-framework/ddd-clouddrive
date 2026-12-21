@@ -3,11 +3,12 @@
 ## 2.29.0 (2026-12-22)
 
 - **feat(agents): `commitDriveChanges` and `mine` over a changed drive version.** A conflict line now tells the model
-  to look at `drive diff <path>` first: `mine` replaces the drive's version, so changes only that version holds are
+  to read the drive's version first (the side file `drive status` names, or the file in the drive): `mine` replaces it, so changes only that version holds are
   lost from the current version (kept in its history). The tool's description says the same. A host that wants a stop
   sets `CloudDrive.settings.agentCommits.holdMineUntilConfirmed` to true
   (`CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED`, default false): a `mine` resolution is then held
-  back, nothing is saved for that path, and the answer asks for `drive diff` and a second call with the path in the new
+  back, nothing is saved for that path while it is a conflict, and its conflict line asks to read the drive's
+  version and for a second call with the path in the new
   argument `confirmMine` (`DriveChangesCommitRequestDto::$confirmMine`).
 
 ## 2.28.0 (2026-12-17)

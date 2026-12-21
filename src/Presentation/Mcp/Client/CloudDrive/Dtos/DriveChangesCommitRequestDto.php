@@ -18,7 +18,7 @@ class DriveChangesCommitRequestDto extends RequestDto
     #[Parameter(in: Parameter::BODY, required: false)]
     public array $paths = [];
 
-    /** @var string[] Decisions on conflicted paths: `<path>=mine` (commit on top), `<path>=theirs` (drop yours), `<path>=both:<new name>` (yours under another name) */
+    /** @var string[] Decisions on conflicted paths: `<path>=mine` (yours replaces the drive's version: read it first and carry over what should stay), `<path>=theirs` (drop yours), `<path>=both:<new name>` (yours under another name) */
     #[Parameter(in: Parameter::BODY, required: false)]
     public array $resolve = [];
 

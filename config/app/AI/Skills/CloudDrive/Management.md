@@ -29,9 +29,11 @@ contact sheet the owner is still choosing from): files you made or downloaded in
 snapshots, test renders), anything under `.agent/` and your `work/<conversation>/`; say in one line what you removed. Everything else (the owner's or other people's files, records, connected drives) only
 when the owner asked for it.
 
-**Conflicts.** A file someone changed meanwhile is not committed: `driveStatus` names it. Look at both versions, then
-decide with `resolve`: `path=mine` (yours on top), `path=theirs` (drop yours), `path=both:<new name>`. Never copy a
-file to avoid a conflict.
+**Conflicts.** A file someone changed meanwhile is not committed: `driveStatus` names it. Read the drive's version
+(the side file `drive status` names, or the file in the drive) and compare it with yours, then decide with `resolve`:
+`path=mine` replaces the drive's version with yours, so first carry its changes that should stay into your file;
+`path=theirs` (drop yours); `path=both:<new name>`. An answer "not saved: … confirmMine" asks exactly that: read, carry
+over, then call again with the path in `confirmMine`. Never copy a file to avoid a conflict.
 
 **Finding.** `findFiles` (Agent.Files) searches names, `tags` / `#tag`, kinds, a change window and sizes everywhere without a download; `getDriveFile` gives facts and
 versions (version ids, scan state); `listFiles` lists a folder (`drivespaces` lists the mounts). A file or folder

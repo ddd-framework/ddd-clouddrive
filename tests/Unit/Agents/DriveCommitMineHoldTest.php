@@ -31,6 +31,8 @@ class DriveCommitMineHoldTest extends TestCase
 
         Config::overrideSettingForTest(CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED, true);
         self::assertTrue(CloudDriveManagementMCPPackage::isMineHeldUntilConfirmed());
+        Config::overrideSettingForTest(CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED, 'true');
+        self::assertTrue(CloudDriveManagementMCPPackage::isMineHeldUntilConfirmed());
     }
 
     public function testOnlyAnUnconfirmedMineIsHeldBack(): void
@@ -59,19 +61,56 @@ class DriveCommitMineHoldTest extends TestCase
         self::assertSame(['notes/Ort.md', 'notes/Alt.md'], array_map(static fn (DriveCommitResolution $resolution): string => $resolution->path, $driveCommitResolutions->getElements()));
     }
 
-    public function testAConflictTellsTheModelToLookAtTheDrivesVersionBeforeMine(): void
+    public function testAConflictTellsTheModelToReadTheDrivesVersionBeforeMine(): void
+    {
+        $summaryLine = static::buildResultWithConflictOf('notes/Plan.md')->buildSummaryLine();
+
+        self::assertStringContainsString("\nconflict: notes/Plan.md — the file has a newer version. Resolve with theirs", $summaryLine);
+        self::assertStringContainsString('mine (yours replaces the drive\'s version: read that version first', $summaryLine);
+    }
+
+    public function testAHeldBackMineReplacesTheConflictLineOfItsPathOnly(): void
+    {
+        $driveCommitResult = static::buildResultWithConflictOf('notes/Plan.md');
+        $committedFile = new DriveWorkingCopyFile();
+        $committedFile->path = 'notes/Ort.md';
+        $committedFile->versionNumber = 3;
+        $driveCommitResult->committedFiles = new DriveWorkingCopyFiles();
+        $driveCommitResult->committedFiles->add($committedFile);
+        $heldBack = new DriveCommitResolutions();
+        foreach (['/notes/Plan.md', 'notes/Ort.md'] as $path) {
+            $driveCommitResolution = new DriveCommitResolution();
+            $driveCommitResolution->path = $path;
+            $heldBack->add($driveCommitResolution);
+        }
+
+        $answerLines = CloudDriveManagementMCPPackage::buildCommitAnswerLines($driveCommitResult, $heldBack);
+
+        self::assertSame([
+            'committed 1 files: notes/Ort.md v3',
+            sprintf(CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE, 'notes/Plan.md', 'notes/Plan.md', 'notes/Plan.md'),
+        ], $answerLines, 'the held path without conflict was committed and gets no "not saved" line');
+        self::assertStringStartsWith('not saved: notes/Plan.md — ', $answerLines[1]);
+    }
+
+    public function testAConfirmationMatchesWithOrWithoutALeadingSlash(): void
+    {
+        $driveCommitResolutions = new DriveCommitResolutions();
+        $driveCommitResolution = new DriveCommitResolution();
+        $driveCommitResolution->path = '/notes/Plan.md';
+        $driveCommitResolutions->add($driveCommitResolution);
+
+        self::assertSame(0, CloudDriveManagementMCPPackage::findUnconfirmedMineResolutions($driveCommitResolutions, ['notes/Plan.md'])->count());
+    }
+
+    protected static function buildResultWithConflictOf(string $path): DriveCommitResult
     {
         $conflictedFile = new DriveWorkingCopyFile();
-        $conflictedFile->path = 'notes/Plan.md';
-        $conflictedFile->conflictReason = 'changed in the drive after your copy';
+        $conflictedFile->path = $path;
+        $conflictedFile->conflictReason = 'the file has a newer version';
         $driveCommitResult = new DriveCommitResult();
         $driveCommitResult->conflictedFiles = new DriveWorkingCopyFiles();
         $driveCommitResult->conflictedFiles->add($conflictedFile);
-
-        $summaryLine = $driveCommitResult->buildSummaryLine();
-
-        self::assertStringContainsString('look at `drive diff notes/Plan.md` first', $summaryLine);
-        self::assertStringContainsString('mine replaces the drive\'s version', $summaryLine);
-        self::assertStringContainsString('notes/Plan.md', sprintf(CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE, 'notes/Plan.md', 'notes/Plan.md', 'notes/Plan.md'));
+        return $driveCommitResult;
     }
 }

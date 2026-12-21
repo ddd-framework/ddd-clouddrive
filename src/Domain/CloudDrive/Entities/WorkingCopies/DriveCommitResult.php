@@ -26,6 +26,9 @@ class DriveCommitResult extends ValueObject
      */
     public array $lockedLines = [];
 
+    /** @var string How the line of a conflicted path starts (followed by the path and ` — `) */
+    public const string CONFLICT_LINE_PREFIX = 'conflict: ';
+
     public function buildSummaryLine(): string
     {
         $committedParts = [];
@@ -39,7 +42,10 @@ class DriveCommitResult extends ValueObject
         }
         $summaryLines = [$committedParts === [] ? 'nothing committed' : sprintf('committed %d files: %s', count($committedParts), implode(' · ', $committedParts))];
         foreach (($this->conflictedFiles?->getElements() ?? []) as $conflictedFile) {
-            $summaryLines[] = 'conflict: ' . $conflictedFile->path . ' — ' . $conflictedFile->conflictReason . ' (look at `drive diff ' . $conflictedFile->path . '` first, then resolve: mine replaces the drive\'s version — carry its changes you keep into your file before —, theirs drops yours, both keeps yours under another name)';
+            $summaryLines[] = self::CONFLICT_LINE_PREFIX . $conflictedFile->path . ' — ' . $conflictedFile->conflictReason
+                . '. Resolve with theirs (drop yours), both:<new name> (keep yours beside it) or mine (yours replaces the'
+                . ' drive\'s version: read that version first, the side file `drive status` names or the file in the drive,'
+                . ' and carry over what should stay)';
         }
         foreach ($this->refusedLines as $refusedLine) {
             $summaryLines[] = 'refused: ' . $refusedLine;

@@ -683,11 +683,13 @@ may write or of the quota is its own card, never one line among file writes. Wit
 `buildWriteBundleKey()` / `withBundleKey()`) the request carries no key: one card per step, as before. A same-path
 subclass decides per mount by overriding the public static `buildWriteConsentBundleKey()` (null = no bundle).
 `commitDriveChanges` writes only the own drive. A conflict (someone changed the drive's version after the copy) is
-answered with what to do: look at `drive diff <path>` first, because `mine` replaces the drive's version (its changes
-the copy lacks survive only in the history). A host that wants a stop sets
+answered with what to do: read the drive's version first (the side file `drive status` names, or the file in the
+drive), because `mine` replaces it (its changes the copy lacks survive only in the history). A host that wants a stop sets
 `CloudDrive.settings.agentCommits.holdMineUntilConfirmed` (`CloudDriveManagementMCPPackage::SETTING_HOLD_MINE_UNTIL_CONFIRMED`,
-default false): a `mine` is then held back (that path stays a conflict, the answer is
-`CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE`) until the call names its path in `confirmMine`
+default false): a `mine` is then held back (that path stays a conflict, its conflict line becomes
+`CloudDriveManagementMCPPackage::MINE_HELD_BACK_LINE`, `CloudDriveManagementMCPPackage::buildCommitAnswerLines()`; a
+held `mine` of a path without conflict is committed normally; paths compared without a leading slash,
+`CloudDriveManagementMCPPackage::normalizeResolvePath()`) until the call names its path in `confirmMine`
 (`CloudDriveManagementMCPPackage::findUnconfirmedMineResolutions()`, `CloudDriveManagementMCPPackage::isMineHeldUntilConfirmed()`).
 `rescanDriveFileVersion` asks none: it re-runs a failed scan and changes
 no content, place or audience; the service checks the write right. It takes the file (`path` or `drive/<id>`, resolved
