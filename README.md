@@ -583,6 +583,12 @@ Commands (both default to the CLI account of `getDefaultAccountForCliOperations(
   (K8 as SYSTEM) empty spaces whose anchor is gone and eval scratch spaces older than the age; a gone space with files
   is only listed (KEEP_HAS_CONTENT), a space whose record exists or that has no anchor is not listed; one failing erase
   never stops the others (ERROR, exit 1).
+- `app:clouddrive:external:repair-stale-bindings [--connection=<id>] [--dryRun]` (`DriveRepairStaleExternalBindings`,
+  with ddd-agents' connections): every connection whose binding names a space that is not its own (erased, or its id
+  given to another space after the drive service moved to a new database;
+  `ExternalDriveSpacesService::findStaleBindingsOfConnection()`) is synced: the stale binding and its host mirror rows
+  go (no erase), each root still released gets its own space again. A sync otherwise runs only when a connection's
+  roots change. Connections without a stale binding are left alone; `--dryRun` lists them and writes nothing.
 
 A record erased while its space still holds files: find its drives with
 `DriveSpacesService::findSpacesByScopeKeys(['agentDrive:location:42'])` in a SYSTEM call (K5 only; a USER call answers

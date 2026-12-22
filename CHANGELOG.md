@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.31.0 (2026-12-22)
+
+- **feat(agents): `app:clouddrive:external:repair-stale-bindings [--connection=<id>] [--dryRun]`** repairs the
+  bindings 2.30.0 recognises as stale (`DriveRepairStaleExternalBindings`,
+  `ExternalDriveSpacesService::findStaleBindingsOfConnection()`, `ExternalDriveSpacesService::findConnectionIdsWithBindings()`).
+  A sync runs only when a connection's roots change, so a connection whose binding names another space kept it, and
+  its place stayed missing from the list. The command syncs exactly the connections with a stale binding (binding and
+  host mirror rows go, no erase; each root still released gets its own space again); `--dryRun` lists them.
+  Host step after a drive service moved to a new database: run it with `--dryRun`, then without.
+
 ## 2.30.0 (2026-12-22)
 
 - **fix(agents): a connected drive's binding never works on a space that is not its own (data safety).** A binding

@@ -35,6 +35,13 @@ class InMemoryExternalDriveSpacesService extends ExternalDriveSpacesService
         return $driveExternalSpaces;
     }
 
+    public function findConnectionIdsWithBindings(): array
+    {
+        $agentConnectionIds = array_values(array_unique(array_map(static fn (DriveExternalSpace $driveExternalSpace): int => (int)$driveExternalSpace->agentConnectionId, $this->bindingsBySpaceId)));
+        sort($agentConnectionIds);
+        return $agentConnectionIds;
+    }
+
     public function findBindingOfSpace(int $driveSpaceId): ?DriveExternalSpace
     {
         return $this->bindingsBySpaceId[$driveSpaceId] ?? null;

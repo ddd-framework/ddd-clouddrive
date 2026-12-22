@@ -529,6 +529,38 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         return $driveExternalSpaces instanceof DriveExternalSpaces ? $driveExternalSpaces : DriveExternalSpaces::newInstance();
     }
 
+    /**
+     * The ids of the connections that have bindings, ascending (a repair over all of them)
+     *
+     * @return int[]
+     */
+    public function findConnectionIdsWithBindings(): array
+    {
+        $repository = DriveExternalSpaces::getRepoClassInstance();
+        $alias = $repository::getBaseModelAlias();
+        $queryBuilder = $repository::createQueryBuilder(true);
+        $queryBuilder->select("DISTINCT {$alias}.agentConnectionId AS agentConnectionId")->orderBy("{$alias}.agentConnectionId", 'ASC');
+        return array_values(array_map('intval', array_column($queryBuilder->getQuery()->getArrayResult(), 'agentConnectionId')));
+    }
+
+    /**
+     * The bindings of a connection whose space the service no longer holds as theirs: erased, or its id given to
+     * another space ({@see self::isSpaceOfBinding()}). A sync of the connection deletes them and binds each root that is
+     * still released to its own space again ({@see self::syncSpacesOfConnection()}).
+     */
+    public function findStaleBindingsOfConnection(int $agentConnectionId): DriveExternalSpaces
+    {
+        $driveExternalSpaces = $this->findBindingsOfConnection($agentConnectionId);
+        $spacesById = $this->findSpacesOfBindings($driveExternalSpaces);
+        $staleBindings = DriveExternalSpaces::newInstance();
+        foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
+            if (!isset($spacesById[(int)$driveExternalSpace->driveSpaceId])) {
+                $staleBindings->add($driveExternalSpace);
+            }
+        }
+        return $staleBindings;
+    }
+
     public function findBindingOfSpace(int $driveSpaceId): ?DriveExternalSpace
     {
         $repository = DriveExternalSpaces::getRepoClassInstance();

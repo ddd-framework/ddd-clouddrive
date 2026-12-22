@@ -47,7 +47,10 @@ only: the FILES level, own-drive files, copy sources), and the mirror follow. A 
 treated like an erased one: never renamed, listed, read or erased; the sync deletes the binding and its mirror rows
 (`deleteMirrorOfSpace()`, host rows only, no erase), and a root still released gets its own space again by key; a new
 space whose id a stale binding of another connection or root still holds replaces that binding. A revoke of such a
-binding deletes only its host rows. One place that cannot be drawn never fails the list of external drives (logged,
+binding deletes only its host rows. A sync runs when a connection's roots change; stale bindings of a connection whose
+roots stay as they are are repaired by `app:clouddrive:external:repair-stale-bindings --dryRun` (lists them,
+`ExternalDriveSpacesService::findStaleBindingsOfConnection()`, `ExternalDriveSpacesService::findConnectionIdsWithBindings()`),
+then without `--dryRun` (syncs those connections only; `--connection=<id>` for one). One place that cannot be drawn never fails the list of external drives (logged,
 left out). Other host rows that keep drive ids from before a new service database (file changes of
 conversations, outbox entries) are not checked by this.
 
