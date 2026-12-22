@@ -34,7 +34,18 @@ Registered only beside AgentConnections (prefixes `Services\AI\External`, `Servi
 foreign keys (the drive's entities live in the service); a rendition keeps `driveBlobId`, no store key. The
 installation check requires them only while the drive (its service URL) AND AgentConnections are enabled. A REVOKED
 connection's spaces are revoked (`revokeSpace()`): binding, mirror and renditions go in the host's transaction, the
-space with its blobs by its erase through the outbox (`DriveOutboxService::enqueueSpaceErase()`).
+space with its blobs by its erase through the outbox (`DriveOutboxService::enqueueSpaceEraseOfKey()`: the erase names
+the key `external:<connectionId>:<rootItemId>`, a drive service of 3.21.2 or later refuses a space of another key with
+409 `SPACE_KEY_MISMATCH`).
+
+**A binding stands only for its own space.** A binding keeps the space's id; a drive service on a new database gives
+ids anew, so an old id can name another space (an agent space's own drive). Every use of a binding's space goes
+through `ExternalDriveSpacesService::isSpaceOfBinding()` (EXTERNAL kind and the binding's key; a service that sends no
+key: the kind alone), applied in `findSpacesOfBindings()`: a space that is not the binding's is treated like an erased
+one: never renamed, listed, read or erased; the sync deletes the binding and its mirror rows (`deleteMirrorOfSpace()`,
+host rows only, no erase), and a root still released gets its own space again by key. A revoke of such a binding
+deletes only its host rows. Other host rows that keep drive ids from before a new service database (file changes of
+conversations, outbox entries) are not checked by this.
 
 **Who sees and changes what is the connection's answer alone** (owner, or a release to an agent space the account is
 a member of; the roots and the FILES level of that reach). The drive's space rights never reach an external space.

@@ -100,4 +100,59 @@ class ExternalDriveSpacesLifecycleTest extends ExternalDriveAdminTestCase
         self::assertContains(self::SPACE_TEAM_C, $this->externalDriveSpacesService->deletedMirrorSpaceIds);
         self::assertSame([], $this->driveOutboxService->entriesById, 'nothing to erase in the service');
     }
+
+    public function testAnEraseNamesTheKeyItsSpaceMustCarry(): void
+    {
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+        $agentConnection->status = AgentConnection::STATUS_REVOKED;
+        $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+
+        foreach ($this->driveOutboxService->entriesById as $driveOutboxEntry) {
+            if ($driveOutboxEntry->operationKey === 'outbox-erase-space-101') {
+                self::assertSame(['expectedSpaceKey' => 'external:41:root-a'], json_decode((string)$driveOutboxEntry->body, true));
+            }
+        }
+    }
+
+    public function testABindingWhoseIdNowNamesAnotherSpaceNeverErasesOrRenamesIt(): void
+    {
+        // the service's ids were given anew: 101 is now the own drive of an agent space
+        $foreignSpace = $this->driveService->addSpace(self::SPACE_REPORTS, 'Own drive of agent space 20786', DriveSpace::OWN_DRIVE_SPACE_KIND, 'agentSpace:20786');
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+        $agentConnection->status = AgentConnection::STATUS_REVOKED;
+
+        $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+
+        $eraseKeys = [];
+        foreach ($this->driveOutboxService->entriesById as $driveOutboxEntry) {
+            $eraseKeys[] = (string)$driveOutboxEntry->operationKey;
+        }
+        sort($eraseKeys);
+        self::assertSame(['outbox-erase-space-102', 'outbox-erase-space-104'], $eraseKeys, 'no erase of the foreign space');
+        self::assertNull($this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_REPORTS), 'the stale binding and its mirror go');
+        self::assertContains(self::SPACE_REPORTS, $this->externalDriveSpacesService->deletedMirrorSpaceIds);
+        self::assertSame('Own drive of agent space 20786', $this->driveService->spacesById[self::SPACE_REPORTS]->title);
+        self::assertSame($foreignSpace, $this->driveService->spacesById[self::SPACE_REPORTS]);
+    }
+
+    public function testAStaleBindingOfAUsableConnectionGetsItsOwnSpaceAgain(): void
+    {
+        $this->driveService->addSpace(self::SPACE_REPORTS, 'Own drive of agent space 20786', DriveSpace::OWN_DRIVE_SPACE_KIND, 'agentSpace:20786');
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+
+        $driveSpaces = $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+
+        self::assertSame('Own drive of agent space 20786', $this->driveService->spacesById[self::SPACE_REPORTS]->title, 'never renamed');
+        self::assertNull($this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_REPORTS));
+        $rootASpace = null;
+        foreach ($driveSpaces->getElements() as $driveSpace) {
+            if ($driveSpace->spaceKey === 'external:41:root-a') {
+                $rootASpace = $driveSpace;
+            }
+        }
+        self::assertInstanceOf(DriveSpace::class, $rootASpace, 'the root gets its own space by key');
+        self::assertNotSame(self::SPACE_REPORTS, (int)$rootASpace->id);
+        self::assertSame('root-a', $this->externalDriveSpacesService->findBindingOfSpace((int)$rootASpace->id)?->externalRootItemId);
+        self::assertSame([], $this->driveOutboxService->entriesById, 'nothing erased');
+    }
 }

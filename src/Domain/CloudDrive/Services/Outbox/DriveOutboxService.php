@@ -116,6 +116,21 @@ class DriveOutboxService extends EntitiesService
     }
 
     /**
+     * K8 with the key the space must carry (`expectedSpaceKey`): a drive service that holds another space under the id
+     * (its ids were given anew) refuses the erase instead of erasing that space; an older service ignores the field
+     */
+    public function enqueueSpaceEraseOfKey(int $driveSpaceId, string $expectedSpaceKey, string $job = self::SYSTEM_JOB): DriveOutboxEntry
+    {
+        return $this->enqueue(
+            'POST',
+            '/system/spaces/' . $driveSpaceId . '/erase',
+            ['expectedSpaceKey' => $expectedSpaceKey],
+            'outbox-erase-space-' . $driveSpaceId,
+            DriveCallContext::forSystem($job)
+        );
+    }
+
+    /**
      * C15: a host event on a node, under the caller's context (the READ right on the node's space is checked when it
      * is sent; the grants are those of the moment of the change)
      */

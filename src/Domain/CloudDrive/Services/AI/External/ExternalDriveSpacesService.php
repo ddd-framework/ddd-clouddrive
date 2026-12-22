@@ -97,15 +97,23 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         $spacesById = $this->findSpacesOfBindings($driveExternalSpaces);
         foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
             $rootId = (string)$driveExternalSpace->externalRootItemId;
+            // only the space the binding stands for: an id the service gave to another space (a new service database)
+            // is never renamed, used or erased ({@see self::findSpacesOfBindings()})
+            $driveSpace = $spacesById[(int)$driveExternalSpace->driveSpaceId] ?? null;
             if ($agentConnection->status === AgentConnection::STATUS_REVOKED) {
                 // disconnected for good: binding, mirror and renditions go here, the space and its blobs in the
-                // service by K8 through the outbox (nothing at the provider is touched)
-                $this->revokeSpace($driveExternalSpace);
+                // service by K8 through the outbox (nothing at the provider is touched); a binding whose id names
+                // no space of its own loses only its host rows
+                if ($driveSpace instanceof DriveSpace) {
+                    $this->revokeSpace($driveExternalSpace);
+                } else {
+                    $this->deleteMirrorOfSpace((int)$driveExternalSpace->driveSpaceId);
+                }
                 continue;
             }
-            $driveSpace = $spacesById[(int)$driveExternalSpace->driveSpaceId] ?? null;
             if (!$driveSpace instanceof DriveSpace) {
-                // the service has no such space any more (erased): the binding and its mirror point nowhere
+                // the service has no such space any more (erased) or the id names another space: the binding and its
+                // mirror point nowhere; the root, still released, gets its own space again below
                 $this->deleteMirrorOfSpace((int)$driveExternalSpace->driveSpaceId);
                 continue;
             }
@@ -181,8 +189,17 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     /** The mirror rows go and the erase goes into the outbox, in one host transaction */
     protected function revokeSpaceInTransaction(int $driveSpaceId): void
     {
+        $driveExternalSpace = $this->findBindingOfSpace($driveSpaceId);
         $this->deleteMirrorOfSpace($driveSpaceId);
-        $this->getDriveOutboxService()->enqueueSpaceErase($driveSpaceId, ExternalDriveBlobsService::SYSTEM_JOB);
+        if ($driveExternalSpace === null) {
+            return;
+        }
+        // the erase names the key of the binding's space: a service that holds another space under that id refuses it
+        $this->getDriveOutboxService()->enqueueSpaceEraseOfKey(
+            $driveSpaceId,
+            ExternalDriveBlobsService::buildSpaceKey((int)$driveExternalSpace->agentConnectionId, (string)$driveExternalSpace->externalRootItemId),
+            ExternalDriveBlobsService::SYSTEM_JOB
+        );
     }
 
     /**
@@ -210,21 +227,42 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     }
 
     /**
-     * The spaces of bindings, by id, in one call (K5)
+     * The spaces of bindings, by id, in one call (K5): only a space that IS the binding's space
+     * ({@see self::isSpaceOfBinding()}); an id the service gave to another space is left out like an erased one
      *
      * @return array<int, DriveSpace>
      */
     protected function findSpacesOfBindings(DriveExternalSpaces $driveExternalSpaces): array
     {
         $driveSpaceIds = [];
+        $bindingsBySpaceId = [];
         foreach ($driveExternalSpaces->getElements() as $driveExternalSpace) {
             $driveSpaceIds[] = (int)$driveExternalSpace->driveSpaceId;
+            $bindingsBySpaceId[(int)$driveExternalSpace->driveSpaceId] = $driveExternalSpace;
         }
         $spacesById = [];
         foreach ($this->getExternalDriveBlobsService()->findSpacesByIds($driveSpaceIds)->getElements() as $driveSpace) {
-            $spacesById[(int)$driveSpace->id] = $driveSpace;
+            $driveExternalSpace = $bindingsBySpaceId[(int)$driveSpace->id] ?? null;
+            if ($driveExternalSpace !== null && static::isSpaceOfBinding($driveSpace, $driveExternalSpace)) {
+                $spacesById[(int)$driveSpace->id] = $driveSpace;
+            }
         }
         return $spacesById;
+    }
+
+    /**
+     * Whether a space of the service is the space a binding stands for: an EXTERNAL space whose key is
+     * `external:<agentConnectionId>:<rootItemId>` of the binding (a service that sends no key: the kind alone). An id
+     * reused for an own drive or another connection's root is not.
+     */
+    public static function isSpaceOfBinding(DriveSpace $driveSpace, DriveExternalSpace $driveExternalSpace): bool
+    {
+        if (!$driveSpace->isExternal()) {
+            return false;
+        }
+        $spaceKey = $driveSpace->spaceKey;
+        return $spaceKey === null || $spaceKey === ''
+            || $spaceKey === ExternalDriveBlobsService::buildSpaceKey((int)$driveExternalSpace->agentConnectionId, (string)$driveExternalSpace->externalRootItemId);
     }
 
     protected function storeBinding(DriveExternalSpace $driveExternalSpace): void

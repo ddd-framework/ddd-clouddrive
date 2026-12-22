@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.30.0 (2026-12-22)
+
+- **fix(agents): a connected drive's binding never works on a space that is not its own (data safety).** A binding
+  keeps the drive space's id; after the drive service moved to a new database its ids were given anew, and a binding's
+  id named another space (an agent space's own drive). Disconnecting the connection would have erased that space, a
+  sync renamed it to the connection's title, and the list of external drives answered 404 for every place. Now a
+  space is the binding's only when it is EXTERNAL and carries the key `external:<connectionId>:<rootItemId>`
+  (`ExternalDriveSpacesService::isSpaceOfBinding()`, applied when the spaces of bindings are read): anything else is
+  treated like an erased space (binding and mirror rows deleted, no erase; a root still released gets its own space
+  again). The revoke's erase names that key (`DriveOutboxService::enqueueSpaceEraseOfKey()`, body
+  `expectedSpaceKey`); ddd-clouddrive-server 3.21.2 refuses a space of another key, an older server ignores the field.
+- Host rows outside the mirror that keep drive ids from before a new service database (file changes of
+  conversations, outbox entries) are not checked by this release.
+
 ## 2.29.0 (2026-12-22)
 
 - **feat(agents): `commitDriveChanges` and `mine` over a changed drive version.** A conflict line now tells the model
