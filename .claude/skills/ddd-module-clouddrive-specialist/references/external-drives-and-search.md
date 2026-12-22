@@ -39,12 +39,16 @@ the key `external:<connectionId>:<rootItemId>`, a drive service of 3.21.2 or lat
 409 `SPACE_KEY_MISMATCH`).
 
 **A binding stands only for its own space.** A binding keeps the space's id; a drive service on a new database gives
-ids anew, so an old id can name another space (an agent space's own drive). Every use of a binding's space goes
-through `ExternalDriveSpacesService::isSpaceOfBinding()` (EXTERNAL kind and the binding's key; a service that sends no
-key: the kind alone), applied in `findSpacesOfBindings()`: a space that is not the binding's is treated like an erased
-one: never renamed, listed, read or erased; the sync deletes the binding and its mirror rows (`deleteMirrorOfSpace()`,
-host rows only, no erase), and a root still released gets its own space again by key. A revoke of such a binding
-deletes only its host rows. Other host rows that keep drive ids from before a new service database (file changes of
+ids anew, so an old id can name another space (an agent space's own drive). A space counts for a binding only through
+`ExternalDriveSpacesService::isSpaceOfBinding()` (EXTERNAL kind and the binding's key; a service that sends no key: the
+kind alone): `findSpacesOfBindings()` (sync, revoke, lists), `ExternalDriveSpacesService::findBindingOfDriveSpace()`
+(reach checks, the provider root of a space) and `ExternalDriveSpacesService::findCheckedBindingOfSpaceId()` (an id
+only: the FILES level, own-drive files, copy sources), and the mirror follow. A space that is not the binding's is
+treated like an erased one: never renamed, listed, read or erased; the sync deletes the binding and its mirror rows
+(`deleteMirrorOfSpace()`, host rows only, no erase), and a root still released gets its own space again by key; a new
+space whose id a stale binding of another connection or root still holds replaces that binding. A revoke of such a
+binding deletes only its host rows. One place that cannot be drawn never fails the list of external drives (logged,
+left out). Other host rows that keep drive ids from before a new service database (file changes of
 conversations, outbox entries) are not checked by this.
 
 **Who sees and changes what is the connection's answer alone** (owner, or a release to an agent space the account is

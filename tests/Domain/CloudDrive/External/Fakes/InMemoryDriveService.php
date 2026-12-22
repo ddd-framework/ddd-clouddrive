@@ -73,7 +73,7 @@ class InMemoryDriveService extends ExternalDriveBlobsService
 
     protected int $nextBlobId = 500;
 
-    protected int $nextSpaceId = 800;
+    public int $nextSpaceId = 800;
 
     public function addSpace(int $driveSpaceId, string $title, string $spaceKind = DriveSpace::EXTERNAL_SPACE_KIND, ?string $spaceKey = null): DriveSpace
     {

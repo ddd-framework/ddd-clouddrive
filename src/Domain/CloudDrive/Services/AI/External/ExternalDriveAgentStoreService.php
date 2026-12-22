@@ -1465,7 +1465,7 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
     protected function buildOwnCopyPart(string $name, DriveBlob $sourceBlob, DriveSpace $targetSpace, ?int $sourceDriveNodeId = null, ?int $sourceDriveFileVersionId = null): DriveExternalCopyPart
     {
         $externalDriveBlobsService = $this->getExternalDriveBlobsService();
-        $isExternalSource = $sourceBlob->driveSpaceId !== null && $this->getSpacesService()->findBindingOfSpace((int)$sourceBlob->driveSpaceId) !== null;
+        $isExternalSource = $sourceBlob->driveSpaceId !== null && $this->getSpacesService()->findCheckedBindingOfSpaceId((int)$sourceBlob->driveSpaceId) !== null;
         if ($isExternalSource) {
             // an external space and its blobs are SYSTEM-only: the caller proved the source readable through its
             // connection, the gate proves the reach before the step uploads the snapshot

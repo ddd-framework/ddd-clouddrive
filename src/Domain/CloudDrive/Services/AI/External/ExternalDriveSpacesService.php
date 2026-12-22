@@ -165,8 +165,14 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     /** The binding of a space to its connection and root, unless it has one (inside the host transaction) */
     protected function bindSpaceOnce(int $driveSpaceId, int $agentConnectionId, string $rootId): void
     {
-        if ($this->findBindingOfSpace($driveSpaceId) !== null) {
-            return;
+        $existingBinding = $this->findBindingOfSpace($driveSpaceId);
+        if ($existingBinding !== null) {
+            if ((int)$existingBinding->agentConnectionId === $agentConnectionId && (string)$existingBinding->externalRootItemId === $rootId) {
+                return;
+            }
+            // a stale binding of another connection or root holds the id the service gave this root's space: its
+            // host rows go (no erase: the space is this root's now), then this root is bound
+            $this->deleteMirrorOfSpace($driveSpaceId);
         }
         $driveExternalSpace = DriveExternalSpace::newInstance();
         $driveExternalSpace->driveSpaceId = $driveSpaceId;
@@ -438,7 +444,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
         if (!AgentConnectionsConfiguration::current()->isEnabled()) {
             throw new ForbiddenException('External drives are not available.');
         }
-        $driveExternalSpace = $driveSpace->isExternal() ? $this->findBindingOfSpace((int)$driveSpace->id) : null;
+        $driveExternalSpace = $this->findBindingOfDriveSpace($driveSpace);
         if ($driveExternalSpace === null) {
             throw new ForbiddenException('This space is no external drive.');
         }
@@ -471,11 +477,33 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
     /** The provider's root of an EXTERNAL space (null for a space of our own) */
     public function findRootItemIdOfSpace(DriveSpace $driveSpace): ?string
     {
+        return $this->findBindingOfDriveSpace($driveSpace)?->externalRootItemId;
+    }
+
+    /**
+     * The binding of a space of the service, only when the space IS the binding's ({@see self::isSpaceOfBinding()}):
+     * null for a space of our own and for a space whose id a stale binding still names
+     */
+    public function findBindingOfDriveSpace(DriveSpace $driveSpace): ?DriveExternalSpace
+    {
         if (!$driveSpace->isExternal()) {
             return null;
         }
         $driveExternalSpace = $this->findBindingOfSpace((int)$driveSpace->id);
-        return $driveExternalSpace?->externalRootItemId;
+        return $driveExternalSpace !== null && static::isSpaceOfBinding($driveSpace, $driveExternalSpace) ? $driveExternalSpace : null;
+    }
+
+    /**
+     * The binding of a space id whose space the service still holds as the binding's: the space is read (K5) and
+     * checked ({@see self::findBindingOfDriveSpace()}); null without a binding or for another space under the id
+     */
+    public function findCheckedBindingOfSpaceId(int $driveSpaceId): ?DriveExternalSpace
+    {
+        if ($this->findBindingOfSpace($driveSpaceId) === null) {
+            return null;
+        }
+        $driveSpace = $this->getExternalDriveBlobsService()->findSpace($driveSpaceId);
+        return $driveSpace !== null ? $this->findBindingOfDriveSpace($driveSpace) : null;
     }
 
     /** The mount name of a space: the connection's name (and the root's when the connection has several), filesystem-safe */
@@ -540,7 +568,7 @@ class ExternalDriveSpacesService extends Service implements AgentConnectionDrive
      */
     public function findFilesLevelOfSpace(int $driveSpaceId, int $accountId, AgentConnectionReach $agentConnectionReach): ?string
     {
-        $driveExternalSpace = $this->findBindingOfSpace($driveSpaceId);
+        $driveExternalSpace = $this->findCheckedBindingOfSpaceId($driveSpaceId);
         if ($driveExternalSpace === null) {
             return null;
         }

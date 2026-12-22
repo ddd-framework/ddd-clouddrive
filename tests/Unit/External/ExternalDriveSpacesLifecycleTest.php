@@ -9,6 +9,7 @@ use DDD\Domain\CloudDrive\Entities\External\DriveExternalRendition;
 use DDD\Domain\CloudDrive\Entities\Outbox\DriveOutboxEntry;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveBlobsService;
+use DDD\Domain\CloudDrive\Services\AI\External\ExternalDriveSpacesService;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\ExternalDriveAdminTestCase;
 
 /**
@@ -107,11 +108,11 @@ class ExternalDriveSpacesLifecycleTest extends ExternalDriveAdminTestCase
         $agentConnection->status = AgentConnection::STATUS_REVOKED;
         $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
 
+        $eraseBodiesByOperationKey = [];
         foreach ($this->driveOutboxService->entriesById as $driveOutboxEntry) {
-            if ($driveOutboxEntry->operationKey === 'outbox-erase-space-101') {
-                self::assertSame(['expectedSpaceKey' => 'external:41:root-a'], json_decode((string)$driveOutboxEntry->body, true));
-            }
+            $eraseBodiesByOperationKey[(string)$driveOutboxEntry->operationKey] = json_decode((string)$driveOutboxEntry->body, true);
         }
+        self::assertSame(['expectedSpaceKey' => 'external:41:root-a'], $eraseBodiesByOperationKey['outbox-erase-space-101'] ?? null);
     }
 
     public function testABindingWhoseIdNowNamesAnotherSpaceNeverErasesOrRenamesIt(): void
@@ -154,5 +155,45 @@ class ExternalDriveSpacesLifecycleTest extends ExternalDriveAdminTestCase
         self::assertNotSame(self::SPACE_REPORTS, (int)$rootASpace->id);
         self::assertSame('root-a', $this->externalDriveSpacesService->findBindingOfSpace((int)$rootASpace->id)?->externalRootItemId);
         self::assertSame([], $this->driveOutboxService->entriesById, 'nothing erased');
+    }
+
+    public function testAnExternalSpaceOfAnotherConnectionUnderTheIdIsNotTheBindingsSpace(): void
+    {
+        // the id now names an EXTERNAL space of another connection: same kind, other key
+        $this->driveService->addSpace(self::SPACE_REPORTS, 'Other connection', DriveSpace::EXTERNAL_SPACE_KIND, 'external:99:elsewhere');
+        $binding = $this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_REPORTS);
+        self::assertNotNull($binding);
+        self::assertFalse(ExternalDriveSpacesService::isSpaceOfBinding($this->driveService->spacesById[self::SPACE_REPORTS], $binding));
+        self::assertNull($this->externalDriveSpacesService->findBindingOfDriveSpace($this->driveService->spacesById[self::SPACE_REPORTS]));
+
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+        $agentConnection->status = AgentConnection::STATUS_REVOKED;
+        $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+        self::assertArrayNotHasKey('outbox-erase-space-101', array_flip(array_map(static fn ($entry): string => (string)$entry->operationKey, $this->driveOutboxService->entriesById)));
+    }
+
+    public function testASpaceWithoutAKeyCountsByItsKindAlone(): void
+    {
+        $this->driveService->addSpace(self::SPACE_REPORTS, 'Team drive · Reports', DriveSpace::EXTERNAL_SPACE_KIND, null);
+        $binding = $this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_REPORTS);
+        self::assertTrue(ExternalDriveSpacesService::isSpaceOfBinding($this->driveService->spacesById[self::SPACE_REPORTS], $binding), 'an older service sends no key');
+    }
+
+    public function testANewSpaceWhoseIdAStaleBindingHoldsIsBoundToItsOwnRoot(): void
+    {
+        // a binding of a connection gone long ago still names the id the service gives a new space of connection 41
+        $this->driveService->nextSpaceId = 800;
+        $this->externalDriveSpacesService->addBinding(800, 99, 'gone');
+        $agentConnection = $this->agentConnectionsService->connectionsById[41];
+        $agentConnection->scopeBoundaries = $this->buildFolderBoundaries('root-a', 'root-b', 'root-c', 'clients');
+
+        $this->externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+
+        // the first new root of connection 41 got the id 800: bound to it, the stale binding replaced
+        $binding = $this->externalDriveSpacesService->findBindingOfSpace(800);
+        self::assertSame(41, (int)$binding?->agentConnectionId);
+        self::assertNotSame('gone', $binding->externalRootItemId);
+        self::assertSame('external:41:' . $binding->externalRootItemId, $this->driveService->spacesById[800]->spaceKey);
+        self::assertContains(800, $this->externalDriveSpacesService->deletedMirrorSpaceIds, 'the stale binding\'s host rows went first');
     }
 }

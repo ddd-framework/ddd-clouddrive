@@ -104,10 +104,12 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageUploadedPart;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Services\IssuesLogService;
 use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
 use finfo;
 use DDD\Infrastructure\Services\Service;
+use Psr\Log\LogLevel;
 use Throwable;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Symfony\Messenger\WorkerStateResetterInterface;
@@ -223,7 +225,13 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         $listedSpaces = $this->getSpacesService()->findListedSpacesOfAccount($accountId, AgentConnectionReach::ofPerson());
         $this->rememberAgentMountNames($accountId, $this->getSpacesService()->findReachableSpacesOfAccount($accountId, AgentConnectionReach::ofPerson()));
         foreach ($listedSpaces->getElements() as $driveSpace) {
-            $driveExternalSpaceListItem = $this->findSpaceListItem($driveSpace, $accountId, $managesSystemConnections);
+            try {
+                $driveExternalSpaceListItem = $this->findSpaceListItem($driveSpace, $accountId, $managesSystemConnections);
+            } catch (Throwable $throwable) {
+                // one place that cannot be drawn (a provider error, a broken binding) never fails the whole list
+                $this->logSpaceListItemFailure($driveSpace, $throwable);
+                continue;
+            }
             if ($driveExternalSpaceListItem !== null) {
                 $driveExternalSpaceListItems->add($driveExternalSpaceListItem);
             }
@@ -268,6 +276,18 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
             throw new NotFoundException(sprintf('External drive space %d not found.', $driveSpaceId));
         }
         return $driveSpace;
+    }
+
+    /** A place left out of the list of external drives: logged with its space id, the list goes on */
+    protected function logSpaceListItemFailure(DriveSpace $driveSpace, Throwable $throwable): void
+    {
+        try {
+            /** @var IssuesLogService $issuesLogService */
+            $issuesLogService = DDDService::instance()->getService(IssuesLogService::class);
+            $issuesLogService->logThrowable($throwable, LogLevel::WARNING, ['driveSpaceId' => (int)$driveSpace->id]);
+        } catch (Throwable) {
+            // the list never fails because of its log line
+        }
     }
 
     /** The space as a picker draws it, or null when its binding or connection is gone or the account's level is OFF */
@@ -2249,7 +2269,7 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         /** @var DriveNodesService $driveNodesService */
         $driveNodesService = DDDService::instance()->getService(DriveNodesService::class);
         $driveNode = $driveNodesService->findNodeDetails($driveNodeId)?->driveNode;
-        if (!$driveNode instanceof DriveNode || $driveNode->trashedAt !== null || $this->getSpacesService()->findBindingOfSpace((int)$driveNode->driveSpaceId) !== null) {
+        if (!$driveNode instanceof DriveNode || $driveNode->trashedAt !== null || $this->getSpacesService()->findCheckedBindingOfSpaceId((int)$driveNode->driveSpaceId) !== null) {
             throw new NotFoundException(sprintf('drive/%d is not a file of the drive you may read.', $driveNodeId));
         }
         return $driveNode;

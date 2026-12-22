@@ -28,6 +28,10 @@ class ExternalDriveMirrorFollowService extends Service implements AgentConnectio
         $contentService = $this->getContentService();
         foreach ($this->getSpacesService()->findBindingsOfConnection((int)$agentConnectionOperation->agentConnection->id)->getElements() as $driveExternalSpace) {
             $driveSpace = $this->findSpace((int)$driveExternalSpace->driveSpaceId);
+            if ($driveSpace !== null && !ExternalDriveSpacesService::isSpaceOfBinding($driveSpace, $driveExternalSpace)) {
+                // the id names another space (a stale binding): nothing of it is followed
+                continue;
+            }
             $mirrorItem = $driveSpace !== null ? $contentService->findItemByProviderId($driveSpace, $providerItemId) : null;
             if ($driveSpace === null || $mirrorItem === null || ($mirrorItem->parentProviderItemId ?? null) === null) {
                 // the space's root keeps our name and path (a released root may be renamed at the provider)

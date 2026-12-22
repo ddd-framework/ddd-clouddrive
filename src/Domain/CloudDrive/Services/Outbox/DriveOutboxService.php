@@ -37,7 +37,8 @@ use Throwable;
  * entry: the entry waits for its backoff or the service's `Retry-After` (the longer), the other due entries stay due and
  * the next run sends one of them first (one call per run while the tenant is out, no burst).
  *
- * Users: revoke of a connected drive (K8, {@see enqueueSpaceErase()}), host events written inside a host transaction
+ * Users: revoke of a connected drive (K8 with the expected key, {@see enqueueSpaceEraseOfKey()}), the end of a scratch
+ * drive (K8, {@see enqueueSpaceErase()}), host events written inside a host transaction
  * (C15, {@see enqueueHostEvent()}), scope keys after an anchor moved (K3, {@see enqueueScopeKeys()}), the finalize of
  * an asynchronous transfer after the feed consumer re-linked (H4, {@see enqueueTransferFinalize()}).
  *
@@ -109,7 +110,7 @@ class DriveOutboxService extends EntitiesService
         return $this->storeEntry($driveOutboxEntry);
     }
 
-    /** K8 of a space (revoke of a connected drive, the end of a scratch drive), SYSTEM, one key per space */
+    /** K8 of a space (the end of a scratch drive; a revoke names the key: {@see enqueueSpaceEraseOfKey()}), SYSTEM, one key per space */
     public function enqueueSpaceErase(int $driveSpaceId, string $job = self::SYSTEM_JOB): DriveOutboxEntry
     {
         return $this->enqueue('POST', '/system/spaces/' . $driveSpaceId . '/erase', null, 'outbox-erase-space-' . $driveSpaceId, DriveCallContext::forSystem($job));

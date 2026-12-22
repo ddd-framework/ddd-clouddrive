@@ -9,7 +9,10 @@
   space is the binding's only when it is EXTERNAL and carries the key `external:<connectionId>:<rootItemId>`
   (`ExternalDriveSpacesService::isSpaceOfBinding()`, applied when the spaces of bindings are read): anything else is
   treated like an erased space (binding and mirror rows deleted, no erase; a root still released gets its own space
-  again). The revoke's erase names that key (`DriveOutboxService::enqueueSpaceEraseOfKey()`, body
+  again; reach checks, the mirror follow, own-drive file reads and copies check the same way,
+  `ExternalDriveSpacesService::findBindingOfDriveSpace()`, `ExternalDriveSpacesService::findCheckedBindingOfSpaceId()`). A
+  new space whose id a stale binding still holds is bound to its own root. One place that cannot be drawn no longer
+  fails the whole list of external drives (logged, left out). The revoke's erase names that key (`DriveOutboxService::enqueueSpaceEraseOfKey()`, body
   `expectedSpaceKey`); ddd-clouddrive-server 3.21.2 refuses a space of another key, an older server ignores the field.
 - Host rows outside the mirror that keep drive ids from before a new service database (file changes of
   conversations, outbox entries) are not checked by this release.

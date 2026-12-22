@@ -697,8 +697,8 @@ the gateway's refusal or `TRANSFER_CREDENTIAL`, 404, 410, 411, 413, 415, 422, â€
 a given-up entry is reported to the issue log. A 503 `TENANT_UNAVAILABLE` ends the run after that entry (one call per run
 while the tenant is out). Entries of the same path keep their
 order: one waits while an older entry of its path is pending (`heldBackCount`), so an `UNLINKED` never overtakes a
-`LINKED` that waits for its retry. `lastError` carries no URL or query. Users: `enqueueSpaceErase()` (revoke of
-a connected drive), `enqueueHostEvent()`, `enqueueScopeKeys()`, `enqueueTransferFinalize()`.
+`LINKED` that waits for its retry. `lastError` carries no URL or query. Users: `enqueueSpaceEraseOfKey()` (revoke of
+a connected drive: the erase names the space's key), `enqueueSpaceErase()`, `enqueueHostEvent()`, `enqueueScopeKeys()`, `enqueueTransferFinalize()`.
 
 ## Files of other sources: the source `drive` and imports
 
