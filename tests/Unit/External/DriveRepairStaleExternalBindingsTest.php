@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Tests\CloudDrive\Unit\External;
 
+use DDD\Domain\AI\Entities\Connections\AgentConnection;
 use DDD\Domain\CloudDrive\Entities\Spaces\DriveSpace;
 use DDD\Tests\CloudDrive\Domain\CloudDrive\External\ExternalDriveAdminTestCase;
 use DDD\Tests\CloudDrive\Unit\External\Fakes\FakeDriveRepairStaleExternalBindings;
@@ -43,5 +44,27 @@ class DriveRepairStaleExternalBindingsTest extends ExternalDriveAdminTestCase
         self::assertSame('Own drive of agent space 20786', $this->driveService->spacesById[self::SPACE_REPORTS]->title, 'the foreign space untouched');
         self::assertSame([], $this->driveOutboxService->entriesById, 'nothing erased');
         self::assertNotNull($this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_MARKETING), 'connection 42 had nothing stale');
+    }
+
+    public function testARevokedConnectionLosesOnlyTheHostRowsOfItsStaleBinding(): void
+    {
+        $this->driveService->addSpace(self::SPACE_REPORTS, 'Own drive of agent space 20786', DriveSpace::OWN_DRIVE_SPACE_KIND, 'agentSpace:20786');
+        $this->agentConnectionsService->connectionsById[41]->status = AgentConnection::STATUS_REVOKED;
+        $commandTester = new CommandTester(new FakeDriveRepairStaleExternalBindings($this->externalDriveSpacesService, $this->agentConnectionsService));
+
+        self::assertSame(Command::SUCCESS, $commandTester->execute(['--connection' => '41']));
+
+        self::assertStringContainsString('stale host rows deleted', $commandTester->getDisplay());
+        self::assertNull($this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_REPORTS));
+        self::assertNotNull($this->externalDriveSpacesService->findBindingOfSpace(self::SPACE_TEAM_B), 'its own spaces are left to the revoke');
+        self::assertSame([], $this->driveOutboxService->entriesById, 'nothing erased');
+    }
+
+    public function testAConnectionThatIsNoIdIsRefused(): void
+    {
+        $commandTester = new CommandTester(new FakeDriveRepairStaleExternalBindings($this->externalDriveSpacesService, $this->agentConnectionsService));
+
+        self::assertSame(Command::INVALID, $commandTester->execute(['--connection' => 'abc']));
+        self::assertSame([], $this->externalDriveSpacesService->deletedMirrorSpaceIds);
     }
 }

@@ -20,11 +20,13 @@ use Throwable;
 
 /**
  * Repairs the bindings of connected drives whose space the drive service no longer holds as theirs (erased, or its id
- * given to another space after the service moved to a new database): for each connection with such a binding,
- * {@see ExternalDriveSpacesService::syncSpacesOfConnection()} deletes the stale binding with its host mirror rows (no
- * erase in the service) and binds each root that is still released to its own space again. A sync otherwise runs only
- * when the roots of a connection change. Only connections with a stale binding are synced; --dryRun lists them and
- * writes nothing.
+ * given to another space after the service moved to a new database): each connection with such a binding is synced
+ * ({@see ExternalDriveSpacesService::syncSpacesOfConnection()}): the stale binding and its host mirror rows go (no erase
+ * in the service), each root still released gets its own space again; the sync also updates the titles of the
+ * connection's own spaces and creates spaces for released roots that lack one, as any sync does. A REVOKED connection
+ * is not synced (that would erase its own spaces): only its stale bindings lose their host rows. A sync otherwise runs
+ * only when the roots of a connection change. Only connections with a stale binding are touched; --dryRun lists them
+ * and writes nothing.
  */
 #[AsCommand(
     name: 'app:clouddrive:external:repair-stale-bindings',
@@ -57,6 +59,10 @@ class DriveRepairStaleExternalBindings extends Command
         $externalDriveSpacesService = $this->getExternalDriveSpacesService();
         $agentConnectionsService = $this->getAgentConnectionsService();
         $connectionOption = $input->getOption(self::OPTION_CONNECTION);
+        if ($connectionOption !== null && preg_match('/^[1-9][0-9]*$/', (string)$connectionOption) !== 1) {
+            $symfonyStyle->error('--connection takes a connection id (digits).');
+            return Command::INVALID;
+        }
         $agentConnectionIds = $connectionOption !== null ? [(int)$connectionOption] : $externalDriveSpacesService->findConnectionIdsWithBindings();
 
         $table = new Table($output);
@@ -64,7 +70,13 @@ class DriveRepairStaleExternalBindings extends Command
         $syncedCount = 0;
         $failedCount = 0;
         foreach ($agentConnectionIds as $agentConnectionId) {
-            $staleBindings = $externalDriveSpacesService->findStaleBindingsOfConnection($agentConnectionId);
+            try {
+                $staleBindings = $externalDriveSpacesService->findStaleBindingsOfConnection($agentConnectionId);
+            } catch (Throwable $throwable) {
+                $table->addRow([$agentConnectionId, '-', '-', 'not checked: ' . mb_substr($throwable->getMessage(), 0, 200)]);
+                $failedCount++;
+                continue;
+            }
             if ($staleBindings->count() === 0) {
                 continue;
             }
@@ -77,11 +89,21 @@ class DriveRepairStaleExternalBindings extends Command
                 $table->addRow([$agentConnectionId, '-', implode(', ', $staleTexts), 'connection not found: nothing done']);
                 continue;
             }
-            $outcome = 'would sync';
+            // a REVOKED connection: only the stale bindings lose their host rows; its own spaces are left to the revoke
+            // (a full sync of it would erase them)
+            $isRevoked = $agentConnection->status === AgentConnection::STATUS_REVOKED;
+            $outcome = $isRevoked ? 'would delete the stale host rows' : 'would sync';
             if (!$isDryRun) {
                 try {
-                    $externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
-                    $outcome = 'synced';
+                    if ($isRevoked) {
+                        foreach ($staleBindings->getElements() as $staleBinding) {
+                            $externalDriveSpacesService->deleteMirrorOfSpace((int)$staleBinding->driveSpaceId);
+                        }
+                        $outcome = 'stale host rows deleted';
+                    } else {
+                        $externalDriveSpacesService->syncSpacesOfConnection($agentConnection);
+                        $outcome = 'synced';
+                    }
                     $syncedCount++;
                 } catch (Throwable $throwable) {
                     $outcome = 'failed: ' . mb_substr($throwable->getMessage(), 0, 200);
