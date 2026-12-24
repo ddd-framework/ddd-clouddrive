@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.32.0 (2026-12-24)
 
 - **fix(agents): an upload into a connected drive waits for the malware scan of a multi-tenant drive service.** The
   completion called K11 without `scanWaitSeconds`, and a multi-tenant service then answers PENDING at once (it scans
