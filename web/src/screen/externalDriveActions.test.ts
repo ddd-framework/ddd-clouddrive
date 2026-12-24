@@ -395,6 +395,27 @@ describe('an upload into a connected drive', () => {
     assert.equal(view.contentVersion, 'rev-8');
   });
 
+  it('sends the same completion again while the drive still checks the bytes, then shows the written file', async () => {
+    const folder = item({ id: ROOT_ID, name: 'Reports' });
+    const { actions, recorded, changeCount } = setup({
+      completions: [
+        itemResponse({ item: folder, path: '/', uploadState: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 3 }),
+        itemResponse({ item: folder, path: '/', uploadState: 'PENDING', reasonCode: 'SCAN_PENDING', retryAfterSeconds: 3 }),
+        itemResponse({ item: item({ revision: 'rev-2' }) }),
+      ],
+    });
+    const view = await actions.upload({ areaKey: SPACE_ID, folderId: null, file: upload(), links: [] }, {});
+    assert.equal(recorded.completed.length, 3);
+    assert.deepEqual(recorded.completed[2], recorded.completed[0], 'the same completion, no new upload');
+    assert.equal(recorded.reserved.length, 1);
+    assert.equal(recorded.sentBodies.length, 1);
+    assert.deepEqual(recorded.contentWaits, [3000, 3000]);
+    assert.deepEqual(recorded.contentChecks, [{ text: 'Being checked – the upload finishes by itself', purpose: 'UPLOAD', fileName: 'Plan.pdf' }]);
+    assert.equal(recorded.endedContentChecks, 1);
+    assert.equal(view.contentVersion, 'rev-2');
+    assert.equal(changeCount(), 1);
+  });
+
   it('replaces by name when the existing file names no revision', async () => {
     const { actions, recorded } = setup({ completions: [itemResponse({ item: item({ revision: null }), isConflict: true }), itemResponse()] });
     await actions.upload({ areaKey: SPACE_ID, folderId: 640, file: upload(), links: [] }, {});

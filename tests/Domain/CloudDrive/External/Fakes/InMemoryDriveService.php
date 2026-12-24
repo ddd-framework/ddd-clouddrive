@@ -27,6 +27,15 @@ use ReflectionClass;
  */
 class InMemoryDriveService extends ExternalDriveBlobsService
 {
+    public const int VERDICT_POLL_MICROSECONDS = 1000;
+
+    public const int SCAN_RETRY_MICROSECONDS = 1000;
+
+    /** @var int|null Set: the queued scans decide at that read (K10) of a PENDING blob, as the ingest worker would meanwhile */
+    public ?int $queuedScansDecideAtRead = null;
+
+    public int $pendingBlobReadCount = 0;
+
     public const string MALWARE_MARKER = 'EICAR-TEST';
 
     /** @var DriveSpace[] by id */
@@ -181,6 +190,12 @@ class InMemoryDriveService extends ExternalDriveBlobsService
 
     public function findBlob(int $driveBlobId): ?DriveBlob
     {
+        if (($this->blobsById[$driveBlobId] ?? null)?->state === DriveBlob::STATE_PENDING && $this->queuedScansDecideAtRead !== null) {
+            $this->pendingBlobReadCount++;
+            if ($this->pendingBlobReadCount >= $this->queuedScansDecideAtRead) {
+                $this->finishQueuedScans();
+            }
+        }
         return $this->blobsById[$driveBlobId] ?? null;
     }
 

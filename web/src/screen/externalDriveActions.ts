@@ -9,9 +9,9 @@ import type { CloudDriveApi } from '../api.ts';
 import { driveArchiveViewOf, drivePurposeOf, isSanitizedImageGrant } from './driveFileActions.ts';
 import { driveFolderIdOf } from './driveFileMapping.ts';
 import { drivePlaceReadOnlyText, driveReasonTextOf, driveRefusalTextOf, withDriveRefusalTexts } from './driveReasonTexts.ts';
-import { type ExternalContentCheckAnnouncer, requestExternalDriveContentGrant, requestExternalDriveRendition } from './externalDriveContent.ts';
+import { completeExternalDriveUploadAfterCheck, type ExternalContentCheckAnnouncer, requestExternalDriveContentGrant, requestExternalDriveRendition } from './externalDriveContent.ts';
 import { type ExternalDriveItemFact, externalDriveFileViewOf, rememberExternalDriveItems } from './externalDriveMapping.ts';
-import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse } from '../types.ts';
+import type { DriveExternalItem, DriveExternalItemResponse, DriveExternalItemsBulkResponse, DriveExternalItemsCopyResponse, DriveExternalUploadCompleteArg } from '../types.ts';
 import { driveUploadIdempotencyKeyOf, sendDriveUpload, type DriveUploadSender } from './upload.ts';
 
 /**
@@ -358,7 +358,11 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
       }).unwrap();
       await sendDriveUpload(reservation, file, driveUploadSender, (sent, total) => callbacks.onProgress?.(sent, total), callbacks.signal);
       const target = { driveBlobId: reservation.driveBlobId, parentItemId, name: file.name };
-      let response = await completeUpload(target).unwrap();
+      // while the drive's malware check of the bytes runs, the completion answers PENDING and keeps the upload: sent
+      // again after `retryAfterSeconds` until it is written (ddd-clouddrive ≥ 2.32.0)
+      const completeAfterCheck = (arg: DriveExternalUploadCompleteArg) =>
+        completeExternalDriveUploadAfterCheck({ complete: () => completeUpload(arg).unwrap(), fileName: file.name, announce: announceContentCheck, wait: waitForContentCheck });
+      let response = await completeAfterCheck(target);
       if (response.isConflict) {
         // a file of that name is there and nothing was written: the person decides, the upload stays valid for the retry
         const provider = getProviderName();
@@ -371,7 +375,7 @@ export const buildExternalDriveFileActions = (triggers: ExternalDriveFileActionT
         const existingRevision = response.item?.revision ?? null;
         // sent once: a file that changed at the provider during this write is refused by the server (an error answer,
         // the upload is gone then) and the refusal is handed on; a change our copy knew of answers a conflict again
-        response = await completeUpload({ ...target, ...(existingRevision === null ? { replaceExisting: true } : { expectedRevision: existingRevision }) }).unwrap();
+        response = await completeAfterCheck({ ...target, ...(existingRevision === null ? { replaceExisting: true } : { expectedRevision: existingRevision }) });
         if (response.isConflict) {
           throw new Error(response.conflictReason || translateText('The file was changed in the meantime. Nothing was replaced. Upload it again.'));
         }

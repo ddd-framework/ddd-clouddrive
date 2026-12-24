@@ -5,7 +5,7 @@
 // an Office or native document) answers a running check the same way (ddd-clouddrive ≥ 2.22.1) and is waited for
 // alike. Pure: no React; the adapter passes the announcement (a loading notice) and the tests a wait that returns at once.
 import { m, translateText } from '@mgamadeus/ddd-admin-ui/i18n';
-import type { DriveContentGrant, DriveExternalContentArg, DriveExternalContentResponse, DriveExternalItemIdArg, DriveRenditionResponse } from '../types.ts';
+import type { DriveContentGrant, DriveExternalContentArg, DriveExternalContentResponse, DriveExternalItemIdArg, DriveExternalItemResponse, DriveRenditionResponse } from '../types.ts';
 
 const CONTENT_CHECK_CONTEXT = 'drive-content-check';
 
@@ -19,6 +19,7 @@ export const EXTERNAL_CONTENT_CHECK_MAX_RETRY_SECONDS = 15;
 
 const PREVIEW_CHECK_TEXT = m('Being checked – the preview opens by itself', { context: 'drive-content-check' });
 const DOWNLOAD_CHECK_TEXT = m('Being checked – the download starts by itself', { context: 'drive-content-check' });
+const UPLOAD_CHECK_TEXT = m('Being checked – the upload finishes by itself', { context: 'drive-content-check' });
 const CHECK_TAKES_LONG_TEXT = m('The check of “%name%” takes longer than usual. Try again in a few minutes.', { context: 'drive-content-check' });
 const NO_CONTENT_LINK_TEXT = m('The drive answered without a content link.', { context: 'drive-content-check' });
 
@@ -26,8 +27,10 @@ const NO_CONTENT_LINK_TEXT = m('The drive answered without a content link.', { c
 export type ExternalContentCheckAnnouncer = (notice: ExternalContentCheckNotice) => () => void;
 
 export interface ExternalContentCheckNotice {
+  /** The file's item; for an upload the folder it goes into (or the file it replaces). */
   driveExternalItemId: number;
-  purpose: 'DOWNLOAD' | 'INLINE';
+  /** `UPLOAD`: a completed upload whose check runs before it reaches the provider (ddd-clouddrive ≥ 2.32.0). */
+  purpose: 'DOWNLOAD' | 'INLINE' | 'UPLOAD';
   fileName: string;
   /** The line in the reader's language ("Being checked – the preview opens by itself"). */
   text: string;
@@ -47,8 +50,12 @@ export interface ExternalContentGrantRequest {
 }
 
 /** The line shown while the check of a file runs, by purpose, in the reader's language. */
-export const externalContentCheckTextOf = (purpose: 'DOWNLOAD' | 'INLINE'): string =>
-  purpose === 'DOWNLOAD' ? translateText(DOWNLOAD_CHECK_TEXT, { context: CONTENT_CHECK_CONTEXT }) : translateText(PREVIEW_CHECK_TEXT, { context: CONTENT_CHECK_CONTEXT });
+export const externalContentCheckTextOf = (purpose: 'DOWNLOAD' | 'INLINE' | 'UPLOAD'): string =>
+  purpose === 'DOWNLOAD'
+    ? translateText(DOWNLOAD_CHECK_TEXT, { context: CONTENT_CHECK_CONTEXT })
+    : purpose === 'UPLOAD'
+      ? translateText(UPLOAD_CHECK_TEXT, { context: CONTENT_CHECK_CONTEXT })
+      : translateText(PREVIEW_CHECK_TEXT, { context: CONTENT_CHECK_CONTEXT });
 
 /** The pause before the next question, from the server's `retryAfterSeconds` (bounded). */
 export const externalContentRetryDelayMsOf = (retryAfterSeconds: number | null | undefined): number => {
@@ -72,7 +79,8 @@ interface ScanWait<TResponse> {
   ask: () => Promise<TResponse>;
   isScanPending: (response: TResponse) => boolean;
   retryAfterSecondsOf: (response: TResponse) => number | null | undefined;
-  notice: ExternalContentCheckNotice;
+  /** The notice shown from the first pending answer on (built from that answer). */
+  noticeOf: (response: TResponse) => ExternalContentCheckNotice;
   announce?: ExternalContentCheckAnnouncer;
   wait: (ms: number) => Promise<void>;
   maxWaitMs: number;
@@ -83,7 +91,7 @@ interface ScanWait<TResponse> {
  * `maxWaitMs` in all), with one notice for the whole wait; answers the first other answer. Past the limit: the
  * "takes longer than usual" sentence as an error.
  */
-const askWhileScanPending = async <TResponse>({ ask, isScanPending, retryAfterSecondsOf, notice, announce, wait, maxWaitMs }: ScanWait<TResponse>): Promise<TResponse> => {
+const askWhileScanPending = async <TResponse>({ ask, isScanPending, retryAfterSecondsOf, noticeOf, announce, wait, maxWaitMs }: ScanWait<TResponse>): Promise<TResponse> => {
   let endNotice: (() => void) | null = null;
   let waitedMs = 0;
   try {
@@ -91,6 +99,7 @@ const askWhileScanPending = async <TResponse>({ ask, isScanPending, retryAfterSe
       const response = await ask();
       if (!isScanPending(response)) return response;
       const delayMs = externalContentRetryDelayMsOf(retryAfterSecondsOf(response));
+      const notice = noticeOf(response);
       if (waitedMs + delayMs > maxWaitMs) {
         throw new Error(translateText(CHECK_TAKES_LONG_TEXT, { context: CONTENT_CHECK_CONTEXT, replacements: { name: notice.fileName } }));
       }
@@ -113,7 +122,7 @@ export const requestExternalDriveContentGrant = async ({ request, arg, fileName,
     ask: () => request(arg),
     isScanPending: isExternalContentPending,
     retryAfterSecondsOf: answer => answer.retryAfterSeconds,
-    notice: { driveExternalItemId: arg.driveExternalItemId, purpose: arg.purpose, fileName, text: externalContentCheckTextOf(arg.purpose) },
+    noticeOf: () => ({ driveExternalItemId: arg.driveExternalItemId, purpose: arg.purpose, fileName, text: externalContentCheckTextOf(arg.purpose) }),
     announce,
     wait,
     maxWaitMs,
@@ -146,7 +155,39 @@ export const requestExternalDriveRendition = ({ request, arg, fileName, announce
     ask: () => request(arg),
     isScanPending: isExternalRenditionScanPending,
     retryAfterSecondsOf: answer => answer.retryAfterSeconds,
-    notice: { driveExternalItemId: arg.driveExternalItemId, purpose: 'INLINE', fileName, text: externalContentCheckTextOf('INLINE') },
+    noticeOf: () => ({ driveExternalItemId: arg.driveExternalItemId, purpose: 'INLINE', fileName, text: externalContentCheckTextOf('INLINE') }),
+    announce,
+    wait,
+    maxWaitMs,
+  });
+
+/** A completed upload whose malware check still runs: nothing reached the provider, the upload is kept (ddd-clouddrive ≥ 2.32.0). */
+export const isExternalUploadScanPending = (response: DriveExternalItemResponse): boolean => response.uploadState === 'PENDING';
+
+export interface ExternalUploadCompletion {
+  /** Sends the completion (the same body every time; the mutation trigger, unwrapped). */
+  complete: () => Promise<DriveExternalItemResponse>;
+  /** The file's name for the texts. */
+  fileName: string;
+  announce?: ExternalContentCheckAnnouncer;
+  /** Waits `ms` milliseconds (default: a timer). */
+  wait?: (ms: number) => Promise<void>;
+  /** Default {@link EXTERNAL_CONTENT_CHECK_MAX_WAIT_MS}. */
+  maxWaitMs?: number;
+}
+
+/**
+ * Completes an upload into a connected drive: while the answer says the drive still checks the bytes (`uploadState`
+ * PENDING, `reasonCode` SCAN_PENDING) the same completion is sent again after `retryAfterSeconds` (at most
+ * {@link EXTERNAL_CONTENT_CHECK_MAX_WAIT_MS} in all), with the line "Being checked – the upload finishes by itself";
+ * then answers what the route said (the file, a conflict). A refusal (blocked bytes: 400) is handed on as it came.
+ */
+export const completeExternalDriveUploadAfterCheck = ({ complete, fileName, announce, wait = waitWithTimer, maxWaitMs = EXTERNAL_CONTENT_CHECK_MAX_WAIT_MS }: ExternalUploadCompletion): Promise<DriveExternalItemResponse> =>
+  askWhileScanPending({
+    ask: complete,
+    isScanPending: isExternalUploadScanPending,
+    retryAfterSecondsOf: answer => answer.retryAfterSeconds,
+    noticeOf: answer => ({ driveExternalItemId: answer.item.id, purpose: 'UPLOAD', fileName, text: externalContentCheckTextOf('UPLOAD') }),
     announce,
     wait,
     maxWaitMs,

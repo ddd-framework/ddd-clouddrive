@@ -275,6 +275,15 @@
       "hint": "Drive screen of a connected drive (e.g. Google Drive): loading notice with a spinner while the drive's malware check of a file the person just opened runs (the first open fetches the file and checks it, which takes a few seconds); the preview then opens on its own. Plain and calm, no error tone. German: \"Wird geprüft – die Vorschau öffnet sich von selbst\"."
     },
     {
+      "key": "Being checked – the upload finishes by itself__drive-content-check",
+      "text": "Being checked – the upload finishes by itself",
+      "context": "drive-content-check",
+      "files": [
+        "screen/externalDriveContent.ts"
+      ],
+      "hint": "Drive screen of a connected drive (e.g. Google Drive): loading notice with a spinner while the drive's malware check of a file the person uploads runs; the file is then written to the drive on its own. Plain and calm, no error tone. German: \"Wird geprüft – der Upload wird von selbst abgeschlossen\"."
+    },
+    {
       "key": "Being checked__drive-card-state",
       "text": "Being checked",
       "context": "drive-card-state",

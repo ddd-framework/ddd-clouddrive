@@ -1422,6 +1422,15 @@ export interface DriveExternalItemResponse {
   /** A completed upload met a file of that name (or a changed one): nothing was written, `item` is that file. */
   isConflict?: boolean | null;
   conflictReason?: string | null;
+  /**
+   * A completed upload whose malware check still runs (ddd-clouddrive ≥ 2.32.0): nothing was written, the upload is
+   * kept, `item` is the folder (or the file it replaces). Send the same completion again after `retryAfterSeconds`.
+   */
+  uploadState?: 'PENDING' | null;
+  /** Why the upload is PENDING: `SCAN_PENDING`. */
+  reasonCode?: 'SCAN_PENDING' | string | null;
+  /** After how many seconds the same completion is sent again. */
+  retryAfterSeconds?: number | null;
 }
 
 export interface DriveExternalTrashResponse {

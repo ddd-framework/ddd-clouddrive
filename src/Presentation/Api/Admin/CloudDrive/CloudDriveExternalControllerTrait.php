@@ -435,7 +435,8 @@ trait CloudDriveExternalControllerTrait
      * Completes an upload into a file at the provider: a new file in the folder, or new content of the file of that
      * name when `expectedRevision` or `replaceExisting` is sent. Without either, a file of that name answers
      * `isConflict` with the file and nothing is written (the upload stays open for the retry). The bytes are scanned
-     * first; refused bytes answer 400 with the reason.
+     * first; refused bytes answer 400 with the reason. A scan that has not ended yet answers `uploadState` PENDING
+     * (`reasonCode` SCAN_PENDING, `retryAfterSeconds`): the upload is kept, the same completion sent again continues.
      *
      * @throws NotFoundException
      * @throws ForbiddenException
@@ -715,6 +716,9 @@ trait CloudDriveExternalControllerTrait
         $responseDto->ancestors = $driveExternalItemDetails->ancestors;
         $responseDto->isConflict = $driveExternalItemDetails->isConflict;
         $responseDto->conflictReason = $driveExternalItemDetails->conflictReason;
+        $responseDto->uploadState = $driveExternalItemDetails->uploadState;
+        $responseDto->reasonCode = $driveExternalItemDetails->reasonCode;
+        $responseDto->retryAfterSeconds = $driveExternalItemDetails->retryAfterSeconds;
         return $responseDto;
     }
 

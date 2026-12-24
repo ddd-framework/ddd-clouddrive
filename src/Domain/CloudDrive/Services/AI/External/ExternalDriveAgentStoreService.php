@@ -1470,13 +1470,14 @@ class ExternalDriveAgentStoreService extends Service implements AgentDriveRefere
             // an external space and its blobs are SYSTEM-only: the caller proved the source readable through its
             // connection, the gate proves the reach before the step uploads the snapshot
             $driveExternalUpload = $externalDriveBlobsService->copyBlobIntoSpace((int)$sourceBlob->id, (int)$targetSpace->id);
-            $snapshotBlob = $externalDriveBlobsService->ingestBlob($driveExternalUpload->getDriveBlobId(), $name);
+            // the step needs the verdict: K11 waits for it (a multi-tenant service scans in its queue)
+            $snapshotBlob = $externalDriveBlobsService->ingestBlobWaitingForVerdict($driveExternalUpload->getDriveBlobId(), $name);
         } else {
             if ($sourceDriveNodeId === null) {
                 throw new BadRequestException('the source file of the drive is not named (no node to read)');
             }
             $content = $this->readOwnDriveFileContent($sourceDriveNodeId, $sourceDriveFileVersionId, min(ExternalDriveSpacesService::EXTERNAL_MAXIMUM_FILE_BYTES, $targetSpace->getEffectiveMaxFileSizeBytes()));
-            $snapshotBlob = $externalDriveBlobsService->storeThroughIntake((int)$targetSpace->id, $content, $sourceBlob->contentType, $name);
+            $snapshotBlob = $externalDriveBlobsService->storeThroughIntakeWaitingForVerdict((int)$targetSpace->id, $content, $sourceBlob->contentType, $name);
         }
         if ($snapshotBlob->state !== DriveBlob::STATE_RELEASED) {
             throw new BadRequestException(sprintf('the drive did not release the copy (%s)', strtolower((string)$snapshotBlob->state)));

@@ -151,7 +151,11 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
 
     public const string ROOT_PATH_CACHE_KEY_PREFIX = 'clouddrive_external_root_path_';
 
-    /** @var int Between two scans of an upload whose scan could not run yet */
+    /**
+     * @var int Between two scans of an upload whose scan could not run yet
+     * @deprecated 2.32.0: the intake waits in {@see ExternalDriveBlobsService::waitForVerdictOfBlob()}
+     *     ({@see ExternalDriveBlobsService::SCAN_RETRY_MICROSECONDS}); unused here
+     */
     public const int SCAN_RETRY_MICROSECONDS = 2000000;
 
     /**
@@ -2571,6 +2575,12 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
      * ({@see ExternalDriveStepContentSourceService}). A blob the provider did not take is purged: the space's quota
      * never keeps it. A taken one stays as the file's rendition of its new revision.
      *
+     * A scan that has not ended within the wait (a multi-tenant drive scans in its queue) keeps the upload: the answer
+     * is the folder (or the file it replaces) with `uploadState` PENDING, `reasonCode` SCAN_PENDING and
+     * `retryAfterSeconds` ({@see buildPendingUploadDetails()}), nothing is written. The same completion sent again
+     * reads the blob's state instead of queueing another scan and continues once it is RELEASED; only a refusing
+     * verdict (blocked, infected, a scan that failed) purges the upload and answers 400.
+     *
      * A completion may be sent again (a client that never saw the answer): one completion of an upload runs at a time
      * (a second one waits up to {@see COMPLETION_LOCK_WAIT_SECONDS} for the running one), and an upload that already is
      * the content of the file of this name in this folder answers that file as a plain success, without a second write
@@ -2668,7 +2678,11 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
         }
         $this->requireProviderAllowsEdit($existingItem ?? $folderItem);
         $uploadedBlobId = (int)$driveBlob->id;
-        $releasedBlob = $this->ingestUpload($driveSpace, $driveBlob, $name, $scanWaitSeconds);
+        $releasedBlob = $this->ingestUploadKeepingPendingScan($driveSpace, $driveBlob, $name, $scanWaitSeconds, $uploadedBlobId);
+        if ($releasedBlob->state === DriveBlob::STATE_PENDING) {
+            // the scan runs on: the upload is kept for the completion sent again, nothing reaches the provider yet
+            return $this->buildPendingUploadDetails($driveSpace, $existingItem ?? $folderItem, $level, $accountId);
+        }
         $isBlobKept = false;
         try {
             if ($existingItem === null) {
@@ -2783,29 +2797,63 @@ class ExternalDriveAdminService extends Service implements ScopeBoundServiceStat
     protected function ingestUpload(DriveSpace $driveSpace, DriveBlob $driveBlob, string $fileName, ?float $scanWaitSeconds): DriveBlob
     {
         $uploadedBlobId = (int)$driveBlob->id;
-        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
-        $scanWaitEndsAt = microtime(true) + ($scanWaitSeconds ?? DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS);
-        while (true) {
-            // K11: completion, the space's type policy and the scan inside the call (a RELEASED blob of equal
-            // content released before wins and is answered instead; the uploaded one waits for the sweep, keeping the
-            // hash the intake computed, so a repeated completion recognises it)
-            $driveBlob = $externalDriveBlobsService->ingestBlob($uploadedBlobId, $fileName, $scanWaitSeconds !== null ? (int)ceil($scanWaitSeconds) : null);
-            // a scan that could not run (the scanner is starting, busy) is tried again while the wait lasts
-            if ($driveBlob->state !== DriveBlob::STATE_SCAN_FAILED || microtime(true) + static::SCAN_RETRY_MICROSECONDS / 1000000 >= $scanWaitEndsAt) {
-                break;
-            }
-            usleep(static::SCAN_RETRY_MICROSECONDS);
+        $driveBlob = $this->ingestUploadKeepingPendingScan($driveSpace, $driveBlob, $fileName, $scanWaitSeconds, $uploadedBlobId);
+        if ($driveBlob->state === DriveBlob::STATE_PENDING) {
+            $this->discardUploadedBlob($driveBlob, $uploadedBlobId);
+            throw new BadRequestException(sprintf('Not uploaded: the drive did not release "%s" (pending): the malware scan did not end within the wait; upload it again in a minute.', $fileName));
         }
-        if ($driveBlob->state !== DriveBlob::STATE_RELEASED) {
+        return $driveBlob;
+    }
+
+    /**
+     * {@see ingestUpload()} that keeps an upload whose scan has not ended within `$scanWaitSeconds` (default
+     * {@see DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS}; {@see ExternalDriveBlobsService::ingestBlobWaitingForVerdict()}):
+     * answers the RELEASED blob (an equal released blob of the space wins) or the PENDING one. An upload an earlier
+     * completion ingested already is read, not ingested again. Any other state is refused with the intake's reason and
+     * the upload is purged.
+     *
+     * @param int $uploadedBlobId the blob of the upload (the one purged on a refusal)
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     */
+    protected function ingestUploadKeepingPendingScan(DriveSpace $driveSpace, DriveBlob $driveBlob, string $fileName, ?float $scanWaitSeconds, int $uploadedBlobId): DriveBlob
+    {
+        $externalDriveBlobsService = $this->getExternalDriveBlobsService();
+        $scanWaitSeconds ??= DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS;
+        // K11 with a real wait, then the blob read again while its queued scan runs; an upload an earlier completion
+        // ingested already (PENDING) is only read: no second scan is queued
+        $driveBlob = match ($driveBlob->state) {
+            DriveBlob::STATE_RELEASED => $driveBlob,
+            DriveBlob::STATE_PENDING => $externalDriveBlobsService->waitForVerdictOfBlob($driveBlob, $fileName, $scanWaitSeconds),
+            // K11: completion, the space's type policy and the scan (a RELEASED blob of equal content released before
+            // wins and is answered instead; the uploaded one waits for the sweep, keeping the hash the intake computed,
+            // so a repeated completion recognises it)
+            default => $externalDriveBlobsService->ingestBlobWaitingForVerdict((int)$driveBlob->id, $fileName, $scanWaitSeconds),
+        };
+        // a multi-tenant service scans in its queue: a scan that did not end within the wait leaves the blob PENDING
+        if (!in_array($driveBlob->state, [DriveBlob::STATE_RELEASED, DriveBlob::STATE_PENDING], true)) {
             $state = strtolower(str_replace('_', ' ', (string)$driveBlob->state));
-            // a multi-tenant service scans in its queue: a scan that did not end within the wait leaves the blob PENDING
-            $stateReason = $driveBlob->state === DriveBlob::STATE_PENDING
-                ? 'the malware scan did not end within the wait; upload it again in a minute'
-                : (string)($driveBlob->findReadableStateReason() ?? '');
+            $stateReason = (string)($driveBlob->findReadableStateReason() ?? '');
             $this->discardUploadedBlob($driveBlob, $uploadedBlobId);
             throw new BadRequestException(sprintf('Not uploaded: the drive did not release "%s" (%s)%s.', $fileName, $state, $stateReason !== '' ? ': ' . $stateReason : ''));
         }
         return $driveBlob;
+    }
+
+    /**
+     * The answer of a completion whose scan still runs: the folder (or the file the upload replaces) with `uploadState`
+     * PENDING, `reasonCode` SCAN_PENDING and `retryAfterSeconds` ({@see getContentScanRetryAfterSeconds()})
+     *
+     * @throws NotFoundException
+     * @throws InternalErrorException
+     */
+    protected function buildPendingUploadDetails(DriveSpace $driveSpace, DriveExternalItem $driveExternalItem, string $level, int $accountId): DriveExternalItemDetails
+    {
+        $driveExternalItemDetails = $this->buildItemDetails($driveSpace, $driveExternalItem, $level, $this->findAgentMountName($driveSpace, $accountId));
+        $driveExternalItemDetails->uploadState = DriveExternalItemDetails::UPLOAD_STATE_PENDING;
+        $driveExternalItemDetails->reasonCode = DriveExternalContentNotReleasedException::REASON_SCAN_PENDING;
+        $driveExternalItemDetails->retryAfterSeconds = $this->getContentScanRetryAfterSeconds();
+        return $driveExternalItemDetails;
     }
 
     /**

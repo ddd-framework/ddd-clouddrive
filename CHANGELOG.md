@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- **fix(agents): an upload into a connected drive waits for the malware scan of a multi-tenant drive service.** The
+  completion called K11 without `scanWaitSeconds`, and a multi-tenant service then answers PENDING at once (it scans
+  in its queue, ~1 s); the intake retried only a scan that could not run, so nearly every upload was purged and
+  refused with "the malware scan did not end within the wait; upload it again in a minute". Now the intake asks K11
+  to wait (the service caps one call at 10 s), then reads the blob again (K10, every 0.5 s, no second scan is queued)
+  until the verdict or the end of the wait (`DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS`, 20 s):
+  `ExternalDriveBlobsService::ingestBlobWaitingForVerdict()`, `ExternalDriveBlobsService::waitForVerdictOfBlob()`,
+  `ExternalDriveBlobsService::storeThroughIntakeWaitingForVerdict()` (intervals
+  `ExternalDriveBlobsService::VERDICT_WAIT_SECONDS`, `ExternalDriveBlobsService::VERDICT_POLL_MICROSECONDS`,
+  `ExternalDriveBlobsService::SCAN_RETRY_MICROSECONDS`). The same wait applies to the agent's copy of a file into a
+  connected drive (`ExternalDriveAgentStoreService`, both from another connection and from our drive), which had the
+  same fault. `ExternalDriveAdminService::SCAN_RETRY_MICROSECONDS` is deprecated (unused).
+- **fix(agents): a person's upload whose scan takes longer than the wait is kept.** Instead of purging it,
+  `POST …/external/uploads/{driveBlobId}/complete` answers 200 with the new fields of `DriveExternalItemGetResponseDto`:
+  - `uploadState`: `PENDING` (`DriveExternalItemDetails::UPLOAD_STATE_PENDING`) while the scan runs, null otherwise;
+  - `reasonCode`: `SCAN_PENDING`;
+  - `retryAfterSeconds`: when to send the same completion again (`ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS`).
+
+  `item`, `path` and `ancestors` then show the target folder (or the file the upload replaces). Nothing reaches the
+  provider. The client sends the SAME completion again (same `driveBlobId`, name, `expectedRevision` /
+  `replaceExisting`): it reads the upload's state (no second scan is queued), answers PENDING again while the scan
+  runs, writes the file once it is released, and answers 400 with the intake's reason (the upload purged) when the
+  verdict refuses the bytes. A completion sent once more after the write answers the file as before. Also on
+  `DriveExternalItemDetails` (`$uploadState`, `$reasonCode`, `$retryAfterSeconds`).
+- **npm:** the file manager's upload into a connected drive sends the completion again while it answers PENDING
+  (after `retryAfterSeconds`, at most two minutes, the notice "Being checked – the upload finishes by itself" through
+  `announceContentCheck`; the notice's `purpose` is `UPLOAD`, so a host announcer that switches over the purpose handles
+  it). `DriveExternalItemResponse` has `uploadState`, `reasonCode`, `retryAfterSeconds`.
+- Host step: a client of its own that completes uploads into a connected drive treats `uploadState` PENDING as "being
+  checked" and repeats the same completion after `retryAfterSeconds`. A client that does not know the fields reads a
+  200 whose `item` is the folder: it must not report the upload as done.
+- A copy from our drive into a connected drive by a person (`copyDriveNodesIntoFolder()`) waits the same way and keeps
+  refusing a file whose scan has not ended within the wait.
+
 ## 2.31.0 (2026-12-22)
 
 - **feat(agents): `app:clouddrive:external:repair-stale-bindings [--connection=<id>] [--dryRun]`** repairs the

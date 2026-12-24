@@ -206,9 +206,11 @@ What the client handles:
 - **Rescans are queued:** D3 answers once the scan is queued as an ingest job; a PENDING answer (or `isQueued` true
   beside a state the job has not changed yet) is PENDING for the caller (`DriveBlob::findStateOfRescanAnswer()`), so
   `rescanDriveFileVersion` says the scan runs again and the result comes later, never "failed again". The intake of an upload
-  INTO a connected drive (our scan before the bytes go to the provider) still waits at most `scanWaitSeconds`; a scan
-  still queued then refuses the upload as "did not end within the wait" (upload again). Every write into our drive
-  answers before its scan (PENDING until released).
+  INTO a connected drive (our scan before the bytes go to the provider) waits at most `scanWaitSeconds`; a scan still
+  queued then answers the completion with `uploadState` PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds`) and
+  keeps the upload: the same completion sent again writes it once the scan released it (since 2.32.0; before, the
+  upload was refused and purged). A copy from our drive into a connected one still refuses such a file (copy it
+  again). Every write into our drive answers before its scan (PENDING until released).
 - **Tokens stay opaque:** delivery, upload and working-copy tokens the service mints (per tenant, with its claim `tn`)
   are passed through unread; the host's own content URLs are its purpose JWTs as before. The sandbox's transfer
   proxy reaches the working-copy routes with a credential of kind `TRANSFER` of the same tenant (broker tenant file,

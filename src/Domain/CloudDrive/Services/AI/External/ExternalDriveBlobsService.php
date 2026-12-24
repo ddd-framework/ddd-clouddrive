@@ -49,6 +49,15 @@ class ExternalDriveBlobsService extends Service
     /** @var int The chunks the bytes of a blob are handed on in (K12, streamed) */
     public const int CHUNK_BYTES = 1048576;
 
+    /** @var float How long an intake that needs the verdict waits for it in all, in seconds ({@see ingestBlobWaitingForVerdict()}) */
+    public const float VERDICT_WAIT_SECONDS = 20.0;
+
+    /** @var int Between two reads (K10) of a blob whose queued scan runs */
+    public const int VERDICT_POLL_MICROSECONDS = 500000;
+
+    /** @var int Between two ingests (K11) of a blob whose scan could not run yet (the scanner is starting, busy) */
+    public const int SCAN_RETRY_MICROSECONDS = 2000000;
+
     public static function buildSpaceKey(int $agentConnectionId, string $externalRootItemId): string
     {
         return static::SPACE_KEY_PREFIX . $agentConnectionId . ':' . $externalRootItemId;
@@ -231,6 +240,63 @@ class ExternalDriveBlobsService extends Service
     }
 
     /**
+     * K11 for a caller that needs the verdict before it goes on (an upload or copy into a connected drive): the ingest
+     * asks the service to wait (a multi-tenant service waits at most 10 s per call, none answers at once), then
+     * {@see waitForVerdictOfBlob()} for the rest of `$waitSeconds` (default {@see VERDICT_WAIT_SECONDS}). Answers the
+     * blob as it is then: RELEASED (or an equal released blob of the space), a refusal state, or still PENDING.
+     */
+    public function ingestBlobWaitingForVerdict(int $driveBlobId, ?string $fileName, ?float $waitSeconds = null): DriveBlob
+    {
+        $waitEndsAt = microtime(true) + ($waitSeconds ?? static::VERDICT_WAIT_SECONDS);
+        $driveBlob = $this->ingestBlob($driveBlobId, $fileName, static::findScanWaitSecondsUntil($waitEndsAt));
+        return $this->waitForVerdictUntil($driveBlob, $fileName, $waitEndsAt);
+    }
+
+    /**
+     * Waits up to `$waitSeconds` (default {@see VERDICT_WAIT_SECONDS}) for the verdict of a blob whose scan is queued
+     * or could not run: a PENDING blob is read again (K10, no second scan is queued) every
+     * {@see VERDICT_POLL_MICROSECONDS}, a SCAN_FAILED one is ingested again every {@see SCAN_RETRY_MICROSECONDS}.
+     * Answers the blob as it is then; any other state at once.
+     */
+    public function waitForVerdictOfBlob(DriveBlob $driveBlob, ?string $fileName, ?float $waitSeconds = null): DriveBlob
+    {
+        return $this->waitForVerdictUntil($driveBlob, $fileName, microtime(true) + ($waitSeconds ?? static::VERDICT_WAIT_SECONDS));
+    }
+
+    protected function waitForVerdictUntil(DriveBlob $driveBlob, ?string $fileName, float $waitEndsAt): DriveBlob
+    {
+        while (true) {
+            $remainingMicroseconds = (int)(($waitEndsAt - microtime(true)) * 1000000);
+            if ($driveBlob->state === DriveBlob::STATE_PENDING && $remainingMicroseconds > static::VERDICT_POLL_MICROSECONDS) {
+                $this->pauseWhileVerdictIsAwaited(static::VERDICT_POLL_MICROSECONDS);
+                $readBlob = $this->findBlob((int)$driveBlob->id);
+                if ($readBlob === null) {
+                    return $driveBlob;
+                }
+                $driveBlob = $readBlob;
+                continue;
+            }
+            if ($driveBlob->state === DriveBlob::STATE_SCAN_FAILED && $remainingMicroseconds > static::SCAN_RETRY_MICROSECONDS) {
+                $this->pauseWhileVerdictIsAwaited(static::SCAN_RETRY_MICROSECONDS);
+                $driveBlob = $this->ingestBlob((int)$driveBlob->id, $fileName, static::findScanWaitSecondsUntil($waitEndsAt));
+                continue;
+            }
+            return $driveBlob;
+        }
+    }
+
+    /** The `scanWaitSeconds` of a K11 call that may wait until `$waitEndsAt` (the service caps it) */
+    protected static function findScanWaitSecondsUntil(float $waitEndsAt): int
+    {
+        return max(0, (int)floor($waitEndsAt - microtime(true)));
+    }
+
+    protected function pauseWhileVerdictIsAwaited(int $microseconds): void
+    {
+        usleep($microseconds);
+    }
+
+    /**
      * The intake of bytes the host holds (a provider's download): K9, then F3 unless the service knows the content
      * already, then K11. Answers the blob that holds the content (RELEASED, or the intake's refusal state).
      */
@@ -238,6 +304,16 @@ class ExternalDriveBlobsService extends Service
     {
         $driveExternalUpload = $this->reserveAndSendContent($driveSpaceId, $content, $contentType, $fileName);
         return $this->ingestBlob($driveExternalUpload->getDriveBlobId(), $fileName, $scanWaitSeconds);
+    }
+
+    /**
+     * {@see storeThroughIntake()} for a caller that needs the verdict: K11 waits for it up to `$waitSeconds` (default
+     * {@see VERDICT_WAIT_SECONDS}, {@see ingestBlobWaitingForVerdict()})
+     */
+    public function storeThroughIntakeWaitingForVerdict(int $driveSpaceId, string $content, ?string $contentType, string $fileName, ?float $waitSeconds = null): DriveBlob
+    {
+        $driveExternalUpload = $this->reserveAndSendContent($driveSpaceId, $content, $contentType, $fileName);
+        return $this->ingestBlobWaitingForVerdict($driveExternalUpload->getDriveBlobId(), $fileName, $waitSeconds);
     }
 
     /**
