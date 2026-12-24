@@ -206,7 +206,8 @@ What the client handles:
 - **Rescans are queued:** D3 answers once the scan is queued as an ingest job; a PENDING answer (or `isQueued` true
   beside a state the job has not changed yet) is PENDING for the caller (`DriveBlob::findStateOfRescanAnswer()`), so
   `rescanDriveFileVersion` says the scan runs again and the result comes later, never "failed again". The intake of an upload
-  INTO a connected drive (our scan before the bytes go to the provider) waits at most `scanWaitSeconds`; a scan still
+  INTO a connected drive (our scan before the bytes go to the provider) waits for the verdict (20 s,
+  `DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS`; `ExternalDriveBlobsService::ingestBlobWaitingForVerdict()`); a scan still
   queued then answers the completion with `uploadState` PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds`) and
   keeps the upload: the same completion sent again writes it once the scan released it (since 2.32.0; before, the
   upload was refused and purged). A copy from our drive into a connected one still refuses such a file (copy it

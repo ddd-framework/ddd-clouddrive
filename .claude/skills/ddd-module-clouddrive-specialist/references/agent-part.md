@@ -513,6 +513,12 @@ floor of the package since 0.18.0: Composer `conflict` `<0.46.0`):
   one of the host's write slots (`CloudDriveAgentDriveStoreService::copyExternalItemIntoDriveInWriteSlot()`,
   `CloudDrive.settings.agentFileSink.maxConcurrentWrites`), so all slices together stay within the drive service's
   write budget. The slot changes nothing else of the per-file flow above.
+- **Copying into a connected drive** (`transferIntoMount()`, from another connection or from our drive): the snapshot
+  passes the target space's intake and waits for the verdict (`ExternalDriveBlobsService::ingestBlobWaitingForVerdict()`
+  / `ExternalDriveBlobsService::storeThroughIntakeWaitingForVerdict()`, from 2.32.0; before, a multi-tenant drive
+  service answered PENDING at once and the step failed); a scan still queued after the wait fails the step ("the drive
+  did not release the copy (pending)"): [external-drives-and-search.md](external-drives-and-search.md) › Content while
+  the scan runs.
 - `ExternalDriveAgentStoreService`: one mount per external space the acting account reaches (mount key
   `external/<space id>`, references `external/<mirror item id>`, `SPACE_KEY_PREFIX`). Every list and read checks the
   reach again and goes to the provider through `ExternalDriveContentService`.

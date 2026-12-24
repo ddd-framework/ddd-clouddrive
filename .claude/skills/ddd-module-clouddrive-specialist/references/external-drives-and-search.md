@@ -134,7 +134,7 @@ like the owner, sees the path above a released folder root, `external.rootPath`)
 | `GET /items/{id}` | details (`DriveExternalItemDetails`) |
 | `GET /items/{id}/rendition` | `getExternalDriveItemRendition` → `DriveRenditionResponseDto::fromRendition()` (`ExternalDriveAdminService::requestRenditionDeferringFetch()`, else as `ExternalDriveAdminService::requestRendition()`): `state` READY with `grant`, PENDING while the drive service converts an Office file, PENDING with `reasonCode` FETCH_PENDING while the bytes of a large file are fetched after the response (see "The first view of a large file"), or PENDING with `reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header while the malware scan of the fetched bytes runs (from 2.22.1; before, a 400); FAILED with `reason`; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
 | `POST /items/{id}/content` | `createExternalDriveItemContent` → `DriveExternalContentResponseDto` (`ExternalDriveAdminService::requestContentGrant()`): `state` READY with `grant`, or PENDING (`reasonCode` SCAN_PENDING, `retryAfterSeconds` and the `Retry-After` header) while the drive's malware scan of the fetched bytes runs; a blocked file is a 400 `DriveExternalContentNotReleasedException` (see "Content while the scan runs") |
-| `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first) |
+| `POST /spaces/{id}/folders`, uploads (`POST /spaces/{id}/uploads`, `POST /uploads/{driveBlobId}/parts`, `PUT /uploads/{driveBlobId}/content`, `PUT /uploads/{driveBlobId}/parts/{partNumber}`, `POST …/complete`) | create at the provider (bytes pass the drive's intake first; a completion whose scan outlasts the wait answers `uploadState` PENDING and is sent again, see "Content while the scan runs") |
 | `POST /items/{id}/move`, `POST /items/{id}/trash` | rename and move, trash |
 | `POST /spaces/{id}/items/move`, `POST /spaces/{id}/items/trash` | `moveExternalDriveItems`, `trashExternalDriveItems`: up to 200 items, `ExternalDriveAdminService::moveItems()` / `trashItems()`, a `DriveExternalBulkItemResult` per item (`isOk` or `reasonCode` NOT_FOUND, FORBIDDEN, PLACE_READ_ONLY (`DriveExternalBulkItemResult::REASON_PLACE_READ_ONLY`: the item lies in a place set to READ), INVALID, NAME_UNSAFE_CHARACTERS, PROVIDER_ERROR) |
 | `POST /spaces/{id}/items/copy` | `copyExternalDriveItems`: `ExternalDriveAdminService::copyItems()` at the provider (a folder: STEP_CREATE_FOLDER, then its files as `COPY_BATCH` parts with their folder path, 50 per step, ≤ `MAX_COPY_FILES` 500, ≤ 30 levels; empty folders below a copied folder as folder parts `isFolder` of the same batch), level CREATE, copy name `DriveSpacesService::findFreeCopyName()`; per item `copiedFileCount`, `refusedLines`; a copy whose name would hold a control, text-direction or invisible character is skipped (`DriveExternalBulkItemResult::REASON_NAME_UNSAFE_CHARACTERS`), such a file or folder below a copied folder is a refused line `<path with <U+202E>>: not copied, …` |
@@ -261,7 +261,8 @@ to answer null.
 CREATE of the connection and the provider's edit right on the target folder for the whole call; then file by file:
 the node read under the person's own context (`requireReadableDriveNode()`, its READ right; 404 → `NOT_FOUND`), its
 released current version only (`readDriveNodeContent()`), the space's file size limit, the intake of the target's
-external space (type policy, scan), then ONE person's step `UPLOAD` (`drive.copyFromDrive`) under a free copy name
+external space (type policy, scan; waits for the verdict, a scan still queued after the wait skips the file as `INVALID`, see
+"Content while the scan runs"), then ONE person's step `UPLOAD` (`drive.copyFromDrive`) under a free copy name
 (`DriveSpacesService::findFreeCopyName()`), the mirror and the rendition of the new revision. A result per file
 (`DriveExternalBulkItemResult::okForNode()` / `DriveExternalBulkItemResult::skippedForNode()`: `DriveExternalBulkItemResult::$driveNodeId`, `driveExternalItemId` 0, the copy as
 `item`). Skipped: a folder (`INVALID`: select its files), a file without released content (`INVALID`), a copy name with
@@ -328,7 +329,28 @@ failed (`FAILED`) or that is being purged is dropped and fetched once more
 | content route (`requestContentGrant()` → `DriveExternalContentAnswer`: `DriveExternalContentAnswer::ready()` / `DriveExternalContentAnswer::scanPending()`) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (`ExternalDriveContentService::CONTENT_SCAN_RETRY_AFTER_SECONDS`, hook `getContentScanRetryAfterSeconds()`) | 400 `DriveExternalContentNotReleasedException` |
 | rendition route (`requestRendition()` → `DriveOfficeRendition`: `DriveOfficeRendition::scanPending()` sets `DriveOfficeRendition::$reasonCode` and `DriveOfficeRendition::$retryAfterSeconds`; 2.22.1) | 200 `state` PENDING, `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook), `Retry-After` header; no conversion is asked for before the bytes are released | 400 `DriveExternalContentNotReleasedException` |
 | `createContentGrant()`, `materializeAs()` / `materialize()` (agent reads, ZIP, copies between two connections; a copy into our spaces passes no intake here, see "Copy into our spaces") | 400 `DriveExternalContentNotReleasedException` `SCAN_PENDING` with `retryAfterSeconds` | the same exception |
-| a person's upload into the connected drive (`POST …/uploads/{driveBlobId}/complete` → `ExternalDriveAdminService::completeUpload()`; 2.32.0) | 200 `DriveExternalItemGetResponseDto` with `uploadState` PENDING (`DriveExternalItemDetails::UPLOAD_STATE_PENDING`), `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook); `item` is the target folder, or the file it replaces. Nothing reaches the provider, the upload is kept; the client sends the SAME completion again after `retryAfterSeconds`: it reads the blob's state (no second scan is queued) and writes once it is RELEASED | 400 with the intake's reason; the upload is purged |
+| a person's upload into the connected drive (`POST …/uploads/{driveBlobId}/complete` → `ExternalDriveAdminService::completeUpload()`; 2.32.0) | 200 `DriveExternalItemGetResponseDto` with `uploadState` PENDING (`DriveExternalItemDetails::UPLOAD_STATE_PENDING`), `reasonCode` SCAN_PENDING, `retryAfterSeconds` (same hook; from `DriveExternalItemDetails::$uploadState`, `DriveExternalItemDetails::$reasonCode`, `DriveExternalItemDetails::$retryAfterSeconds`, all null on every other answer); `item` is the target folder, or the file it replaces. Nothing reaches the provider, the upload is kept; the client sends the SAME completion again after `retryAfterSeconds`: it reads the blob's state (no second scan is queued) and writes once it is RELEASED | 400 with the intake's reason; the upload is purged |
+
+**Writes into a connected drive wait for the verdict** (2.32.0): our scan runs before the bytes go to the provider,
+and a multi-tenant drive service scans in its queue (K11 without a wait answers PENDING at once). Every intake that
+needs the verdict goes through `ExternalDriveBlobsService::ingestBlobWaitingForVerdict()` (K11 asked to wait, the
+service caps one call at 10 s, then `ExternalDriveBlobsService::waitForVerdictOfBlob()` for the rest of the wait:
+a PENDING blob is read again by K10 every `ExternalDriveBlobsService::VERDICT_POLL_MICROSECONDS` (0.5 s, no second
+scan is queued), a SCAN_FAILED one (scanner starting, busy) is ingested again every
+`ExternalDriveBlobsService::SCAN_RETRY_MICROSECONDS` (2 s)); bytes the host holds use
+`ExternalDriveBlobsService::storeThroughIntakeWaitingForVerdict()`. The whole wait is
+`DriveImportsService::DEFAULT_SCAN_WAIT_SECONDS` (20 s) for a person's upload and copy, and
+`ExternalDriveBlobsService::VERDICT_WAIT_SECONDS` (20 s) by default otherwise. Who uses it and what a scan that
+outlasts the wait does:
+
+| Writer | Scan still PENDING after the wait |
+|---|---|
+| a person's upload (`completeUpload()`) | kept, 200 `uploadState` PENDING (table above); the same completion sent again only reads the blob (`waitForVerdictOfBlob()`) |
+| a person's copy from our drive (`copyDriveNodesIntoFolder()`) | that file is skipped (`INVALID`, "the malware scan did not end within the wait") and its upload purged; copy it again |
+| the agent's copy into a connected drive (`ExternalDriveAgentStoreService`, from another connection or from our drive) | the step fails ("the drive did not release the copy (pending)") |
+
+`ExternalDriveAdminService::SCAN_RETRY_MICROSECONDS` is deprecated since 2.32.0 (unused; the retry lives in
+`ExternalDriveBlobsService`).
 
 The table holds for every file our scan checks. **Views without our scan** (setting
 `CloudDrive.settings.connectedDriveViewing.skipMalwareScan`, `ExternalDriveContentService::SETTING_SKIP_MALWARE_SCAN_FOR_VIEWING`,
@@ -400,6 +422,13 @@ only appears for a 400 of a server before 2.22.1.
 From 2.22.2 the loading notice (`announceContentCheck`) is raised only when nobody listens to the wait: with
 `onWaiting` the preview box or the drawer's Download shows the line, and a second notice of the same sentence would
 cover the drawer's head; a host or file manager without `onWaiting` keeps the notice.
+From 2.32.0 the upload into a connected drive waits the same way: the file manager's upload completes through
+`completeExternalDriveUploadAfterCheck()` (`isExternalUploadScanPending()`: `uploadState` PENDING), which sends the
+SAME completion again after `retryAfterSeconds` (same pause and limit, the conflict's second completion too) with the
+notice "Being checked – the upload finishes by itself" (`announceContentCheck`, `ExternalContentCheckNotice.purpose`
+`UPLOAD`, `driveExternalItemId` the target folder or the replaced file); a host announcer that switches over the
+purpose handles the third value. A client of its own reads `DriveExternalItemResponse.uploadState`: a 200 with
+PENDING is not a written file.
 
 ## One request shape for every search (`DriveSearchRequest`)
 

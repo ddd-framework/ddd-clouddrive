@@ -212,7 +212,11 @@ export interface CloudDriveApi {
   usePutExternalDriveUploadPartMutation: ApiMutationHook<DriveUploadPartArg, DriveUploadBytesResponse>;
   /** `POST {external}/uploads/{blobId}/parts`: the state of a running upload, to resume it. */
   useExternalDriveUploadStateMutation: ApiMutationHook<DriveUploadStateArg, DriveUploadReservationResponse>;
-  /** `POST {external}/uploads/{blobId}/complete`: the file at the provider (a file of that name answers `isConflict`, nothing written). */
+  /**
+   * `POST {external}/uploads/{blobId}/complete`: the file at the provider (a file of that name answers `isConflict`,
+   * nothing written; a malware check that still runs answers `uploadState` PENDING with `retryAfterSeconds`: send the
+   * same completion again, ddd-clouddrive ≥ 2.32.0).
+   */
   useCompleteExternalDriveUploadMutation: ApiMutationHook<DriveExternalUploadCompleteArg, DriveExternalItemResponse>;
   /** `POST {external}/items/{id}/move`: rename and / or move inside the space. */
   useMoveExternalDriveItemMutation: ApiMutationHook<DriveExternalItemMoveArg, DriveExternalItemResponse>;

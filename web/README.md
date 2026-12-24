@@ -230,7 +230,11 @@ export const cloudDriveApi = createCloudDriveApi({
   Rename and move ask once (`useConfirm()`) and say that the change is made at the provider; delete moves to the
   provider's trash (the screen words the file manager's own confirmation, `externalDriveDeleteConfirmOf`); an upload
   onto an existing name asks "Replace the file?" and completes again with the revision it saw (once: a refusal of
-  that second call is shown, the person uploads again). A write the space or the provider does not allow is refused
+  that second call is shown, the person uploads again). While the drive's malware check of the uploaded bytes runs, the
+  completion answers `uploadState` PENDING (`reasonCode` `SCAN_PENDING`, `retryAfterSeconds`; from 2.32.0) and nothing
+  is written yet: the adapter sends the same completion again by itself (at most about two minutes, the notice "Being
+  checked – the upload finishes by itself", `purpose` `UPLOAD`). Code that calls `useCompleteExternalDriveUploadMutation`
+  itself checks `uploadState` before it treats the answer as the written file. A write the space or the provider does not allow is refused
   with a sentence before any request. Every external route counts as a write for a host's write guard, the reads
   included: a refused read shows the file manager's error state.
 - **File actions** "Open in <provider>" (a dialog with links the person clicks) and "Copy to the drive" (a writable
